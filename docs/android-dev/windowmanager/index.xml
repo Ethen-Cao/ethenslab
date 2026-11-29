@@ -678,66 +678,7 @@ A11yConn -- "4. Binder IPC" --&gt; Wrapper
 Wrapper -- "5. Handler 切主线程" --&gt; A11yService
 &lt;/div&gt;&lt;hr&gt;
 &lt;h2 id="关键时序全局按键与触摸事件的监听闭环"&gt;关键时序：全局按键与触摸事件的监听闭环&lt;/h2&gt;
-&lt;p&gt;许多车机应用会在继承 &lt;code&gt;AccessibilityService&lt;/code&gt; 的类中重写 &lt;code&gt;onKeyEvent&lt;/code&gt;，或是通过配置 &lt;code&gt;FLAG_REQUEST_TOUCH_EXPLORATION_MODE&lt;/code&gt; 来重写 &lt;code&gt;onMotionEvent&lt;/code&gt;（或 &lt;code&gt;onGesture&lt;/code&gt;）。&lt;/p&gt;</description></item><item><title/><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</guid><description>&lt;h1 id="wmshell-宏观定位与设计初衷"&gt;WMShell 宏观定位与设计初衷&lt;/h1&gt;
-&lt;p&gt;本文档基于当前 AOSP/QSSI 源码树，说明 WMShell 的职责边界、跨进程通信方式，以及它在车载产品形态中的落点与扩展方向。&lt;/p&gt;
-&lt;h2 id="android-窗口架构演进为什么需要-wmshell"&gt;Android 窗口架构演进：为什么需要 WMShell&lt;/h2&gt;
-&lt;p&gt;在 WMShell 成形之前，大量多窗口策略、交互控制和动画逻辑都更紧密地堆在 &lt;code&gt;system_server&lt;/code&gt; 一侧。随着分屏、画中画、recent tasks、desktop mode 等复杂场景增加，这种做法很容易带来三个问题：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;稳定性风险更高&lt;/strong&gt;：交互状态机和动画逻辑一旦在 &lt;code&gt;system_server&lt;/code&gt; 侧出错，影响面会直接扩大到系统核心进程。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;定制与升级成本更高&lt;/strong&gt;：OEM 若要改分屏或转场，往往要侵入 &lt;code&gt;frameworks/base/services/core/&lt;/code&gt; 一侧，版本升级冲突会很重。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;交互演进受限&lt;/strong&gt;：布局计算、手势反馈、动画编排如果都绑在核心服务里，功能迭代会更慢，调试成本也更高。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;&lt;strong&gt;WMShell 的核心思想是“机制与策略分离”&lt;/strong&gt;。&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;system_server&lt;/code&gt; 保留窗口容器树、生命周期推进、安全边界、输入与 surface placement 等机制&lt;/li&gt;
-&lt;li&gt;&lt;code&gt;SystemUI&lt;/code&gt; 进程中的 WMShell 承接多窗口策略、交互控制、具体功能模块的动画和对外能力导出&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;这种分层把“谁负责状态一致性”和“谁负责交互与动画”区分开来：前者留在 &lt;code&gt;system_server&lt;/code&gt;，后者主要由 WMShell 承接。&lt;/p&gt;
-&lt;h2 id="进程边界划分system_server-vs-systemui"&gt;进程边界划分：system_server vs SystemUI&lt;/h2&gt;
-&lt;p&gt;WMShell 的跨进程结构可以从三个层面来理解：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;进程归属&lt;/strong&gt;：WMShell 运行在 &lt;code&gt;SystemUI&lt;/code&gt; 进程&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;服务端入口&lt;/strong&gt;：organizer / transition 的 Binder 服务端挂在 &lt;code&gt;system_server&lt;/code&gt; 的 &lt;code&gt;ActivityTaskManagerService&lt;/code&gt; 一侧&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;核心状态维护&lt;/strong&gt;：&lt;code&gt;WindowManagerService&lt;/code&gt;、&lt;code&gt;RootWindowContainer&lt;/code&gt;、&lt;code&gt;InputMonitor&lt;/code&gt; 仍掌握全局窗口状态、焦点、输入窗口和 surface placement&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id="图-1进程归属与组件分层"&gt;图 1：进程归属与组件分层&lt;/h3&gt;
-&lt;div class="mermaid"&gt;flowchart LR
-subgraph SysUI["SystemUI 进程"]
-Init["SystemUIInitializer / CarSystemUIInitializer"]
-WMComp["WMComponent / CarWMComponent"]
-WMShell["WMShell CoreStartable"]
-STO["ShellTaskOrganizer"]
-Trans["Transitions"]
-SplitCtl["SplitScreenController"]
-Stage["StageCoordinator"]
-PipOrg["PipTaskOrganizer"]
-end
-subgraph SS["system_server 进程"]
-ATMS["ActivityTaskManagerService"]
-WOC["WindowOrganizerController"]
-TOC["TaskOrganizerController"]
-TC["TransitionController"]
-WMS["WindowManagerService"]
-RWC["RootWindowContainer"]
-IM["InputMonitor"]
-end
-Init --&gt; WMComp
-WMComp --&gt; WMShell
-WMComp --&gt; STO
-WMComp --&gt; Trans
-WMComp --&gt; SplitCtl
-WMComp --&gt; PipOrg
-SplitCtl --&gt; Stage
-ATMS --&gt; WOC
-WOC --&gt; TOC
-WOC --&gt; TC
-WMS --&gt; RWC
-WMS --&gt; IM
-STO -. "TaskOrganizer / ITaskOrganizer" .-&gt; TOC
-Trans -. "WindowOrganizer / ITransitionPlayer" .-&gt; WOC
-WOC --&gt; WMS
-TC --&gt; WMS
-&lt;/div&gt;&lt;p&gt;图 1 展示组件所在的进程和主要从属关系：&lt;/p&gt;</description></item><item><title/><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</guid><description>&lt;h2 id="简介"&gt;简介&lt;/h2&gt;
+&lt;p&gt;许多车机应用会在继承 &lt;code&gt;AccessibilityService&lt;/code&gt; 的类中重写 &lt;code&gt;onKeyEvent&lt;/code&gt;，或是通过配置 &lt;code&gt;FLAG_REQUEST_TOUCH_EXPLORATION_MODE&lt;/code&gt; 来重写 &lt;code&gt;onMotionEvent&lt;/code&gt;（或 &lt;code&gt;onGesture&lt;/code&gt;）。&lt;/p&gt;</description></item><item><title>AccessibilityService</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</guid><description>&lt;h2 id="简介"&gt;简介&lt;/h2&gt;
 &lt;h2 id="架构"&gt;架构&lt;/h2&gt;
 &lt;p&gt;Android 无障碍系统的整体架构采用了典型的 &lt;strong&gt;Hub-and-Spoke (星型/中介)&lt;/strong&gt; 拓扑结构。在这个架构中，无论是目标应用还是无障碍服务，都不会进行点对点的直接通信，所有的跨进程交互（IPC）必须经过 SystemServer 进程中的系统服务进行安全校验和路由转发。&lt;/p&gt;
 &lt;p&gt;整个架构可以清晰地划分为三个核心域（Block）：&lt;strong&gt;target应用&lt;/strong&gt;、&lt;strong&gt;SystemServer&lt;/strong&gt; 和 &lt;strong&gt;AccessibilityService&lt;/strong&gt;。&lt;/p&gt;
@@ -805,11 +746,70 @@ class AccService service;
 &lt;li&gt;&lt;strong&gt;上行查询代理 (&lt;code&gt;AccessibilityInteractionClient&lt;/code&gt;)&lt;/strong&gt;：当开发者在代码中调用 &lt;code&gt;getRootInActiveWindow()&lt;/code&gt; 时，实际上是通过这个类代理发起跨进程的 IPC 请求。它内部自带了节点缓存池（Node Cache），并在缓存未命中时向 AMS 发出查询指令。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;/li&gt;
-&lt;/ol&gt;</description></item><item><title/><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</guid><description>&lt;h1 id="wmshell-架构与源码解析-wiki"&gt;WMShell 架构与源码解析 Wiki&lt;/h1&gt;
+&lt;/ol&gt;</description></item><item><title>WMShell 宏观定位与设计初衷</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</guid><description>&lt;h1 id="wmshell-宏观定位与设计初衷"&gt;WMShell 宏观定位与设计初衷&lt;/h1&gt;
+&lt;p&gt;本文档基于当前 AOSP/QSSI 源码树，说明 WMShell 的职责边界、跨进程通信方式，以及它在车载产品形态中的落点与扩展方向。&lt;/p&gt;
+&lt;h2 id="android-窗口架构演进为什么需要-wmshell"&gt;Android 窗口架构演进：为什么需要 WMShell&lt;/h2&gt;
+&lt;p&gt;在 WMShell 成形之前，大量多窗口策略、交互控制和动画逻辑都更紧密地堆在 &lt;code&gt;system_server&lt;/code&gt; 一侧。随着分屏、画中画、recent tasks、desktop mode 等复杂场景增加，这种做法很容易带来三个问题：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;稳定性风险更高&lt;/strong&gt;：交互状态机和动画逻辑一旦在 &lt;code&gt;system_server&lt;/code&gt; 侧出错，影响面会直接扩大到系统核心进程。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;定制与升级成本更高&lt;/strong&gt;：OEM 若要改分屏或转场，往往要侵入 &lt;code&gt;frameworks/base/services/core/&lt;/code&gt; 一侧，版本升级冲突会很重。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;交互演进受限&lt;/strong&gt;：布局计算、手势反馈、动画编排如果都绑在核心服务里，功能迭代会更慢，调试成本也更高。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;WMShell 的核心思想是“机制与策略分离”&lt;/strong&gt;。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;system_server&lt;/code&gt; 保留窗口容器树、生命周期推进、安全边界、输入与 surface placement 等机制&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;SystemUI&lt;/code&gt; 进程中的 WMShell 承接多窗口策略、交互控制、具体功能模块的动画和对外能力导出&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;这种分层把“谁负责状态一致性”和“谁负责交互与动画”区分开来：前者留在 &lt;code&gt;system_server&lt;/code&gt;，后者主要由 WMShell 承接。&lt;/p&gt;
+&lt;h2 id="进程边界划分system_server-vs-systemui"&gt;进程边界划分：system_server vs SystemUI&lt;/h2&gt;
+&lt;p&gt;WMShell 的跨进程结构可以从三个层面来理解：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;进程归属&lt;/strong&gt;：WMShell 运行在 &lt;code&gt;SystemUI&lt;/code&gt; 进程&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;服务端入口&lt;/strong&gt;：organizer / transition 的 Binder 服务端挂在 &lt;code&gt;system_server&lt;/code&gt; 的 &lt;code&gt;ActivityTaskManagerService&lt;/code&gt; 一侧&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;核心状态维护&lt;/strong&gt;：&lt;code&gt;WindowManagerService&lt;/code&gt;、&lt;code&gt;RootWindowContainer&lt;/code&gt;、&lt;code&gt;InputMonitor&lt;/code&gt; 仍掌握全局窗口状态、焦点、输入窗口和 surface placement&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="图-1进程归属与组件分层"&gt;图 1：进程归属与组件分层&lt;/h3&gt;
+&lt;div class="mermaid"&gt;flowchart LR
+subgraph SysUI["SystemUI 进程"]
+Init["SystemUIInitializer / CarSystemUIInitializer"]
+WMComp["WMComponent / CarWMComponent"]
+WMShell["WMShell CoreStartable"]
+STO["ShellTaskOrganizer"]
+Trans["Transitions"]
+SplitCtl["SplitScreenController"]
+Stage["StageCoordinator"]
+PipOrg["PipTaskOrganizer"]
+end
+subgraph SS["system_server 进程"]
+ATMS["ActivityTaskManagerService"]
+WOC["WindowOrganizerController"]
+TOC["TaskOrganizerController"]
+TC["TransitionController"]
+WMS["WindowManagerService"]
+RWC["RootWindowContainer"]
+IM["InputMonitor"]
+end
+Init --&gt; WMComp
+WMComp --&gt; WMShell
+WMComp --&gt; STO
+WMComp --&gt; Trans
+WMComp --&gt; SplitCtl
+WMComp --&gt; PipOrg
+SplitCtl --&gt; Stage
+ATMS --&gt; WOC
+WOC --&gt; TOC
+WOC --&gt; TC
+WMS --&gt; RWC
+WMS --&gt; IM
+STO -. "TaskOrganizer / ITaskOrganizer" .-&gt; TOC
+Trans -. "WindowOrganizer / ITransitionPlayer" .-&gt; WOC
+WOC --&gt; WMS
+TC --&gt; WMS
+&lt;/div&gt;&lt;p&gt;图 1 展示组件所在的进程和主要从属关系：&lt;/p&gt;</description></item><item><title>WMShell 架构与源码解析 Wiki</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</guid><description>&lt;h1 id="wmshell-架构与源码解析-wiki"&gt;WMShell 架构与源码解析 Wiki&lt;/h1&gt;
 &lt;p&gt;本文档库旨在深入剖析 Android WMShell 的系统架构、核心机制与关键业务源码。内容编排由浅入深，涵盖基础架构、跨进程渲染同步机制以及车载环境下的定制化扩展。&lt;/p&gt;
 &lt;hr&gt;
 &lt;h2 id="目录结构"&gt;目录结构&lt;/h2&gt;
-&lt;h3 id="1-wmshell-宏观定位与设计初衷"&gt;&lt;a href="01-wmshell-architecture-and-positioning.md"&gt;1. WMShell 宏观定位与设计初衷&lt;/a&gt;
+&lt;h3 id="1-wmshell-宏观定位与设计初衷"&gt;&lt;a href="https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/"&gt;1. WMShell 宏观定位与设计初衷&lt;/a&gt;
 &lt;/h3&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;Android 窗口架构演进&lt;/strong&gt;
@@ -829,8 +829,7 @@ class AccService service;
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id="2-wmshell-典型业务场景"&gt;&lt;a href="02-wmshell-typical-scenarios.md"&gt;2. WMShell 典型业务场景&lt;/a&gt;
-&lt;/h3&gt;
+&lt;h3 id="2-wmshell-典型业务场景"&gt;2. WMShell 典型业务场景&lt;/h3&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;分屏模式 (Split Screen)&lt;/strong&gt;&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;画中画 (Picture-in-Picture / PiP)&lt;/strong&gt;&lt;/li&gt;
@@ -838,8 +837,7 @@ class AccService service;
 &lt;li&gt;&lt;strong&gt;气泡与多任务概览 (Bubbles &amp;amp; Recents)&lt;/strong&gt;&lt;/li&gt;
 &lt;li&gt;&lt;strong&gt;系统级窗口动画 (Back Animation, Starting Window)&lt;/strong&gt;&lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id="3-wmshell-核心技术原理"&gt;&lt;a href="03-wmshell-core-mechanisms.md"&gt;3. WMShell 核心技术原理&lt;/a&gt;
-&lt;/h3&gt;
+&lt;h3 id="3-wmshell-核心技术原理"&gt;3. WMShell 核心技术原理&lt;/h3&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;任务管理基础设施&lt;/strong&gt;
 &lt;ul&gt;
@@ -860,8 +858,7 @@ class AccService service;
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id="4-wmshell-内部架构与生命周期"&gt;&lt;a href="04-wmshell-initialization-process.md"&gt;4. WMShell 内部架构与生命周期&lt;/a&gt;
-&lt;/h3&gt;
+&lt;h3 id="4-wmshell-内部架构与生命周期"&gt;4. WMShell 内部架构与生命周期&lt;/h3&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;初始化链路&lt;/strong&gt;
 &lt;ul&gt;
@@ -876,8 +873,7 @@ class AccService service;
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id="5-深度案例剖析以-splitscreen-为例"&gt;&lt;a href="05-wmshell-splitscreen-case-study.md"&gt;5. 深度案例剖析：以 SplitScreen 为例&lt;/a&gt;
-&lt;/h3&gt;
+&lt;h3 id="5-深度案例剖析以-splitscreen-为例"&gt;5. 深度案例剖析：以 SplitScreen 为例&lt;/h3&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;核心类图与职责域&lt;/strong&gt;
 &lt;ul&gt;
@@ -897,8 +893,7 @@ class AccService service;
 &lt;/ul&gt;
 &lt;/li&gt;
 &lt;/ul&gt;
-&lt;h3 id="6-系统调试与座舱客制化实践"&gt;&lt;a href="06-wmshell-debug-and-customization.md"&gt;6. 系统调试与座舱客制化实践&lt;/a&gt;
-&lt;/h3&gt;
+&lt;h3 id="6-系统调试与座舱客制化实践"&gt;6. 系统调试与座舱客制化实践&lt;/h3&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;排查工具集&lt;/strong&gt;
 &lt;ul&gt;

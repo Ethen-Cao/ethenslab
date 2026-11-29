@@ -1,3 +1,7 @@
++++
+title = "VisualQueryDetector"
++++
+
 ## Hotword Detection的流程
 基于提供AOSP的代码，以“Hi Google”为例，语音唤醒（Hotword Detection）的完整流程是一个跨进程、跨层级的复杂协作过程。它主要涉及**底层硬件触发**、**系统服务路由**、**沙盒服务校验**以及**上层应用响应**四个关键阶段。
 

@@ -403,6 +403,6 @@ adb shell cat /sys/kernel/debug/kgsl/proc/*/mem 2>/dev/null
 ## 9. 参考
 
 - 图形链路详解见 [Android 图形渲染架构详解](graphics.md)
-- 显示 virtio-HAB 数据通道见 [Android Guest 显示数据通道深度解析](display-virtio-hab-datapath.md)
+- 显示 virtio-HAB 数据通道专题《Android Guest 显示数据通道深度解析》（待发布）
 - HAB 机制见 [HAB 通信机制](hab-communication-mechanism.md)
 - Gunyah device-tree 约定见 [Gunyah Device Tree](gunyah_devicetree.md)

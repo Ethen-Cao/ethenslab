@@ -449,7 +449,7 @@ fitSlide();
 &lt;li&gt;Android Vehicle HAL、CarService 和座舱应用。&lt;/li&gt;
 &lt;/ul&gt;
 &lt;p&gt;在这套部署中，车载以太网侧使用 SOME/IP，PVM 内部使用 Unix Domain Socket，PVM 与 GVM 之间使用 VSOCK。运行态可观察到 6 个 VLAN 路由实例和 76 个本地 SOME/IP 应用端点。&lt;/p&gt;</description></item><item><title>RenderEngine 圆角抗锯齿：Freeform 窗口的描画链路与 Gaussian Coverage 改进</title><link>https://ethen-cao.github.io/ethenslab/android-dev/display/renderengine-rounded-corner-antialiasing/</link><pubDate>Sat, 01 Aug 2026 15:54:21 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/display/renderengine-rounded-corner-antialiasing/</guid><description>&lt;p&gt;本文记录一个 Android Freeform 窗口圆角锯齿问题的完整分析过程。现象是：窗口几何形状正确，但四个圆角在高对比背景上仍能看到明显的阶梯状边缘。最终修复不针对某个应用，也不依赖 1:1 变换，而是在 RenderEngine 中重建一条以设备像素为度量的圆角 coverage 路径。&lt;/p&gt;
-&lt;p&gt;配套代码见同目录的 &lt;a href="renderengine-rounded-corner-antialiasing.patch"&gt;renderengine-rounded-corner-antialiasing.patch&lt;/a&gt;
+&lt;p&gt;配套代码见同目录的 &lt;a href="https://ethen-cao.github.io/ethenslab/android-dev/display/renderengine-rounded-corner-antialiasing.patch"&gt;renderengine-rounded-corner-antialiasing.patch&lt;/a&gt;
 。Patch 以 &lt;code&gt;frameworks/native&lt;/code&gt; 为仓库根目录，包含 RenderEngine 接入、SkSL RuntimeEffect、容错与回归测试。&lt;/p&gt;
 &lt;h2 id="1-需求与验收标准"&gt;1. 需求与验收标准&lt;/h2&gt;
 &lt;p&gt;需求表面上是“消除 Freeform 窗口圆角锯齿”，但实际上包含几个很强的约束：&lt;/p&gt;
@@ -4467,7 +4467,75 @@ T -- "InterceptCheck" --&gt; CD
 CD -- "ndebugsocket" --&gt; AMS
 &lt;/div&gt;&lt;hr&gt;
 &lt;h2 id="2-详细交互流程-sequence-diagram"&gt;2. 详细交互流程 (Sequence Diagram)&lt;/h2&gt;
-&lt;p&gt;基于 &lt;code&gt;system/core/debuggerd&lt;/code&gt; 源码深度还原的交互细节，涵盖了信号劫持、双重握手及内存镜像逻辑：&lt;/p&gt;</description></item><item><title/><link>https://ethen-cao.github.io/ethenslab/android-automotive-os-dev/location-manager-service-design/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-automotive-os-dev/location-manager-service-design/</guid><description>&lt;h1 id="locationmanagerservice-详细设计"&gt;LocationManagerService 详细设计&lt;/h1&gt;
+&lt;p&gt;基于 &lt;code&gt;system/core/debuggerd&lt;/code&gt; 源码深度还原的交互细节，涵盖了信号劫持、双重握手及内存镜像逻辑：&lt;/p&gt;</description></item><item><title>AccessibilityService</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</guid><description>&lt;h2 id="简介"&gt;简介&lt;/h2&gt;
+&lt;h2 id="架构"&gt;架构&lt;/h2&gt;
+&lt;p&gt;Android 无障碍系统的整体架构采用了典型的 &lt;strong&gt;Hub-and-Spoke (星型/中介)&lt;/strong&gt; 拓扑结构。在这个架构中，无论是目标应用还是无障碍服务，都不会进行点对点的直接通信，所有的跨进程交互（IPC）必须经过 SystemServer 进程中的系统服务进行安全校验和路由转发。&lt;/p&gt;
+&lt;p&gt;整个架构可以清晰地划分为三个核心域（Block）：&lt;strong&gt;target应用&lt;/strong&gt;、&lt;strong&gt;SystemServer&lt;/strong&gt; 和 &lt;strong&gt;AccessibilityService&lt;/strong&gt;。&lt;/p&gt;
+&lt;h3 id="核心组件关系图"&gt;核心组件关系图&lt;/h3&gt;
+&lt;div class="mermaid"&gt;graph TD
+%% 定义样式
+classDef app fill:#e1f5fe,stroke:#4fc3f7,stroke-width:2px,color:#01579b;
+classDef system fill:#fff3e0,stroke:#ffb74d,stroke-width:2px,color:#e65100;
+classDef service fill:#e8f5e9,stroke:#81c784,stroke-width:2px,color:#1b5e20;
+subgraph TargetApp ["1. target应用 (Client Process)"]
+direction TB
+ViewTree["View Tree / UI层次结构"]
+VRI["ViewRootImpl&lt;br&gt;(窗口根视图)"]
+AIC_App["AccessibilityInteractionConnection&lt;br&gt;(响应系统转发的节点查询)"]
+ViewTree --- VRI
+VRI --&gt;|挂载时注册| AIC_App
+end
+subgraph SystemServer ["2. SystemServer (System Process)"]
+direction TB
+ID["InputDispatcher&lt;br&gt;(Native: 拦截底层输入事件)"]
+AIF["AccessibilityInputFilter&lt;br&gt;(拦截事件与手势识别)"]
+AMS["AccessibilityManagerService&lt;br&gt;(中枢路由与权限校验)"]
+AWM["AccessibilityWindowManager&lt;br&gt;(Window与全系统连接管理)"]
+ID --&gt;|"InputEvent"| AIF
+AIF --&gt;|"上报特征事件/手势"| AMS
+AMS --- AWM
+end
+subgraph AccService ["3. AccessibilityService (Service Process)"]
+direction TB
+AS_Dev["开发者自定义的&lt;br&gt;AccessibilityService"]
+AIC_Client["AccessibilityInteractionClient&lt;br&gt;(缓存池与主动查询代理)"]
+ASC_Wrapper["IAccessibilityServiceClientWrapper&lt;br&gt;(接收系统下行推送)"]
+AIC_Client &lt;-- "调用 API" --&gt; AS_Dev
+ASC_Wrapper --&gt;|"回调 onAccessibilityEvent 等"| AS_Dev
+end
+%% 跨进程通信 IPC 连线
+AIC_App &lt;==&gt;|"IPC (注册与返回结果)"| AWM
+AMS ==&gt;|"IPC: 下行通道 (推送事件/手势)"| ASC_Wrapper
+AIC_Client ==&gt;|"IPC: 上行通道 (主动拉取节点/执行Action)"| AMS
+%% 应用样式
+class TargetApp app;
+class SystemServer system;
+class AccService service;
+&lt;/div&gt;&lt;h3 id="架构域功能解析"&gt;架构域功能解析&lt;/h3&gt;
+&lt;ol&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;target应用 (被操作的目标 App)&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;目标应用在它的 UI 挂载（&lt;code&gt;ViewRootImpl&lt;/code&gt; 创建）时，会主动向系统注册一个 &lt;code&gt;AccessibilityInteractionConnection&lt;/code&gt;（AIDL 的 Binder 对象）。&lt;/li&gt;
+&lt;li&gt;它的职责是被动的：只有当收到系统转发来的查询指令时，它才会在自己的主线程或专用线程中遍历 &lt;code&gt;View Tree&lt;/code&gt;，将真实的 View 转换为跨进程安全的扁平结构 &lt;code&gt;AccessibilityNodeInfo&lt;/code&gt;，然后打包返回。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;SystemServer (安全与路由中枢)&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;底层的事件拦截&lt;/strong&gt;：&lt;code&gt;InputDispatcher&lt;/code&gt; 将硬件事件拦截，并交给 &lt;code&gt;AccessibilityInputFilter&lt;/code&gt; 进行分析（例如区分普通点击和双指滑动探索手势）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;AccessibilityManagerService&lt;/code&gt; (AMS)&lt;/strong&gt;：它是整个架构的大脑。它负责启动和绑定无障碍服务、校验所有请求的权限。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;AccessibilityWindowManager&lt;/code&gt; (AWM)&lt;/strong&gt;：掌管着全系统所有目标应用的 Window 映射表。它是实现“隔山打牛”的关键，能够精确地将 &lt;code&gt;AccessibilityService&lt;/code&gt; 发出的请求路由到具体的 &lt;code&gt;target应用&lt;/code&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;AccessibilityService (无障碍服务提供方)&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;下行通道接受者 (&lt;code&gt;IAccessibilityServiceClientWrapper&lt;/code&gt;)&lt;/strong&gt;：它是一个被动接收器，用于接收 AMS 推送过来的屏幕焦点变化、窗口状态改变或用户手势等事件。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;上行查询代理 (&lt;code&gt;AccessibilityInteractionClient&lt;/code&gt;)&lt;/strong&gt;：当开发者在代码中调用 &lt;code&gt;getRootInActiveWindow()&lt;/code&gt; 时，实际上是通过这个类代理发起跨进程的 IPC 请求。它内部自带了节点缓存池（Node Cache），并在缓存未命中时向 AMS 发出查询指令。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;</description></item><item><title>LocationManagerService 详细设计</title><link>https://ethen-cao.github.io/ethenslab/android-automotive-os-dev/location-manager-service-design/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-automotive-os-dev/location-manager-service-design/</guid><description>&lt;h1 id="locationmanagerservice-详细设计"&gt;LocationManagerService 详细设计&lt;/h1&gt;
 &lt;blockquote&gt;
 &lt;p&gt;基于 AOSP 源码分析，文件路径相对于 &lt;code&gt;frameworks/base/&lt;/code&gt;。&lt;/p&gt;
 &lt;/blockquote&gt;
@@ -4552,277 +4620,7 @@ LPM1 --&gt; GLP
 &lt;/table&gt;
 &lt;hr&gt;
 &lt;h2 id="二分层设计"&gt;二、分层设计&lt;/h2&gt;
-&lt;p&gt;系统分为四层，从上到下依次为:&lt;/p&gt;</description></item><item><title/><link>https://ethen-cao.github.io/ethenslab/android-dev/visualquerydetector/visualquerydetector/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/visualquerydetector/visualquerydetector/</guid><description>&lt;h2 id="hotword-detection的流程"&gt;Hotword Detection的流程&lt;/h2&gt;
-&lt;p&gt;基于提供AOSP的代码，以“Hi Google”为例，语音唤醒（Hotword Detection）的完整流程是一个跨进程、跨层级的复杂协作过程。它主要涉及&lt;strong&gt;底层硬件触发&lt;/strong&gt;、&lt;strong&gt;系统服务路由&lt;/strong&gt;、&lt;strong&gt;沙盒服务校验&lt;/strong&gt;以及&lt;strong&gt;上层应用响应&lt;/strong&gt;四个关键阶段。&lt;/p&gt;
-&lt;p&gt;以下是基于代码分析的时序流程：&lt;/p&gt;
-&lt;h3 id="第一阶段底层硬件触发与系统层接收-hardware-trigger--system-layer"&gt;第一阶段：底层硬件触发与系统层接收 (Hardware Trigger &amp;amp; System Layer)&lt;/h3&gt;
-&lt;p&gt;当用户说出“Hi Google”时，底层 DSP 芯片（SoundTrigger HAL）检测到声学特征，并向系统发送中断信号。&lt;/p&gt;
-&lt;ol&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;HAL 层回调&lt;/strong&gt;:
-&lt;code&gt;SoundTriggerHw3Compat&lt;/code&gt;（或其他版本的 Compat 层）收到驱动层的回调。&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;代码中 &lt;code&gt;ModelCallbackAdaper.recognitionCallback&lt;/code&gt; 被调用，它将底层的事件封装为 &lt;code&gt;RecognitionEventSys&lt;/code&gt; 并向上层传递 。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;Middleware 层传递&lt;/strong&gt;:
-事件经过 &lt;code&gt;SoundTriggerMiddlewareImpl&lt;/code&gt; 及一系列装饰器（Validation, Logging, Permission），最终到达 &lt;code&gt;SoundTriggerService&lt;/code&gt;。&lt;/p&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;SoundTriggerService 处理&lt;/strong&gt;:
-&lt;code&gt;SoundTriggerService&lt;/code&gt; 通过其内部的 &lt;code&gt;SoundTriggerHelper&lt;/code&gt; 处理该事件。&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;SoundTriggerHelper&lt;/code&gt; 的 &lt;code&gt;onRecognition&lt;/code&gt; 方法被触发，识别出这是 &lt;code&gt;KeyphraseRecognitionEvent&lt;/code&gt;（关键短语识别事件）。&lt;/li&gt;
-&lt;li&gt;紧接着调用 &lt;code&gt;onKeyphraseRecognitionLocked&lt;/code&gt; 。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;回调 VoiceInteractionManagerService (VIMS)&lt;/strong&gt;:
-&lt;code&gt;SoundTriggerHelper&lt;/code&gt; 调用它持有的 &lt;code&gt;IRecognitionStatusCallback&lt;/code&gt;。&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;在 VIMS 的上下文中，这个回调实际上是 &lt;code&gt;HotwordDetectionConnection&lt;/code&gt; 内部定义的 &lt;code&gt;SoundTriggerCallback&lt;/code&gt; 。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;/ol&gt;
-&lt;h3 id="第二阶段路由至沙盒服务-routing-to-sandboxed-service"&gt;第二阶段：路由至沙盒服务 (Routing to Sandboxed Service)&lt;/h3&gt;
-&lt;p&gt;&lt;code&gt;VoiceInteractionManagerService&lt;/code&gt; 接收到硬件事件后，不会直接发给 Google App，而是先路由给运行在隔离进程中的 &lt;code&gt;HotwordDetectionService&lt;/code&gt; 进行校验。&lt;/p&gt;</description></item><item><title/><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</guid><description>&lt;h1 id="wmshell-宏观定位与设计初衷"&gt;WMShell 宏观定位与设计初衷&lt;/h1&gt;
-&lt;p&gt;本文档基于当前 AOSP/QSSI 源码树，说明 WMShell 的职责边界、跨进程通信方式，以及它在车载产品形态中的落点与扩展方向。&lt;/p&gt;
-&lt;h2 id="android-窗口架构演进为什么需要-wmshell"&gt;Android 窗口架构演进：为什么需要 WMShell&lt;/h2&gt;
-&lt;p&gt;在 WMShell 成形之前，大量多窗口策略、交互控制和动画逻辑都更紧密地堆在 &lt;code&gt;system_server&lt;/code&gt; 一侧。随着分屏、画中画、recent tasks、desktop mode 等复杂场景增加，这种做法很容易带来三个问题：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;稳定性风险更高&lt;/strong&gt;：交互状态机和动画逻辑一旦在 &lt;code&gt;system_server&lt;/code&gt; 侧出错，影响面会直接扩大到系统核心进程。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;定制与升级成本更高&lt;/strong&gt;：OEM 若要改分屏或转场，往往要侵入 &lt;code&gt;frameworks/base/services/core/&lt;/code&gt; 一侧，版本升级冲突会很重。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;交互演进受限&lt;/strong&gt;：布局计算、手势反馈、动画编排如果都绑在核心服务里，功能迭代会更慢，调试成本也更高。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;&lt;strong&gt;WMShell 的核心思想是“机制与策略分离”&lt;/strong&gt;。&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;system_server&lt;/code&gt; 保留窗口容器树、生命周期推进、安全边界、输入与 surface placement 等机制&lt;/li&gt;
-&lt;li&gt;&lt;code&gt;SystemUI&lt;/code&gt; 进程中的 WMShell 承接多窗口策略、交互控制、具体功能模块的动画和对外能力导出&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;这种分层把“谁负责状态一致性”和“谁负责交互与动画”区分开来：前者留在 &lt;code&gt;system_server&lt;/code&gt;，后者主要由 WMShell 承接。&lt;/p&gt;
-&lt;h2 id="进程边界划分system_server-vs-systemui"&gt;进程边界划分：system_server vs SystemUI&lt;/h2&gt;
-&lt;p&gt;WMShell 的跨进程结构可以从三个层面来理解：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;进程归属&lt;/strong&gt;：WMShell 运行在 &lt;code&gt;SystemUI&lt;/code&gt; 进程&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;服务端入口&lt;/strong&gt;：organizer / transition 的 Binder 服务端挂在 &lt;code&gt;system_server&lt;/code&gt; 的 &lt;code&gt;ActivityTaskManagerService&lt;/code&gt; 一侧&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;核心状态维护&lt;/strong&gt;：&lt;code&gt;WindowManagerService&lt;/code&gt;、&lt;code&gt;RootWindowContainer&lt;/code&gt;、&lt;code&gt;InputMonitor&lt;/code&gt; 仍掌握全局窗口状态、焦点、输入窗口和 surface placement&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id="图-1进程归属与组件分层"&gt;图 1：进程归属与组件分层&lt;/h3&gt;
-&lt;div class="mermaid"&gt;flowchart LR
-subgraph SysUI["SystemUI 进程"]
-Init["SystemUIInitializer / CarSystemUIInitializer"]
-WMComp["WMComponent / CarWMComponent"]
-WMShell["WMShell CoreStartable"]
-STO["ShellTaskOrganizer"]
-Trans["Transitions"]
-SplitCtl["SplitScreenController"]
-Stage["StageCoordinator"]
-PipOrg["PipTaskOrganizer"]
-end
-subgraph SS["system_server 进程"]
-ATMS["ActivityTaskManagerService"]
-WOC["WindowOrganizerController"]
-TOC["TaskOrganizerController"]
-TC["TransitionController"]
-WMS["WindowManagerService"]
-RWC["RootWindowContainer"]
-IM["InputMonitor"]
-end
-Init --&gt; WMComp
-WMComp --&gt; WMShell
-WMComp --&gt; STO
-WMComp --&gt; Trans
-WMComp --&gt; SplitCtl
-WMComp --&gt; PipOrg
-SplitCtl --&gt; Stage
-ATMS --&gt; WOC
-WOC --&gt; TOC
-WOC --&gt; TC
-WMS --&gt; RWC
-WMS --&gt; IM
-STO -. "TaskOrganizer / ITaskOrganizer" .-&gt; TOC
-Trans -. "WindowOrganizer / ITransitionPlayer" .-&gt; WOC
-WOC --&gt; WMS
-TC --&gt; WMS
-&lt;/div&gt;&lt;p&gt;图 1 展示组件所在的进程和主要从属关系：&lt;/p&gt;</description></item><item><title/><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</guid><description>&lt;h2 id="简介"&gt;简介&lt;/h2&gt;
-&lt;h2 id="架构"&gt;架构&lt;/h2&gt;
-&lt;p&gt;Android 无障碍系统的整体架构采用了典型的 &lt;strong&gt;Hub-and-Spoke (星型/中介)&lt;/strong&gt; 拓扑结构。在这个架构中，无论是目标应用还是无障碍服务，都不会进行点对点的直接通信，所有的跨进程交互（IPC）必须经过 SystemServer 进程中的系统服务进行安全校验和路由转发。&lt;/p&gt;
-&lt;p&gt;整个架构可以清晰地划分为三个核心域（Block）：&lt;strong&gt;target应用&lt;/strong&gt;、&lt;strong&gt;SystemServer&lt;/strong&gt; 和 &lt;strong&gt;AccessibilityService&lt;/strong&gt;。&lt;/p&gt;
-&lt;h3 id="核心组件关系图"&gt;核心组件关系图&lt;/h3&gt;
-&lt;div class="mermaid"&gt;graph TD
-%% 定义样式
-classDef app fill:#e1f5fe,stroke:#4fc3f7,stroke-width:2px,color:#01579b;
-classDef system fill:#fff3e0,stroke:#ffb74d,stroke-width:2px,color:#e65100;
-classDef service fill:#e8f5e9,stroke:#81c784,stroke-width:2px,color:#1b5e20;
-subgraph TargetApp ["1. target应用 (Client Process)"]
-direction TB
-ViewTree["View Tree / UI层次结构"]
-VRI["ViewRootImpl&lt;br&gt;(窗口根视图)"]
-AIC_App["AccessibilityInteractionConnection&lt;br&gt;(响应系统转发的节点查询)"]
-ViewTree --- VRI
-VRI --&gt;|挂载时注册| AIC_App
-end
-subgraph SystemServer ["2. SystemServer (System Process)"]
-direction TB
-ID["InputDispatcher&lt;br&gt;(Native: 拦截底层输入事件)"]
-AIF["AccessibilityInputFilter&lt;br&gt;(拦截事件与手势识别)"]
-AMS["AccessibilityManagerService&lt;br&gt;(中枢路由与权限校验)"]
-AWM["AccessibilityWindowManager&lt;br&gt;(Window与全系统连接管理)"]
-ID --&gt;|"InputEvent"| AIF
-AIF --&gt;|"上报特征事件/手势"| AMS
-AMS --- AWM
-end
-subgraph AccService ["3. AccessibilityService (Service Process)"]
-direction TB
-AS_Dev["开发者自定义的&lt;br&gt;AccessibilityService"]
-AIC_Client["AccessibilityInteractionClient&lt;br&gt;(缓存池与主动查询代理)"]
-ASC_Wrapper["IAccessibilityServiceClientWrapper&lt;br&gt;(接收系统下行推送)"]
-AIC_Client &lt;-- "调用 API" --&gt; AS_Dev
-ASC_Wrapper --&gt;|"回调 onAccessibilityEvent 等"| AS_Dev
-end
-%% 跨进程通信 IPC 连线
-AIC_App &lt;==&gt;|"IPC (注册与返回结果)"| AWM
-AMS ==&gt;|"IPC: 下行通道 (推送事件/手势)"| ASC_Wrapper
-AIC_Client ==&gt;|"IPC: 上行通道 (主动拉取节点/执行Action)"| AMS
-%% 应用样式
-class TargetApp app;
-class SystemServer system;
-class AccService service;
-&lt;/div&gt;&lt;h3 id="架构域功能解析"&gt;架构域功能解析&lt;/h3&gt;
-&lt;ol&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;target应用 (被操作的目标 App)&lt;/strong&gt;&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;目标应用在它的 UI 挂载（&lt;code&gt;ViewRootImpl&lt;/code&gt; 创建）时，会主动向系统注册一个 &lt;code&gt;AccessibilityInteractionConnection&lt;/code&gt;（AIDL 的 Binder 对象）。&lt;/li&gt;
-&lt;li&gt;它的职责是被动的：只有当收到系统转发来的查询指令时，它才会在自己的主线程或专用线程中遍历 &lt;code&gt;View Tree&lt;/code&gt;，将真实的 View 转换为跨进程安全的扁平结构 &lt;code&gt;AccessibilityNodeInfo&lt;/code&gt;，然后打包返回。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;SystemServer (安全与路由中枢)&lt;/strong&gt;&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;底层的事件拦截&lt;/strong&gt;：&lt;code&gt;InputDispatcher&lt;/code&gt; 将硬件事件拦截，并交给 &lt;code&gt;AccessibilityInputFilter&lt;/code&gt; 进行分析（例如区分普通点击和双指滑动探索手势）。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;AccessibilityManagerService&lt;/code&gt; (AMS)&lt;/strong&gt;：它是整个架构的大脑。它负责启动和绑定无障碍服务、校验所有请求的权限。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;&lt;code&gt;AccessibilityWindowManager&lt;/code&gt; (AWM)&lt;/strong&gt;：掌管着全系统所有目标应用的 Window 映射表。它是实现“隔山打牛”的关键，能够精确地将 &lt;code&gt;AccessibilityService&lt;/code&gt; 发出的请求路由到具体的 &lt;code&gt;target应用&lt;/code&gt;。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;
-&lt;p&gt;&lt;strong&gt;AccessibilityService (无障碍服务提供方)&lt;/strong&gt;&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;下行通道接受者 (&lt;code&gt;IAccessibilityServiceClientWrapper&lt;/code&gt;)&lt;/strong&gt;：它是一个被动接收器，用于接收 AMS 推送过来的屏幕焦点变化、窗口状态改变或用户手势等事件。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;上行查询代理 (&lt;code&gt;AccessibilityInteractionClient&lt;/code&gt;)&lt;/strong&gt;：当开发者在代码中调用 &lt;code&gt;getRootInActiveWindow()&lt;/code&gt; 时，实际上是通过这个类代理发起跨进程的 IPC 请求。它内部自带了节点缓存池（Node Cache），并在缓存未命中时向 AMS 发出查询指令。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;/ol&gt;</description></item><item><title/><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</guid><description>&lt;h1 id="wmshell-架构与源码解析-wiki"&gt;WMShell 架构与源码解析 Wiki&lt;/h1&gt;
-&lt;p&gt;本文档库旨在深入剖析 Android WMShell 的系统架构、核心机制与关键业务源码。内容编排由浅入深，涵盖基础架构、跨进程渲染同步机制以及车载环境下的定制化扩展。&lt;/p&gt;
-&lt;hr&gt;
-&lt;h2 id="目录结构"&gt;目录结构&lt;/h2&gt;
-&lt;h3 id="1-wmshell-宏观定位与设计初衷"&gt;&lt;a href="01-wmshell-architecture-and-positioning.md"&gt;1. WMShell 宏观定位与设计初衷&lt;/a&gt;
-&lt;/h3&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;Android 窗口架构演进&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;为什么需要引入 WMShell 架构&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;进程边界划分&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;system_server&lt;/code&gt; (WM Core)：维护全局容器树、Z 轴层级、状态机与安全策略&lt;/li&gt;
-&lt;li&gt;&lt;code&gt;SystemUI&lt;/code&gt; (WMShell)：承接用户交互、视觉呈现与复杂动画逻辑&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;WMShell 在车载 OS 中的位置&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;标准 Phone UI 与 CarSystemUI 在 WMShell 接入与初始化上的差异&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id="2-wmshell-典型业务场景"&gt;&lt;a href="02-wmshell-typical-scenarios.md"&gt;2. WMShell 典型业务场景&lt;/a&gt;
-&lt;/h3&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;分屏模式 (Split Screen)&lt;/strong&gt;&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;画中画 (Picture-in-Picture / PiP)&lt;/strong&gt;&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;自由窗口与桌面模式 (Freeform / Desktop Mode)&lt;/strong&gt;&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;气泡与多任务概览 (Bubbles &amp;amp; Recents)&lt;/strong&gt;&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;系统级窗口动画 (Back Animation, Starting Window)&lt;/strong&gt;&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id="3-wmshell-核心技术原理"&gt;&lt;a href="03-wmshell-core-mechanisms.md"&gt;3. WMShell 核心技术原理&lt;/a&gt;
-&lt;/h3&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;任务管理基础设施&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;TaskOrganizer&lt;/code&gt;：Task 状态变更的事件总线与系统接管机制&lt;/li&gt;
-&lt;li&gt;&lt;code&gt;WindowOrganizer&lt;/code&gt; 与 &lt;code&gt;WindowContainerTransaction&lt;/code&gt; (WCT)：跨进程窗口事务的构建与提交&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;跨进程动画与渲染同步底座（核心难点）&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;Transitions&lt;/code&gt; 框架：动画播放权的移交链路与责任链分发&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;BLAST Sync 机制&lt;/strong&gt;：SurfaceFlinger 如何保障 WMShell 动画与 App 绘制帧的级联同步（必读）&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;输入与事件处理&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;基于 &lt;code&gt;InputMonitor&lt;/code&gt; 的全局手势拦截&lt;/li&gt;
-&lt;li&gt;焦点转移与 IME (输入法) 的跨容器层级协同&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id="4-wmshell-内部架构与生命周期"&gt;&lt;a href="04-wmshell-initialization-process.md"&gt;4. WMShell 内部架构与生命周期&lt;/a&gt;
-&lt;/h3&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;初始化链路&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;Dagger 与 &lt;code&gt;WMComponent&lt;/code&gt; 子图：内部依赖注入、作用域隔离与实例管理&lt;/li&gt;
-&lt;li&gt;&lt;code&gt;ShellInit&lt;/code&gt;：各业务控制器的按序启动与回调注册&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;内外通信模型&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;对内协作：&lt;code&gt;ShellController&lt;/code&gt; 处理系统配置、Keyguard 状态、用户切换事件&lt;/li&gt;
-&lt;li&gt;对外暴露：通过 Binder 接口（如 &lt;code&gt;ISplitScreen&lt;/code&gt;）向 Launcher 等外部进程导出控制能力&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id="5-深度案例剖析以-splitscreen-为例"&gt;&lt;a href="05-wmshell-splitscreen-case-study.md"&gt;5. 深度案例剖析：以 SplitScreen 为例&lt;/a&gt;
-&lt;/h3&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;核心类图与职责域&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;门面模式 &lt;code&gt;SplitScreenController&lt;/code&gt; 与总协调者 &lt;code&gt;StageCoordinator&lt;/code&gt;&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;容器构建&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;Root Task 与 Stage Task (Main/Side) 的创建及挂载时序&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;状态机运转（三阶段解析）&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;进入分屏：WCT 构造、&lt;code&gt;EnterTransition&lt;/code&gt; 拦截与动画播放&lt;/li&gt;
-&lt;li&gt;动态交互：拖动 Divider 时的纯 &lt;code&gt;SurfaceControl&lt;/code&gt; 形变处理（不经 WM Core）&lt;/li&gt;
-&lt;li&gt;定稿与退出：Snap 吸附算法计算与 Dismiss 逻辑的事务提交&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id="6-系统调试与座舱客制化实践"&gt;&lt;a href="06-wmshell-debug-and-customization.md"&gt;6. 系统调试与座舱客制化实践&lt;/a&gt;
-&lt;/h3&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;排查工具集&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;code&gt;dumpsys activity service SystemUIService WMShell&lt;/code&gt; 状态树分析&lt;/li&gt;
-&lt;li&gt;&lt;code&gt;protolog&lt;/code&gt; 在 WMShell 中的使用规范与动态开关&lt;/li&gt;
-&lt;li&gt;使用 &lt;code&gt;Winscope&lt;/code&gt; 抓取并分析 WMShell 动画异常（Transaction Trace）&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;座舱扩展场景探讨（架构级）&lt;/strong&gt;
-&lt;ul&gt;
-&lt;li&gt;多屏互动：WMShell 如何应对副驾/后排的 &lt;code&gt;DisplayArea&lt;/code&gt; 跨屏 Task 拖拽与接力&lt;/li&gt;
-&lt;li&gt;多用户并发：MUMD (Multi-User Multi-Display) 架构下，WMShell 的实例隔离与事件路由策略&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/li&gt;
-&lt;/ul&gt;
-&lt;hr&gt;</description></item><item><title/><link>https://ethen-cao.github.io/ethenslab/others/polarisd%E8%BD%AF%E4%BB%B6%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/others/polarisd%E8%BD%AF%E4%BB%B6%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1/</guid><description>&lt;h1 id="polarisd-架构设计文档-v10"&gt;polarisd 架构设计文档 (v1.0)&lt;/h1&gt;
+&lt;p&gt;系统分为四层，从上到下依次为:&lt;/p&gt;</description></item><item><title>polarisd 架构设计文档 (v1.0)</title><link>https://ethen-cao.github.io/ethenslab/others/polarisd%E8%BD%AF%E4%BB%B6%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/others/polarisd%E8%BD%AF%E4%BB%B6%E6%9E%B6%E6%9E%84%E8%AE%BE%E8%AE%A1/</guid><description>&lt;h1 id="polarisd-架构设计文档-v10"&gt;polarisd 架构设计文档 (v1.0)&lt;/h1&gt;
 &lt;p&gt;&lt;strong&gt;版本&lt;/strong&gt;: v1.0
 &lt;strong&gt;日期&lt;/strong&gt;: 2026-03-03
 &lt;strong&gt;状态&lt;/strong&gt;: &lt;strong&gt;Draft&lt;/strong&gt;&lt;/p&gt;
@@ -4893,4 +4691,201 @@ class AccService service;
 &lt;/tbody&gt;
 &lt;/table&gt;
 &lt;h3 id="22-commandrequest-控制指令"&gt;2.2 CommandRequest (控制指令)&lt;/h3&gt;
-&lt;p&gt;用于 App 或 Host 下发控制命令。&lt;/p&gt;</description></item></channel></rss>
+&lt;p&gt;用于 App 或 Host 下发控制命令。&lt;/p&gt;</description></item><item><title>VisualQueryDetector</title><link>https://ethen-cao.github.io/ethenslab/android-dev/visualquerydetector/visualquerydetector/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/visualquerydetector/visualquerydetector/</guid><description>&lt;h2 id="hotword-detection的流程"&gt;Hotword Detection的流程&lt;/h2&gt;
+&lt;p&gt;基于提供AOSP的代码，以“Hi Google”为例，语音唤醒（Hotword Detection）的完整流程是一个跨进程、跨层级的复杂协作过程。它主要涉及&lt;strong&gt;底层硬件触发&lt;/strong&gt;、&lt;strong&gt;系统服务路由&lt;/strong&gt;、&lt;strong&gt;沙盒服务校验&lt;/strong&gt;以及&lt;strong&gt;上层应用响应&lt;/strong&gt;四个关键阶段。&lt;/p&gt;
+&lt;p&gt;以下是基于代码分析的时序流程：&lt;/p&gt;
+&lt;h3 id="第一阶段底层硬件触发与系统层接收-hardware-trigger--system-layer"&gt;第一阶段：底层硬件触发与系统层接收 (Hardware Trigger &amp;amp; System Layer)&lt;/h3&gt;
+&lt;p&gt;当用户说出“Hi Google”时，底层 DSP 芯片（SoundTrigger HAL）检测到声学特征，并向系统发送中断信号。&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;HAL 层回调&lt;/strong&gt;:
+&lt;code&gt;SoundTriggerHw3Compat&lt;/code&gt;（或其他版本的 Compat 层）收到驱动层的回调。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;代码中 &lt;code&gt;ModelCallbackAdaper.recognitionCallback&lt;/code&gt; 被调用，它将底层的事件封装为 &lt;code&gt;RecognitionEventSys&lt;/code&gt; 并向上层传递 。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Middleware 层传递&lt;/strong&gt;:
+事件经过 &lt;code&gt;SoundTriggerMiddlewareImpl&lt;/code&gt; 及一系列装饰器（Validation, Logging, Permission），最终到达 &lt;code&gt;SoundTriggerService&lt;/code&gt;。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;SoundTriggerService 处理&lt;/strong&gt;:
+&lt;code&gt;SoundTriggerService&lt;/code&gt; 通过其内部的 &lt;code&gt;SoundTriggerHelper&lt;/code&gt; 处理该事件。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;SoundTriggerHelper&lt;/code&gt; 的 &lt;code&gt;onRecognition&lt;/code&gt; 方法被触发，识别出这是 &lt;code&gt;KeyphraseRecognitionEvent&lt;/code&gt;（关键短语识别事件）。&lt;/li&gt;
+&lt;li&gt;紧接着调用 &lt;code&gt;onKeyphraseRecognitionLocked&lt;/code&gt; 。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;回调 VoiceInteractionManagerService (VIMS)&lt;/strong&gt;:
+&lt;code&gt;SoundTriggerHelper&lt;/code&gt; 调用它持有的 &lt;code&gt;IRecognitionStatusCallback&lt;/code&gt;。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;在 VIMS 的上下文中，这个回调实际上是 &lt;code&gt;HotwordDetectionConnection&lt;/code&gt; 内部定义的 &lt;code&gt;SoundTriggerCallback&lt;/code&gt; 。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h3 id="第二阶段路由至沙盒服务-routing-to-sandboxed-service"&gt;第二阶段：路由至沙盒服务 (Routing to Sandboxed Service)&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;VoiceInteractionManagerService&lt;/code&gt; 接收到硬件事件后，不会直接发给 Google App，而是先路由给运行在隔离进程中的 &lt;code&gt;HotwordDetectionService&lt;/code&gt; 进行校验。&lt;/p&gt;</description></item><item><title>WMShell 宏观定位与设计初衷</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</guid><description>&lt;h1 id="wmshell-宏观定位与设计初衷"&gt;WMShell 宏观定位与设计初衷&lt;/h1&gt;
+&lt;p&gt;本文档基于当前 AOSP/QSSI 源码树，说明 WMShell 的职责边界、跨进程通信方式，以及它在车载产品形态中的落点与扩展方向。&lt;/p&gt;
+&lt;h2 id="android-窗口架构演进为什么需要-wmshell"&gt;Android 窗口架构演进：为什么需要 WMShell&lt;/h2&gt;
+&lt;p&gt;在 WMShell 成形之前，大量多窗口策略、交互控制和动画逻辑都更紧密地堆在 &lt;code&gt;system_server&lt;/code&gt; 一侧。随着分屏、画中画、recent tasks、desktop mode 等复杂场景增加，这种做法很容易带来三个问题：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;稳定性风险更高&lt;/strong&gt;：交互状态机和动画逻辑一旦在 &lt;code&gt;system_server&lt;/code&gt; 侧出错，影响面会直接扩大到系统核心进程。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;定制与升级成本更高&lt;/strong&gt;：OEM 若要改分屏或转场，往往要侵入 &lt;code&gt;frameworks/base/services/core/&lt;/code&gt; 一侧，版本升级冲突会很重。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;交互演进受限&lt;/strong&gt;：布局计算、手势反馈、动画编排如果都绑在核心服务里，功能迭代会更慢，调试成本也更高。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;WMShell 的核心思想是“机制与策略分离”&lt;/strong&gt;。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;system_server&lt;/code&gt; 保留窗口容器树、生命周期推进、安全边界、输入与 surface placement 等机制&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;SystemUI&lt;/code&gt; 进程中的 WMShell 承接多窗口策略、交互控制、具体功能模块的动画和对外能力导出&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;这种分层把“谁负责状态一致性”和“谁负责交互与动画”区分开来：前者留在 &lt;code&gt;system_server&lt;/code&gt;，后者主要由 WMShell 承接。&lt;/p&gt;
+&lt;h2 id="进程边界划分system_server-vs-systemui"&gt;进程边界划分：system_server vs SystemUI&lt;/h2&gt;
+&lt;p&gt;WMShell 的跨进程结构可以从三个层面来理解：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;进程归属&lt;/strong&gt;：WMShell 运行在 &lt;code&gt;SystemUI&lt;/code&gt; 进程&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;服务端入口&lt;/strong&gt;：organizer / transition 的 Binder 服务端挂在 &lt;code&gt;system_server&lt;/code&gt; 的 &lt;code&gt;ActivityTaskManagerService&lt;/code&gt; 一侧&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;核心状态维护&lt;/strong&gt;：&lt;code&gt;WindowManagerService&lt;/code&gt;、&lt;code&gt;RootWindowContainer&lt;/code&gt;、&lt;code&gt;InputMonitor&lt;/code&gt; 仍掌握全局窗口状态、焦点、输入窗口和 surface placement&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="图-1进程归属与组件分层"&gt;图 1：进程归属与组件分层&lt;/h3&gt;
+&lt;div class="mermaid"&gt;flowchart LR
+subgraph SysUI["SystemUI 进程"]
+Init["SystemUIInitializer / CarSystemUIInitializer"]
+WMComp["WMComponent / CarWMComponent"]
+WMShell["WMShell CoreStartable"]
+STO["ShellTaskOrganizer"]
+Trans["Transitions"]
+SplitCtl["SplitScreenController"]
+Stage["StageCoordinator"]
+PipOrg["PipTaskOrganizer"]
+end
+subgraph SS["system_server 进程"]
+ATMS["ActivityTaskManagerService"]
+WOC["WindowOrganizerController"]
+TOC["TaskOrganizerController"]
+TC["TransitionController"]
+WMS["WindowManagerService"]
+RWC["RootWindowContainer"]
+IM["InputMonitor"]
+end
+Init --&gt; WMComp
+WMComp --&gt; WMShell
+WMComp --&gt; STO
+WMComp --&gt; Trans
+WMComp --&gt; SplitCtl
+WMComp --&gt; PipOrg
+SplitCtl --&gt; Stage
+ATMS --&gt; WOC
+WOC --&gt; TOC
+WOC --&gt; TC
+WMS --&gt; RWC
+WMS --&gt; IM
+STO -. "TaskOrganizer / ITaskOrganizer" .-&gt; TOC
+Trans -. "WindowOrganizer / ITransitionPlayer" .-&gt; WOC
+WOC --&gt; WMS
+TC --&gt; WMS
+&lt;/div&gt;&lt;p&gt;图 1 展示组件所在的进程和主要从属关系：&lt;/p&gt;</description></item><item><title>WMShell 架构与源码解析 Wiki</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</guid><description>&lt;h1 id="wmshell-架构与源码解析-wiki"&gt;WMShell 架构与源码解析 Wiki&lt;/h1&gt;
+&lt;p&gt;本文档库旨在深入剖析 Android WMShell 的系统架构、核心机制与关键业务源码。内容编排由浅入深，涵盖基础架构、跨进程渲染同步机制以及车载环境下的定制化扩展。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="目录结构"&gt;目录结构&lt;/h2&gt;
+&lt;h3 id="1-wmshell-宏观定位与设计初衷"&gt;&lt;a href="https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/"&gt;1. WMShell 宏观定位与设计初衷&lt;/a&gt;
+&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Android 窗口架构演进&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;为什么需要引入 WMShell 架构&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;进程边界划分&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;system_server&lt;/code&gt; (WM Core)：维护全局容器树、Z 轴层级、状态机与安全策略&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;SystemUI&lt;/code&gt; (WMShell)：承接用户交互、视觉呈现与复杂动画逻辑&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;WMShell 在车载 OS 中的位置&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;标准 Phone UI 与 CarSystemUI 在 WMShell 接入与初始化上的差异&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="2-wmshell-典型业务场景"&gt;2. WMShell 典型业务场景&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;分屏模式 (Split Screen)&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;画中画 (Picture-in-Picture / PiP)&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;自由窗口与桌面模式 (Freeform / Desktop Mode)&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;气泡与多任务概览 (Bubbles &amp;amp; Recents)&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;系统级窗口动画 (Back Animation, Starting Window)&lt;/strong&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="3-wmshell-核心技术原理"&gt;3. WMShell 核心技术原理&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;任务管理基础设施&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;TaskOrganizer&lt;/code&gt;：Task 状态变更的事件总线与系统接管机制&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;WindowOrganizer&lt;/code&gt; 与 &lt;code&gt;WindowContainerTransaction&lt;/code&gt; (WCT)：跨进程窗口事务的构建与提交&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;跨进程动画与渲染同步底座（核心难点）&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;Transitions&lt;/code&gt; 框架：动画播放权的移交链路与责任链分发&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;BLAST Sync 机制&lt;/strong&gt;：SurfaceFlinger 如何保障 WMShell 动画与 App 绘制帧的级联同步（必读）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;输入与事件处理&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;基于 &lt;code&gt;InputMonitor&lt;/code&gt; 的全局手势拦截&lt;/li&gt;
+&lt;li&gt;焦点转移与 IME (输入法) 的跨容器层级协同&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="4-wmshell-内部架构与生命周期"&gt;4. WMShell 内部架构与生命周期&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;初始化链路&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;Dagger 与 &lt;code&gt;WMComponent&lt;/code&gt; 子图：内部依赖注入、作用域隔离与实例管理&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;ShellInit&lt;/code&gt;：各业务控制器的按序启动与回调注册&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;内外通信模型&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;对内协作：&lt;code&gt;ShellController&lt;/code&gt; 处理系统配置、Keyguard 状态、用户切换事件&lt;/li&gt;
+&lt;li&gt;对外暴露：通过 Binder 接口（如 &lt;code&gt;ISplitScreen&lt;/code&gt;）向 Launcher 等外部进程导出控制能力&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="5-深度案例剖析以-splitscreen-为例"&gt;5. 深度案例剖析：以 SplitScreen 为例&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;核心类图与职责域&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;门面模式 &lt;code&gt;SplitScreenController&lt;/code&gt; 与总协调者 &lt;code&gt;StageCoordinator&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;容器构建&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;Root Task 与 Stage Task (Main/Side) 的创建及挂载时序&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;状态机运转（三阶段解析）&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;进入分屏：WCT 构造、&lt;code&gt;EnterTransition&lt;/code&gt; 拦截与动画播放&lt;/li&gt;
+&lt;li&gt;动态交互：拖动 Divider 时的纯 &lt;code&gt;SurfaceControl&lt;/code&gt; 形变处理（不经 WM Core）&lt;/li&gt;
+&lt;li&gt;定稿与退出：Snap 吸附算法计算与 Dismiss 逻辑的事务提交&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="6-系统调试与座舱客制化实践"&gt;6. 系统调试与座舱客制化实践&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;排查工具集&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;dumpsys activity service SystemUIService WMShell&lt;/code&gt; 状态树分析&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;protolog&lt;/code&gt; 在 WMShell 中的使用规范与动态开关&lt;/li&gt;
+&lt;li&gt;使用 &lt;code&gt;Winscope&lt;/code&gt; 抓取并分析 WMShell 动画异常（Transaction Trace）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;座舱扩展场景探讨（架构级）&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;多屏互动：WMShell 如何应对副驾/后排的 &lt;code&gt;DisplayArea&lt;/code&gt; 跨屏 Task 拖拽与接力&lt;/li&gt;
+&lt;li&gt;多用户并发：MUMD (Multi-User Multi-Display) 架构下，WMShell 的实例隔离与事件路由策略&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;</description></item></channel></rss>

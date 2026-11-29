@@ -17,9 +17,33 @@ printf '%s\n' '---' 'title: Authored series' 'layout: single' '---' > "$topic/se
 for source in "$topic/article.md" "$topic/series/_index.md"; do
     cat "$root/tests/fixtures/wiki-rendering.md" >> "$source"
 done
+printf '%s\n' '# Service & Loader' '## Internals' > "$topic/legacy.md"
+printf '%s\n' '## Introduction' > "$topic/new-service_notes.md"
+printf '%s\n' '---' 'title: Supplied title' '---' '## Supplied title' '### Details' > "$topic/supplied.md"
+printf '%s\n' '# **Inline** title' > "$topic/emphasis.md"
+printf '%s\n' 'patch fixture' > "$topic/example.patch"
+cat >> "$topic/article.md" <<'LINKS'
+
+[Other guide](supplied.md?view=full#details)
+[Sibling download](example.patch)
+[Unknown guide](unresolved-guide.md)
+LINKS
+
+{
+    printf '%s\n' '---' 'title: Long document' 'TocOpen: true' '---'
+    for chapter in {1..7}; do
+        printf '\n## Chapter %s\n\n### Subsection %s\n' "$chapter" "$chapter"
+    done
+} > "$topic/long-outline.md"
 
 "${HUGO:-hugo}" --source "$root" --contentDir "$scratch/content" \
     --baseURL "$mount" --destination "$scratch/output" --noBuildLock
+
+long_page="$scratch/output/compatibility/long-outline/index.html"
+grep -Fq '<details class="clean-doc-toc-menu">' "$long_page" # collapsed even on older articles with TocOpen
+grep -Fq '<details class="clean-doc-toc-branch">' "$long_page"
+grep -Fq '<summary aria-label="Chapter 7的子章节">' "$long_page"
+grep -Fq 'href="#subsection-7"' "$long_page"
 
 for kind in article series; do
     page="$scratch/output/compatibility/$kind/index.html"
@@ -46,6 +70,33 @@ mermaid.min.js
 plantuml-encoder.min.js
 MARKERS
 done
+python3 - "$scratch/output/compatibility" <<'PY'
+from pathlib import Path
+import sys
+
+topic = Path(sys.argv[1])
+article = (topic / "article/index.html").read_text()
+for href in ["/knowledge/compatibility/supplied/?view=full#details",
+             "/knowledge/compatibility/example.patch", "unresolved-guide.md"]:
+    assert f'href="{href}"' in article, href
+index = (topic / "index.html").read_text()
+emphasis = (topic / "emphasis/index.html").read_text()
+assert '<h1 class="post-title" id="inline-title"><strong>Inline</strong> title</h1>' in emphasis
+for slug, label, moved_id in [
+    ("legacy", "Service &amp; Loader", "service--loader"),
+    ("new-service_notes", "new service notes", None),
+    ("supplied", "Supplied title", "supplied-title"),
+]:
+    page = (topic / slug / "index.html").read_text()
+    assert f">{label}</a>" in index, (slug, "missing list title")
+    if moved_id:
+        assert f'<h1 class="post-title" id="{moved_id}">{label}</h1>' in page, slug
+        assert page.count(f'id="{moved_id}"') == 1, (slug, "duplicate anchor")
+        assert f'href="#{moved_id}"' not in page, (slug, "title listed in outline")
+    else:
+        assert f'<h1 class="post-title">{label}</h1>' in page, slug
+        assert 'id="introduction"' in page, (slug, "ordinary first section removed")
+PY
 printf 'Markdown and diagram markup passed for both page types.\n'
 python3 "$root/tests/image-resources.py" "$scratch/output" "$root/static/images/netflix-verification.png" "$mount"
 if command -v node >/dev/null 2>&1; then

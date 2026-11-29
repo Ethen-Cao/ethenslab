@@ -1,13 +1,29 @@
 {{ define "main" }}
 {{ $section := . }}
-<div class="clean-index clean-index-section">
-  {{ with .Parent }}
+{{ $primary := .Parent.IsHome }}
+{{ $navigation := .Sections.ByWeight }}
+{{ $navTitle := "子专题" }}
+{{ $articles := .RegularPages }}
+{{ $articleTitle := "本栏文章" }}
+{{ if $primary }}
+  {{ if $navigation }}
+    {{ $articles = .RegularPagesRecursive.ByDate.Reverse }}
+    {{ $articleTitle = "全部文章" }}
+  {{ end }}
+{{ else }}
+  {{ $navigation = .Parent.Sections.ByWeight }}
+  {{ $navTitle = partial "clean-doc/nav-label.html" .Parent }}
+{{ end }}
+{{ $links := "" }}
+{{ if and $navigation (or $primary (gt (len $navigation) 1)) }}
+  {{ $links = partial "clean-index-section-links.html" (dict "pages" $navigation "current" $section) }}
+{{ end }}
+<div class="clean-index clean-index-section{{ if not $links }} clean-index-standalone{{ end }}">
+  {{ if $links }}
     <aside class="clean-index-sidenav">
-      <nav aria-label="同级栏目">
-        <p>{{ if .IsHome }}知识栏目{{ else }}<a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>{{ end }}</p>
-        <ul>{{ range .Sections.ByWeight }}
-          <li><a href="{{ .RelPermalink }}"{{ if eq . $section }} aria-current="page"{{ end }}>{{ .LinkTitle }}</a></li>
-        {{ end }}</ul>
+      <nav aria-label="{{ $navTitle }}">
+        <p>{{ $navTitle }}</p>
+        {{ $links }}
       </nav>
     </aside>
   {{ end }}
@@ -20,21 +36,29 @@
       {{ end }}
     </header>
     {{ with .Content }}<div class="post-content md-content clean-index-copy">{{ . }}</div>{{ end }}
-    {{ with .Sections.ByWeight }}
-      <section aria-label="子栏目">
-        <div class="clean-index-heading"><h2>子栏目</h2><span>{{ len . }} 个</span></div>
-        <ul class="clean-index-subtopics">{{ range . }}
-          <li>
-            <h3><a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a></h3>
-            <span class="clean-index-count">{{ len .RegularPagesRecursive }} 篇文章</span>
-            {{ if and .Description (ne .Description .Title) }}<p>{{ .Description }}</p>{{ end }}
-          </li>
-        {{ end }}</ul>
-      </section>
+    {{ if $links }}
+      <details class="clean-index-mobile-topics">
+        <summary>{{ if $primary }}子专题{{ else }}切换专题{{ end }}</summary>
+        <nav aria-label="{{ $navTitle }}">{{ $links }}</nav>
+      </details>
     {{ end }}
-    {{ with .RegularPages }}
-      <section aria-label="本栏文章">
-        <div class="clean-index-heading"><h2>本栏文章</h2><span>{{ len . }} 篇</span></div>
+    {{ if not $primary }}
+      {{ with .Sections.ByWeight }}
+        <section aria-label="子专题">
+          <div class="clean-index-heading"><h2>子专题</h2><span>{{ len . }} 个</span></div>
+          <ul class="clean-index-subtopics">{{ range . }}
+            <li>
+              <h3><a href="{{ .RelPermalink }}">{{ .LinkTitle }}</a></h3>
+              <span class="clean-index-count">{{ len .RegularPagesRecursive }} 篇文章</span>
+              {{ if and .Description (ne .Description .Title) }}<p>{{ .Description }}</p>{{ end }}
+            </li>
+          {{ end }}</ul>
+        </section>
+      {{ end }}
+    {{ end }}
+    {{ with $articles }}
+      <section aria-label="{{ $articleTitle }}">
+        <div class="clean-index-heading"><h2>{{ $articleTitle }}</h2><span>{{ len . }} 篇</span></div>
         {{ partial "clean-index-articles.html" . }}
       </section>
     {{ else }}

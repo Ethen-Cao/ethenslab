@@ -1,15 +1,16 @@
 (() => {
-    const doc = document.querySelector(".clean-doc");
-    if (!doc) return;
-
-    const topic = doc.querySelector(".clean-doc-nav-title a");
-    if (topic) {
+    const section = document.currentScript?.dataset.section;
+    if (section) {
+        const sectionPath = new URL(section, document.baseURI).pathname.replace(/\/$/, "");
         for (const link of document.querySelectorAll("#menu a")) {
-            if (link.pathname.replace(/\/$/, "") === topic.pathname.replace(/\/$/, "")) {
-                link.setAttribute("aria-current", "location");
+            if (link.pathname.replace(/\/$/, "") === sectionPath) {
+                link.setAttribute("aria-current", location.pathname.replace(/\/$/, "") === sectionPath ? "page" : "location");
             }
         }
     }
+
+    const doc = document.querySelector(".clean-doc");
+    if (!doc) return;
 
     const outline = doc.querySelector(".clean-doc-outline");
     const menu = doc.querySelector(".clean-doc-toc-menu");
@@ -75,6 +76,37 @@
     let scheduled = false;
     const desktopShortcut = outline.querySelector("button.clean-doc-nav-title");
     const mobileShortcut = menu.querySelector("summary");
+    const branchSelector = "details.clean-doc-toc-branch";
+    const autoOpened = new Set();
+
+    function showCurrentBranches(entry) {
+        const path = new Set();
+        for (const link of [entry.link, entry.mobileLink]) {
+            const children = link.nextElementSibling;
+            if (children?.matches(branchSelector)) path.add(children);
+            for (let branch = link.closest(branchSelector); branch; branch = branch.parentElement.closest(branchSelector)) {
+                path.add(branch);
+            }
+        }
+        for (const branch of autoOpened) {
+            if (!path.has(branch) && !branch.contains(document.activeElement)) {
+                branch.open = false;
+                autoOpened.delete(branch);
+            }
+        }
+        for (const branch of path) {
+            if (!branch.open) {
+                branch.open = true;
+                autoOpened.add(branch);
+            }
+        }
+    }
+
+    // A branch the reader opens by hand stays available while scrolling.
+    doc.addEventListener("click", event => {
+        const toggle = event.target.closest("details.clean-doc-toc-branch > summary");
+        if (toggle) autoOpened.delete(toggle.parentElement);
+    });
 
     function syncContentsShortcut() {
         const active = outline.clientHeight ? desktopShortcut : mobileShortcut;
@@ -82,7 +114,11 @@
         inactive.removeAttribute("accesskey");
         active.accessKey = "c";
     }
-    desktopShortcut.addEventListener("click", () => (selected || entries[0]).link.focus());
+    desktopShortcut.addEventListener("click", () => {
+        const entry = selected || entries[0];
+        showCurrentBranches(entry);
+        entry.link.focus();
+    });
 
     function markSection() {
         scheduled = false;
@@ -103,6 +139,7 @@
         current.link.setAttribute("aria-current", "location");
         current.mobileLink.setAttribute("aria-current", "location");
         selected = current;
+        showCurrentBranches(current);
 
         if (outline.clientHeight) {
             const item = current.link.getBoundingClientRect();

@@ -15,7 +15,7 @@ defaultContentLanguage = "zh"
 
 ## 写作和预览
 
-在已有 `content/<栏目>/` 中添加 Markdown 即可。需要可独立浏览的新子栏目时，添加带标题的 `_index.md`。普通文章自动使用 `layouts/page.html`。保留 `layout: single` 的栏目导读继续使用 PaperMod 的单页模板。
+在已有 `content/<栏目>/` 中添加 Markdown 即可。需要可独立浏览的新子栏目时，添加带标题的 `_index.md`。普通文章与使用 `layout: single` 的手写栏目导读共用文档布局，导读保留作者编排的阅读顺序和目录。已有篇首标题与页面标题相同时，主题将两者合并，并保留原有锚点。
 
 在仓库根目录运行 `hugo server`，按终端显示的本地地址预览。加上 `-D` 可预览草稿。`hugo --minify -d docs` 生成 GitHub Pages 所需的文件。`./update-blog.sh` 还会提交并推送到远端。
 
