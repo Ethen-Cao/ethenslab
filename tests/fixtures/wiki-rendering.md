@@ -9,9 +9,19 @@ A **strong marker**, an _emphasis marker_, and an `inline marker`.
 > [!NOTE]
 > Alert marker
 
-[Asset link](../../static/images/test.png)
+[Asset link](../../static//images/netflix-verification.png)
 
-![Image marker](../../static/images/test.png)
+![Legacy](../../static/images/netflix-verification.png)
+
+![Netflix](../../static//images/netflix-verification.png)
+
+![With suffix](../../static//images/netflix-verification.png?size=large&variant=1#detail)
+
+![Relative](../../images/netflix-verification.png)
+
+![External](https://cdn.example.test/static/poster.png)
+
+![Protocol relative](//cdn.example.test/static/poster.png)
 
 ```python
 print("code marker")

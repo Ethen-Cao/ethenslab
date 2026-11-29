@@ -30,6 +30,15 @@
     if (image.matches(staticDiagram) && image.querySelector("a, script, [tabindex], [onclick]")) return;
     // Preserve inline images in prose and the structure of embedded interactive diagrams.
     if (image.parentElement.matches("p") && image.parentElement.textContent.trim()) return;
+    // Keep the browser's alt text visible while the image is loading or if it fails.
+    if (image instanceof HTMLImageElement && !image.naturalWidth) {
+      if (!image.complete) {
+        image.addEventListener("load", () => {
+          if (content.contains(image)) addViewer(image);
+        }, {once: true});
+      }
+      return;
+    }
     const panel = document.createElement("span");
     panel.className = "clean-doc-figure";
     const toggle = document.createElement("button");

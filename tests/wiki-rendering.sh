@@ -6,6 +6,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 topic="$scratch/content/compatibility"
+mount='https://example.test/knowledge/'
 mkdir -p "$topic/series"
 printf '%s\n' '---' 'title: Rendering examples' '---' > "$topic/_index.md"
 
@@ -18,7 +19,7 @@ for source in "$topic/article.md" "$topic/series/_index.md"; do
 done
 
 "${HUGO:-hugo}" --source "$root" --contentDir "$scratch/content" \
-    --baseURL 'https://example.test/knowledge/' --destination "$scratch/output" --noBuildLock
+    --baseURL "$mount" --destination "$scratch/output" --noBuildLock
 
 for kind in article series; do
     page="$scratch/output/compatibility/$kind/index.html"
@@ -34,8 +35,6 @@ id="compatibility-heading"
 <code>inline marker</code>
 <td>Table cell</td>
 github-alert-note
-href="/knowledge/images/test.png"
-src="/knowledge/images/test.png"
 class="language-python"
 class="mermaid"
 A["first<br/>second"] --> B["SVG"]
@@ -48,6 +47,7 @@ plantuml-encoder.min.js
 MARKERS
 done
 printf 'Markdown and diagram markup passed for both page types.\n'
+python3 "$root/tests/image-resources.py" "$scratch/output" "$root/static/images/netflix-verification.png" "$mount"
 if command -v node >/dev/null 2>&1; then
     node "$root/tests/diagram-fallback.cjs" "$page"
 else
