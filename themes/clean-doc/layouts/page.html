@@ -1,0 +1,88 @@
+{{- define "main" -}}
+  {{- $content := .Content -}}
+  {{- $headings := "" -}}
+  {{- if ne (.Param "ShowToc") false -}}
+    {{- with .Fragments -}}
+      {{- $headings = partial "clean-doc/outline-items.html" .Headings -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $hasToc := ne $headings "" -}}
+  {{- $topics := partial "clean-doc/topic-nav.html" . -}}
+  {{- /* Keep the old #目录 deep link while respecting an author's own anchor. */ -}}
+  {{- $contentsAlias := and $hasToc (not (findRE `(?i)\bid\s*=\s*(?:"目录"|'目录'|目录(?:\s|>))` $content 1)) -}}
+  <div class="clean-doc"{{ if $contentsAlias }} id="目录"{{ end }}>
+    <aside class="clean-doc-topics" aria-label="专题导航">
+      {{ $topics }}
+    </aside>
+
+    <article class="post-single clean-doc-article">
+      <header class="post-header clean-doc-header">
+        {{- if .Param "ShowBreadCrumbs" }}
+        <nav class="breadcrumbs" aria-label="当前位置">
+          {{- range $i, $ancestor := .Ancestors.Reverse }}
+            {{- if $i }}<span aria-hidden="true">›</span>{{ end }}
+            <a href="{{ $ancestor.RelPermalink }}">{{ if $ancestor.IsHome }}首页{{ else }}{{ $ancestor.LinkTitle }}{{ end }}</a>
+          {{- end }}
+        </nav>
+        {{- end }}
+        <h1 class="post-title">{{ .Title }}{{ if .Draft }} <small>（草稿）</small>{{ end }}</h1>
+        {{- with .Description }}<div class="post-description">{{ . }}</div>{{ end }}
+        {{- if not (.Param "hideMeta") }}
+        <div class="post-meta">
+          {{- partial "post_meta.html" . -}}
+          {{- partial "translation_list.html" . -}}
+          {{- partial "edit_post.html" . -}}
+          {{- partial "post_canonical.html" . -}}
+        </div>
+        {{- end }}
+      </header>
+
+      <div class="clean-doc-mobile-nav">
+        <details class="clean-doc-topic-menu">
+          <summary>专题导航</summary>
+          {{ $topics }}
+        </details>
+        {{- if $hasToc }}
+        <details class="clean-doc-toc-menu"{{ if .Param "TocOpen" }} open{{ end }}>
+          <summary accesskey="c">本文目录</summary>
+          {{ template "clean-doc-outline-nav" $headings }}
+        </details>
+        {{- end }}
+      </div>
+
+      {{- $hideCover := (.Param "cover.hiddenInSingle") | default (.Param "cover.hidden") | default false }}
+      {{- partial "cover.html" (dict "cxt" . "IsSingle" true "isHidden" $hideCover) }}
+      <div class="post-content md-content clean-doc-content">
+        {{- if .Param "disableAnchoredHeadings" }}
+          {{- $content -}}
+        {{- else }}
+          {{- partial "anchored_headings.html" $content -}}
+        {{- end }}
+      </div>
+      {{- partial "extend_post_content.html" . }}
+      <footer class="post-footer">
+        {{- with .GetTerms (.Language.Params.Taxonomies.tag | default "tags") }}
+        <ul class="post-tags">
+          {{- range . }}<li><a href="{{ .Permalink }}">{{ .LinkTitle }}</a></li>{{ end }}
+        </ul>
+        {{- end }}
+        {{- if .Param "ShowPostNavLinks" }}{{ partial "post_nav_links.html" . }}{{ end }}
+        {{- if and (.Param "ShowShareButtons") (ne .Params.disableShare true) }}{{ partial "share_icons.html" . }}{{ end }}
+      </footer>
+      {{- if .Param "comments" }}{{ partial "comments.html" . }}{{ end }}
+    </article>
+
+    {{- if $hasToc }}
+    <aside class="clean-doc-outline" aria-label="章节导航">
+      <button type="button" class="clean-doc-nav-title" title="定位到当前章节的目录项">本文目录</button>
+      {{ template "clean-doc-outline-nav" $headings }}
+    </aside>
+    {{- end }}
+  </div>
+  {{- $script := resources.Get "js/clean-doc-nav.js" | minify | fingerprint -}}
+  <script defer src="{{ $script.RelPermalink }}" integrity="{{ $script.Data.Integrity }}"></script>
+{{- end -}}
+
+{{- define "clean-doc-outline-nav" -}}
+<nav class="clean-doc-toc" aria-label="本文目录"><ul>{{ . }}</ul></nav>
+{{- end -}}

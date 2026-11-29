@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Hugo static blog "Ethen 的实验室" — an Android / 智能座舱 development knowledge base. All content is written in Chinese. Published to GitHub Pages from the `master` branch via the `docs/` directory.
 
-- Theme: PaperMod, vendored as a git submodule at `themes/PaperMod`. If missing, run `git submodule update --init`.
+- Themes: `themes/clean-doc` provides the knowledge-base layouts on top of PaperMod, vendored as a git submodule at `themes/PaperMod`. If missing, run `git submodule update --init`.
 - `docs/` is the build output committed to git (GitHub Pages serves `master` + `/docs`). Never edit it by hand; regenerate with Hugo.
 - Local work happens on `master`; `main` also exists but publishing flows to `origin master`.
 
@@ -18,20 +18,18 @@ Hugo static blog "Ethen 的实验室" — an Android / 智能座舱 development 
 
 ## Content architecture
 
-Top-level sections are the subdirectories of `content/` (`android-dev`, `android-automotive-os-dev`, `qnx`, `gunyah`, `ivi-solution`, `explore-ai`, `mcu`, `others`). Each section has an `_index.md` carrying `title`, `description`, `weight`. The homepage renders one card per top-level section, ordered by `weight`; the menu in `hugo.toml` mirrors these sections and must be kept in sync when sections are added or removed.
+Top-level sections are the subdirectories of `content/` (`android-dev`, `android-automotive-os-dev`, `qnx`, `gunyah`, `ivi-solution`, `explore-ai`, `mcu`, `others`). Each section has an `_index.md` carrying `title`, `description`, `weight`. The homepage indexes top-level sections and links to their subtopics. The top navigation is separately curated in `hugo.toml`.
 
 Post front matter is minimal: `date`, `draft`, `title`. `hugo.toml` sets `markup.goldmark.renderer.unsafe = true`, so raw HTML inside Markdown posts renders as-is.
 
 Images live in `static/images/`, standalone diagrams in `static/diagrams/`. Reference them in Markdown relative to the site root (e.g. `images/foo.png`) so they resolve under the `/ethenslab/` baseURL.
 
-## Layout overrides (on top of PaperMod)
+## Knowledge-base theme
 
-Custom layouts in `layouts/` replace PaperMod's default post-list behavior:
-
-- `layouts/index.html` + `layouts/_default/list.html` — card-based section navigation instead of a flat post list.
-- `layouts/_default/_markup/render-image.html` — strips a `/static/` prefix from image paths (artifact of VS Code Markdown preview) and applies `relURL` so images resolve under the baseURL subpath.
-- `layouts/_default/_markup/render-codeblock-mermaid.html` — renders ```mermaid fences as `<div class="mermaid">` for client-side rendering.
-- `layouts/partials/extend_footer.html` — loads mermaid and plantuml-encoder from CDN; also renders ```plantuml fences client-side via the plantuml.com server. Posts should use mermaid/plantuml code fences for diagrams.
+- `themes/clean-doc/layouts/` contains home, section, term and regular-page templates. Explicit single-page section guides use PaperMod. The default article layout needs no extra front matter.
+- `themes/clean-doc/layouts/_markup/` contains Markdown render hooks for images, links, alerts and Mermaid fences. `layouts/_partials/extend_footer.html` inside the theme initializes Mermaid and renders PlantUML (including historical `planuml` fences).
+- `themes/clean-doc/assets/` contains theme CSS and the navigation and figure scripts. See [the theme README](themes/clean-doc/README.md) for setup and authoring.
+- Use `bash tests/wiki-rendering.sh` for a local Markdown and diagram smoke test. The normal publish script stays independent of the test.
 
 ## Other directories
 

@@ -6,35 +6,7 @@ title = 'Android SurfaceFlinger 深度解析'
 
 SurfaceFlinger 是 Android 图形栈的核心系统服务，负责全系统的图形合成与显示管理。本文基于 Android 源码，深入剖析其从 Display 创建、Layer 状态管理、合成策略决策到 RenderEngine 渲染执行及 HWC 提交的完整技术链路。
 
----
-
-## 目录
-
-- [1. Display 创建过程](#1-display-创建过程)
-  - [1.1 核心流程时序解析](#11-核心流程时序解析)
-  - [1.2 核心对象构建与状态流转细节](#12-核心对象构建与状态流转细节)
-- [2. Layer 管理与渲染架构](#2-layer-管理与渲染架构)
-  - [2.1 Layer 核心架构类图](#21-layer-核心架构类图)
-  - [2.2 核心组件职责与实现 (Layer / LayerFE / OutputLayer)](#22-核心组件职责与实现-layer--layerfe--outputlayer)
-- [3. Display 图像合成流程](#3-display-图像合成流程)
-  - [3.1 数据流与合成路径选择](#31-数据流与合成路径选择)
-  - [3.2 完整的合成时序](#32-完整的合成时序)
-    - [Phase 1: 调度与锁定 (Scheduling & Latching)](#phase-1-调度与锁定-scheduling--latching)
-    - [Phase 2: 进入合成入口 (Composite Entry)](#phase-2-进入合成入口-composite-entry)
-    - [Phase 3: CompositionEngine 核心流程 (The Core Loop)](#phase-3-compositionengine-核心流程-the-core-loop)
-    - [Phase 4: 后处理 (Post Composition)](#phase-4-后处理-post-composition)
-- [4. 深入 RenderEngine：GPU 合成详解](#4-深入-renderenginegpu-合成详解)
-  - [4.1 RenderEngine 架构概览](#41-renderengine-架构概览)
-  - [4.2 物理数据流与内存视图](#42-物理数据流与内存视图)
-  - [4.3 逻辑工作流：Draw Call 视图](#43-逻辑工作流draw-call-视图)
-  - [4.4 RenderEngine 异步调用时序](#44-renderengine-异步调用时序)
-- [5. Scheduler 与 VSYNC 调度](#5-scheduler-与-vsync-调度)
-  - [5.1 Scheduler 核心架构](#51-scheduler-核心架构)
-  - [5.2 智能刷新率决策流程](#52-智能刷新率决策流程)
-- [6. HWComposer 硬件抽象与通信](#6-hwcomposer-硬件抽象与通信)
-  - [6.1 HWComposer 架构设计](#61-hwcomposer-架构设计)
-  - [6.2 命令批处理机制 (Batching)](#62-命令批处理机制-batching)
-  - [6.3 HWC 交互时序](#63-hwc-交互时序)
+<!--more-->
 
 ---
 

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Android 性能与稳定专项 on Ethen 的实验室</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/</link><description>Recent content in Android 性能与稳定专项 on Ethen 的实验室</description><generator>Hugo</generator><language>en</language><lastBuildDate>Mon, 13 Jul 2026 09:00:00 +0800</lastBuildDate><atom:link href="https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/index.xml" rel="self" type="application/rss+xml"/><item><title>Android Winscope：工作原理、编译、运行与部署</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/winscope/</link><pubDate>Mon, 13 Jul 2026 09:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/winscope/</guid><description>&lt;p&gt;Winscope 是 Android 平台用于分析窗口、SurfaceFlinger Layer、窗口动画、输入法和系统界面状态的可视化工具。它尤其适合排查闪屏、黑屏、花屏、窗口层级错误、启动动画异常、画中画和多窗口切换异常等问题。&lt;/p&gt;
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Android 性能与稳定专项 on Ethen 的实验室</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/</link><description>Recent content in Android 性能与稳定专项 on Ethen 的实验室</description><generator>Hugo</generator><language>zh</language><lastBuildDate>Mon, 13 Jul 2026 09:00:00 +0800</lastBuildDate><atom:link href="https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/index.xml" rel="self" type="application/rss+xml"/><item><title>Android Winscope：工作原理、编译、运行与部署</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/winscope/</link><pubDate>Mon, 13 Jul 2026 09:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/winscope/</guid><description>&lt;p&gt;Winscope 是 Android 平台用于分析窗口、SurfaceFlinger Layer、窗口动画、输入法和系统界面状态的可视化工具。它尤其适合排查闪屏、黑屏、花屏、窗口层级错误、启动动画异常、画中画和多窗口切换异常等问题。&lt;/p&gt;
 &lt;p&gt;Winscope 不是单一的 trace recorder。更准确地说，它由以下几部分组成：&lt;/p&gt;
 &lt;ol&gt;
 &lt;li&gt;运行在浏览器中的 Winscope Web 前端。&lt;/li&gt;
@@ -236,27 +236,7 @@ N --&gt; O
 &lt;li&gt;&lt;code&gt;1719.423852&lt;/code&gt;：&lt;code&gt;sched_switch&lt;/code&gt; 进入 &lt;code&gt;D&lt;/code&gt;&lt;/li&gt;
 &lt;li&gt;&lt;code&gt;1724.132573&lt;/code&gt;：被唤醒&lt;/li&gt;
 &lt;/ul&gt;
-&lt;p&gt;把这些连起来，才能知道一个线程是“被调度慢”还是“卡在不可中断睡眠里”。&lt;/p&gt;</description></item><item><title>Linux 内核 Hrtimer 机制解析：Hard 与 Soft 定时器的差异与应用层调度</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/hrtimer_mechanism/</link><pubDate>Sun, 15 Mar 2026 22:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/hrtimer_mechanism/</guid><description>&lt;p&gt;在 Linux 内核中，高精度定时器（High-Resolution Timer, Hrtimer）是提供微秒/纳秒级时间精度的核心子系统。在引入实时内核补丁（PREEMPT_RT）后，为了解决硬中断执行时间过长破坏系统实时性的问题，内核对 Hrtimer 进行了严格的区分：&lt;strong&gt;Hard Hrtimer&lt;/strong&gt;（硬高精度定时器）与 &lt;strong&gt;Soft Hrtimer&lt;/strong&gt;（软高精度定时器）。&lt;/p&gt;
-&lt;p&gt;本文将严格基于 Linux 内核源码，解析这两者的实现机制、关键时序，以及上层应用定时器是如何被调度和唤醒的。&lt;/p&gt;
-&lt;h2 id="1-hrtimer-核心机制区分"&gt;1. Hrtimer 核心机制区分&lt;/h2&gt;
-&lt;p&gt;Hrtimer 的底层依赖于每 CPU 的红黑树（Red-Black Tree）来组织定时器节点。所有的 Hrtimer 在物理时间上都是通过对硬件定时器（如 ARM Generic Timer，x86 APIC Timer）进行编程，使其在红黑树中最左侧（最近到期）的时间点触发硬件中断。&lt;/p&gt;
-&lt;p&gt;区别在于 &lt;strong&gt;硬件中断触发后，回调函数的执行上下文&lt;/strong&gt;。&lt;/p&gt;
-&lt;h3 id="11-hard-hrtimer硬高精度定时器"&gt;1.1 Hard Hrtimer（硬高精度定时器）&lt;/h3&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;执行上下文&lt;/strong&gt;：直接在&lt;strong&gt;硬中断处理函数&lt;/strong&gt;（&lt;code&gt;hrtimer_interrupt&lt;/code&gt;）中执行。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;精度&lt;/strong&gt;：极高（微秒/纳秒级），因为一旦硬件时钟中断触发，无论当前 CPU 在执行什么任务，都会立刻被打断，当场执行定时器回调。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;适用场景&lt;/strong&gt;：内核关键实时操作，或调度类为实时调度类（&lt;code&gt;SCHED_FIFO&lt;/code&gt; / &lt;code&gt;SCHED_RR&lt;/code&gt;）的任务。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;限制&lt;/strong&gt;：回调函数内部绝对不能包含任何可能导致睡眠或长耗时的操作。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h3 id="12-soft-hrtimer软高精度定时器"&gt;1.2 Soft Hrtimer（软高精度定时器）&lt;/h3&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;执行上下文&lt;/strong&gt;：被下放（Deferred）到&lt;strong&gt;软中断上下文&lt;/strong&gt;。在 PREEMPT_RT 内核下，软中断由特定优先级的内核线程（如 &lt;code&gt;ktimers/N&lt;/code&gt; 或 &lt;code&gt;ksoftirqd/N&lt;/code&gt;，默认优先级 98）专门处理。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;精度&lt;/strong&gt;：受限于系统调度。虽然硬件中断准时触发，但回调的实际执行需要等待 &lt;code&gt;ktimers/N&lt;/code&gt; 线程被调度上 CPU。在 I/O 密集或高优先级任务抢占的情况下，可能出现毫秒乃至秒级的延迟。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;适用场景&lt;/strong&gt;：普通调度类（&lt;code&gt;SCHED_NORMAL&lt;/code&gt; / &lt;code&gt;SCHED_OTHER&lt;/code&gt;）任务的阻塞超时控制，如应用层的 &lt;code&gt;select&lt;/code&gt;、&lt;code&gt;futex&lt;/code&gt;、&lt;code&gt;epoll_wait&lt;/code&gt; 超时。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;h2 id="2-内核源码实现剖析"&gt;2. 内核源码实现剖析&lt;/h2&gt;
-&lt;h3 id="21-软硬定时器的分类决策"&gt;2.1 软硬定时器的分类决策&lt;/h3&gt;
-&lt;p&gt;当任务调用可能超时的系统调用时，内核会通过 &lt;code&gt;__hrtimer_init_sleeper()&lt;/code&gt; 初始化一个休眠定时器。在 &lt;code&gt;kernel/time/hrtimer.c&lt;/code&gt; 中，内核明确定义了分类逻辑：&lt;/p&gt;</description></item><item><title>Linux 存储栈全景解析：从用户空间到 UFS 的数据路径</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/zstdext_write_path/</link><pubDate>Sun, 15 Mar 2026 22:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/zstdext_write_path/</guid><description>&lt;p&gt;在 Android 与嵌入式 Linux 系统中，应用对块设备的写入通常不会直接到达存储介质，而是先进入内核 Page Cache，再由回写路径异步下沉到块层和 UFS。理解这一数据路径，是分析 OTA 刷写性能与稳定性问题的前提。&lt;/p&gt;
+&lt;p&gt;把这些连起来，才能知道一个线程是“被调度慢”还是“卡在不可中断睡眠里”。&lt;/p&gt;</description></item><item><title>Linux 存储栈全景解析：从用户空间到 UFS 的数据路径</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/zstdext_write_path/</link><pubDate>Sun, 15 Mar 2026 22:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/zstdext_write_path/</guid><description>&lt;p&gt;在 Android 与嵌入式 Linux 系统中，应用对块设备的写入通常不会直接到达存储介质，而是先进入内核 Page Cache，再由回写路径异步下沉到块层和 UFS。理解这一数据路径，是分析 OTA 刷写性能与稳定性问题的前提。&lt;/p&gt;
 &lt;p&gt;本文结合 &lt;code&gt;zstdext&lt;/code&gt; OTA 刷写案例与 kernel trace 数据，分析 &lt;code&gt;--seg-size=256&lt;/code&gt;（即 256MB）配置下单个写回窗口在 VFS、Page Cache、blk-mq 与 UFS 路径上的行为。当前工程已将 &lt;code&gt;seg-size&lt;/code&gt; 下调为 &lt;code&gt;64MB&lt;/code&gt;，其工程目的在于降低单次 &lt;code&gt;fsync()&lt;/code&gt; 所驱动的写回批量；本文重点说明 &lt;code&gt;256MB&lt;/code&gt; 配置为何更容易形成高密度的块层写回与完成回调。&lt;/p&gt;
 &lt;h2 id="1-架构总览从用户缓冲到完成回调"&gt;1. 架构总览：从用户缓冲到完成回调&lt;/h2&gt;
 &lt;p&gt;&lt;code&gt;zstdext&lt;/code&gt; 对目标块设备执行的是典型的 Buffered I/O 路径。应用写入首先进入 VFS 和 Page Cache，随后由回写机制将脏页转换为块层 I/O，再由 UFS 控制器完成 DMA 传输，最终通过中断完成路径清理写回状态。&lt;/p&gt;
@@ -299,7 +279,27 @@ F -.-&gt; F1
 G -.-&gt; G1
 J -.-&gt; J1
 J -.-&gt; J2
-&lt;/div&gt;&lt;p&gt;图中的三个关键 trace 观测点分别位于块层提交、驱动下发和完成回调阶段：&lt;/p&gt;</description></item><item><title>Android App Java Crash 捕捉流程分析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/android-exception-handler/</link><pubDate>Mon, 29 Sep 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/android-exception-handler/</guid><description>&lt;p&gt;在 Android 系统中，Java 层的崩溃（Crash）捕捉并不是一个简单的进程内行为，而是一套从 &lt;strong&gt;App 进程&lt;/strong&gt; 到 &lt;strong&gt;System Server 进程&lt;/strong&gt; 跨进程协作的复杂机制。理解这一流程对于定位稳定性问题至关重要，下面是详细的时序图：&lt;/p&gt;
+&lt;/div&gt;&lt;p&gt;图中的三个关键 trace 观测点分别位于块层提交、驱动下发和完成回调阶段：&lt;/p&gt;</description></item><item><title>Linux 内核 Hrtimer 机制解析：Hard 与 Soft 定时器的差异与应用层调度</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/hrtimer_mechanism/</link><pubDate>Sun, 15 Mar 2026 22:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/hrtimer_mechanism/</guid><description>&lt;p&gt;在 Linux 内核中，高精度定时器（High-Resolution Timer, Hrtimer）是提供微秒/纳秒级时间精度的核心子系统。在引入实时内核补丁（PREEMPT_RT）后，为了解决硬中断执行时间过长破坏系统实时性的问题，内核对 Hrtimer 进行了严格的区分：&lt;strong&gt;Hard Hrtimer&lt;/strong&gt;（硬高精度定时器）与 &lt;strong&gt;Soft Hrtimer&lt;/strong&gt;（软高精度定时器）。&lt;/p&gt;
+&lt;p&gt;本文将严格基于 Linux 内核源码，解析这两者的实现机制、关键时序，以及上层应用定时器是如何被调度和唤醒的。&lt;/p&gt;
+&lt;h2 id="1-hrtimer-核心机制区分"&gt;1. Hrtimer 核心机制区分&lt;/h2&gt;
+&lt;p&gt;Hrtimer 的底层依赖于每 CPU 的红黑树（Red-Black Tree）来组织定时器节点。所有的 Hrtimer 在物理时间上都是通过对硬件定时器（如 ARM Generic Timer，x86 APIC Timer）进行编程，使其在红黑树中最左侧（最近到期）的时间点触发硬件中断。&lt;/p&gt;
+&lt;p&gt;区别在于 &lt;strong&gt;硬件中断触发后，回调函数的执行上下文&lt;/strong&gt;。&lt;/p&gt;
+&lt;h3 id="11-hard-hrtimer硬高精度定时器"&gt;1.1 Hard Hrtimer（硬高精度定时器）&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;执行上下文&lt;/strong&gt;：直接在&lt;strong&gt;硬中断处理函数&lt;/strong&gt;（&lt;code&gt;hrtimer_interrupt&lt;/code&gt;）中执行。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;精度&lt;/strong&gt;：极高（微秒/纳秒级），因为一旦硬件时钟中断触发，无论当前 CPU 在执行什么任务，都会立刻被打断，当场执行定时器回调。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;适用场景&lt;/strong&gt;：内核关键实时操作，或调度类为实时调度类（&lt;code&gt;SCHED_FIFO&lt;/code&gt; / &lt;code&gt;SCHED_RR&lt;/code&gt;）的任务。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;限制&lt;/strong&gt;：回调函数内部绝对不能包含任何可能导致睡眠或长耗时的操作。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="12-soft-hrtimer软高精度定时器"&gt;1.2 Soft Hrtimer（软高精度定时器）&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;执行上下文&lt;/strong&gt;：被下放（Deferred）到&lt;strong&gt;软中断上下文&lt;/strong&gt;。在 PREEMPT_RT 内核下，软中断由特定优先级的内核线程（如 &lt;code&gt;ktimers/N&lt;/code&gt; 或 &lt;code&gt;ksoftirqd/N&lt;/code&gt;，默认优先级 98）专门处理。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;精度&lt;/strong&gt;：受限于系统调度。虽然硬件中断准时触发，但回调的实际执行需要等待 &lt;code&gt;ktimers/N&lt;/code&gt; 线程被调度上 CPU。在 I/O 密集或高优先级任务抢占的情况下，可能出现毫秒乃至秒级的延迟。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;适用场景&lt;/strong&gt;：普通调度类（&lt;code&gt;SCHED_NORMAL&lt;/code&gt; / &lt;code&gt;SCHED_OTHER&lt;/code&gt;）任务的阻塞超时控制，如应用层的 &lt;code&gt;select&lt;/code&gt;、&lt;code&gt;futex&lt;/code&gt;、&lt;code&gt;epoll_wait&lt;/code&gt; 超时。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="2-内核源码实现剖析"&gt;2. 内核源码实现剖析&lt;/h2&gt;
+&lt;h3 id="21-软硬定时器的分类决策"&gt;2.1 软硬定时器的分类决策&lt;/h3&gt;
+&lt;p&gt;当任务调用可能超时的系统调用时，内核会通过 &lt;code&gt;__hrtimer_init_sleeper()&lt;/code&gt; 初始化一个休眠定时器。在 &lt;code&gt;kernel/time/hrtimer.c&lt;/code&gt; 中，内核明确定义了分类逻辑：&lt;/p&gt;</description></item><item><title>Android App Java Crash 捕捉流程分析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/android-exception-handler/</link><pubDate>Mon, 29 Sep 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/android-exception-handler/</guid><description>&lt;p&gt;在 Android 系统中，Java 层的崩溃（Crash）捕捉并不是一个简单的进程内行为，而是一套从 &lt;strong&gt;App 进程&lt;/strong&gt; 到 &lt;strong&gt;System Server 进程&lt;/strong&gt; 跨进程协作的复杂机制。理解这一流程对于定位稳定性问题至关重要，下面是详细的时序图：&lt;/p&gt;
 &lt;pre tabindex="0"&gt;&lt;code class="language-plantuml" data-lang="plantuml"&gt;@startuml
 skinparam theme plain
 skinparam shadowing false
