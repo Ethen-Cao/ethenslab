@@ -12,21 +12,11 @@ ShowToc = true
 
 ## 进程与组件
 
-<style>
-.a2dp-services-compact { display: none; }
-@media (max-width: 600px) {
-  .a2dp-services > iframe { display: none !important; }
-  .a2dp-services .a2dp-services-compact { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
-  .a2dp-services-compact > div { border: 1px solid var(--border, #dadce0); border-radius: 8px; padding: 0.45rem 0.6rem; overflow-wrap: anywhere; }
-}
-</style>
-<figure class="a2dp-services" style="margin:1rem auto;width:100%;max-width:600px;">
-  <iframe data-architecture-diagram="a2dp-service-layers" src="../../diagrams/8397-a2dp-architecture-article.html" title="Rear-zone audio service layers" loading="lazy" style="display:block;box-sizing:border-box;width:100%;height:640px;border:1px solid #dadce0;border-radius:8px;"></iframe>
-  <div class="a2dp-services-compact" role="group" aria-label="系统音频服务">
-    <div><strong>system_server</strong><br>AudioService</div>
-    <div><strong>Car services</strong><br>CarAudioService</div>
+<figure style="margin:1rem 0;">
+  <figcaption style="margin-bottom:0.5rem;"><a href="../../diagrams/8397-a2dp-architecture.html" target="_blank" rel="noopener">副驾与后排 A2DP 完整架构图（新标签页）</a></figcaption>
+  <div class="a2dp-diagram-scroll" role="region" aria-label="副驾与后排 A2DP 架构图，可横向和纵向滚动" tabindex="0" style="max-height:min(72svh,48rem);overflow:auto;border:1px solid var(--border,#dadce0);border-radius:8px;">
+    <iframe data-architecture-diagram="a2dp-session-paths" src="../../diagrams/8397-a2dp-architecture.html" title="Complete A2DP architecture for the front passenger and rear zones" loading="lazy" style="display:block;width:100%;min-width:1500px;max-width:none;height:640px;border:0;"></iframe>
   </div>
-  <figcaption><a href="../../diagrams/8397-a2dp-architecture.html" target="_blank" rel="noopener">完整架构图（副驾与后排 A2DP）</a></figcaption>
 </figure>
 <script src="../../diagrams/embed.js" defer></script>
 
