@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Regression tests for article sizing, trusted height messages and original mode. */
+/* Regression tests for article sizing, height messages and rendered proportions. */
 import assert from 'node:assert/strict';
 import {readFile, writeFile, mkdir} from 'node:fs/promises';
 import {resolve, join} from 'node:path';
@@ -20,9 +20,33 @@ await mkdir(output, {recursive: true});
 const base = JSON.parse(await readFile(join(skillRoot, 'assets/base-model.json'), 'utf8'));
 const aaos = JSON.parse(await readFile(join(skillRoot, 'assets/models/aaos-audio-overview.json'), 'utf8'));
 const wide = structuredClone(base); wide.meta.id = 'qa-oversized-article'; wide.canvas.width = 2400;
+
+function proportionSpecimen(crossesRegion) {
+  const y = crossesRegion ? 480 : 600;
+  return {
+    version: 2,
+    meta: {id: 'proportions-layout', title: 'Proportions Layout Specimen', scope: 'subsystem',
+      view: 'dataflow', colorMode: 'technical', specimen: true},
+    canvas: {width: 1000, height: 760},
+    sources: [],
+    containers: [
+      {id: 'shell', kind: 'group', title: 'Shared area', x: 16, y: 16, w: 968, h: 728},
+      {id: 'region', kind: 'group', title: 'Independent region', parent: 'shell', x: 300, y: 132, w: 400, h: 420}
+    ],
+    nodes: [
+      {id: 'worker', entityType: 'class', canonicalName: 'Worker', parent: 'region', x: 410, y: 224, w: 180, h: 110},
+      {id: 'source', entityType: 'class', canonicalName: 'Producer', parent: 'shell', x: 56, y, w: 200, h: 64},
+      {id: 'sink', entityType: 'class', canonicalName: 'Consumer', parent: 'shell', x: 744, y, w: 200, h: 64}
+    ],
+    edges: [{id: 'signal', from: 'source', to: 'sink', relation: 'transfer', fromSide: 'right', toSide: 'left'}]
+  };
+}
+
 const artifacts = {};
 for (const [name, model, presentation] of [['base', base, 'article'], ['aaos', aaos, 'article'],
-  ['wide', wide, 'article'], ['original', base, 'original']]) {
+  ['wide', wide, 'article'], ['original', base, 'original'],
+  ['route-through-region', proportionSpecimen(true), 'original'],
+  ['route-outside-region', proportionSpecimen(false), 'original']]) {
   const path = join(output, `${name}.html`);
   await buildDiagram(model, path, {presentation});
   artifacts[name] = await readFile(path, 'utf8');
@@ -40,6 +64,32 @@ const useArticle = async (settings, run) => {
 };
 
 try {
+  await check('proportion-advice-excludes-occupied-route-space', async () => {
+    const measurements = [];
+    for (const name of ['route-through-region', 'route-outside-region']) {
+      await useArticle({diagrams: [artifacts[name]], width: 1200}, async session => {
+        const report = await session.frames[0].evaluate(() => checkDiagram({quiet: true}));
+        assert(report.ok && !report.warnings.length, JSON.stringify(report));
+        const {nodes, containers, notices} = report.proportions;
+        const node = nodes.find(item => item.id === 'worker');
+        assert(node.textInsets.top > 35 && node.textInsets.bottom > 35);
+        const nodeNotice = notices.find(item => item.code === 'node-excess-insets' && item.id === 'worker');
+        assert(nodeNotice?.sides.includes('top') && nodeNotice.sides.includes('bottom'),
+          'The over-tall node needs an advisory without failing geometry.');
+        const region = containers.find(item => item.id === 'region');
+        const regionNotice = notices.find(item => item.code === 'container-excess-insets' && item.id === 'region');
+        measurements.push({region, regionNotice});
+      });
+    }
+    const [through, outside] = measurements;
+    assert.equal(through.region.childInsets.bottom, outside.region.childInsets.bottom);
+    assert(through.region.unoccupiedInsets.bottom < 40 && !through.regionNotice,
+      'A line whose endpoints are outside the region still occupies its bottom space.');
+    assert.equal(outside.region.unoccupiedInsets.bottom, outside.region.childInsets.bottom);
+    assert(outside.regionNotice?.sides.includes('bottom'), 'A line outside the region leaves its bottom space empty.');
+    return measurements;
+  });
+
   await check('compact-models-at-real-article-widths', async () => {
     const reports = [];
     for (const name of ['base', 'aaos']) for (const width of [1200, 960]) {
@@ -51,6 +101,21 @@ try {
     }
     return reports;
   });
+
+  await check('aaos-binder-edges-connect-services-vertically', () => useArticle({diagrams: [artifacts.aaos], width: 820}, async session => {
+    requirePass(await auditArticle(session));
+    const routes = await session.frames[0].evaluate(() => {
+      const {routes} = window.architectureGeometry;
+      return [routes.focus, routes.carapi].map(({from, to, points}) => ({from, to, points}));
+    });
+    assert.deepEqual(routes.map(({from, to}) => [from, to]), [['am', 'as'], ['cam', 'cas']]);
+    for (const {from, to, points} of routes) {
+      assert.equal(points.length, 2, `${from} → ${to} must use one segment.`);
+      const [start, end] = points;
+      assert(start.x === end.x && start.y < end.y, `${from} → ${to} must go straight down.`);
+    }
+    return routes;
+  }));
 
   await check('resize-updates-the-existing-iframe-height', () => useArticle({diagrams: [artifacts.aaos], width: 1200}, async session => {
     const before = await session.page.evaluate(articleMetrics);
@@ -128,6 +193,7 @@ try {
     await check(`${name}-fails-the-actual-font-minimum`, () => useArticle({diagrams: [html], width}, async session => {
       const report = await auditArticle(session);
       assert(hasError(report, 'article-font-min'), JSON.stringify(report.errors));
+      assert(report.diagrams[0].proportions.nodes.length, 'Fit failures still include logical proportion measurements.');
       await saveArticleScreenshots(session, output, name);
       return {errors: report.errors, metrics: report.metrics, presentation: report.diagrams[0].presentation};
     }));

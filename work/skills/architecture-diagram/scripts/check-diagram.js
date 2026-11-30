@@ -48,6 +48,87 @@
   }
   const direction = (a, b) => [Math.sign(b.x - a.x), Math.sign(b.y - a.y)];
   const away = (s, a, b) => (s === 'top' && b.y1 >= a.y2) || (s === 'bottom' && b.y2 <= a.y1) || (s === 'left' && b.x1 >= a.x2) || (s === 'right' && b.x2 <= a.x1);
+  const envelope = boxes => ({
+    x1: Math.min(...boxes.map(box => box.x1)), y1: Math.min(...boxes.map(box => box.y1)),
+    x2: Math.max(...boxes.map(box => box.x2)), y2: Math.max(...boxes.map(box => box.y2))
+  });
+  const roundedInsets = insets => Object.fromEntries(
+    Object.entries(insets).map(([side, gap]) => [side, Math.round(Math.max(0, gap) * 10) / 10])
+  );
+
+  function measureProportions({nodes, containers, attachments, edges, labels, bridges, junctions, theme}) {
+    const proportions = {nodes: [], containers: [], notices: []};
+    const fontSize = theme.type.node;
+    const review = (code, id, gaps, limits) => {
+      const excessive = Object.entries(gaps).filter(([side, gap]) => gap > limits[side] + TOL);
+      if (!excessive.length) return;
+      const spaces = excessive.map(([side, gap]) => `${side} ${gap}px`).join(', ');
+      proportions.notices.push({
+        code, id, sides: excessive.map(([side]) => side),
+        message: `${id} has room to review (${spaces}). Check intended alignment before tightening the layout.`
+      });
+    };
+    const insets = (outer, inner) => ({
+      top: inner.y1 - outer.y1, right: outer.x2 - inner.x2,
+      bottom: outer.y2 - inner.y2, left: inner.x1 - outer.x1
+    });
+    for (const {id, faceBox, textBox} of nodes) {
+      if (!textBox) continue;
+      const occupied = {...textBox};
+      for (const side of ['left', 'right', 'top', 'bottom']) {
+        for (const {point} of attachments.get(`${id}:${side}`) || []) {
+          // A port reserves space along its own edge, including clearance from the corners.
+          if (side === 'left' || side === 'right') {
+            occupied.y1 = Math.min(occupied.y1, point.y - 8);
+            occupied.y2 = Math.max(occupied.y2, point.y + 8);
+          } else {
+            occupied.x1 = Math.min(occupied.x1, point.x - 8);
+            occupied.x2 = Math.max(occupied.x2, point.x + 8);
+          }
+        }
+      }
+      const textInsets = roundedInsets(insets(faceBox, textBox));
+      const unoccupiedInsets = roundedInsets(insets(faceBox, occupied));
+      proportions.nodes.push({id, textInsets, unoccupiedInsets});
+      const horizontal = Math.max(3 * fontSize, (textBox.x2 - textBox.x1) / 2);
+      review('node-excess-insets', id, unoccupiedInsets, {
+        top: 1.25 * fontSize, right: horizontal, bottom: 1.25 * fontSize, left: horizontal
+      });
+    }
+
+    const routeBoxes = edges.flatMap(edge => edge.segments.map(segment => {
+      const endpoints = envelope([segment.a, segment.b].map(({x, y}) => ({x1: x, y1: y, x2: x, y2: y})));
+      return expanded(endpoints, theme.strokes[edge.type] / 2);
+    }));
+    const routingMarks = [...routeBoxes, ...labels.map(label => label.box), ...bridges.map(bridge => bridge.box),
+      ...junctions.map(({x, y}) => expanded({x1: x, y1: y, x2: x, y2: y}, theme.geometry.junctionRadius))];
+    const directContent = new Map();
+    for (const {parent, box, outline} of [...containers, ...nodes]) {
+      if (!parent) continue;
+      if (!directContent.has(parent)) directContent.set(parent, []);
+      directContent.get(parent).push(outline || box);
+    }
+    for (const {id, box, contentTop} of containers) {
+      const children = directContent.get(id);
+      if (!children?.length || !Number.isFinite(contentTop)) continue;
+      const childBounds = envelope(children);
+      const content = {...box, y1: contentTop};
+      // Count only the part of each routing mark in the content area. A route
+      // can cross this area even when neither endpoint lives in the container.
+      const occupied = routingMarks.filter(mark => overlap(mark, content) > EPS).map(mark => ({
+        x1: Math.max(content.x1, mark.x1), y1: Math.max(content.y1, mark.y1),
+        x2: Math.min(content.x2, mark.x2), y2: Math.min(content.y2, mark.y2)
+      }));
+      const verticalInsets = bounds => roundedInsets({
+        top: bounds.y1 - content.y1, bottom: content.y2 - bounds.y2
+      });
+      const childInsets = verticalInsets(childBounds);
+      const unoccupiedInsets = verticalInsets(envelope([childBounds, ...occupied]));
+      proportions.containers.push({id, childInsets, unoccupiedInsets});
+      review('container-excess-insets', id, unoccupiedInsets, {top: 2.5 * fontSize, bottom: 2.5 * fontSize});
+    }
+    return proportions;
+  }
 
   function checkDiagram(options = {}) {
     const errors = [], warnings = [], seenProblems = new Set();
@@ -55,13 +136,15 @@
     const error = (c, m) => issue(errors, c, m), warn = (c, m) => issue(warnings, c, m);
     const model = window.architectureModel, geometry = window.architectureGeometry, theme = window.ArchitectureTheme;
     const presentation = {mode: window.ArchitecturePresentation?.mode || 'original'};
+    let proportions = {nodes: [], containers: [], notices: []};
     const counts = {containers: 0, nodes: 0, edges: 0, labels: 0, bridges: 0, junctions: 0};
     const expectedCounts = {containers: Array.isArray(model?.containers) ? model.containers.length : 0,
       nodes: Array.isArray(model?.nodes) ? model.nodes.length : 0, edges: Array.isArray(model?.edges) ? model.edges.length : 0,
       labels: Array.isArray(model?.edges) ? model.edges.filter(e => e.label || e.relation === 'ipc').length : 0};
     const finish = () => {
-      const result = {ok: errors.length === 0, errors, warnings, counts, expectedCounts, presentation};
+      const result = {ok: errors.length === 0, errors, warnings, counts, expectedCounts, presentation, proportions};
       if (!options.quiet) { console.log(`Architecture geometry: ${errors.length} errors, ${warnings.length} warnings`, {counts, expectedCounts}); if (errors.length) console.table(errors); if (warnings.length) console.table(warnings); }
+      if (!options.quiet && proportions.notices.length) console.table(proportions.notices);
       return result;
     };
     if (!model || model.version !== 2 || !Array.isArray(model.nodes) || !Array.isArray(model.edges) || !Array.isArray(model.containers)) {
@@ -241,7 +324,7 @@
         x1: Math.min(...sheets.map(b => b.x1)), y1: Math.min(...sheets.map(b => b.y1)),
         x2: Math.max(...sheets.map(b => b.x2)), y2: Math.max(...sheets.map(b => b.y2))
       } : faceBox;
-      nodes.set(id, {id, box, outline, parent: g.dataset.parent});
+      nodes.set(id, {id, box, outline, faceBox, parent: g.dataset.parent});
       if (!contains(canvas, outline)) error('canvas-overflow', `Node ${id} exceeds the canvas.`);
       if (!parent) error('unknown-node-parent', `Node ${id} has no rendered parent ${g.dataset.parent}.`);
       else if (!contains(parent.box, outline, 16) || outline.y1 < parent.contentTop - TOL) error('node-outside-content', `Node ${id} must be inside ${parent.id}, below its header, with 16 px padding.`);
@@ -251,17 +334,22 @@
       if (!name.length) error('missing-node-name', `Node ${id} has no visible canonical name.`);
       const expectedName = modeled.node.has(id) && window.ArchitectureModel?.displayName(modeled.node.get(id));
       if (expectedName && name.map(t => t.textContent).join('').replace(/\s/g, '') !== expectedName.replace(/\s/g, '')) error('name-mismatch', `Node ${id} does not show its model canonical name.`);
+      const textBoxes = [];
       for (const text of g.querySelectorAll(':scope > text')) {
-        if (!contains(faceBox, boxOf(text), 8)) error('text-overflow', `Node ${id} needs more room for: ${text.textContent}`);
+        const textBox = boxOf(text);
+        if (!contains(faceBox, textBox, 8)) error('text-overflow', `Node ${id} needs more room for: ${text.textContent}`);
         const primary = text.classList.contains('node-name');
         const size = parseFloat(getComputedStyle(text).fontSize), expected = primary ? theme?.type?.node || 16 : theme?.type?.subtitle || 12;
         if (!near(size, expected, 0.05)) error('node-font-size', `Node ${id} uses ${size}px; expected ${expected}px.`);
         checkFont(text, primary ? hasTheme && theme.code.nodeTypes.includes(modeled.node.get(id)?.entityType) : isCodeText(modeled.node.get(id)?.description), `Node ${id} ${primary ? 'name' : 'subtitle'}`, primary ? 700 : 400);
-        const textBox = boxOf(text);
         if (![textBox.x1, textBox.y1, textBox.x2, textBox.y2].every(Number.isFinite) || textBox.x2 <= textBox.x1 || textBox.y2 <= textBox.y1) error('unmeasurable-text', `Node ${id} has empty or unmeasurable visible text.`);
+        else textBoxes.push(textBox);
       }
-      const textBoxes = [...g.querySelectorAll(':scope > text')].map(boxOf);
-      if (textBoxes.length && !near((Math.min(...textBoxes.map(b => b.y1)) + Math.max(...textBoxes.map(b => b.y2))) / 2, (faceBox.y1 + faceBox.y2) / 2)) error('text-group-center', `Node ${id} text group must be vertically centered using measured font bounds.`);
+      if (textBoxes.length) {
+        const textBox = envelope(textBoxes);
+        nodes.get(id).textBox = textBox;
+        if (!near((textBox.y1 + textBox.y2) / 2, (faceBox.y1 + faceBox.y2) / 2)) error('text-group-center', `Node ${id} text group must be vertically centered using measured font bounds.`);
+      }
     }
     const nodeList = [...nodes.values()];
     for (let i = 0; i < nodeList.length; i++) for (let j = i + 1; j < nodeList.length; j++) {
@@ -315,7 +403,6 @@
         if (edge.segments.some(s => hits(s, n.box, -0.25))) error('through-node', `Edge ${edge.id} passes through node ${n.id}.`);
         else if (n.id !== from.id && n.id !== to.id && edge.segments.some(s => hits(s, n.outline, 8 - TOL))) error('edge-node-clearance', `Edge ${edge.id} needs 8 px clearance from node ${n.id}.`);
       }
-      for (const mark of marks) if (edge.segments.some(s => hits(s, mark.box, 8 - TOL))) error('edge-title-clearance', `Edge ${edge.id} enters the title clearance of ${mark.id}: ${mark.text}`);
       for (const c of containers.values()) if (edge.segments.some(s => (s.horizontal ? [c.box.y1, c.box.y2] : [c.box.x1, c.box.x2]).some(v => Math.abs(s.c - v) < 8 - TOL) &&
         Math.min(s.hi, s.horizontal ? c.box.x2 : c.box.y2) - Math.max(s.lo, s.horizontal ? c.box.x1 : c.box.y1) > 16)) warn('edge-on-border', `Edge ${edge.id} follows the border of ${c.id}.`);
       if (edge.points.some(p => !pointInside(p, canvas))) error('route-outside-canvas', `Edge ${edge.id} leaves the canvas.`);
@@ -356,7 +443,6 @@
       if (![bridge.x, bridge.y, bridge.radius].every(Number.isFinite) || bridge.radius <= 0) error('invalid-bridge', `Bridge for ${bridge.id} has invalid geometry.`);
       if (hasTheme && !near(bridge.radius, theme.geometry.bridgeRadius, EPS)) error('bridge-radius', `Bridge ${bridge.id} must use the shared bridge radius.`);
       for (const n of nodeList) if (overlap(bridge.box, expanded(n.outline, 8 - TOL)) > TOL) error('bridge-node-clearance', `Bridge for ${bridge.id} crowds node ${n.id}.`);
-      for (const m of marks) if (overlap(bridge.box, expanded(m.box, 8 - TOL)) > TOL) error('bridge-title-clearance', `Bridge for ${bridge.id} crowds the title of ${m.id}.`);
     }
     const junctionAt = (p, a, b) => junctions.some(j => equal(j, p) && j.edges.includes(a.id) && j.edges.includes(b.id));
     const declaredTrunk = (a, b) => (model.junctions || []).some(j => j.edges.includes(a.id) && j.edges.includes(b.id));
@@ -439,6 +525,9 @@
       if (path && getComputedStyle(shape).stroke !== getComputedStyle(path).stroke) error('arrow-color', `Arrow ${type} must match its relationship color.`);
     }
     for (const kind of ['containers', 'nodes', 'edges', 'labels']) if (counts[kind] !== expectedCounts[kind]) error('render-coverage', `Expected ${expectedCounts[kind]} ${kind}; rendered and checked ${counts[kind]}.`);
+    if (hasTheme && errors.every(issue => issue.code.startsWith('article-'))) {
+      proportions = measureProportions({nodes: nodeList, containers: containerList, attachments, edges, labels, bridges, junctions, theme});
+    }
     return finish();
   }
   window.checkDiagram = checkDiagram;

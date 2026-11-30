@@ -177,6 +177,20 @@ const theme = await read('assets/theme.json');
 const fontManifest = await read('assets/fonts/manifest.json');
 const embeddedJSON = id => JSON.parse(html.match(new RegExp(`<script id="${id}" type="application/json">([\\s\\S]*?)<\\/script>`))[1]);
 test('shared theme embedded without drift', () => assert.deepEqual(embeddedJSON('diagram-theme'), theme));
+reject('text scale cannot shrink the shared type scale', m => {m.meta.textScale = 0.9;}, 'type-scale');
+const enlarged = structuredClone(base);
+enlarged.meta.textScale = 1.125;
+await buildDiagram(enlarged, join(temp, 'enlarged.html'));
+const enlargedHTML = await readFile(join(temp, 'enlarged.html'), 'utf8');
+test('text scale applies to CSS and measured type without changing geometry thresholds', () => {
+  const match = enlargedHTML.match(/<script id="diagram-theme" type="application\/json">([\s\S]*?)<\/script>/);
+  const scaledTheme = JSON.parse(match[1]);
+  assert.equal(scaledTheme.type.node, 27);
+  assert.equal(scaledTheme.type.subtitle, 20.25);
+  assert(enlargedHTML.includes('--type-node: 27px;'));
+  assert.deepEqual(scaledTheme.presentation, theme.presentation);
+  assert.deepEqual(scaledTheme.geometry, theme.geometry);
+});
 test('approved visual tokens', () => {
   assert.deepEqual(theme.type, {title: 36, domain: 30, container: 27, node: 24, subtitle: 18, label: 19.5, body: 21, legend: 18});
   assert.deepEqual(theme.radii, {label: 4, node: 8, container: 8, domain: 12, shell: 12});

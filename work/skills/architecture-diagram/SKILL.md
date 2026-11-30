@@ -5,11 +5,11 @@ description: 创建或修改独立 HTML 软件架构图，先建立部署骨架�
 
 # Architecture Diagram
 
-生成独立、静态、全英文 HTML：标题、架构图、必要图例。无工具栏、主题切换、详情面板或 PPT 布局。使用本 skill 的模型与公共 renderer，不重新拼一套 HTML/CSS/SVG；字体、圆角、线宽统一取自 `assets/theme.json`，Block 主名称逻辑字号为 24px，构建器内嵌固定字体，加载成功后才测量与绘制。独立原图与文章嵌入使用不同展示模式，均由同一模型和 renderer 构建。用户当前明确要求优先；示例提供合规建模与布局，不提供其他平台的技术事实。
+使用本 skill 的模型与公共 renderer 生成独立、静态、全英文 HTML，包含标题、架构图和必要图例。字体、圆角、线宽取自 `assets/theme.json`，Block 主名称逻辑字号默认 24px。构建器内嵌固定字体，加载成功后测量和绘制。独立原图与文章嵌入使用同一模型和 renderer，展示模式按交付情境选择。输出范围及字号规则见 [layout.md](references/layout.md)。示例提供建模与布局参考。
 
 ## Decide the scope
 
-先记录交付上下文：独立查看还是嵌入文章、实际可用内容宽度、需要支持的桌面 / 移动视口，以及总览与详图各自回答的问题。宽度应来自目标页面或明确的交付约定，不能用整块屏幕宽度代替文章栏宽；暂不可测时写明假设，交付前核验。记录放在任务说明或验收报告中，不必为此给模型增加字段。
+先记录交付模式、目标页面的实际 SVG 可用净宽、需要支持的桌面与移动视口，以及总览与详图各自回答的问题。以目标页面或明确的交付约定为准。暂不可测时写明假设，交付前核验。文章版在分配坐标前按净宽和实际字号门槛估算画布宽度，详见 [layout.md](references/layout.md#presentation-and-available-width)。
 
 内容与真实边界决定画布尺寸，不要求任意架构装进一屏，也不以固定节点数量决定是否拆图。随后记录独立维度：
 
@@ -77,7 +77,7 @@ SoC 包含参与的 TEE、并列 PVM / GVM、承载它们的 Hypervisor 和下�
 
 | Example | 适用问题 |
 | --- | --- |
-| [aaos-audio-overview.html](assets/architecture_diagrams/aaos-audio-overview.html) | 紧凑的 AAOS 音频总览：保持层次、进程和控制/样本路径，用于文章模式回归 |
+| [aaos-audio-overview.html](assets/architecture_diagrams/aaos-audio-overview.html) | 紧凑的 AAOS 音频总览：对齐 API 与服务组件，Binder 跨层直连，用于文章模式回归 |
 | [android-system.html](assets/architecture_diagrams/android-system.html) | 官方宏观层次；Core Android APIs 与 Car APIs 同层，System Services 可展开真实进程 |
 | [linux-system.html](assets/architecture_diagrams/linux-system.html) | 应用/客户端接口/服务/内核依赖，非强制 PAL 的嵌入式 Linux 骨架 |
 | [qnx-system.html](assets/architecture_diagrams/qnx-system.html) | 客户端、服务、用户态驱动与 `procnto`，避免把驱动全部放入 Kernel |
@@ -95,8 +95,8 @@ SoC 包含参与的 TEE、并列 PVM / GVM、承载它们的 Hypervisor 和下�
 
 1. **部署关口**：从资料和已确认上下文列出实际域、承载关系、硬件归属与可省略对象，选择骨架，填写 `deployment`。关键关系未知或冲突先询问，不先猜坐标。
 2. **分层关口**：逐项确定实体名 → 所属域 → 技术角色 → 实际运行归属 → 证据。平台写入 `platform`，层写入 `role`，组件写入 `layerRole`。用 [modeling.md](references/modeling.md) 的检查表审查；调用顺序不能替代分层，不通过则不进入走线。
-3. **布局与构建**：按交付上下文从所选模型起步，替换事实与坐标；先容器、再节点、后线路与标签。原图运行 `node scripts/build-diagram.mjs <model.json> <output.html>`；文章图加 `--presentation article`。生成 HTML 不手工修补。
-4. **验收**：分别完成结构/角色校验、技术证据复核、原图几何检查及目标展示环境的浏览器检查。文章图用 `scripts/verify-article.mjs` 在真实可用宽度的嵌入 fixture 中检查实际字号、溢出与高度同步，再检查真实站点。保留视口截图；full-page 图只作补充，不能替代视口图与目视复核。自动检查只能证明其覆盖的约束，不能以“零错误”宣称全部技术事实正确。
+3. **布局与构建**。沿部署骨架初排。按实际换行后的文字和端口定节点尺寸。安排跨层主链时优先上下对齐组件并留出直连通道，再从内到外收紧容器与画布，复查走线和标签。用 `node scripts/build-diagram.mjs <model.json> <output.html>` 构建原图，文章图加 `--presentation article`。改动在模型和公共源中完成。
+4. **验收**。完成结构与角色校验、技术证据复核和原图几何检查，再用比例提示逐项复核留白是否服务于端口、线路、标签或对齐。文章图用 `scripts/verify-article.mjs` 在真实可用宽度的嵌入 fixture 中检查实际字号、溢出与高度同步，然后检查真实站点。保留目标视口截图并目视复核，全页截图可作补充。
 5. **交付**：报告 HTML 与源模型、展示模式、实际检查的宽度与视口、各类检查结果及非主链省略。任一部署或技术关口未通过，不作为合格架构图交付。未进行浏览器检查必须明说。
 
 除用户明确要求外，不改原文或已发布图。维护本 skill 时改公共源和模型后统一重建示例，不逐份修补生成 HTML。

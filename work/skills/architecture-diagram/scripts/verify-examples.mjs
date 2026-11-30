@@ -69,7 +69,7 @@ try {
     result.presentationBehavior = result.presentation.mode === 'original' ? result.naturalWidthPreserved : !!narrow && narrow.width <= 760 && narrow.width <= wide.width;
     await page.setViewportSize({width: 1500, height: 1050});
     results.push(result);
-    console.log(`${file.name}: ${result.errors.length} errors, ${result.warnings.length} warnings; ${JSON.stringify(result.counts)}`);
+    console.log(`${file.name}: ${result.errors.length} errors, ${result.warnings.length} warnings, ${result.proportions.notices.length} proportion notices; ${JSON.stringify(result.counts)}`);
     page.off('pageerror', listener);
   }
   const negative = async (name, mutate, input = 'assets/base-template.html', expectedCode) => {

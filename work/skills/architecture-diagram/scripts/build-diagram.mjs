@@ -11,8 +11,11 @@ const escapeHTML = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;
 const escapeJSON = s => s.replaceAll('<', '\\u003c').replaceAll('>', '\\u003e').replaceAll('&', '\\u0026').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
 const kebab = s => s.replace(/[A-Z]/g, ch => `-${ch.toLowerCase()}`);
 
-async function readThemeBundle() {
+async function readThemeBundle(textScale = 1) {
   const theme = JSON.parse(await readFile(resolve(skillRoot, 'assets/theme.json'), 'utf8'));
+  if (textScale !== 1) {
+    for (const key of Object.keys(theme.type)) theme.type[key] *= textScale;
+  }
   for (const key of ['minNodeFontSize', 'minTextFontSize']) if (!Number.isFinite(theme.presentation?.[key]) || theme.presentation[key] <= 0) throw new Error(`Invalid presentation threshold: ${key}.`);
   const fontRoot = resolve(skillRoot, 'assets/fonts');
   const manifest = JSON.parse(await readFile(resolve(fontRoot, 'manifest.json'), 'utf8'));
@@ -52,7 +55,7 @@ export async function buildDiagram(input, output, {presentation = 'original'} = 
   if (!report.ok) throw new Error(report.errors.map(e => `${e.code}: ${e.message}`).join('\n'));
   const [[style, validator, runtime], bundle] = await Promise.all([
     Promise.all(['style.css', 'model.js', 'runtime.js'].map(f => readFile(resolve(skillRoot, 'assets', f), 'utf8'))),
-    readThemeBundle()
+    readThemeBundle(model.meta.textScale)
   ]);
   for (const source of [validator, runtime]) if (/<\/script/i.test(source)) throw new Error('Runtime contains an unsafe inline script terminator.');
   if (/<\/style/i.test(style + bundle.css)) throw new Error('Styles contain an unsafe inline style terminator.');

@@ -176,7 +176,8 @@ async function main() {
         const result = await auditArticle(session);
         results.push({width, ...result});
         await saveArticleScreenshots(session, output, `${basename(options.input, '.html')}-${width}`);
-        console.log(`${width}px iframe: ${result.errors.length} errors, ${result.warnings.length} warnings`);
+        const proportionNotices = result.diagrams.reduce((total, diagram) => total + diagram.proportions.notices.length, 0);
+        console.log(`${width}px iframe: ${result.errors.length} errors, ${result.warnings.length} warnings, ${proportionNotices} proportion notices`);
       } finally { await session.context.close(); }
     }
     await writeFile(join(output, 'report.json'), JSON.stringify({input: resolve(options.input), results}, null, 2));
