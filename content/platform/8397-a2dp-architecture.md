@@ -2,7 +2,7 @@
 title = '8397 A2DP 架构与实现'
 date = '2026-11-30T10:00:00+08:00'
 draft = false
-description = '8397 副驾与后排 A2DP 的音区路由、HAL 会话、PCM 软件编码及 HCI UART 传输。'
+description = '8397 副驾与后排 A2DP 的端口配置与发现、播放中切换、PCM 软件编码及 HCI UART 传输。'
 categories = ['音视频系统']
 tags = ['8397', 'Android Automotive', 'A2DP', 'AudioFlinger', 'Audio HAL', 'FMQ']
 ShowToc = true
@@ -47,35 +47,60 @@ ShowToc = true
 | 副驾蓝牙协议栈 | `com.android.bluetooth` | `A2dpService`、`libbluetooth_jni_quec.so`、`libbluetooth_quec.so`、`libQuecBT.so`（HCI H4）、`libbt-vendor-quec.so`（串口初始化） |
 | 后排蓝牙协议栈 | `com.android.bluetooth_second` | `A2dpService`、`libbluetooth_jni_quec_second.so`、`libbluetooth_quec_second.so`、`libQuecBT_second.so`（HCI H4）、`libbt-vendor-quec-second.so`（串口初始化） |
 
-## 音区与输出端口
+## A2DP 输出端口如何配置和发现 {#音区与输出端口}
 
-| 用途 | Mix port | Device port | 设备地址 | 软件编码会话索引 |
+### 配置声明与音区映射
+
+8397 的 AWE 配置由 `audio_vendor.mk` 打包到 `/vendor/etc/audio_awe/`。`ro.boot.audio=awe` 将该目录加入查找路径，ODM、SKU 配置和特定的 offload 配置可能优先命中。AWE 的主 `audio_policy_configuration.xml` 通过 XInclude 加载 `bluetooth_audio_policy_configuration.xml`，由后者声明 `bluetooth` 模块。该配置中的独立 `a2dp_audio_policy_configuration.xml` 和吸顶屏蓝牙模块的 include 都处于注释状态。下文对应这套 AWE 配置，其他镜像需按实际加载的 XML 核对。
+
+| 用途 | Mix port（输出流能力） | Device port（输出目标） | 设备类型与地址 | 双路软件编码会话索引 |
 | --- | --- | --- | --- | --- |
-| 标准 A2DP | `a2dp output` | `BT A2DP Out`、`BT A2DP Headphones`、`BT A2DP Speaker` | 标准 A2DP 设备路径 | — |
-| 副驾，zone 1 | `bt_headset_1` | `DUAL A2DP Headphones1` | `BUS18_BT_HEADPHONE_1` | 0 |
-| 后排，zone 2 | `bt_headset_2` | `DUAL A2DP Headphones2` | `BUS19_BT_HEADPHONE_2` | 1 |
+| 标准 A2DP | `a2dp output` | `BT A2DP Out`、`BT A2DP Headphones`、`BT A2DP Speaker` | `AUDIO_DEVICE_OUT_BLUETOOTH_A2DP` 及耳机、扬声器变体 | — |
+| 副驾，zone 1 | `bt_headset_1` | `Front Passenger A2DP Headphones` | `AUDIO_DEVICE_OUT_BUS` · `BUS18_BT_HEADPHONE_1` | 0 |
+| 后排，zone 2 | `bt_headset_2` | `Rear A2DP Headphones` | `AUDIO_DEVICE_OUT_BUS` · `BUS19_BT_HEADPHONE_2` | 1 |
 
-副驾与后排耳机均由车机作为 A2DP Source，使用相同的 HAL PCM 写入和软件编码机制。副驾选用主栈、provider factory `/default` 和 `/dev/ttyHS0`，对应 QUPv3 SE17。后排选用第二套栈、`/new` 和 `/dev/ttyHS1`，对应 QUPv3 SE16。手机向车机播放时，手机是 Source，车机以 A2DP Sink 接收并解码，PCM 进入车机本地播放链。
+`route type="mix"` 把每个 `bt_headset_*` 源端口接到对应的 BUS 设备端口。BUS18 和 BUS19 的 mix port 与 device port 均声明 48 kHz、立体声、16 bit PCM，两者也列入 `attachedDevices`。这些声明给出了模块支持的路径。蓝牙耳机的 MAC 由蓝牙栈管理，AudioPolicy 用设备类型和 BUS 地址区分副驾与后排。XML 还声明了 BUS17，本文仅追踪 `DevicePortProxy.cpp` 中明确映射到会话 0、1 的 BUS18 和 BUS19。
 
-`car_audio_configuration.xml` 将音区媒体用途映射到设备地址。`bluetooth_audio_policy_configuration.xml` 分别将 `bt_headset_1`、`bt_headset_2`（source）通过 `route type="mix"` 关联到各自的 `AUDIO_DEVICE_OUT_BUS`（sink）。两条 mix port 的 PCM 配置均为 48 kHz、双声道、16 bit。两个耳机 BUS 均列入 `attachedDevices`，可在物理耳机连接前枚举。
+选用 XML 音区配置时，`car_audio_configuration.xml` 把 zone 1 和 zone 2 的 `music` context 分别映射到 BUS18 和 BUS19，主音区的 `music` 则配置在 `BUS00_MEDIA`。`CarAudioService` 可先从 AudioControl HAL 取得音区配置，取不到时用配置文件。启用动态路由时，`CarAudioDynamicRouting` 按设备地址和 context 的 usages 建立 `ROUTE_FLAG_RENDER` 的 `AudioMix`。这里的 `AudioMix` 是给播放器匹配设备的策略，HAL 的 mix port 是实际打开输出流时所用的端口，两者通过设备地址关联。
 
-Vendor 音频服务按音频策略 XML 注册 `android.hardware.audio.core.IModule/bluetooth`。策略初始化时，AudioFlinger 通过 `getAudioPorts()` 与 `getAudioRoutes()` 取得模块拓扑并提供给 AudioPolicyManager。打开新输出时，AudioFlinger 分配 I/O handle、打开 HAL 输出流，并在 `mPlaybackThreads[handle]` 中登记播放线程。已打开的兼容输出可以复用。
+### 从 HAL 端口发现到打开输出流
 
-## 播放器路由
+1. **Vendor HAL 发布端口。** `audiohalservice.qti` 的 `DefaultServices.cpp` 使用 `audio_get_audio_policy_config_file()` 解析所选 XML。`AudioPolicyConfigXmlConverter` 将 mix port、device port 和 route 转成带 port ID 的 AIDL 对象，`registerServices()` 据此注册 `android.hardware.audio.core.IModule/bluetooth`。Bluetooth Audio 的 `IBluetoothAudioProviderFactory` 负责后续软件编码会话。
+2. **AudioPolicy 建立输出能力。** `AudioPolicyService` 初始化时优先向 AudioFlinger 请求 `getAudioPolicyConfig()`。AudioFlinger 通过 `DevicesFactoryHalAidl` 枚举已声明的 `IModule` 实例，从 `bluetooth` 取得 `getAudioPorts()` 和 `getAudioRoutes()`。`AudioPolicyConfig::loadFromAidl()` 将 mix port 转为 `IOProfile`，将 device port 转为 `DeviceDescriptor`，`HwModule` 再按 route 建立支持的设备列表。HAL 配置查询失败时，AudioPolicyService 走框架 XML 配置分支。
+3. **AudioPolicy 打开或复用可用输出。** `onNewAudioModulesAvailableInt()` 会尝试打开能到达附接设备的 profile。成功后将相应设备加入可用列表，并保留普通混音输出。CarAudioService 通过 `AudioManager.getDevices(GET_DEVICES_OUTPUTS)` 获取可用的输出设备，再按 BUS 地址关联音区。`registerPolicyMixes()` 为 `RENDER` mix 优先关联已经打开且支持目标设备的输出。因此接耳机前就可能看到 `bt_headset_1` 或 `bt_headset_2`，具体取决于端口配置和开流结果。出现输出描述符仍需另查对应蓝牙会话是否就绪。
+4. **实际开流建立运行时连接。** `SwAudioOutputDescriptor::open()` 把设备类型、BUS 地址和 `mixPortHalId` 传给 AudioFlinger。`DeviceHalAidl::openOutputStream()` 通过 `Hal2AidlMapper::prepareToOpenStream()` 获取或创建两侧 `AudioPortConfig`，建立或复用 mix 到 device 的 `AudioPatch`，然后用 mix port 的 **配置 ID** 调 `IModule::openOutputStream()`。AudioFlinger 为打开的输出分配 **I/O handle**，普通 PCM 输出由该 handle 对应的 `MixerThread` 承载。端口 ID、端口配置 ID、I/O handle 和蓝牙会话索引各有独立用途。
 
-`CarAudioService` 按音区设备及音频用途注册带 `ROUTE_FLAG_RENDER` 的 `AudioMix`。主蓝牙和第二套蓝牙服务的连接事件分别更新副驾和后排音区可用状态。播放器的音区绑定操作通过 `CarAudioManager.setZoneIdForUid()` 设置音区归属，由 `CarAudioService` 调用 `setUidDeviceAffinity()` 注册 UID 的设备约束。
+HAL 配置 BUS 设备端口时，`ModuleBluetooth::setAudioPortConfig()` 会查找或创建 `BluetoothAudioPortAidlOut` 代理。创建 patch 时，模块记录 mix handle 和 device port ID 的对应关系，创建 `StreamOutBluetooth` 时据此取得代理。`BluetoothAudioSession::GetAudioConfig(true)` 为双 A2DP 提供固定的 48 kHz、立体声、16 bit 配置，让 AudioPolicy 能在耳机尚未连接时尝试开流。开始向耳机传输时，代理仍会检查对应会话是否就绪。
+
+## 扬声器正在播放时如何切换到 A2DP {#播放器路由}
+
+以普通 `USAGE_MEDIA` PCM 播放为例：连接耳机后，播放器 UID 成功绑定到耳机音区，AudioPolicy 才能为这个播放器选择耳机 BUS。若原来在扬声器输出上播放，旧 Track 会失效，客户端在新的输出线程上恢复 Track，后续 PCM 从新的 Track 缓冲区进入 A2DP 输出链。
+
+### 连接事件与播放器绑定
+
+- `CarAudioService.mBluetoothReceiver` 将主栈、第二栈的 A2DP 连接广播分别映射到副驾、后排蓝牙音区。`setCarAudioZonesChange()` 更新音区可用性和区域首选音区，通知监听者。这一步没有给正在播放的 UID 设置 affinity。产品配置启用 `ro.vendor.audio.dual_a2dp` 时，`AudioService.handleBluetoothActiveDeviceChanged()` 对标准 A2DP active-device 通知提前返回，双耳机使用车载 BUS 路由。
+- `A2dpService.setMediaPlayer(device, packageName)` 根据蓝牙设备取得对应的 zone index，并把绑定请求投递给 `A2dpStateMachine` 的 `Connected` 状态处理。`A2dpAudioZone` 先通过 `getOutputDeviceForUsage(zoneId, USAGE_MEDIA)` 识别地址包含 `BT_HEADPHONE` 的音区，再把播放器包名解析为 UID，调用 `CarAudioManager.setZoneIdForUid(zoneId, uid)`。第二栈可从蓝牙详情页手动选择播放器，也支持在设备激活或 AVRCP 播放器更新时自动发起绑定。自动分支取决于 `QuecConfig.isAutoBindMediaPlayerEnabled()` 和是否找到有效播放器。`setMediaPlayer()` 返回成功可能只表示请求已投递，绑定结果以 UID 映射为准。
+- `CarAudioService.setZoneIdForUid()` 校验音区状态和 UID，临时移走该 UID 在旧区的音频焦点并移除旧映射。接着 `AudioPolicy.setUidDeviceAffinity()` 经 `AudioService` 和 native `AudioPolicyService` 到达 `AudioPolicyManager::setUidDeviceAffinities()`。`AudioPolicyMixCollection` 按设备类型和地址，把该 UID 从不匹配目标设备的兼容 mix 中排除，使其 `USAGE_MEDIA` 按规则匹配 BUS18 或 BUS19。绑定成功后，CarAudioService 将之前移走的焦点恢复到新音区。
+
+### 旧 Track 失效，新输出接续 PCM
 
 ```mermaid
 flowchart TD
-    A["副驾或后排耳机连接"] --> B["对应音区可用"]
-    B -->|"绑定播放器"| C["UID 设备归属指向 BUS18 或 BUS19"]
-    C --> D["创建或重建 MEDIA Track"]
-    D --> E["策略匹配该音区的 AudioMix"]
-    E --> F["返回 output I/O handle"]
-    F --> G["MixerThread 创建服务端 Track"]
+    A["耳机连接，音区可用"] --> B{"播放器 UID 已绑定耳机音区？"}
+    B -->|"未绑定"| C["沿用当前路由"]
+    B -->|"绑定成功"| D["重算 MEDIA 的输出和 AudioMix"]
+    D -->|"扬声器输出上的 Track 需要迁移"| E["旧 Track 设置 CBLK_INVALID"]
+    E --> F["AudioTrack 恢复并重新选择 output"]
+    F --> G["耳机输出线程写 BUS18 或 BUS19"]
 ```
 
-`AudioFlinger::createTrack()` 经 `AudioSystem::getOutputForAttr()` 请求选择输出。匹配对应音区的动态 mix 时，AudioPolicyManager 返回 `policyDesc->mIoHandle`，AudioFlinger 在该 handle 对应的线程中调用 `thread->createTrack_l()`。实际输出取决于当次设备归属、音频属性与设备选择。
+1. **检测路由差异。** 设置 affinity 后，`checkForDeviceAndOutputChanges()` 调用 `checkOutputForAttributes()`。如果重新匹配得到的主 `AudioMix` 与旧 Track 不同，或者旧输出已无法到达新设备，AudioPolicy 会使对应策略的流失效。`invalidateStreams()` 按流类型收集客户端的 Track port ID，并经 `AudioFlinger::invalidateTracks()` 找到旧 Track。`Track::invalidate()` 在共享控制块设置 `CBLK_INVALID` 并唤醒客户端。
+2. **重建 Track 并选择新 handle。** 普通 PCM `AudioTrack` 下次取写入缓冲区时，代理发现失效并返回 `DEAD_OBJECT`，客户端在 `restoreTrack_l()` 中重新调用 `createTrack_l()`。回调播放线程也会检查失效标志。AudioFlinger 在创建时重新调用 `AudioSystem::getOutputForAttr()`。当策略按 UID affinity 和 usage 选中耳机 BUS 的 `RENDER` mix 时，AudioPolicy 返回兼容输出的 `mIoHandle`。AudioFlinger 在该 handle 对应的线程创建服务端 Track。客户端若仍为 `STATE_ACTIVE`，则启动新 Track。
+3. **从新 Track 继续写入。** 新 Track 使用新的共享缓冲区，后续 PCM 由 A2DP 对应输出的 `MixerThread` 混音，写进 `bt_headset_1` 或 `bt_headset_2` 对应的 HAL 输出流。其 `StreamBluetooth` 按设备 BUS 地址使用会话 0 或 1，把样本写进该会话的 FMQ。旧扬声器输出中已排队的 PCM 不会搬到耳机流，重建期间旧 Track 中未消费的帧可能丢失。
+
+如果新旧路由可以共用同一 output handle，策略可通过 `setOutputDevices()` 更新该输出的 mix 到 device 的 patch。扬声器与耳机分别落在不同输出线程的场景则使用上述 Track 失效与恢复机制。直通、压缩 offload 或禁止重连的 Track 可能走 `DEAD_OBJECT` 返回分支，不能套用普通 PCM 的自动恢复过程。
+
+副驾选用主栈、provider factory `/default` 和 `/dev/ttyHS0`，对应 QUPv3 SE17。后排选用第二套栈、`/new` 和 `/dev/ttyHS1`，对应 QUPv3 SE16。手机向车机播放时，手机是 Source，车机以 A2DP Sink 接收并解码，PCM 进入车机本地播放链。
 
 ## A2DP 软件编码会话
 
@@ -116,7 +141,7 @@ flowchart TD
 
 ### AudioFlinger 到 Audio HAL
 
-应用的 native `AudioTrack` 通过 `obtainBuffer()`、`memcpy()`、`releaseBuffer()` 向服务端 Track 的共享环形缓冲区提交帧。AudioFlinger 的 `MixerThread` 通过 Track 的 buffer provider 取帧，混音后经 `AudioStreamOutSink::write()` 进入选定输出的 `StreamOutHalAidl::write()`。两路各有打开的输出流与对应的 DataMQ。
+应用的 native `AudioTrack` 通过 `obtainBuffer()`、`memcpy()`、`releaseBuffer()` 向服务端 Track 的共享环形缓冲区提交帧。AudioFlinger 的 `MixerThread` 通过 Track 的 buffer provider 取帧，混音后经 `AudioStreamOutSink::write()` 进入选定输出的 `StreamOutHalAidl::write()`。已打开的副驾、后排输出流各使用自己的 DataMQ。
 
 `StreamHalAidl::transfer()` 按 DataMQ 的可写量写入这一批 PCM，经独立的 CommandMQ 发送 `burst(bytes)`，再从 ReplyMQ 读取实际处理字节数。Vendor HAL 的 `StreamOutWorkerLogic::write()` 从 DataMQ 取样本，以完整 PCM 帧调用 `mDriver->transfer()`。`burst` 是传输指令，样本位于 DataMQ。
 
@@ -149,27 +174,37 @@ flowchart TD
 
 ## 运行时核验
 
+在同一播放器连续播放普通 PCM 时，分别在扬声器播放中、耳机连接后、播放器绑定后取样。若镜像启用了自动绑定，用日志时间戳区分「连接」「UID 映射变更」和「Track 恢复」，它们可能发生得很接近。以下是源码推导出的核验方法，尚未在实车上采集这组切换记录。
+
 ```shell
+adb shell getprop ro.boot.audio
+adb shell getprop ro.vendor.audio.dual_a2dp
 adb shell dumpsys car_service --services CarAudioService
 adb shell dumpsys media.audio_policy
 adb shell dumpsys media.audio_flinger
+adb logcat -d -v threadtime | grep -E 'BluetoothReceiver zoneId|setZoneIdForUid|setUidDeviceAffinities|getOutputForAttr\(\) returns output|restoreTrack_l'
 ```
 
 | 服务 | 检查字段 |
 | --- | --- |
-| CarAudioService | `UID to Zone Mapping` 中播放器 UID 对应副驾 zone 1 或后排 zone 2。 |
-| AudioPolicy | `Outputs` 中 `IOProfile name:bt_headset_1`、`BUS18_BT_HEADPHONE_1` 或后排对应的 `bt_headset_2`、`BUS19_BT_HEADPHONE_2`，以及 I/O handle。该输出的 client 记录应匹配播放器 UID、`Port ID`、`Session ID` 及 `Active` 状态。 |
-| AudioFlinger | 在同一 I/O handle 的播放线程核对 `Output devices address`，并通过 `Client(pid/uid)`、`Session` 和 `Port Id` 对齐活跃 Track。 |
+| CarAudioService | 用 `Car audio configuration path` 核对音区配置。用连接日志核对 zone 1 或 2 的连接事件，再查 `UID to Zone Mapping` 中该播放器的 UID 是否已映射到该音区。 |
+| AudioPolicy | 在 `Outputs` 中分别记录原扬声器和耳机输出的 I/O handle，核对耳机的 `IOProfile` 为 `bt_headset_1` 或 `bt_headset_2`，设备地址为 BUS18 或 BUS19。然后比较切换前后该 UID 的活跃 client 所在的 handle。 |
+| AudioFlinger | 在切换后的 I/O handle 对应线程核对 `Output devices address`，通过 `Client(pid/uid)` 和 `Session` 对齐播放器，并与 AudioPolicy 的客户端 `Port ID` 交叉核对活跃 Track。恢复 Track 后客户端 `Port ID` 可能发生变化。 |
 
 播放轨 `Session ID`、设备 port ID、输出 I/O handle 和蓝牙会话索引属于不同命名空间。已匹配耳机输出的无声问题可进一步检查 `IsSessionReady()` 对应的会话索引、`OutWritePcmData()` 写入字节数和蓝牙侧读取字节数。
 
 ## 源码索引
 
+以下 `qssi/` 和 `vendor/` 相对于 8397 的 `code/` 目录。两份源码树中部分路径同名，前缀用于区分核对位置。
+
 | 范围 | 实现位置 |
 | --- | --- |
-| 音区及设备拓扑 | `car_audio_configuration.xml`、`bluetooth_audio_policy_configuration.xml` |
-| HAL 注册与端口枚举 | `DefaultServices.cpp` 中的 `registerServices()`，`Module.cpp` 中的 `getAudioPorts()`、`getAudioRoutes()`，`AudioFlinger.cpp` 中的 `getAudioPolicyConfig()` |
-| 应用与输出绑定 | `A2dpAudioZone.java` 中的 `bindMediaPlayer()`，`CarAudioService.java` 中的 `setZoneIdForUid()`，`AudioPolicyManager.cpp` 中的 `getOutputForAttrInt()` |
+| AWE 部署与拓扑 | `vendor/device/voyah/himalayas/himalayas.mk:881`；`vendor/vendor/voyah/prebuilts/audio/audio_vendor.mk:3` 和 `:30`、同目录的 `audio_policy_configuration.xml:57`、`bluetooth_audio_policy_configuration.xml:3`、`car_audio_configuration.xml:151`；`vendor/system/media/audio/include/system/audio_config.h:65` |
+| HAL 发布与查询 | `vendor/vendor/qcom/opensource/audio-hal-ar/primary-hal/hal/default/DefaultServices.cpp:23` 和 `:64`；`vendor/hardware/interfaces/audio/aidl/default/AudioPolicyConfigXmlConverter.cpp:179`；`qssi/frameworks/av/services/audioflinger/AudioFlinger.cpp:2546` |
+| APM 端口与开流 | `qssi/frameworks/av/services/audiopolicy/common/managerdefinitions/src/AudioPolicyConfig.cpp:84`；`qssi/frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:7472`；`qssi/frameworks/av/media/libaudiohal/impl/DeviceHalAidl.cpp:533`、同目录的 `Hal2AidlMapper.cpp:879` |
+| 蓝牙输出代理 | `vendor/hardware/interfaces/audio/aidl/default/bluetooth/ModuleBluetooth.cpp:140`、`:175`、`:211`，同目录的 `DevicePortProxy.cpp:134` 和 `:441`；`vendor/hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothAudioSession.cpp:296` |
+| 连接、应用与音区绑定 | `qssi/packages/services/Car/service/src/com/android/car/audio/CarAudioService.java:3362`、`:5342`、`:5704`，同目录的 `CarAudioDynamicRouting.java:117`；主栈 `qssi/packages/modules/Bluetooth/android/app/src/com/android/bluetooth/a2dp/A2dpAudioZone.java:125`；第二栈 `qssi/vendor/quectel/framework/packages/apps/BluetoothSecond/src/com/android/bluetooth_second/a2dp/A2dpService.java:720` |
+| 选路、失效与恢复 | `qssi/frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:1509`、`:4901`、`:8228`；`qssi/frameworks/av/services/audiopolicy/common/managerdefinitions/src/AudioPolicyMix.cpp:563`；`qssi/frameworks/av/services/audioflinger/Tracks.cpp:2124`；`qssi/frameworks/av/media/libaudioclient/AudioTrack.cpp:2186` 和 `:2877` |
 | 播放轨及混音 | `AudioTrack.cpp` 中的 `write()`，`AudioFlinger.cpp` 中的 `createTrack()`、`openOutput_l()`，`Threads.cpp` 中的 `MixerThread::threadLoop_mix()` |
 | HAL 流传输 | `StreamHalAidl.cpp` 中的 `transfer()`，`Stream.cpp` 中的 `StreamOutWorkerLogic::write()`，`StreamBluetooth.cpp` 中的 `transfer()` |
 | 蓝牙会话与数据队列 | `A2dpSoftwareAudioProvider.cpp` 中的 `onSessionReady()`，`DevicePortProxy.cpp` 中的 `initSessionType()` 与 `writeData()`，`BluetoothAudioSession.cpp` 中的 `OutWritePcmData()` |
