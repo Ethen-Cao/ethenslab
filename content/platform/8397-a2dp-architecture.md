@@ -14,7 +14,7 @@ ShowToc = true
 
 <figure style="margin:1rem 0;">
   <figcaption style="margin-bottom:.5rem;"><a href="../../diagrams/8397-a2dp-architecture.html" target="_blank" rel="noopener">副驾与后排 A2DP 完整架构图（新标签页）</a></figcaption>
-  <iframe data-architecture-diagram="a2dp-session-paths" src="../../diagrams/8397-a2dp-architecture-article.html" title="Complete 8397 A2DP architecture for the front passenger and rear zones" loading="lazy" height="640" style="display:block;box-sizing:border-box;width:100%;border:1px solid var(--border,#dadce0);border-radius:8px;"></iframe>
+  <iframe data-architecture-diagram="a2dp-session-paths" src="../../diagrams/8397-a2dp-architecture-article.html?v=db0f6d3e5ffe" title="Complete 8397 A2DP architecture for the front passenger and rear zones" loading="lazy" height="640" style="display:block;box-sizing:border-box;width:100%;border:1px solid var(--border,#dadce0);border-radius:8px;"></iframe>
 </figure>
 <script src="../../diagrams/embed.js" defer></script>
 

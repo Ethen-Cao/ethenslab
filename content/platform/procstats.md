@@ -2,6 +2,8 @@
 date = '2026-11-13T18:00:00+08:00'
 draft = false
 title = 'dumpsys procstats 实现机制与使用技巧'
+url = "/android-dev/perf-stab/procstats/"
+categories = ["Android 系统框架"]
 +++
 
 `dumpsys procstats` 是 system_server 里 `ProcessStatsService` 的调试入口（binder 服务名就是 `procstats`）。它不抓 trace、也不做瞬时快照，而是把每个应用进程在“进程状态 × 内存档位 × 屏幕状态”下的运行时长，以及 PSS/USS/RSS 采样，累计成一组固定大小的“时间账本”，周期性落盘到 `/data/system/procstats/`。
