@@ -5,7 +5,7 @@ description: 按 ethenslab 统一样式编写 PlantUML 图：架构 / 组件图�
 
 # PlantUML 图
 
-规范来源是 `content/others/PlantUML 元素规范.md`，本 skill 是它的执行版。修改配色、字体或模板时，两处同步更新。
+规范来源是 `content/standards-methods/plantuml-diagram-style.md`，本 skill 是它的执行版。修改配色、字体或模板时，两处同步更新。
 
 ## 选图
 
@@ -154,11 +154,11 @@ description: 按 ethenslab 统一样式编写 PlantUML 图：架构 / 组件图�
 
   ```bash
   java -Djava.awt.headless=true -Xmx256m \
-    -jar assets/plantuml-1.2025.4.jar \
+    -jar tools/plantuml/plantuml.jar \
     -charset UTF-8 -failfast2 -tsvg diagram.puml
   ```
 
-- 发布到 ethenslab 时，文章里直接写 `plantuml` 代码块。站点在浏览器端把源码编码后交给 `www.plantuml.com` 公共服务器渲染成 SVG（见 `layouts/partials/extend_footer.html`），线上的 PlantUML 版本和字体可能与本地 jar 不同，发布前用 `hugo server -D` 预览确认。源码会随请求发到该服务器，不写入非公开信息。
+- 发布到 ethenslab 时，文章里直接写 `plantuml` 代码块。站点在浏览器端把源码编码后交给 `www.plantuml.com` 公共服务器渲染成 SVG（见 `themes/clean-doc/layouts/_partials/extend_footer.html`），线上的 PlantUML 版本和字体可能与本地 jar 不同，发布前用 `hugo server -D` 预览确认。源码会随请求发到该服务器，不写入非公开信息。
 - 图片在正文中按宽度缩放，宽图要确认缩放后文字仍可读。
 - “预览 + 折叠源码”结构只用于规范文章本身；普通文章只放 `plantuml` 代码块。
 - 交付前检查：

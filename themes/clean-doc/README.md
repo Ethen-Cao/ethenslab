@@ -15,7 +15,7 @@ defaultContentLanguage = "zh"
 
 ## 写作和预览
 
-在已有 `content/<栏目>/` 中添加 Markdown 即可。需要可独立浏览的新子栏目时，添加带标题的 `_index.md`。普通文章与使用 `layout: single` 的手写栏目导读共用文档布局，导读保留作者编排的阅读顺序和目录。已有篇首标题与页面标题相同时，主题将两者合并，并保留原有锚点。
+把 Markdown 直接添加到 `content/<栏目>/`。在 front matter 的 `categories` 中填写一个主分类，栏目页用它筛选文章。`tags` 用于跨栏目查找，可按需填写。系列文章可设置相同的 `series` 和对应的 `weight`，用于前后篇导航。普通文章和手写导读共用文档布局，导读保留作者编排的阅读顺序和目录。已有篇首标题与页面标题相同时，主题将两者合并，并保留原有锚点。
 
 在仓库根目录运行 `hugo server`，按终端显示的本地地址预览。加上 `-D` 可预览草稿。`hugo --minify -d docs` 生成 GitHub Pages 所需的文件。`./update-blog.sh` 还会提交并推送到远端。
 

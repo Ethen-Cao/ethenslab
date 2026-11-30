@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>存储与文件系统 on Ethen 的实验室</title><link>https://ethen-cao.github.io/ethenslab/categories/%E5%AD%98%E5%82%A8%E4%B8%8E%E6%96%87%E4%BB%B6%E7%B3%BB%E7%BB%9F/</link><description>Recent content in 存储与文件系统 on Ethen 的实验室</description><generator>Hugo</generator><language>zh</language><lastBuildDate>Wed, 16 Sep 2026 00:00:00 +0800</lastBuildDate><atom:link href="https://ethen-cao.github.io/ethenslab/categories/%E5%AD%98%E5%82%A8%E4%B8%8E%E6%96%87%E4%BB%B6%E7%B3%BB%E7%BB%9F/index.xml" rel="self" type="application/rss+xml"/><item><title>QNX + Android 加密存储：软件架构、工作原理与 Recovery 故障调试</title><link>https://ethen-cao.github.io/ethenslab/qnx/qnx-encrypted-storage-architecture/</link><pubDate>Wed, 16 Sep 2026 00:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/qnx/qnx-encrypted-storage-architecture/</guid><description>介绍 QNX + Android 加密存储中 FBE、metadata encryption、HAB、virtio-blk 与 UFS/ICE 的协作，并通过匿名案例分析重启压力测试触发 Recovery 的故障链。</description></item><item><title>Linux 存储栈全景解析：从用户空间到 UFS 的数据路径</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/zstdext_write_path/</link><pubDate>Sun, 15 Mar 2026 22:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/zstdext_write_path/</guid><description>&lt;p&gt;在 Android 与嵌入式 Linux 系统中，应用对块设备的写入通常不会直接到达存储介质，而是先进入内核 Page Cache，再由回写路径异步下沉到块层和 UFS。理解这一数据路径，是分析 OTA 刷写性能与稳定性问题的前提。&lt;/p&gt;
+&lt;p&gt;本文结合 &lt;code&gt;zstdext&lt;/code&gt; OTA 刷写案例与 kernel trace 数据，分析 &lt;code&gt;--seg-size=256&lt;/code&gt;（即 256MB）配置下单个写回窗口在 VFS、Page Cache、blk-mq 与 UFS 路径上的行为。当前工程已将 &lt;code&gt;seg-size&lt;/code&gt; 下调为 &lt;code&gt;64MB&lt;/code&gt;，其工程目的在于降低单次 &lt;code&gt;fsync()&lt;/code&gt; 所驱动的写回批量；本文重点说明 &lt;code&gt;256MB&lt;/code&gt; 配置为何更容易形成高密度的块层写回与完成回调。&lt;/p&gt;
+&lt;h2 id="1-架构总览从用户缓冲到完成回调"&gt;1. 架构总览：从用户缓冲到完成回调&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;zstdext&lt;/code&gt; 对目标块设备执行的是典型的 Buffered I/O 路径。应用写入首先进入 VFS 和 Page Cache，随后由回写机制将脏页转换为块层 I/O，再由 UFS 控制器完成 DMA 传输，最终通过中断完成路径清理写回状态。&lt;/p&gt;
+&lt;div class="mermaid"&gt;graph TD
+A[zstdext User Buffer]
+B[VFS 与块设备文件接口]
+C[Page Cache 与 address_space]
+D[write_cache_pages 与 writeback]
+E[LBA 区间]
+F[blk mq BIO 队列]
+G[blk mq Request 队列]
+H[UFS Host Controller]
+I[UFS Device]
+J[IRQ 线程]
+A --&gt; B
+B --&gt; C
+C --&gt; D
+D --&gt; E
+E --&gt; F
+F --&gt; G
+G --&gt; H
+H --&gt; I
+I --&gt; J
+J --&gt; C
+A1[64KiB 预填零 128KiB 解压输出 256MiB seg size 窗口]
+B1[write 或 fwrite]
+C1[copy_from_user dirty folio]
+D1[fsync 或脏页阈值触发]
+E1[LBA 由 start sector 与 nr_sectors 表示]
+F1[trace 为 block_bio_queue 主峰 8 sectors 等于 4KiB]
+G1[trace 为 block_rq_issue 主峰 1024 sectors 等于 512KiB]
+J1[trace 为 block_rq_complete]
+J2[bio_endio 与 folio_end_writeback]
+A -.-&gt; A1
+B -.-&gt; B1
+C -.-&gt; C1
+D -.-&gt; D1
+E -.-&gt; E1
+F -.-&gt; F1
+G -.-&gt; G1
+J -.-&gt; J1
+J -.-&gt; J2
+&lt;/div&gt;&lt;p&gt;图中的三个关键 trace 观测点分别位于块层提交、驱动下发和完成回调阶段：&lt;/p&gt;</description></item></channel></rss>

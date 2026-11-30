@@ -6,9 +6,15 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 topic="$scratch/content/compatibility"
+domains="$scratch/content/domains"
 mount='https://example.test/knowledge/'
-mkdir -p "$topic/series"
+mkdir -p "$topic/series" "$domains"
 printf '%s\n' '---' 'title: Rendering examples' '---' > "$topic/_index.md"
+printf '%s\n' '---' 'title: 座舱功能域' '---' > "$domains/_index.md"
+printf '%s\n' '---' 'title: Audio overview' 'categories: [音频与语音]' 'series: Audio' 'weight: -1' '---' > "$domains/audio-guide.md"
+printf '%s\n' '---' 'title: Audio focus' 'categories: [音频与语音]' 'series: Audio' 'weight: 1' 'url: /old/audio-focus/' '---' > "$domains/audio-focus.md"
+printf '%s\n' '---' 'title: Audio ducking' 'categories: [音频与语音]' 'series: Audio' 'weight: 2' '---' > "$domains/audio-ducking.md"
+printf '%s\n' '---' 'title: Instrument panel' 'categories: [仪表]' '---' > "$domains/cluster.md"
 
 # The CarAudio series uses layout: single on a section. Exercise this entry point
 # as well as a normal Wiki page, using identical Markdown in both.
@@ -44,6 +50,15 @@ grep -Fq '<details class="clean-doc-toc-menu">' "$long_page" # collapsed even on
 grep -Fq '<details class="clean-doc-toc-branch">' "$long_page"
 grep -Fq '<summary aria-label="Chapter 7的子章节">' "$long_page"
 grep -Fq 'href="#subsection-7"' "$long_page"
+
+domain_index="$scratch/output/domains/index.html"
+audio_focus="$scratch/output/old/audio-focus/index.html"
+grep -Fq 'data-category-controls hidden' "$domain_index"
+grep -Fq 'data-category="音频与语音"' "$domain_index"
+grep -Fq 'data-category="仪表"' "$domain_index"
+grep -Fq '/knowledge/domains/?category=%E9%9F%B3%E9%A2%91%E4%B8%8E%E8%AF%AD%E9%9F%B3' "$audio_focus"
+grep -Fq 'class="prev" href="https://example.test/knowledge/domains/audio-guide/"' "$audio_focus"
+grep -Fq 'class="next" href="https://example.test/knowledge/domains/audio-ducking/"' "$audio_focus"
 
 for kind in article series; do
     page="$scratch/output/compatibility/$kind/index.html"

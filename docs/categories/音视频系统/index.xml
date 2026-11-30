@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>音视频系统 on Ethen 的实验室</title><link>https://ethen-cao.github.io/ethenslab/categories/%E9%9F%B3%E8%A7%86%E9%A2%91%E7%B3%BB%E7%BB%9F/</link><description>Recent content in 音视频系统 on Ethen 的实验室</description><generator>Hugo</generator><language>zh</language><lastBuildDate>Tue, 29 Sep 2026 00:00:00 +0000</lastBuildDate><atom:link href="https://ethen-cao.github.io/ethenslab/categories/%E9%9F%B3%E8%A7%86%E9%A2%91%E7%B3%BB%E7%BB%9F/index.xml" rel="self" type="application/rss+xml"/><item><title>Android 13 AudioPlaybackCapture 技术原理与实现</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/audioflinger-playback-capture/</link><pubDate>Sun, 07 Jun 2026 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/audioflinger-playback-capture/</guid><description>&lt;h2 id="1-概述"&gt;1. 概述&lt;/h2&gt;
+&lt;p&gt;&lt;strong&gt;AudioPlaybackCapture&lt;/strong&gt; 是 Android 10 (API 29) 引入的 API,允许 App 捕获其他 App 正在播放的音频。典型场景包括:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;屏幕录制时同时录制内部音频 (SystemUI 的 ScreenRecord)&lt;/li&gt;
+&lt;li&gt;音乐律动可视化 (将播放的音频送入分析算法)&lt;/li&gt;
+&lt;li&gt;游戏直播时捕获游戏音效&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;技术方案核心思路&lt;/strong&gt;: 通过 &lt;strong&gt;Remote Submix 虚拟音频设备&lt;/strong&gt; + &lt;strong&gt;AudioPolicy 动态策略路由&lt;/strong&gt; + &lt;strong&gt;AudioFlinger 软件音频补丁&lt;/strong&gt; 三层协作,将播放音频流环回 (loopback) 到录制端,中间通过共享环形缓冲区实现高效的零拷贝传递。&lt;/p&gt;
+&lt;pre tabindex="0"&gt;&lt;code&gt;捕获App 播放App
+│ │
+│ AudioRecord │ AudioTrack
+│ source=REMOTE_SUBMIX │ usage=MEDIA
+│ │
+▼ ▼
+┌──────────────────────────────────────────────────────┐
+│ AudioPolicyManager │
+│ │
+│ registerPolicyMixes() ←── AudioMix │
+│ startOutput() → 路由到 REMOTE_SUBMIX_OUT │
+│ startInput() → 从 REMOTE_SUBMIX_IN 录制 │
+└──────────────────────────┬───────────────────────────┘
+│
+▼
+┌──────────────────────────────────────────────────────┐
+│ AudioFlinger │
+│ │
+│ 主 MixerThread (播放 Track 所在, 非 Duplicating) │
+│ └─ Track::releaseBuffer() → interceptBuffer() │
+│ └─ TeePatches: memcpy → PatchRecord 环缓 ────┐│
+│ ││
+│ REMOTE_SUBMIX MixerThread ││
+│ └─ PatchTrack ←── 共享环缓 ───────────────────────┘│
+│ └─ Mixer → HAL StreamOut │
+│ │
+│ RecordThread ← HAL StreamIn │
+│ └─ AudioRecord::read() → 捕获App │
+└──────────────────────┬───────────────────────────────┘
+│
+▼
+┌──────────────────────────────────────────────────────┐
+│ r_submix HAL (虚拟软件模块, 非真实硬件) │
+│ StreamOut ──→ StreamIn (进程内软件 pipe) │
+└──────────────────────────────────────────────────────┘
+&lt;/code&gt;&lt;/pre&gt;
+&lt;blockquote&gt;
+&lt;p&gt;下面是同一条链路的&lt;strong&gt;交互式动画版&lt;/strong&gt;（分层 App → HAL，动画粒子表示流动的 PCM 数据）。若未显示，请直接打开 &lt;a href="https://ethen-cao.github.io/ethenslab/diagrams/audioflinger-playback-capture-arch.html"&gt;架构图&lt;/a&gt;
+。&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>Chromium + Android Widevine：L1/L3 选择与视频播放架构</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/chromium-drm/</link><pubDate>Mon, 25 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/chromium-drm/</guid><description>&lt;h2 id="概述"&gt;概述&lt;/h2&gt;
+&lt;p&gt;在 Android 端的 Chromium (或 WebView) 中播放受 Widevine 保护的加密视频，涉及到网页前端 (JavaScript EME API)、浏览器内核 (Chromium Media)、Android 原生媒体框架 (MediaDrm / MediaCodec) 以及底层安全环境 (TEE) 的多方协同。&lt;/p&gt;
+&lt;p&gt;本文档梳理了 Chromium 在 Android 上处理 Widevine DRM 的核心交互流程，重点解析 &lt;strong&gt;L1/L3 安全等级的协商机制&lt;/strong&gt;、&lt;strong&gt;会话生命周期&lt;/strong&gt; 以及 &lt;strong&gt;排错指南&lt;/strong&gt;。&lt;/p&gt;
+&lt;div class="github-alert github-alert-note"&gt;
+&lt;p class="github-alert-title"&gt;&lt;svg aria-hidden="true" height="16" viewBox="0 0 16 16" version="1.1" width="16" data-view-component="true" class="octicon octicon-info"&gt;&lt;path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"&gt;&lt;/path&gt;&lt;/svg&gt; Note&lt;/p&gt;
+&lt;div class="github-alert-content"&gt;
+&lt;p&gt;设备硬件支持 Widevine L1，并不意味着每次网页播放都会自动启用 L1。实际使用的安全等级由&lt;strong&gt;网页播放器提出的候选配置&lt;/strong&gt;、&lt;strong&gt;Chromium 的安全策略约束&lt;/strong&gt; 以及 &lt;strong&gt;Android 框架能力&lt;/strong&gt; 共同协商决定。&lt;/p&gt;
+&lt;/div&gt;
+&lt;/div&gt;</description></item><item><title>Android MediaSession 管理与路由机制</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/android.media/</link><pubDate>Fri, 08 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/android.media/</guid><description>&lt;h2 id="1-概述"&gt;1. 概述&lt;/h2&gt;
+&lt;p&gt;在 Android 系统中，&lt;strong&gt;MediaSessionService&lt;/strong&gt; 负责管理所有的媒体会话，并决定哪个应用应当接收媒体按键事件（如耳机线控的播放/暂停）。这一决策机制并非仅仅依赖应用自身的状态上报，而是深度结合了 &lt;strong&gt;AudioService&lt;/strong&gt; 的物理发声状态，实现了“所听即所得”的控制体验。&lt;/p&gt;
+&lt;h2 id="2-核心组件交互"&gt;2. 核心组件交互&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;AudioService &amp;amp; AudioPlayerStateMonitor (APSM)&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;作为“事实的来源”。APSM 监听底层 &lt;code&gt;AudioTrack&lt;/code&gt; 的状态。&lt;/li&gt;
+&lt;li&gt;维护一个 &lt;strong&gt;UID 历史队列 (&lt;code&gt;mSortedAudioPlaybackClientUids&lt;/code&gt;)&lt;/strong&gt;。这个队列按照“最后开始播放的时间”倒序排列。即使应用暂停播放，只要它未被后续应用挤出或被清理，它依然保留在队列中。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;MediaSessionService (MSS)&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;作为系统服务的中枢，协调 Audio 和 Media 组件。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;MediaSessionStack&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;作为“决策大脑”。它根据 APSM 提供的 UID 队列，在已注册的 Session 中查找匹配项，确定 &lt;strong&gt;MediaButtonSession&lt;/strong&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="3-mediabuttonsession-的选择逻辑"&gt;3. MediaButtonSession 的选择逻辑&lt;/h2&gt;
+&lt;p&gt;系统通过 &lt;code&gt;MediaSessionStack.updateMediaButtonSessionIfNeeded()&lt;/code&gt; 方法选择接收按键的目标。选择优先级如下：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;Audio 驱动 (最高优先级)&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;系统优先查看 APSM 提供的音频 UID 列表。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;正在发声的应用&lt;/strong&gt;: 如果列表首位的应用正在发声 (&lt;code&gt;isActive=true&lt;/code&gt;)，且拥有 Session，它直接成为 MediaButtonSession。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;历史活跃的应用 (粘性机制)&lt;/strong&gt;: 如果列表首位的应用暂停了 (&lt;code&gt;isActive=false&lt;/code&gt;)，但它是列表中仅存的或最新的记录，且拥有 Session，它依然保持为 MediaButtonSession。这确保了用户暂停音乐后，按耳机键能恢复该应用的播放。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Stack 历史兜底 (低优先级)&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;只有当 APSM 的音频列表为空（所有记录都被清理）时，Stack 才会根据 Session 自身的 &lt;code&gt;PlaybackState&lt;/code&gt; 或 &lt;code&gt;Active&lt;/code&gt; 状态来选择最近的会话。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="4-典型场景流程解析"&gt;4. 典型场景流程解析&lt;/h2&gt;
+&lt;p&gt;以下流程描述了用户从 App A 切换到 App B 并进行播放控制的完整生命周期。
+&lt;img src="https://ethen-cao.github.io/ethenslab/images/android-MediaSessionService-updateMediaSession.png" alt="" /&gt;&lt;/p&gt;</description></item><item><title>Android Widevine DRM 核心架构与核心流程解析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/android-drm/</link><pubDate>Fri, 08 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/android-drm/</guid><description>&lt;h2 id="1-架构总览-architecture-overview"&gt;1. 架构总览 (Architecture Overview)&lt;/h2&gt;
+&lt;h3 id="11-端到端媒体流转"&gt;1.1 端到端媒体流转&lt;/h3&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/Widevine_architect.png" alt="" /&gt;&lt;/p&gt;
+&lt;p&gt;Widevine DRM（数字版权管理）实现了一套从内容打包、分发到终端设备解密播放的完整安全链路。整个流程涉及以下核心环节：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;内容准备与分发 (Content Preparation &amp;amp; Distribution)&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Source Media&lt;/strong&gt;：未经加密的原始音视频源文件。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Shaka Packager&lt;/strong&gt;：核心打包器，将原始文件加密、分片，并打包为自适应流媒体格式（如 DASH Presentation）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;CDN&lt;/strong&gt;：分发加密后的媒体分片及 MPD（Media Presentation Description）文件供终端拉取。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;授权与密钥服务 (License Service)&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;License Service / Proxy&lt;/strong&gt;：云端后端服务，负责管理内容密钥（CEK/KID），并根据终端请求动态签发播放许可证（License）。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;设备安全环境 (Device Security)&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Keysmith / Provisioning&lt;/strong&gt;：针对设备的身份认证与密钥配置服务，确保只有合法的授权设备能接入网络。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;OEMCrypto HAL &amp;amp; TEE&lt;/strong&gt;：设备制造商（OEM）提供的硬件级安全运行环境，确保所有加密和解密操作对操作系统其余部分不可见。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;终端播放流程 (Client Playback)&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Media Player&lt;/strong&gt;：解析 MPD 并从 CDN 获取加密内容。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;CDM (Content Decryption Module)&lt;/strong&gt;：向外负责与 License Service 通信获取许可证，向内负责将密钥请求下发给 OEMCrypto HAL。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Media Output&lt;/strong&gt;：经过硬件解密的音视频流将经由安全视频路径（SVP）送入显示链路。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="12-android-软件栈-software-stack"&gt;1.2 Android 软件栈 (Software Stack)&lt;/h3&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/widevine-software-architect.png" alt="" /&gt;&lt;/p&gt;
+&lt;p&gt;在 Android 系统中，DRM 架构呈现出典型的垂直分层：&lt;/p&gt;</description></item><item><title>AOSP Camera 快门音播放控制机制</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/camera/</link><pubDate>Fri, 08 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/camera/</guid><description>&lt;h1 id="aosp-camera-快门音播放控制机制-android-16"&gt;AOSP Camera 快门音播放控制机制 (Android 16)&lt;/h1&gt;
+&lt;p&gt;在 Android (AOSP) 框架中，相机快门音（Shutter Sound）的播放受到一套严格的合规机制控制，以满足部分地区防偷拍的法律要求。其核心设计思想是将&lt;strong&gt;播放请求&lt;/strong&gt;与&lt;strong&gt;合规裁决&lt;/strong&gt;分离：相机服务层（Native）无条件发起强制播放请求，而音频服务层（Java）结合系统属性、全局配置和动态网络（SIM 卡）环境进行最终裁决与音量路由。&lt;/p&gt;
+&lt;p&gt;本文档基于 Android 16 源码，详述了快门音从资源加载、策略评估到底层硬件输出的完整生命周期。&lt;/p&gt;
+&lt;h2 id="1-资源加载与客制化替换-cameraservice"&gt;1. 资源加载与客制化替换 (CameraService)&lt;/h2&gt;
+&lt;p&gt;相机提示音文件硬编码在底层原生服务中，而非由上层 App 传递。资源加载遵循按需加载（Lazy Loading）和双分区回退（Fallback）机制。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;核心代码路径&lt;/strong&gt;：&lt;code&gt;frameworks/av/services/camera/libcameraservice/CameraService.cpp&lt;/code&gt;&lt;/p&gt;
+&lt;div class="highlight"&gt;&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"&gt;&lt;code class="language-cpp" data-lang="cpp"&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// CameraService::loadSoundLocked()
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;mSoundPlayer[SOUND_SHUTTER] &lt;span style="color:#f92672"&gt;=&lt;/span&gt; newMediaPlayer(&lt;span style="color:#e6db74"&gt;&amp;#34;/product/media/audio/ui/camera_click.ogg&amp;#34;&lt;/span&gt;);
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;if&lt;/span&gt; (mSoundPlayer[SOUND_SHUTTER] &lt;span style="color:#f92672"&gt;==&lt;/span&gt; &lt;span style="color:#66d9ef"&gt;nullptr&lt;/span&gt;) {
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; mSoundPlayer[SOUND_SHUTTER] &lt;span style="color:#f92672"&gt;=&lt;/span&gt; newMediaPlayer(&lt;span style="color:#e6db74"&gt;&amp;#34;/system/media/audio/ui/camera_click.ogg&amp;#34;&lt;/span&gt;);
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;}
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;
+&lt;div class="github-alert github-alert-tip"&gt;
+&lt;p class="github-alert-title"&gt;&lt;svg aria-hidden="true" height="16" viewBox="0 0 16 16" version="1.1" width="16" data-view-component="true" class="octicon octicon-light-bulb"&gt;&lt;path d="M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"&gt;&lt;/path&gt;&lt;/svg&gt; Tip&lt;/p&gt;
+&lt;div class="github-alert-content"&gt;
+&lt;p&gt;&lt;strong&gt;无侵入替换方案&lt;/strong&gt;：得益于双分区机制，定制开发时无需修改框架源码。只需在 &lt;code&gt;device.mk&lt;/code&gt; 中通过 &lt;code&gt;PRODUCT_COPY_FILES&lt;/code&gt; 将自定义音频文件拷贝至 &lt;code&gt;product&lt;/code&gt; 分区目录（&lt;code&gt;/product/media/audio/ui/camera_click.ogg&lt;/code&gt;），即可实现拦截覆盖。&lt;/p&gt;
+&lt;/div&gt;
+&lt;/div&gt;</description></item></channel></rss>

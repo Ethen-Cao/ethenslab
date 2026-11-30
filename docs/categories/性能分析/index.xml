@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>性能分析 on Ethen 的实验室</title><link>https://ethen-cao.github.io/ethenslab/categories/%E6%80%A7%E8%83%BD%E5%88%86%E6%9E%90/</link><description>Recent content in 性能分析 on Ethen 的实验室</description><generator>Hugo</generator><language>zh</language><lastBuildDate>Fri, 17 Jul 2026 16:00:00 +0800</lastBuildDate><atom:link href="https://ethen-cao.github.io/ethenslab/categories/%E6%80%A7%E8%83%BD%E5%88%86%E6%9E%90/index.xml" rel="self" type="application/rss+xml"/><item><title>从 DrawFrames 到屏幕显示：用一条 Perfetto Trace 看懂 Android CPU、GPU 与 BufferQueue</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/android-drawframes-bufferqueue-gpu-rendering/</link><pubDate>Fri, 17 Jul 2026 16:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/android-drawframes-bufferqueue-gpu-rendering/</guid><description>&lt;p&gt;本文用一条真实的 Perfetto Trace，解释 Android 应用的一帧是怎样从 &lt;code&gt;DrawFrames&lt;/code&gt; 变成屏幕上的像素的。文章面向刚接触 Android 图形系统的读者，重点回答以下问题：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;DrawFrames&lt;/code&gt; 里的方法分别在做什么？&lt;/li&gt;
+&lt;li&gt;哪些代码运行在 CPU 上，哪些工作交给 GPU？&lt;/li&gt;
+&lt;li&gt;App、SurfaceFlinger、HWC 和显示硬件之间是什么关系？&lt;/li&gt;
+&lt;li&gt;为什么一个 11.115 ms 的 &lt;code&gt;DrawFrames&lt;/code&gt;，真正占用 CPU 的时间只有约 1.842 ms？&lt;/li&gt;
+&lt;li&gt;为什么 &lt;code&gt;dequeueBuffer&lt;/code&gt; 很慢，却不一定代表 App 绘制很慢？&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="1-本文分析的真实帧"&gt;1. 本文分析的真实帧&lt;/h2&gt;
+&lt;p&gt;数据来自 &lt;code&gt;20260717_094759_trace_1.perfetto&lt;/code&gt; 中的：&lt;/p&gt;
+&lt;div class="highlight"&gt;&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;DrawFrames 20205096
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;目标帧的基本信息如下：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;项目&lt;/th&gt;
+&lt;th&gt;值&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;App 进程&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;com.voyah.cockpit.vehiclesettings&lt;/code&gt;，PID 4270&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;执行线程&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;RenderThread&lt;/code&gt;，TID 11120&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Vsync ID&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;20205096&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Frame Number&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;3794&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;绘制区域&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;3190 × 1626&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;DrawFrames&lt;/code&gt; 墙钟耗时&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;11.115313 ms&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;CPU 实际运行时间&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;1.842084 ms&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;睡眠等待时间&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;9.164322 ms&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Runnable 等待调度时间&lt;/td&gt;
+&lt;td&gt;&lt;strong&gt;0.108907 ms&lt;/strong&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;先给出结论：&lt;/p&gt;</description></item><item><title>Android Winscope：工作原理、编译、运行与部署</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/winscope/</link><pubDate>Mon, 13 Jul 2026 09:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/winscope/</guid><description>&lt;p&gt;Winscope 是 Android 平台用于分析窗口、SurfaceFlinger Layer、窗口动画、输入法和系统界面状态的可视化工具。它尤其适合排查闪屏、黑屏、花屏、窗口层级错误、启动动画异常、画中画和多窗口切换异常等问题。&lt;/p&gt;
+&lt;p&gt;Winscope 不是单一的 trace recorder。更准确地说，它由以下几部分组成：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;运行在浏览器中的 Winscope Web 前端。&lt;/li&gt;
+&lt;li&gt;运行在开发机上的 Winscope Proxy。&lt;/li&gt;
+&lt;li&gt;Android 设备上的 WindowManager、SurfaceFlinger、WM Shell、&lt;code&gt;screenrecord&lt;/code&gt; 等数据生产者。&lt;/li&gt;
+&lt;li&gt;运行于浏览器中的 Perfetto Trace Processor WASM。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;本文介绍 Winscope 的工作原理、主要用途，以及如何从 AOSP 源码编译、运行和部署一套可离线分发的 Winscope。&lt;/p&gt;
+&lt;h2 id="1-winscope-能解决什么问题"&gt;1. Winscope 能解决什么问题&lt;/h2&gt;
+&lt;p&gt;普通 logcat 更擅长回答“某个时间点打印了什么日志”，但窗口和显示问题往往需要回答一组空间与时序问题：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;哪个 Window 或 Layer 在异常帧突然出现？&lt;/li&gt;
+&lt;li&gt;Layer 的位置、大小、裁剪区域、透明度和 Z-order 是否发生变化？&lt;/li&gt;
+&lt;li&gt;App 是否已经提交新 Buffer？&lt;/li&gt;
+&lt;li&gt;SurfaceFlinger 选择了 Client Composition 还是 Device Composition？&lt;/li&gt;
+&lt;li&gt;黑色区域来自 Android Layer，还是出现在 HWC/显示驱动之后？&lt;/li&gt;
+&lt;li&gt;WindowManager、SurfaceFlinger 和录屏中的异常是否发生在同一时刻？&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Winscope 把 WindowManager、SurfaceFlinger、Transition、录屏等数据放到统一的时间线上，并提供层级树、属性面板和二维/三维可视化，从而把“屏幕闪了一下”转换为可以逐帧验证的系统状态变化。&lt;/p&gt;
+&lt;p&gt;典型适用场景包括：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;场景&lt;/th&gt;
+&lt;th&gt;重点数据&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;局部黑块、闪屏、花屏&lt;/td&gt;
+&lt;td&gt;Screen recording、SF Layers、SF Transactions、HWC&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;窗口突然消失或覆盖错误&lt;/td&gt;
+&lt;td&gt;WindowManager、SF Layers、Transitions&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;Activity 启动/退出动画异常&lt;/td&gt;
+&lt;td&gt;WindowManager、WM Shell Transitions、SF Transactions&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;多显示屏或虚拟显示异常&lt;/td&gt;
+&lt;td&gt;Screen recording、SF Virtual displays、Display 信息&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;输入法窗口位置或可见性异常&lt;/td&gt;
+&lt;td&gt;WindowManager、IME traces、SF Layers&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;物理屏异常但 Android 录屏正常&lt;/td&gt;
+&lt;td&gt;外部摄像机、HWC、显示驱动和供应商显示日志&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h2 id="2-总体架构"&gt;2. 总体架构&lt;/h2&gt;
+&lt;pre tabindex="0"&gt;&lt;code class="language-plantuml" data-lang="plantuml"&gt;@startuml
+!theme plain
+skinparam defaultFontName Arial
+actor Engineer as User
+box &amp;#34;开发机&amp;#34; #E8F5E9
+participant &amp;#34;Browser\nWinscope Web&amp;#34; as Web
+participant &amp;#34;Trace Processor\nWASM&amp;#34; as TP
+participant &amp;#34;Winscope Proxy\nlocalhost:5544&amp;#34; as Proxy
+participant &amp;#34;adb&amp;#34; as ADB
+end box
+box &amp;#34;Android Device&amp;#34; #E3F2FD
+participant &amp;#34;WindowManager\nsystem_server&amp;#34; as WM
+participant &amp;#34;WM Shell\nSystemUI&amp;#34; as Shell
+participant &amp;#34;SurfaceFlinger&amp;#34; as SF
+participant &amp;#34;screenrecord&amp;#34; as SR
+end box
+User -&amp;gt; Web: 选择 trace 类型并点击 Start trace
+Web -&amp;gt; Proxy: HTTP 请求 + Winscope token
+Proxy -&amp;gt; ADB: 执行设备发现和抓取命令
+ADB -&amp;gt; WM: 启动 WM trace
+ADB -&amp;gt; Shell: 启动 Transition trace
+ADB -&amp;gt; SF: 启动 Layers/Transactions trace
+ADB -&amp;gt; SR: 启动指定 Display 的录屏
+User -&amp;gt; Web: 点击 End trace
+Web -&amp;gt; Proxy: 请求停止并取回文件
+Proxy -&amp;gt; ADB: 停止、flush、pull
+ADB --&amp;gt; Proxy: trace / dump / MP4
+Proxy --&amp;gt; Web: 返回采集结果
+Web -&amp;gt; TP: 在浏览器中解析 Perfetto trace
+TP --&amp;gt; Web: 结构化表和时间戳
+Web --&amp;gt; User: 时间线、层级树、属性和画面
+@enduml
+&lt;/code&gt;&lt;/pre&gt;&lt;h3 id="21-web-前端"&gt;2.1 Web 前端&lt;/h3&gt;
+&lt;p&gt;Winscope 前端是 Angular/TypeScript 应用，主要负责：&lt;/p&gt;</description></item><item><title>Android Guest DMA-buf 内存分配调查 (SA8397)</title><link>https://ethen-cao.github.io/ethenslab/gunyah/android-guest-dma-buf-memory/</link><pubDate>Mon, 20 Apr 2026 14:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/android-guest-dma-buf-memory/</guid><description>&lt;h2 id="1-背景与结论速览"&gt;1. 背景与结论速览&lt;/h2&gt;
+&lt;p&gt;本文回答一个问题：在 &lt;strong&gt;PVM (Yocto Linux) + GVM (qcrosvm + Android Guest)&lt;/strong&gt; 架构的 SA8397 Cockpit 平台上，Android Guest 里的 &lt;strong&gt;audio / video / camera / graphics&lt;/strong&gt; 子系统是否都使用 dma-buf，分别&amp;quot;分配了多大&amp;quot;。&lt;/p&gt;
+&lt;p&gt;结论：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;是的，四大子系统在 GVM 内部都走 &lt;strong&gt;dma-buf&lt;/strong&gt; 框架，用户态通过 &lt;code&gt;/dev/dma_heap/*&lt;/code&gt; 申请，跨 VM 传递使用 &lt;strong&gt;HAB&lt;/strong&gt; 或 &lt;strong&gt;virtio-mmio&lt;/strong&gt; 通道。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;大部分堆不是静态预分配&lt;/strong&gt;——&lt;code&gt;qcom,system&lt;/code&gt; / &lt;code&gt;system&lt;/code&gt; 等 system heap 是按需从内核 page allocator 取，上限就是 Guest 剩余可用内存；只有 &lt;strong&gt;secure / QSEE / CMA&lt;/strong&gt; 型的 carveout 才在 device-tree 里有固定大小。&lt;/li&gt;
+&lt;li&gt;本次取样（设备 &lt;code&gt;d7df5883&lt;/code&gt;，处于运行中的座舱工况）GVM 内活跃 dma-buf 合计 &lt;strong&gt;≈ 4.40 GB / 5922 个&lt;/strong&gt;，主要由 GPU (KGSL/HGSL) 占用。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="2-gvm-中可用的-dma-heap"&gt;2. GVM 中可用的 DMA Heap&lt;/h2&gt;
+&lt;p&gt;GVM 的 Android 内核只暴露标准 &lt;code&gt;dma_heap&lt;/code&gt; 接口（&lt;strong&gt;没有&lt;/strong&gt; legacy ION，也&lt;strong&gt;没有&lt;/strong&gt; &lt;code&gt;debugfs/dma_heap&lt;/code&gt;）：&lt;/p&gt;</description></item><item><title>SA8797 / Gunyah 下 Android Guest 的 vCPU 拓扑、Linux Host 观测口径与实际 CPU 分配</title><link>https://ethen-cao.github.io/ethenslab/gunyah/android-guest-cpu-allocation-and-top/</link><pubDate>Wed, 08 Apr 2026 21:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/android-guest-cpu-allocation-and-top/</guid><description>&lt;p&gt;本文基于一次在 SA8797 车机上的实际排查，回答三个经常被混在一起的问题：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;Android guest 明明只跑了 &lt;code&gt;12&lt;/code&gt; 个 &lt;code&gt;yes&lt;/code&gt;，为什么 &lt;code&gt;top&lt;/code&gt; 头部还能看到 &lt;code&gt;1600%cpu&lt;/code&gt; 和较高的 &lt;code&gt;idle&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;Android guest 内部已经接近满载，为什么 Linux host 侧看到的总 &lt;code&gt;steal&lt;/code&gt; 只有约 &lt;code&gt;30%&lt;/code&gt; 出头。&lt;/li&gt;
+&lt;li&gt;当前平台上，Android guest 的 vCPU 数量、亲和性、优先级和时间片到底由哪一层决定。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;这三个问题分别对应：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;guest 内部的 vCPU 拓扑与 &lt;code&gt;top&lt;/code&gt; 展示口径&lt;/li&gt;
+&lt;li&gt;hypervisor 实际给 guest 的 wall-clock CPU 时间&lt;/li&gt;
+&lt;li&gt;Gunyah / Resource Manager 的静态配置与运行时调度属性&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;本文只保留已经通过源码和实机确认过的内容，不再使用旧现场里的过期假设。&lt;/p&gt;
+&lt;h2 id="一结论摘要"&gt;一、结论摘要&lt;/h2&gt;
+&lt;p&gt;当前车机环境下，可以先记住下面 8 个结论：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;Linux host 当前可见 &lt;code&gt;18&lt;/code&gt; 个 CPU，&lt;code&gt;0-17&lt;/code&gt; 全部 online。&lt;/li&gt;
+&lt;li&gt;Android guest 当前 &lt;code&gt;possible=0-15&lt;/code&gt;、&lt;code&gt;present=0-15&lt;/code&gt;，但 &lt;code&gt;online=0-11&lt;/code&gt;，也就是只启用了 &lt;code&gt;12&lt;/code&gt; 个 vCPU。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;maxcpus=12&lt;/code&gt; 来自 Android guest 的启动参数，因此 &lt;code&gt;16&lt;/code&gt; 个 vCPU 节点里只有前 &lt;code&gt;12&lt;/code&gt; 个在线。&lt;/li&gt;
+&lt;li&gt;当前 &lt;code&gt;gvm.slice&lt;/code&gt; 的生效 CPU 集合是 &lt;code&gt;0-17&lt;/code&gt;；Linux cgroup 没有表现出把 guest 固定在 &lt;code&gt;12&lt;/code&gt; 个 host CPU 上的行为。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;gvm.slice/cpu.max = max 100000&lt;/code&gt;，&lt;code&gt;cpu.stat&lt;/code&gt; 中 &lt;code&gt;nr_throttled = 0&lt;/code&gt;，因此 Linux cgroup 没有 CPU quota throttle。&lt;/li&gt;
+&lt;li&gt;Android guest 的 vCPU 调度属性来自 &lt;code&gt;autoghgvm&lt;/code&gt; 镜像里的 VM 配置：&lt;code&gt;affinity=&amp;quot;pinned&amp;quot;&lt;/code&gt;、&lt;code&gt;sched-priority=0&lt;/code&gt;、&lt;code&gt;sched-timeslice=5000us&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;upstream Gunyah RM 的调度模型里，guest 的 &lt;code&gt;sched-priority&lt;/code&gt; 是相对 owner VM 的偏移量。当前配置下，可以确定 Android guest 使用 &lt;code&gt;5ms&lt;/code&gt; 时间片，且其有效优先级与 owner VM 相同；结合 HLOS/root VM 的默认优先级 &lt;code&gt;32&lt;/code&gt;，当前场景下可将 guest 的有效优先级理解为 &lt;code&gt;32&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;纯 CPU 压测时，guest 实际拿到的物理 CPU 时间主要体现在 Linux host 的 &lt;code&gt;cpu6-17&lt;/code&gt; 上，&lt;code&gt;steal&lt;/code&gt; 约 &lt;code&gt;33.31%&lt;/code&gt;，折算为约 &lt;code&gt;6&lt;/code&gt; 个 host-core 的 wall-clock。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;换句话说，现场现象不是一个问题，而是两个问题叠加：&lt;/p&gt;</description></item><item><title>Linux trace-cmd 原理与分析技巧</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/trace-cmd/</link><pubDate>Sun, 15 Mar 2026 22:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/trace-cmd/</guid><description>&lt;h2 id="1-为什么要学-trace-cmd"&gt;1. 为什么要学 trace-cmd&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;trace-cmd&lt;/code&gt; 是 Linux 内核 &lt;code&gt;ftrace&lt;/code&gt; 能力的一层用户态封装。它最适合回答这类问题：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;某个线程为什么长时间没有运行&lt;/li&gt;
+&lt;li&gt;某个进程为什么进入 &lt;code&gt;D&lt;/code&gt; 状态&lt;/li&gt;
+&lt;li&gt;某段时间 CPU 在跑谁&lt;/li&gt;
+&lt;li&gt;哪个锁、哪个等待链把系统拖慢了&lt;/li&gt;
+&lt;li&gt;某次 watchdog timeout 前后，系统到底发生了什么&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;如果说日志更像“应用自己说了什么”，那么 &lt;code&gt;trace-cmd&lt;/code&gt; 更像“内核真实记录了什么”。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="2-trace-cmd-的基本原理"&gt;2. trace-cmd 的基本原理&lt;/h2&gt;
+&lt;h3 id="21-本质上它是-ftrace-的采集器"&gt;2.1 本质上它是 ftrace 的采集器&lt;/h3&gt;
+&lt;p&gt;Linux 内核里有一套 &lt;code&gt;ftrace&lt;/code&gt;/tracepoint 机制。内核在调度、锁、中断、块设备、文件系统、电源等关键路径上埋了很多事件点，例如：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;sched:sched_switch&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;sched:sched_wakeup&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;irq:*&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;block:*&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;syscalls:*&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;workqueue:*&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;code&gt;trace-cmd record&lt;/code&gt; 的工作就是：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;打开内核 trace buffer&lt;/li&gt;
+&lt;li&gt;选择要采集的 tracepoint&lt;/li&gt;
+&lt;li&gt;持续把事件写入 trace buffer&lt;/li&gt;
+&lt;li&gt;结束后把数据导出成 &lt;code&gt;trace.dat&lt;/code&gt;&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;随后再用：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;trace-cmd report&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;trace-cmd extract&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;kernelshark&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;去消费这些数据。&lt;/p&gt;
+&lt;h3 id="22-它记录的不是进程快照而是事件流"&gt;2.2 它记录的不是“进程快照”，而是“事件流”&lt;/h3&gt;
+&lt;p&gt;这点很重要。&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;trace-cmd&lt;/code&gt; 不是在某个时间点拍一张系统照片，而是记录“什么时候发生了什么事件”。因此分析时要建立时间线，而不是只盯某一条日志。&lt;/p&gt;
+&lt;p&gt;例如：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;1719.423841&lt;/code&gt;：&lt;code&gt;sched_waking&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;1719.423845&lt;/code&gt;：&lt;code&gt;sched_wakeup&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;1719.423852&lt;/code&gt;：&lt;code&gt;sched_switch&lt;/code&gt; 进入 &lt;code&gt;D&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;1724.132573&lt;/code&gt;：被唤醒&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;把这些连起来，才能知道一个线程是“被调度慢”还是“卡在不可中断睡眠里”。&lt;/p&gt;</description></item><item><title>如何分析 dumpsys gfxinfo 卡顿数据</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/gfxinfo_jank_analysis/</link><pubDate>Mon, 29 Sep 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/gfxinfo_jank_analysis/</guid><description>&lt;p&gt;&lt;code&gt;adb shell dumpsys gfxinfo &amp;lt;package&amp;gt;&lt;/code&gt; 是 Android 分析 UI 卡顿的第一手数据来源。它输出的统计看起来简单，但里面埋了不少反直觉的坑 —— 最典型的就是「P50=15ms 明明在 16.67ms 帧预算之内，为什么 Janky frames 却高达 97%」。本文用一个真实 Launcher 样本，把这些字段逐一拆开。&lt;/p&gt;
+&lt;h2 id="1-样本数据"&gt;1. 样本数据&lt;/h2&gt;
+&lt;p&gt;以下是 &lt;code&gt;dumpsys gfxinfo com.company.cockpit.launcher&lt;/code&gt; 的一段实测输出（节选）：&lt;/p&gt;
+&lt;pre tabindex="0"&gt;&lt;code&gt;UID: 1000
+Package: com.company.cockpit.launcher
+Total frames rendered: 29205
+Janky frames: 28441 (97.38%)
+50th percentile: 15ms
+90th percentile: 16ms
+95th percentile: 17ms
+99th percentile: 18ms
+Number Missed Vsync: 2
+Number High input latency: 17
+Number Slow UI thread: 2
+Number Slow bitmap uploads: 0
+Number Slow issue draw commands: 28355
+Number Frame deadline missed: 28441
+HISTOGRAM: ... 14ms=9672 15ms=10787 16ms=3795 17ms=1125 18ms=560 ...
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;从表面看：&lt;/p&gt;</description></item></channel></rss>

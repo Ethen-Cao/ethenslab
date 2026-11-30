@@ -11,7 +11,7 @@
 - 生成 HTML 自包含，不依赖 skill 安装路径或远端 CDN。父文章使用的公共高度适配脚本从 `assets/embed.js` 复制到站点可发布位置，例如 `static/diagrams/embed.js`；同页只加载一次，优先由已有模板统一加载。
 - `docs/` 是 Hugo 构建产物，不手工修改。
 - iframe、适配脚本和备用链接使用与实际文章 URL 对应的相对路径。`../` 数量等于文章 URL 在 `/ethenslab/` 后的层数；存在自定义 URL 时以实际 URL 为准，不只数源文件目录。
-- 例如 `content/gunyah/foo.md` 的通常 URL 是 `/ethenslab/gunyah/foo/`，引用 `../../diagrams/<name>.html`；`content/android-dev/media/foo.md` 通常引用 `../../../diagrams/<name>.html`。发布 URL 不包含 `static/`。
+- 例如 `content/platform/foo.md` 的默认 URL 是 `/ethenslab/platform/foo/`，引用 `../../diagrams/<name>.html`。迁移时保留了 `/ethenslab/android-dev/media/foo/` 的文章仍使用 `../../../diagrams/<name>.html`。发布 URL 省略 `static/`。
 
 ## Build for the article
 

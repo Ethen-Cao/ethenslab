@@ -9,6 +9,46 @@
         }
     }
 
+    const articleFilter = document.querySelector("[data-article-filter]");
+    if (articleFilter) {
+        const controls = articleFilter.querySelector("[data-category-controls]");
+        const count = articleFilter.querySelector("[data-filter-count]");
+        const buttons = Array.from(controls.querySelectorAll("button[data-category]"));
+        const categories = new Set(buttons.map(button => button.dataset.category));
+        const articles = Array.from(articleFilter.querySelectorAll("[data-categories]"), element => ({
+            element,
+            categories: JSON.parse(element.dataset.categories)
+        }));
+        function updateFilter() {
+            const selection = new URL(location.href).searchParams.get("category");
+            const category = categories.has(selection) ? selection : "";
+            let visible = 0;
+            for (const article of articles) {
+                const matches = !category || article.categories.includes(category);
+                article.element.hidden = !matches;
+                if (matches) visible++;
+            }
+            for (const button of buttons) {
+                button.setAttribute("aria-pressed", String(button.dataset.category === category));
+            }
+            count.textContent = `${visible} 篇`;
+        }
+
+        controls.addEventListener("click", event => {
+            const button = event.target.closest("button[data-category]");
+            if (!button || button.getAttribute("aria-pressed") === "true") return;
+            const url = new URL(location.href);
+            const category = button.dataset.category;
+            if (category) url.searchParams.set("category", category);
+            else url.searchParams.delete("category");
+            history.pushState(null, "", url);
+            updateFilter();
+        });
+        window.addEventListener("popstate", updateFilter);
+        updateFilter();
+        controls.hidden = false;
+    }
+
     const doc = document.querySelector(".clean-doc");
     if (!doc) return;
 

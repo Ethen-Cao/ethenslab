@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>通信与接口 on Ethen 的实验室</title><link>https://ethen-cao.github.io/ethenslab/categories/%E9%80%9A%E4%BF%A1%E4%B8%8E%E6%8E%A5%E5%8F%A3/</link><description>Recent content in 通信与接口 on Ethen 的实验室</description><generator>Hugo</generator><language>zh</language><lastBuildDate>Wed, 11 Nov 2026 17:40:00 +0800</lastBuildDate><atom:link href="https://ethen-cao.github.io/ethenslab/categories/%E9%80%9A%E4%BF%A1%E4%B8%8E%E6%8E%A5%E5%8F%A3/index.xml" rel="self" type="application/rss+xml"/><item><title>Android 16 网络流量计量：eBPF 计费机制与平台落地</title><link>https://ethen-cao.github.io/ethenslab/android-dev/network/android16-network-traffic-accounting/</link><pubDate>Wed, 11 Nov 2026 17:40:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/network/android16-network-traffic-accounting/</guid><description>&lt;p&gt;Android 16 的流量计量已经完全不依赖 iptables 或 &lt;code&gt;/proc/net/xt_qtaguid&lt;/code&gt;，而是由 &lt;strong&gt;cgroup v2 + eBPF&lt;/strong&gt; 在内核 socket/IP 层完成逐包归属，再由 &lt;code&gt;netd&lt;/code&gt; 与 &lt;code&gt;NetworkStatsService&lt;/code&gt; 换图读取、按时间桶持久化，最终通过 &lt;code&gt;TrafficStats&lt;/code&gt;、&lt;code&gt;NetworkStatsManager&lt;/code&gt; 和 &lt;code&gt;dumpsys netstats&lt;/code&gt; 对外提供数据。&lt;/p&gt;
+&lt;p&gt;本文以 Android 16（25Q4，API 36）源码基线为主，说明这套机制的挂载点、统计维度、数据通路、权限模型和常见坑，并在最后一节给出平台侧的落地与验证方法。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="0-摘要tldr"&gt;0. 摘要（TL;DR）&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;Android 16 的流量计量不是 iptables 规则计数，也不是旧的 &lt;code&gt;/proc/net/xt_qtaguid&lt;/code&gt;，而是 &lt;strong&gt;cgroup v2 + eBPF&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;内核在 cgroup 的 IP 出入口挂两个 &lt;code&gt;BPF_PROG_TYPE_CGROUP_SKB&lt;/code&gt; 程序；每个 skb 经过时，按 &lt;strong&gt;socket 的 UID&lt;/strong&gt; 把 &lt;code&gt;{rx/tx bytes, packets}&lt;/code&gt; 累加到 BPF hash map。&lt;/li&gt;
+&lt;li&gt;统计维度是 &lt;strong&gt;UID + 接口 + tag + counterSet（前台/后台）+ 方向&lt;/strong&gt;；&lt;strong&gt;没有 PID&lt;/strong&gt;，所以能到「应用/UID」，不能直接到「进程」。&lt;/li&gt;
+&lt;li&gt;用户态由 &lt;strong&gt;netbpfload/netd + NetworkStatsService&lt;/strong&gt; 完成加载、挂载、换图、读取、2 小时桶持久化；对外暴露 &lt;code&gt;TrafficStats&lt;/code&gt;、&lt;code&gt;NetworkStatsManager&lt;/code&gt;、&lt;code&gt;dumpsys netstats&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;关键设计是 &lt;strong&gt;A/B 双缓冲 + &lt;code&gt;synchronize_rcu&lt;/code&gt;&lt;/strong&gt;：读旧图、写新图，避免清图时丢包。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h2 id="1-背景与演进"&gt;1. 背景与演进&lt;/h2&gt;
+&lt;h3 id="11-为什么需要内核级计量"&gt;1.1 为什么需要内核级计量&lt;/h3&gt;
+&lt;p&gt;应用层无法可靠统计流量：进程可能崩溃、绕过 Java 层、使用 native socket、共享 socket、或通过代理转发。Android 需要在&lt;strong&gt;内核 socket/IP 层&lt;/strong&gt;对每个包做归属判定，才能覆盖 Java 应用、native daemon、系统服务，并支撑流量套餐、后台限制、流量看板等能力。&lt;/p&gt;</description></item><item><title>Android Binder 通信模型与内存管理机制详解</title><link>https://ethen-cao.github.io/ethenslab/android-dev/basic-communication-mechanism/binder/</link><pubDate>Thu, 28 Aug 2025 14:30:02 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/basic-communication-mechanism/binder/</guid><description>&lt;p&gt;Binder 是 Android 系统中进程间通信（IPC）的基石。不同于 Linux 传统的管道、Socket 或共享内存，Binder 提供了一种基于 C/S 架构、支持对象传输且内存高效的通信机制。&lt;/p&gt;
+&lt;p&gt;本文档将深入剖析 Binder 的同步/异步通信模型、线程调度策略以及内核层的内存管理机制。&lt;/p&gt;
+&lt;h2 id="1-通信模型概述"&gt;1. 通信模型概述&lt;/h2&gt;
+&lt;p&gt;Binder 驱动通过 &lt;code&gt;ioctl&lt;/code&gt; 系统调用与用户空间交互。根据事务标志位（Flags），通信模式主要分为两类。&lt;/p&gt;
+&lt;h3 id="11-同步通信-synchronous"&gt;1.1 同步通信 (Synchronous)&lt;/h3&gt;
+&lt;p&gt;这是 Binder 的默认通信模式。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;流程&lt;/strong&gt;：Client 发起调用后，其线程会被挂起（Blocked），进入等待状态。Binder 驱动唤醒 Server 端线程处理请求。Server 处理完毕并将结果写入驱动后，驱动唤醒 Client 线程，Client 获取返回值继续执行。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;特性&lt;/strong&gt;：&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;强一致性&lt;/strong&gt;：Client 确切知道 Server 何时处理完毕。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;优先级继承&lt;/strong&gt;：为防止优先级反转，驱动会将 Client 线程的优先级临时“借”给 Server 线程。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;资源限制&lt;/strong&gt;：受限于调用栈深度和线程池大小，过多的同步链调用可能导致死锁或 watchdog 超时。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h4 id="同步通信线程调度与优先级继承"&gt;同步通信线程调度与优先级继承&lt;/h4&gt;
+&lt;p&gt;在同步通信（Synchronous IPC）中，Client 端发起请求后会进入阻塞状态（Blocked），直到 Server 端返回结果。Binder 驱动在此过程中扮演了“调度员”的角色，不仅负责数据的传递，还负责协调双方线程的执行状态和优先级。&lt;/p&gt;
+&lt;h5 id="核心机制"&gt;核心机制&lt;/h5&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;阻塞等待&lt;/strong&gt;：Client 线程调用 &lt;code&gt;ioctl&lt;/code&gt; 发送事务后，会在内核中休眠，等待 Server 的回复（Reply）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;优先级继承&lt;/strong&gt;：如果 Client 的优先级高于 Server 线程，Binder 驱动会将 Server 线程的优先级临时提升至与 Client 一致，以避免“优先级反转”问题。当 Server 处理完请求后，恢复原优先级。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;线程栈管理&lt;/strong&gt;：Binder 驱动维护了 &lt;code&gt;transaction_stack&lt;/code&gt;，用于追踪跨进程调用的嵌套关系（如 A-&amp;gt;B-&amp;gt;C），确保回复能正确层层返回。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h5 id="同步通信时序图"&gt;同步通信时序图&lt;/h5&gt;
+&lt;p&gt;下图展示了一个完整的同步调用闭环：Client 发送请求 -&amp;gt; Server 被唤醒处理 -&amp;gt; Server 返回结果 -&amp;gt; Client 被唤醒。&lt;/p&gt;</description></item><item><title>Protocol Buffers (Protobuf) 技术指南</title><link>https://ethen-cao.github.io/ethenslab/android-dev/debug/protocol_buffers/</link><pubDate>Wed, 27 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/debug/protocol_buffers/</guid><description>&lt;h2 id="1-简介"&gt;1. 简介&lt;/h2&gt;
+&lt;p&gt;&lt;strong&gt;Protocol Buffers&lt;/strong&gt; (简称 Protobuf) 是 Google 开发的一种语言无关、平台无关、可扩展的&lt;strong&gt;序列化结构数据&lt;/strong&gt;的机制。&lt;/p&gt;
+&lt;p&gt;相比于 XML 和 JSON，Protobuf 的主要特点是：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;体积更小&lt;/strong&gt;：二进制格式，数据紧凑。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;速度更快&lt;/strong&gt;：解析和序列化速度极快。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;强类型&lt;/strong&gt;：通过 &lt;code&gt;.proto&lt;/code&gt; 文件定义数据结构，编译时自动生成代码。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;兼容性&lt;/strong&gt;：良好的向后兼容性支持。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;在 Android 系统中，Protobuf 被广泛用于 StatsD (指标上报)、Incidentd (事故报告)、Binder IPC 数据传输等场景。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="2-工作流程与架构"&gt;2. 工作流程与架构&lt;/h2&gt;
+&lt;p&gt;Protobuf 的核心工作流分为：&lt;strong&gt;定义&lt;/strong&gt;、&lt;strong&gt;编译&lt;/strong&gt;、&lt;strong&gt;使用&lt;/strong&gt;、&lt;strong&gt;序列化/反序列化&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/Protobuf.png" alt="" /&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="3-语法指南-proto"&gt;3. 语法指南 (.proto)&lt;/h2&gt;
+&lt;p&gt;目前主流版本为 &lt;strong&gt;proto3&lt;/strong&gt;。以下是一个典型的 &lt;code&gt;.proto&lt;/code&gt; 文件示例。&lt;/p&gt;
+&lt;h3 id="31-基础结构"&gt;3.1 基础结构&lt;/h3&gt;
+&lt;p&gt;创建一个名为 &lt;code&gt;car_event.proto&lt;/code&gt; 的文件：&lt;/p&gt;
+&lt;div class="highlight"&gt;&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"&gt;&lt;code class="language-protobuf" data-lang="protobuf"&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// 1. 指定语法版本 (必须)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;syntax&lt;/span&gt; &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#e6db74"&gt;&amp;#34;proto3&amp;#34;&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// 2. 定义包名 (防止命名冲突)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#f92672"&gt;package&lt;/span&gt; com.example.cockpit;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// 3. 配置生成选项 (Java相关)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;option&lt;/span&gt; java_package &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#e6db74"&gt;&amp;#34;com.example.cockpit.proto&amp;#34;&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 生成的Java包路径
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;option&lt;/span&gt; java_outer_classname &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#e6db74"&gt;&amp;#34;CarEventProto&amp;#34;&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 生成的Java外层类名
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// 4. 定义消息 (Message)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;message&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;VehicleStatus&lt;/span&gt; {
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 字段格式: 类型 字段名 = 字段编号;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 标量类型
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;int32&lt;/span&gt; speed &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;1&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 整数
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;string&lt;/span&gt; vin_code &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;2&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 字符串
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;bool&lt;/span&gt; is_moving &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;3&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 布尔值
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 枚举类型
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;enum&lt;/span&gt; Gear {
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_UNKNOWN &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;0&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// proto3 枚举第一个值必须为0
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_P &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;1&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_R &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;2&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_N &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;3&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_D &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;4&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; }
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; Gear current_gear &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;4&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 嵌套消息
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; EngineInfo engine &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;5&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 数组 (Repeated)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;repeated&lt;/span&gt; &lt;span style="color:#66d9ef"&gt;string&lt;/span&gt; error_codes &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;6&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 相当于 List&amp;lt;String&amp;gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;}
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;message&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;EngineInfo&lt;/span&gt; {
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;float&lt;/span&gt; rpm &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;1&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;float&lt;/span&gt; temperature &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;2&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;}
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id="32-关键概念"&gt;3.2 关键概念&lt;/h3&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;字段编号 (Field Number)&lt;/strong&gt;：例如 &lt;code&gt;speed = 1&lt;/code&gt; 中的 &lt;code&gt;1&lt;/code&gt;。
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;非常重要&lt;/strong&gt;：这是二进制数据中字段的唯一标识，而不是字段名。&lt;/li&gt;
+&lt;li&gt;一旦数据投入使用，&lt;strong&gt;绝对不能修改&lt;/strong&gt;已存在字段的编号。&lt;/li&gt;
+&lt;li&gt;1~15 占用 1 个字节，16~2047 占用 2 个字节（建议将频繁使用的字段放在 1~15）。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;类型映射&lt;/strong&gt;：
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;int32/int64&lt;/code&gt; -&amp;gt; Java &lt;code&gt;int/long&lt;/code&gt;, C++ &lt;code&gt;int32_t/int64_t&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;string&lt;/code&gt; -&amp;gt; Java &lt;code&gt;String&lt;/code&gt;, C++ &lt;code&gt;std::string&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;bool&lt;/code&gt; -&amp;gt; Java &lt;code&gt;boolean&lt;/code&gt;, C++ &lt;code&gt;bool&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;hr&gt;
+&lt;h2 id="4-编译方法"&gt;4. 编译方法&lt;/h2&gt;
+&lt;p&gt;将 &lt;code&gt;.proto&lt;/code&gt; 文件转换为目标语言代码。&lt;/p&gt;</description></item></channel></rss>

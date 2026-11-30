@@ -1,0 +1,2596 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>软硬件平台 on Ethen 的实验室</title><link>https://ethen-cao.github.io/ethenslab/platform/</link><description>Recent content in 软硬件平台 on Ethen 的实验室</description><generator>Hugo</generator><language>zh</language><lastBuildDate>Tue, 24 Nov 2026 00:00:00 +0000</lastBuildDate><atom:link href="https://ethen-cao.github.io/ethenslab/platform/index.xml" rel="self" type="application/rss+xml"/><item><title>Android 16 网络流量计量：eBPF 计费机制与平台落地</title><link>https://ethen-cao.github.io/ethenslab/android-dev/network/android16-network-traffic-accounting/</link><pubDate>Wed, 11 Nov 2026 17:40:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/network/android16-network-traffic-accounting/</guid><description>&lt;p&gt;Android 16 的流量计量已经完全不依赖 iptables 或 &lt;code&gt;/proc/net/xt_qtaguid&lt;/code&gt;，而是由 &lt;strong&gt;cgroup v2 + eBPF&lt;/strong&gt; 在内核 socket/IP 层完成逐包归属，再由 &lt;code&gt;netd&lt;/code&gt; 与 &lt;code&gt;NetworkStatsService&lt;/code&gt; 换图读取、按时间桶持久化，最终通过 &lt;code&gt;TrafficStats&lt;/code&gt;、&lt;code&gt;NetworkStatsManager&lt;/code&gt; 和 &lt;code&gt;dumpsys netstats&lt;/code&gt; 对外提供数据。&lt;/p&gt;
+&lt;p&gt;本文以 Android 16（25Q4，API 36）源码基线为主，说明这套机制的挂载点、统计维度、数据通路、权限模型和常见坑，并在最后一节给出平台侧的落地与验证方法。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="0-摘要tldr"&gt;0. 摘要（TL;DR）&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;Android 16 的流量计量不是 iptables 规则计数，也不是旧的 &lt;code&gt;/proc/net/xt_qtaguid&lt;/code&gt;，而是 &lt;strong&gt;cgroup v2 + eBPF&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;内核在 cgroup 的 IP 出入口挂两个 &lt;code&gt;BPF_PROG_TYPE_CGROUP_SKB&lt;/code&gt; 程序；每个 skb 经过时，按 &lt;strong&gt;socket 的 UID&lt;/strong&gt; 把 &lt;code&gt;{rx/tx bytes, packets}&lt;/code&gt; 累加到 BPF hash map。&lt;/li&gt;
+&lt;li&gt;统计维度是 &lt;strong&gt;UID + 接口 + tag + counterSet（前台/后台）+ 方向&lt;/strong&gt;；&lt;strong&gt;没有 PID&lt;/strong&gt;，所以能到「应用/UID」，不能直接到「进程」。&lt;/li&gt;
+&lt;li&gt;用户态由 &lt;strong&gt;netbpfload/netd + NetworkStatsService&lt;/strong&gt; 完成加载、挂载、换图、读取、2 小时桶持久化；对外暴露 &lt;code&gt;TrafficStats&lt;/code&gt;、&lt;code&gt;NetworkStatsManager&lt;/code&gt;、&lt;code&gt;dumpsys netstats&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;关键设计是 &lt;strong&gt;A/B 双缓冲 + &lt;code&gt;synchronize_rcu&lt;/code&gt;&lt;/strong&gt;：读旧图、写新图，避免清图时丢包。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h2 id="1-背景与演进"&gt;1. 背景与演进&lt;/h2&gt;
+&lt;h3 id="11-为什么需要内核级计量"&gt;1.1 为什么需要内核级计量&lt;/h3&gt;
+&lt;p&gt;应用层无法可靠统计流量：进程可能崩溃、绕过 Java 层、使用 native socket、共享 socket、或通过代理转发。Android 需要在&lt;strong&gt;内核 socket/IP 层&lt;/strong&gt;对每个包做归属判定，才能覆盖 Java 应用、native daemon、系统服务，并支撑流量套餐、后台限制、流量看板等能力。&lt;/p&gt;</description></item><item><title>ART 类加载过程：从 ClassFile 和 DEX 到类初始化</title><link>https://ethen-cao.github.io/ethenslab/android-dev/art/art-class-loading/</link><pubDate>Tue, 24 Nov 2026 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/art/art-class-loading/</guid><description>对照 JVM 类文件规范、Android DEX 格式与 ART ClassLinker 源码，理解类查找、定义、链接、验证、解析与初始化。</description></item><item><title>SA8397 HAB 通信机制与服务开发</title><link>https://ethen-cao.github.io/ethenslab/gunyah/hab-communication-wiki/</link><pubDate>Wed, 21 Oct 2026 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/hab-communication-wiki/</guid><description>HAB 通道模型、VirtIO/vhost 传输、内存管理与通信时序，以及显示后端实例和 PVM/GVM 用户态服务开发</description></item><item><title>Gunyah 下 VIDC 架构与实现原理</title><link>https://ethen-cao.github.io/ethenslab/gunyah/gunyah-vidc-architecture/</link><pubDate>Tue, 13 Oct 2026 00:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/gunyah-vidc-architecture/</guid><description>解析 SA8397 平台 Android GVM 与 Linux PVM 的 VIDC 软件架构、Codec2 调用链、跨虚拟机会话管理、HFI 队列及缓冲区机制。</description></item><item><title>Android 显示架构深度剖析：HDCP 级别获取机制与 DSI / DP 显示接口核心差异</title><link>https://ethen-cao.github.io/ethenslab/android-dev/display/hdcp-level-and-display-interfaces/</link><pubDate>Mon, 12 Oct 2026 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/display/hdcp-level-and-display-interfaces/</guid><description>&lt;h1 id="android-显示架构深度剖析hdcp-级别获取机制与-dsi--dp-显示接口核心差异"&gt;Android 显示架构深度剖析：HDCP 级别获取机制与 DSI / DP 显示接口核心差异&lt;/h1&gt;
+&lt;blockquote&gt;
+&lt;p&gt;&lt;strong&gt;文档版本&lt;/strong&gt;: 1.0.0 (Comprehensive Edition)&lt;br&gt;
+&lt;strong&gt;适用平台&lt;/strong&gt;: Android 10 ~ Android 15 (AOSP 手机/平板、Android Automotive OS 车载中控及多屏系统、高通 SA8155/SA8295 智能座舱虚拟机 GVM 架构)&lt;br&gt;
+&lt;strong&gt;核心模块&lt;/strong&gt;: &lt;code&gt;android.media.MediaDrm&lt;/code&gt;、Widevine CDM (&lt;code&gt;libwvdrmengine.so&lt;/code&gt;)、OEMCrypto (&lt;code&gt;liboemcrypto.so&lt;/code&gt;)、Display HAL / HWC、MIPI DSI、DisplayPort (DP / eDP)、SerDes (GMSL / FPD-Link)&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;hr&gt;
+&lt;h2 id="目录"&gt;目录&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="#android-%e6%98%be%e7%a4%ba%e6%9e%b6%e6%9e%84%e6%b7%b1%e5%ba%a6%e5%89%96%e6%9e%90hdcp-%e7%ba%a7%e5%88%ab%e8%8e%b7%e5%8f%96%e6%9c%ba%e5%88%b6%e4%b8%8e-dsi--dp-%e6%98%be%e7%a4%ba%e6%8e%a5%e5%8f%a3%e6%a0%b8%e5%bf%83%e5%b7%ae%e5%bc%82"&gt;Android 显示架构深度剖析：HDCP 级别获取机制与 DSI / DP 显示接口核心差异&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="#%e7%9b%ae%e5%bd%95"&gt;目录&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#1-%e9%97%ae%e9%a2%98%e8%83%8c%e6%99%af%e4%b8%8e%e6%a0%b8%e5%bf%83%e5%8f%8d%e5%b8%b8%e7%8e%b0%e8%b1%a1"&gt;1. 问题背景与核心反常现象&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#2-hdcp-%e4%bf%9d%e6%8a%a4%e6%9c%ba%e5%88%b6%e4%b8%8e-drm-%e4%b8%9a%e5%8a%a1%e5%86%b3%e7%ad%96%e6%a8%a1%e5%9e%8b"&gt;2. HDCP 保护机制与 DRM 业务决策模型&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="#21-hdcp-%e5%8d%8f%e8%ae%ae%e6%bc%94%e8%bf%9b%e4%b8%8e%e7%ad%89%e7%ba%a7%e7%9f%a9%e9%98%b5"&gt;2.1 HDCP 协议演进与等级矩阵&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#22-max-hdcp-%e4%b8%8e-current-hdcp-%e7%9a%84%e6%9c%a8%e6%a1%b6%e5%8d%8f%e5%95%86"&gt;2.2 Max HDCP 与 Current HDCP 的“木桶协商”&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#23-drm-%e8%be%93%e5%87%ba%e4%bf%9d%e6%8a%a4%e7%ad%96%e7%95%a5output-protection-policy%e5%af%b9%e5%88%86%e8%be%a8%e7%8e%87%e7%9a%84%e8%a3%81%e5%86%b3"&gt;2.3 DRM 输出保护策略（Output Protection Policy）对分辨率的裁决&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#3-android-hdcp-%e7%ba%a7%e5%88%ab%e8%8e%b7%e5%8f%96%e5%85%a8%e9%93%be%e8%b7%af%e6%ba%90%e7%a0%81%e5%89%96%e6%9e%90"&gt;3. Android HDCP 级别获取全链路源码剖析&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="#31-%e5%85%a8%e6%99%af%e8%b0%83%e7%94%a8%e6%97%b6%e5%ba%8f%e5%9b%be"&gt;3.1 全景调用时序图&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#32-framework-%e5%b1%82mediadrm-%e4%b8%8e-hdcplevel-%e6%9e%9a%e4%b8%be"&gt;3.2 Framework 层：MediaDrm 与 @HdcpLevel 枚举&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#33-hidl--aidl-hal-%e5%b1%82wvdrmplugin-%e7%8a%b6%e6%80%81%e6%98%a0%e5%b0%84"&gt;3.3 HIDL / AIDL HAL 层：WVDrmPlugin 状态映射&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#34-cdm-%e6%a0%b8%e5%bf%83%e5%bc%95%e6%93%8ecdmengine-%e4%b8%8e-maphdcpversion"&gt;3.4 CDM 核心引擎：CdmEngine 与 MapHdcpVersion&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#35-tee-%e5%ae%89%e5%85%a8%e5%b1%82oemcryptocenc-%e8%a7%84%e8%8c%83%e4%b8%8e-hdcp_no_digital_output"&gt;3.5 TEE 安全层：OEMCryptoCENC 规范与 HDCP_NO_DIGITAL_OUTPUT&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#4-%e7%89%a9%e7%90%86%e6%98%be%e7%a4%ba%e6%8e%a5%e5%8f%a3%e5%af%b9%e5%86%b3mipi-dsi-vs-displayport-dp--edp"&gt;4. 物理显示接口对决：MIPI DSI vs DisplayPort (DP / eDP)&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="#41-%e6%a0%b8%e5%bf%83%e6%8a%80%e6%9c%af%e6%8c%87%e6%a0%87%e5%af%b9%e6%af%94%e7%9f%a9%e9%98%b5"&gt;4.1 核心技术指标对比矩阵&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#42-mipi-dsi-%e6%9e%b6%e6%9e%84%e5%8d%8f%e8%ae%ae%e7%89%a9%e7%90%86%e5%b1%82%e4%b8%8e%e8%bd%a6%e8%bd%bd%e8%b5%b0%e7%ba%bf%e5%b1%80%e9%99%90"&gt;4.2 MIPI DSI 架构：协议、物理层与车载走线局限&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#43-displayport-%e6%9e%b6%e6%9e%84%e5%be%ae%e5%8c%85%e4%bc%a0%e8%be%93aux-%e6%8f%a1%e6%89%8b%e4%b8%8e-mst-%e8%8f%8a%e8%8a%b1%e9%93%be"&gt;4.3 DisplayPort 架构：微包传输、AUX 握手与 MST 菊花链&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#44-dp-%e7%9a%84%e5%a4%96%e7%bd%ae%e5%bd%a2%e6%80%81%e4%b8%8e-hdmi-%e4%ba%92%e8%bd%ac%e6%9c%ba%e5%88%b6dp-%e4%b8%8e-type-c-dp-alt-mode"&gt;4.4 DP 的外置形态与 HDMI 互转机制（DP++ 与 Type-C DP Alt Mode）&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="#-%e5%b8%b8%e8%a7%81%e7%89%a9%e7%90%86%e6%8e%a5%e5%8f%a3%e5%bd%a2%e6%80%81"&gt;① 常见物理接口形态&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#-dp-%e4%b8%8e-hdmi-%e7%9a%84%e4%ba%92%e9%80%9a%e6%9c%ba%e5%88%b6"&gt;② DP 与 HDMI 的互通机制&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#5-drm-%e5%ae%89%e5%85%a8%e6%a8%a1%e5%9e%8b%e5%86%85%e5%b1%8f%e5%85%8d-hdcp-%e4%b8%8e%e5%a4%96%e5%b1%8f%e5%bc%ba%e6%a0%a1%e9%aa%8c%e7%9a%84%e6%9c%ac%e8%b4%a8%e5%93%b2%e5%ad%a6"&gt;5. DRM 安全模型：内屏免 HDCP 与外屏强校验的本质哲学&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="#51-svpsecure-video-path%e5%85%a8%e6%b5%81%e7%a8%8b%e6%95%b0%e6%8d%ae%e9%80%9a%e8%b7%af"&gt;5.1 SVP（Secure Video Path）全流程数据通路&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#52-%e4%b8%ba%e4%bb%80%e4%b9%88-dsi-%e5%86%85%e9%83%a8%e5%b1%8f%e5%85%8d-hdcp"&gt;5.2 为什么 DSI 内部屏免 HDCP？&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#53-%e4%b8%ba%e4%bb%80%e4%b9%88%e5%a4%96%e6%8e%a5-dp--hdmi-%e5%bf%85%e9%a1%bb%e5%bc%ba%e5%88%b6-hdcp"&gt;5.3 为什么外接 DP / HDMI 必须强制 HDCP？&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#54-%e5%86%85%e7%bd%ae-edp-%e7%9a%84%e7%89%b9%e6%ae%8a%e5%ae%9a%e4%bd%8d%e4%b8%8e%e6%9d%83%e8%a1%a1"&gt;5.4 内置 eDP 的特殊定位与权衡&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#6-%e8%bd%a6%e8%bd%bd%e5%ba%a7%e8%88%b1%e9%ab%98%e9%80%9a-8155-gvm%e5%b7%a5%e7%a8%8b%e5%ae%9e%e6%88%98%e8%a7%a3%e5%af%86"&gt;6. 车载座舱（高通 8155 GVM）工程实战解密&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="#61-%e4%b8%ba%e4%bb%80%e4%b9%88%e7%a1%ac%e4%bb%b6-serdes-%e6%97%a0-hdcp-%e5%8d%b4%e4%b8%8a%e6%8a%a5-hdcp-23"&gt;6.1 为什么硬件 SerDes 无 HDCP 却上报 HDCP 2.3？&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;a href="#%e8%a7%a3%e5%af%86%e4%b8%80soc-%e4%b8%8e%e4%b8%b2%e8%a1%8c%e5%99%a8%e6%98%af-mipi-dsi-%e7%9b%b4%e8%bf%9esoc-%e6%a0%b9%e6%9c%ac%e6%97%a0%e6%b3%95%e6%84%9f%e7%9f%a5%e5%a4%96%e9%83%a8-serdes-%e6%98%af%e5%90%a6%e6%94%af%e6%8c%81-hdcp"&gt;解密一：SoC 与串行器是 MIPI DSI 直连，SoC 根本无法感知外部 SerDes 是否支持 HDCP&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#%e8%a7%a3%e5%af%86%e4%ba%8c%e8%99%9a%e6%8b%9f%e5%8c%96gvm%e7%8e%af%e5%a2%83%e4%b8%8b%e7%9a%84%e5%b1%82%e7%ba%a7%e9%9a%94%e7%a6%bb%e4%b8%8e%e9%80%8f%e4%bc%a0%e9%98%bb%e6%96%ad"&gt;解密二：虚拟化（GVM）环境下的层级隔离与透传阻断&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#%e8%a7%a3%e5%af%86%e4%b8%89bsp-%e4%b8%8e-oemcrypto-%e4%b8%ba%e9%80%9a%e8%bf%87-widevine-%e8%ae%a4%e8%af%81%e7%9a%84%e9%bb%98%e8%ae%a4%e8%a1%8c%e4%b8%bamock--policy-defaults"&gt;解密三：BSP 与 OEMCrypto 为通过 Widevine 认证的默认行为（Mock / Policy Defaults）&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#62-%e8%99%9a%e6%8b%9f%e5%8c%96%e6%98%be%e7%a4%ba%e9%93%be%e8%b7%af%e4%b8%8e-qnx-host-%e9%9a%94%e7%a6%bb%e6%a8%a1%e5%9e%8b"&gt;6.2 虚拟化显示链路与 QNX Host 隔离模型&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#63-%e5%b7%a5%e7%a8%8b%e8%ae%be%e8%ae%a1%e4%b8%8e%e5%ae%89%e5%85%a8%e5%90%88%e8%a7%84%e5%bb%ba%e8%ae%ae"&gt;6.3 工程设计与安全合规建议&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#7-%e6%80%bb%e7%bb%93%e4%b8%8e%e6%a0%b8%e5%bf%83%e9%80%9f%e6%9f%a5%e6%b8%85%e5%8d%95"&gt;7. 总结与核心速查清单&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h2 id="1-问题背景与核心反常现象"&gt;1. 问题背景与核心反常现象&lt;/h2&gt;
+&lt;p&gt;在 Android 智能终端和智能座舱研发过程中，工程师常使用 &lt;strong&gt;DRM Info&lt;/strong&gt; 等工具检测系统的数字版权管理（Widevine CDM）能力。在典型的高通车载方案（如 SA8155 / SA8295，Android 运行在 QNX Hypervisor 虚拟机 &lt;code&gt;msmnile_gvmq&lt;/code&gt;）上，经常观察到如下状态：&lt;/p&gt;</description></item><item><title>Android 显示系统架构：DisplayManagerService 与 SurfaceFlinger 双层显示管理机制</title><link>https://ethen-cao.github.io/ethenslab/android-dev/display/android_display_subsystem_wiki/</link><pubDate>Mon, 12 Oct 2026 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/display/android_display_subsystem_wiki/</guid><description>&lt;h1 id="android-显示系统架构displaymanagerservice-与-surfaceflinger-双层显示管理机制"&gt;Android 显示系统架构：DisplayManagerService 与 SurfaceFlinger 双层显示管理机制&lt;/h1&gt;
+&lt;blockquote&gt;
+&lt;p&gt;&lt;strong&gt;文档版本&lt;/strong&gt;: 2.0.0 (Comprehensive Edition)&lt;br&gt;
+&lt;strong&gt;状态&lt;/strong&gt;: 正式发布 (Approved)&lt;br&gt;
+&lt;strong&gt;涵盖模块&lt;/strong&gt;: DisplayManagerService (DMS), WindowManagerService (WMS), SurfaceFlinger (SF), CompositionEngine, HWComposer (HWC), Qualcomm SDM (Snapdragon Display Manager), Linux DRM/KMS&lt;br&gt;
+&lt;strong&gt;适用平台&lt;/strong&gt;: Android 10 ~ Android 14+ (包含 AOSP Phone/Tablet、Foldable 折叠屏、Android Automotive OS 车载多屏以及高通芯片座舱平台)&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;hr&gt;
+&lt;h2 id="目录"&gt;目录&lt;/h2&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;a href="#1-%e5%bc%95%e8%a8%80%e4%b8%8e%e6%9e%b6%e6%9e%84%e5%85%a8%e6%99%af"&gt;引言与架构全景&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#2-%e6%98%be%e7%a4%ba%e7%ae%a1%e7%90%86%e7%9a%84%e6%a0%b8%e5%bf%83%e5%8f%8c%e5%b1%82%e8%af%ad%e4%b9%89"&gt;显示管理的核心双层语义&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#3-%e7%ac%ac%e4%b8%80%e5%b1%82%e8%af%ad%e4%b9%89%e7%89%a9%e7%90%86%e6%98%be%e7%a4%ba%e8%ae%be%e5%a4%87%e7%9a%84%e7%94%9f%e5%91%bd%e5%91%a8%e6%9c%9f%e7%ae%a1%e7%90%86"&gt;第一层语义：物理显示设备的生命周期管理&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;3.1 &lt;a href="#31-%e7%a1%ac%e4%bb%b6%e7%ab%af%e5%8f%a3%e6%84%9f%e7%9f%a5%e4%b8%8e-physicaldisplayid-%e7%bc%96%e7%a0%81"&gt;硬件端口感知与 PhysicalDisplayId 编码&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;3.2 &lt;a href="#32-hotplug-%e7%83%ad%e6%8f%92%e6%8b%94%e4%b8%8e%e8%ae%be%e5%a4%87%e6%b3%a8%e5%86%8c%e5%85%a8%e9%93%be%e8%b7%af"&gt;Hotplug 热插拔与设备注册全链路&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;3.3 &lt;a href="#33-java-%e6%a1%86%e6%9e%b6%e5%86%85%e9%83%a8%e8%ae%be%e5%a4%87%e6%b5%81%e8%bd%ac%e4%b8%8e-logicaldisplay-%e5%88%9b%e5%bb%ba%e6%b5%81%e6%b0%b4%e7%ba%bf"&gt;Java 框架内部设备流转与 LogicalDisplay 创建流水线&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;3.4 &lt;a href="#34-surfaceflinger-native-%e5%b1%82%e7%9a%84-display-%e5%ae%9e%e4%bd%93%e4%bd%93%e7%b3%bb"&gt;SurfaceFlinger Native 层的 Display 实体体系&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#4-%e7%ac%ac%e4%ba%8c%e5%b1%82%e8%af%ad%e4%b9%89%e9%80%bb%e8%be%91%e6%98%a0%e5%b0%84%e4%b8%8e%e5%90%88%e6%88%90%e7%ae%a1%e7%ba%bflayerstackoutput-%e4%b8%8e-display"&gt;第二层语义：逻辑映射与合成管线（LayerStack、Output 与 Display）&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;4.1 &lt;a href="#41-%e6%a0%b8%e5%bf%83%e5%ae%9e%e4%bd%93%e5%ae%9a%e4%b9%89%e4%b8%8e%e6%a6%82%e5%bf%b5%e7%9f%a9%e9%98%b5"&gt;核心实体定义与概念矩阵&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;4.2 &lt;a href="#42-displaydevice-%e4%b8%8e-output-%e7%9a%84%e5%85%b3%e7%b3%bb"&gt;DisplayDevice 与 Output 的关系&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;4.3 &lt;a href="#43-layerstack-%e7%9a%84%e8%ae%be%e8%ae%a1%e5%93%b2%e5%ad%a6%e4%b8%8e%e5%88%86%e9%85%8d%e6%9c%ba%e5%88%b6%e4%b8%8e-displayid-%e7%9a%84%e8%a7%a3%e8%80%a6"&gt;LayerStack 的设计哲学与分配机制（与 DisplayID 的解耦）&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;4.4 &lt;a href="#44-layerstack-%e4%b8%8e-output-%e7%9a%84%e7%a9%ba%e9%97%b4%e8%b7%af%e7%94%b1%e6%9c%ba%e5%88%b6"&gt;LayerStack 与 Output 的空间路由机制&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;4.5 &lt;a href="#45-outputlayer%e5%9b%be%e5%b1%82%e5%9c%a8%e8%be%93%e5%87%ba%e7%ab%af%e7%9a%84%e5%85%b7%e8%b1%a1%e5%8c%96"&gt;OutputLayer：图层在输出端的具象化&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#5-%e7%bb%8f%e5%85%b8%e6%8b%93%e6%89%91%e6%98%a0%e5%b0%84%e6%a8%a1%e5%bc%8f%e5%ae%9e%e6%88%98"&gt;经典拓扑映射模式实战&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;5.1 &lt;a href="#51-%e6%a8%a1%e5%bc%8f-a%e8%bd%a6%e8%bd%bd%e7%8b%ac%e7%ab%8b%e5%a4%9a%e5%b1%8f%e4%b8%8e%e5%ba%a7%e8%88%b1%e6%98%be%e7%a4%ba%e7%bb%84%e9%9a%94%e7%a6%bbdisplaygroup"&gt;模式 A：车载独立多屏与座舱显示组隔离（DisplayGroup）&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;5.2 &lt;a href="#52-%e6%a8%a1%e5%bc%8f-b%e6%98%be%e7%a4%ba%e9%95%9c%e5%83%8f%e6%a8%a1%e5%bc%8fdisplay-mirroring"&gt;模式 B：显示镜像模式（Display Mirroring）&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;5.3 &lt;a href="#53-%e6%a8%a1%e5%bc%8f-c%e6%8a%98%e5%8f%a0%e5%b1%8f%e5%86%85%e5%a4%96%e5%b1%8f%e5%8a%a8%e6%80%81%e5%88%87%e6%8d%a2%e4%b8%8e%e8%ae%be%e5%a4%87%e7%8a%b6%e6%80%81%e6%9c%balayout"&gt;模式 C：折叠屏内外屏动态切换与设备状态机（Layout）&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#6-%e8%bf%90%e8%a1%8c%e6%9c%9f%e6%a0%b8%e5%bf%83%e7%ad%96%e7%95%a5%e8%b0%83%e5%ba%a6"&gt;运行期核心策略调度&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;6.1 &lt;a href="#61-%e5%8a%a8%e6%80%81%e5%88%b7%e6%96%b0%e7%8e%87%e4%b8%8e%e5%88%86%e8%be%a8%e7%8e%87%e4%bb%b2%e8%a3%81displaymodedirector"&gt;动态刷新率与分辨率仲裁（DisplayModeDirector）&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;6.2 &lt;a href="#62-%e6%98%be%e7%a4%ba%e7%94%b5%e6%ba%90%e4%b8%8e%e5%b9%b3%e6%bb%91%e4%ba%ae%e5%ba%a6%e8%b0%83%e5%85%89displaypowercontroller--displaypowerstate"&gt;显示电源与平滑亮度调光（DisplayPowerController &amp;amp; DisplayPowerState）&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;6.3 &lt;a href="#63-%e8%be%93%e5%85%a5%e8%a7%86%e5%8f%a3%e6%98%a0%e5%b0%84%e4%b8%8e%e8%a7%a6%e6%8e%a7%e5%88%86%e5%8f%91inputmanagerservice-%e5%8d%8f%e5%90%8c"&gt;输入视口映射与触控分发（InputManagerService 协同）&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#7-%e9%ab%98%e9%80%9a%e5%b9%b3%e5%8f%b0-qualcomm-sdm-%e7%a1%ac%e4%bb%b6%e5%90%88%e6%88%90%e5%99%a8%e5%ae%9e%e7%8e%b0%e6%b7%b1%e5%ba%a6%e5%89%96%e6%9e%90"&gt;高通平台 (Qualcomm SDM) 硬件合成器实现深度剖析&lt;/a&gt;
+&lt;ul&gt;
+&lt;li&gt;7.1 &lt;a href="#71-%e9%ab%98%e9%80%9a-hwc-%e6%9e%b6%e6%9e%84%e5%85%a8%e6%99%af%e4%b8%8e%e6%9c%8d%e5%8a%a1%e5%85%a5%e5%8f%a3"&gt;高通 HWC 架构全景与服务入口&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;7.2 &lt;a href="#72-%e9%ab%98%e9%80%9a-hwc-%e5%90%af%e5%8a%a8%e4%b8%8e-display-%e5%88%9b%e5%bb%ba%e5%85%a8%e6%b5%81%e7%a8%8b%e6%97%b6%e5%ba%8f"&gt;高通 HWC 启动与 Display 创建全流程时序&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;7.3 &lt;a href="#73-%e6%a0%b8%e5%bf%83%e5%ae%9e%e7%8e%b0%e7%bb%84%e4%bb%b6%e6%b7%b1%e5%ba%a6%e8%a7%a3%e6%9e%90"&gt;核心实现组件深度解析&lt;/a&gt;
+&lt;/li&gt;
+&lt;li&gt;7.4 &lt;a href="#74-%e8%bd%a6%e8%bd%bd%e8%99%9a%e6%8b%9f%e5%8c%96%e7%8e%af%e5%a2%83%e4%b8%8b%e7%9a%84%e5%85%b8%e5%9e%8b%e9%81%bf%e5%9d%91%e7%bb%8f%e9%aa%8c"&gt;车载虚拟化环境下的典型避坑经验&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;a href="#8-%e5%85%b3%e9%94%ae%e6%ba%90%e7%a0%81%e5%af%b9%e7%85%a7%e4%b8%8e%e8%b7%9f%e8%b8%aa%e7%b4%a2%e5%bc%95"&gt;关键源码对照与跟踪索引&lt;/a&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;hr&gt;
+&lt;h2 id="1-引言与架构全景"&gt;1. 引言与架构全景&lt;/h2&gt;
+&lt;p&gt;在 Android 显示子系统中，&lt;strong&gt;显示管理（Display Management）&lt;/strong&gt; 是连接上层应用界面布局与底层芯片硬件扫描输出的承上启下中枢。上层 &lt;code&gt;WindowManagerService&lt;/code&gt; (WMS) 负责管理“窗口放在哪块屏上”，下层 &lt;code&gt;Hardware Composer&lt;/code&gt; (HWC) 负责调度“哪个硬件扫描通道（Pipeline）输出信号”，全部由 &lt;strong&gt;DisplayManagerService (DMS)&lt;/strong&gt; 与 &lt;strong&gt;SurfaceFlinger (SF)&lt;/strong&gt; 协同完成仲裁、抽象与路由。&lt;/p&gt;</description></item><item><title>Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</title><link>https://ethen-cao.github.io/ethenslab/android-dev/display/bufferqueue-buffer-stuffing/</link><pubDate>Mon, 12 Oct 2026 00:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/display/bufferqueue-buffer-stuffing/</guid><description>从 Buffer Slot 状态和 Fence 出发，理解 BLAST 进程架构、缓冲积压、FrameTimeline 分类、Choreographer 恢复，以及 Perfetto 验证方法。</description></item><item><title>QNX + Android 加密存储：软件架构、工作原理与 Recovery 故障调试</title><link>https://ethen-cao.github.io/ethenslab/qnx/qnx-encrypted-storage-architecture/</link><pubDate>Wed, 16 Sep 2026 00:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/qnx/qnx-encrypted-storage-architecture/</guid><description>介绍 QNX + Android 加密存储中 FBE、metadata encryption、HAB、virtio-blk 与 UFS/ICE 的协作，并通过匿名案例分析重启压力测试触发 Recovery 的故障链。</description></item><item><title>QNX Screen 图形子系统：对象模型、缓冲区生命周期与显示流程</title><link>https://ethen-cao.github.io/ethenslab/qnx/qnx-screen-graphics-subsystem/</link><pubDate>Thu, 27 Aug 2026 00:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/qnx/qnx-screen-graphics-subsystem/</guid><description>&lt;p&gt;本文从应用开发者视角说明 QNX Screen 的对象模型，以及一帧图像从渲染缓冲区进入物理显示器的完整生命周期。内容以 QNX Screen 公共 API 契约为主，同时单独讨论 EGL/OpenGL ES 硬件渲染和 Qualcomm/OpenWFD 类平台的实现边界。&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;&lt;strong&gt;适用范围&lt;/strong&gt;：本文主要依据 QNX SDP 7.1 与 QNX OS 8.0 的 Screen 文档整理。不同 SDP 版本、GPU 厂商和 BSP 可能具有不同的内部实现；使用前应以目标 SDK 的头文件、&lt;code&gt;graphics.conf&lt;/code&gt;、BSP 源码及设备运行态为准。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;h2 id="1-核心结论"&gt;1. 核心结论&lt;/h2&gt;
+&lt;p&gt;QNX Screen 是客户端/服务端图形框架。应用通过 &lt;code&gt;libscreen&lt;/code&gt; 创建窗口和缓冲区，使用 CPU、Screen blit、OpenGL ES 或 Vulkan 等方式生成内容，再将完成的帧提交给 Screen。Screen 根据窗口状态和平台能力选择合成、复制或硬件直显，最终由显示控制器扫描输出。&lt;/p&gt;
+&lt;p&gt;理解这条链路，需要先区分四件事：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;渲染（rendering）&lt;/strong&gt;：生产像素，执行者可以是 CPU、GPU 或 blitter。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;提交（post）&lt;/strong&gt;：生产者声明某个 buffer 已完成，可交给 Screen 或其他消费者。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;呈现（presentation）&lt;/strong&gt;：Screen 选择合成或直显策略，使新内容进入显示管线。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;扫描输出（scanout）&lt;/strong&gt;：显示控制器按时序读取最终图像并发送到物理面板。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;figure id="qnx-screen-frame-architecture" style="margin:1.5rem 0"&gt;
+&lt;div id="qnx-screen-slide-viewport" style="position:relative;box-sizing:border-box;width:100%;aspect-ratio:16/9;overflow:hidden;border:1px solid #dadce0;border-radius:8px;background:#fff;"&gt;
+&lt;iframe id="qnx-screen-graphics-subsystem-slide" src="../../diagrams/qnx-screen-graphics-subsystem-slide.html" title="QNX Screen 图形架构：QNX 8.0 OpenWFD Server 路径" loading="lazy" style="display:block;position:absolute;top:0;left:0;width:1280px;height:720px;max-width:none;max-height:none;border:0;transform-origin:0 0;"&gt;&lt;/iframe&gt;
+&lt;/div&gt;
+&lt;script&gt;
+(() =&gt; {
+const viewport = document.getElementById('qnx-screen-slide-viewport');
+const frame = document.getElementById('qnx-screen-graphics-subsystem-slide');
+// 固定幻灯片在文章栏内等比缩放，iframe 内仍使用 1280×720 视口。
+const fitSlide = () =&gt; {
+const scale = viewport.clientWidth / 1280;
+if (scale &lt;= 0) return;
+frame.style.transform = `scale(${scale})`;
+viewport.style.height = `${Math.ceil(720 * scale) + 2}px`;
+};
+new ResizeObserver(fitSlide).observe(viewport);
+fitSlide();
+})();
+&lt;/script&gt;
+&lt;figcaption style="margin-top:.65rem;text-align:center;color:var(--secondary);font-size:.9rem;"&gt;图 1　QNX Screen 图形架构（16:9）：上方按应用、screen 和 wfd-server 进程分列，下方为内核、硬件与图像内存；蓝色实线表示调用与返回，蓝色点线表示中断与完成，绿色实线表示像素数据，灰色虚线表示配置。&lt;/figcaption&gt;
+&lt;/figure&gt;
+&lt;p&gt;&lt;a href="../../diagrams/qnx-screen-graphics-subsystem-slide.html"&gt;独立打开架构图（1280×720）&lt;/a&gt;
+&lt;/p&gt;</description></item><item><title>GVM A/B Slot 管理机制</title><link>https://ethen-cao.github.io/ethenslab/gunyah/gvm-slot-management/</link><pubDate>Wed, 26 Aug 2026 16:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/gvm-slot-management/</guid><description>PVM 与 GVM 的 A/B Slot、current/bak 分区装配及 ActiveSlot 机制</description></item><item><title>la_misc 分区接口与 BCB 机制</title><link>https://ethen-cao.github.io/ethenslab/gunyah/la-misc-interface/</link><pubDate>Wed, 26 Aug 2026 16:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/la-misc-interface/</guid><description>la_misc 分区布局、Slot 元数据、启动成功握手及 recovery BCB 接口</description></item><item><title>VMM Boot Lifecycle Manager</title><link>https://ethen-cao.github.io/ethenslab/gunyah/vmm-boot-lifecycle/</link><pubDate>Wed, 26 Aug 2026 16:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/vmm-boot-lifecycle/</guid><description>GVM 首次启动、启动成功握手、重试及 recovery 管理机制</description></item><item><title>VMM Service IPC 与客户端模型</title><link>https://ethen-cao.github.io/ethenslab/gunyah/vmm-service-ipc/</link><pubDate>Wed, 26 Aug 2026 16:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/vmm-service-ipc/</guid><description>VMM Service 的消息协议、事件订阅、ACK、优先级和重连机制</description></item><item><title>VMM Service 架构总览</title><link>https://ethen-cao.github.io/ethenslab/gunyah/vmm-service-architecture/</link><pubDate>Wed, 26 Aug 2026 16:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/vmm-service-architecture/</guid><description>VMM Service 的系统边界、核心组件、主要数据流及专题 Wiki 导航</description></item><item><title>VMM Service 配置机制</title><link>https://ethen-cao.github.io/ethenslab/gunyah/vmm-service-configuration/</link><pubDate>Wed, 26 Aug 2026 16:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/vmm-service-configuration/</guid><description>vm_config.xml 的生成方式、字段语义及组件消费关系</description></item><item><title>VMM Service 运行时架构</title><link>https://ethen-cao.github.io/ethenslab/gunyah/vmm-service-runtime/</link><pubDate>Wed, 26 Aug 2026 16:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/vmm-service-runtime/</guid><description>VMM Service 的运行时数据结构、线程模型、状态机及事件源</description></item><item><title>虚拟化 Camera 架构设计</title><link>https://ethen-cao.github.io/ethenslab/gunyah/camera-virtualization-architecture/</link><pubDate>Wed, 26 Aug 2026 10:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/camera-virtualization-architecture/</guid><description>&lt;blockquote&gt;
+&lt;p&gt;本文描述 AVM Camera 在 PVM、GVM、Hypervisor 和 Camera Hardware 之间的分层架构、组件职责、接口契约、数据路径及 Buffer 生命周期。文中的产品、项目、车辆及设备唯一标识均使用通用角色名。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;h2 id="1-设计目标与范围"&gt;1. 设计目标与范围&lt;/h2&gt;
+&lt;h3 id="11-设计目标"&gt;1.1 设计目标&lt;/h3&gt;
+&lt;p&gt;虚拟化 Camera 架构需要在保持 Camera Hardware 由 PVM 统一管理的前提下，向 Android GVM 提供符合 V4L2 和 Automotive EVS 模型的 Camera stream。架构设计目标包括：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;明确 PVM、GVM、Hypervisor 与 Camera Hardware 的职责边界；&lt;/li&gt;
+&lt;li&gt;将 Camera 生命周期控制与大容量图像数据传输分离；&lt;/li&gt;
+&lt;li&gt;通过共享 Buffer 避免跨 VM 逐帧复制完整图像；&lt;/li&gt;
+&lt;li&gt;通过显式 Buffer ownership 保证生产者和消费者不会并发改写同一 Buffer；&lt;/li&gt;
+&lt;li&gt;保持 GVM 上层符合 Android Car EVS 的标准分层和接口模型。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="12-设计范围"&gt;1.2 设计范围&lt;/h3&gt;
+&lt;p&gt;本文覆盖前、后、左、右四路 Camera 从物理采集、PVM 四路聚合、HAB 跨 VM 共享、GVM V4L2/EVS 消费到 Android 客户端的完整架构。&lt;/p&gt;</description></item><item><title>语言推理技术原理与运行时框架</title><link>https://ethen-cao.github.io/ethenslab/gunyah/language-inference-architecture/</link><pubDate>Wed, 19 Aug 2026 14:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/language-inference-architecture/</guid><description>&lt;blockquote&gt;
+&lt;p&gt;本文从通用架构出发，解释车载语音系统如何把 PCM 音频转换为模型输出，以及应用、算法封装库、推理运行时和 NPU/DSP 之间如何协作。文中的 &lt;code&gt;libasr_inference.so&lt;/code&gt;、QNN 和 FastRPC 用作典型实现，不依赖某一次故障或某一个产品版本。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;h2 id="1-什么是语言推理"&gt;1. 什么是“语言推理”&lt;/h2&gt;
+&lt;p&gt;本文所说的语言推理，主要指&lt;strong&gt;语音语言链路的在线推理&lt;/strong&gt;，即对连续音频进行特征提取、神经网络执行和结果输出。它通常包含以下任务：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;任务&lt;/th&gt;
+&lt;th&gt;输入&lt;/th&gt;
+&lt;th&gt;典型输出&lt;/th&gt;
+&lt;th&gt;说明&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;ASR（自动语音识别）&lt;/td&gt;
+&lt;td&gt;PCM 音频&lt;/td&gt;
+&lt;td&gt;字符/词的概率、token、文本&lt;/td&gt;
+&lt;td&gt;将语音转换成文字&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;KWS（关键词唤醒）&lt;/td&gt;
+&lt;td&gt;PCM 音频&lt;/td&gt;
+&lt;td&gt;唤醒分数、是否命中&lt;/td&gt;
+&lt;td&gt;低延迟、持续运行&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;VAD（语音活动检测）&lt;/td&gt;
+&lt;td&gt;PCM 音频&lt;/td&gt;
+&lt;td&gt;speech/non-speech&lt;/td&gt;
+&lt;td&gt;判断当前是否有人说话&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;说话人/声学分类&lt;/td&gt;
+&lt;td&gt;PCM 或声学特征&lt;/td&gt;
+&lt;td&gt;embedding、类别分数&lt;/td&gt;
+&lt;td&gt;例如说话人确认、场景识别&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;NLU/对话模型&lt;/td&gt;
+&lt;td&gt;文本或 token&lt;/td&gt;
+&lt;td&gt;意图、槽位、回复 token&lt;/td&gt;
+&lt;td&gt;一般位于 ASR 之后，可能使用 CPU、GPU 或 NPU&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;训练阶段产生模型参数；推理阶段只执行已经训练好的图。一个完整的“语音推理”系统不只有神经网络，还包括音频缓冲、Fbank/Mel 特征、分块调度、缓存管理、后处理和结果队列。&lt;/p&gt;
+&lt;p&gt;本文重点是 ASR/KWS 这类&lt;strong&gt;连续流式推理&lt;/strong&gt;。它与一次性输入一段文本的 LLM 推理在数据形态上不同，但都遵循“准备输入 → 调度模型 → 读取输出”的基本模式。&lt;/p&gt;
+&lt;h2 id="2-端到端架构"&gt;2. 端到端架构&lt;/h2&gt;
+&lt;p&gt;一次推理可以概括为：&lt;/p&gt;
+&lt;div class="highlight"&gt;&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"&gt;&lt;code class="language-text" data-lang="text"&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;麦克风/音频 HAL
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; ↓ PCM 帧
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;VoiceService / SDK
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; ↓ C API
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;libasr_inference.so
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; ├─ FeaturePipeline / Fbank：PCM → 声学特征
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; ├─ Manager：分帧、缓存、组 chunk、维护 cache
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; └─ QnnAsrModel 或 OnnxAsrModel：调度模型
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; ├─ QNN → HTP/NPU
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; └─ ONNX Runtime → CPU（或其他 ORT EP）
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; ↓ tensor / InferenceChunk / score
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;上层解码器、唤醒状态机或对话业务
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;下图把“算法封装库”和“运行时 &lt;code&gt;.so&lt;/code&gt;”分开。实线表示主要数据流，虚线表示动态加载或控制关系。&lt;/p&gt;</description></item><item><title>SA8397 AI Stack 架构解析</title><link>https://ethen-cao.github.io/ethenslab/gunyah/aistack-architecture/</link><pubDate>Tue, 18 Aug 2026 10:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/aistack-architecture/</guid><description>&lt;h2 id="1-软件架构总图"&gt;1. 软件架构总图&lt;/h2&gt;
+&lt;p&gt;图中实线箭头为&lt;strong&gt;请求数据流&lt;/strong&gt;（自上而下），虚线箭头为&lt;strong&gt;应答/控制流&lt;/strong&gt;（自下而上）。&lt;/p&gt;
+&lt;div style="max-width:100%;overflow-x:auto;"&gt;
+&lt;svg viewBox="0 0 1240 940" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="aistack-architecture-title" style="display:block;width:100%;height:auto;min-width:900px;font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;"&gt;
+&lt;title id="aistack-architecture-title"&gt;SA8397 双虚拟机 AI Stack 架构图&lt;/title&gt;
+&lt;rect width="1240" height="940" fill="#ffffff"/&gt;
+&lt;defs&gt;
+&lt;marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"&gt;
+&lt;path d="M 0 0 L 10 5 L 0 10 z" fill="#374151"/&gt;
+&lt;/marker&gt;
+&lt;marker id="arrDash" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"&gt;
+&lt;path d="M 0 0 L 10 5 L 0 10 z" fill="#9ca3af"/&gt;
+&lt;/marker&gt;
+&lt;marker id="arrBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"&gt;
+&lt;path d="M 0 0 L 10 5 L 0 10 z" fill="#1d4ed8"/&gt;
+&lt;/marker&gt;
+&lt;/defs&gt;
+&lt;!-- ===== 列标题 ===== --&gt;
+&lt;text x="150" y="34" text-anchor="middle" font-size="16" font-weight="bold" fill="#0f6b43"&gt;PVM · Linux 6.6.110-rt61 PREEMPT_RT（sa8797）&lt;/text&gt;
+&lt;text x="1090" y="34" text-anchor="middle" font-size="16" font-weight="bold" fill="#1d4ed8"&gt;GVM · Android 16（SA8397 Cockpit）&lt;/text&gt;
+&lt;!-- ===== PVM 左子列 ===== --&gt;
+&lt;g&gt;
+&lt;rect x="30" y="52" width="250" height="66" rx="6" fill="#e8f7ef" stroke="#0f6b43" stroke-width="1.5"/&gt;
+&lt;text x="155" y="72" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f6b43"&gt;AI 服务层（本地推理）&lt;/text&gt;
+&lt;text x="155" y="90" text-anchor="middle" font-size="11" fill="#374151"&gt;qcxserver / oms_main / AIService&lt;/text&gt;
+&lt;text x="155" y="105" text-anchor="middle" font-size="11" fill="#374151"&gt;libarcsoft_qnnhtp.so&lt;/text&gt;
+&lt;rect x="30" y="146" width="250" height="56" rx="6" fill="#ffffff" stroke="#0f6b43" stroke-width="1.2"/&gt;
+&lt;text x="155" y="166" text-anchor="middle" font-size="12" font-weight="bold"&gt;QNN 库 / FastRPC 客户端&lt;/text&gt;
+&lt;text x="155" y="184" text-anchor="middle" font-size="11" fill="#374151"&gt;/usr/lib/libQnnHtp.so · libcdsprpc.so&lt;/text&gt;
+&lt;rect x="30" y="230" width="250" height="56" rx="6" fill="#ffffff" stroke="#0f6b43" stroke-width="1.2"/&gt;
+&lt;text x="155" y="250" text-anchor="middle" font-size="12" font-weight="bold"&gt;LRM 消息队列&lt;/text&gt;
+&lt;text x="155" y="268" text-anchor="middle" font-size="11" fill="#374151"&gt;/dev/shm/lrmc_rq_* / lrmc_sq_*&lt;/text&gt;
+&lt;/g&gt;
+&lt;!-- ===== PVM 右子列 ===== --&gt;
+&lt;g&gt;
+&lt;rect x="310" y="52" width="250" height="66" rx="6" fill="#e8f7ef" stroke="#0f6b43" stroke-width="1.5"/&gt;
+&lt;text x="435" y="72" text-anchor="middle" font-size="13" font-weight="bold" fill="#0f6b43"&gt;vhost-user-frpc（GVM 后端）&lt;/text&gt;
+&lt;text x="435" y="90" text-anchor="middle" font-size="11" fill="#374151"&gt;/usr/bin/vhost-user-frpc&lt;/text&gt;
+&lt;text x="435" y="105" text-anchor="middle" font-size="11" fill="#374151"&gt;-s /tmp/sock_file_frpc&lt;/text&gt;
+&lt;rect x="310" y="146" width="250" height="56" rx="6" fill="#ffffff" stroke="#0f6b43" stroke-width="1.2"/&gt;
+&lt;text x="435" y="166" text-anchor="middle" font-size="12" font-weight="bold"&gt;fastrpc-rm（资源管理）&lt;/text&gt;
+&lt;text x="435" y="184" text-anchor="middle" font-size="11" fill="#374151"&gt;PD 注册/反注册 · 上下文 · 在途 RPC 跟踪&lt;/text&gt;
+&lt;/g&gt;
+&lt;!-- ===== PVM 共享下层 ===== --&gt;
+&lt;g&gt;
+&lt;rect x="30" y="330" width="530" height="56" rx="6" fill="#ffffff" stroke="#0f6b43" stroke-width="1.5"/&gt;
+&lt;text x="295" y="350" text-anchor="middle" font-size="13" font-weight="bold"&gt;glink_service_lrm（GLink 传输）&lt;/text&gt;
+&lt;text x="295" y="368" text-anchor="middle" font-size="11" fill="#374151"&gt;-s adsp0/cdsp0/cdsp1/adsp1/adsp2/cdsp2/cdsp3（7 子系统）&lt;/text&gt;
+&lt;rect x="30" y="414" width="530" height="56" rx="6" fill="#f3f4f6" stroke="#0f6b43" stroke-width="1.2"/&gt;
+&lt;text x="295" y="434" text-anchor="middle" font-size="13" font-weight="bold"&gt;PVM 内核驱动&lt;/text&gt;
+&lt;text x="295" y="452" text-anchor="middle" font-size="11" fill="#374151"&gt;umd_glink（irq/352-357）· scmi_nsp0~3 · umd_nsp_drv · nsp_sysmon&lt;/text&gt;
+&lt;/g&gt;
+&lt;!-- ===== GVM 列 ===== --&gt;
+&lt;g&gt;
+&lt;rect x="660" y="52" width="560" height="66" rx="6" fill="#eaf1fd" stroke="#1d4ed8" stroke-width="1.5"/&gt;
+&lt;text x="940" y="72" text-anchor="middle" font-size="13" font-weight="bold" fill="#1d4ed8"&gt;AI 应用层&lt;/text&gt;
+&lt;text x="940" y="90" text-anchor="middle" font-size="11" fill="#374151"&gt;语音 AI 应用（ASR/NLU 多模型并发）· ADAS 感知应用&lt;/text&gt;
+&lt;text x="940" y="105" text-anchor="middle" font-size="11" fill="#374151"&gt;libasr_inference.so · libfaiss.so 等（包名/库名已脱敏）&lt;/text&gt;
+&lt;rect x="660" y="146" width="560" height="56" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.5"/&gt;
+&lt;text x="940" y="166" text-anchor="middle" font-size="12" font-weight="bold"&gt;qnnx · QNN 执行引擎&lt;/text&gt;
+&lt;text x="940" y="184" text-anchor="middle" font-size="11" fill="#374151"&gt;/vendor/bin/qnn · libQnnHtp.so · libQnnHtpV81Stub.so · libQnnHtpPrepare.so&lt;/text&gt;
+&lt;rect x="660" y="230" width="560" height="56" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.2"/&gt;
+&lt;text x="940" y="250" text-anchor="middle" font-size="12" font-weight="bold"&gt;FastRPC 客户端&lt;/text&gt;
+&lt;text x="940" y="268" text-anchor="middle" font-size="11" fill="#374151"&gt;libcdsprpc.so（remote_handle64_invoke / ioctl_invoke）&lt;/text&gt;
+&lt;rect x="660" y="314" width="560" height="56" rx="6" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.2"/&gt;
+&lt;text x="940" y="334" text-anchor="middle" font-size="12" font-weight="bold"&gt;FastRPC 设备节点&lt;/text&gt;
+&lt;text x="940" y="352" text-anchor="middle" font-size="11" fill="#374151"&gt;/dev/fastrpc-nsp1000 ~ nsp1003（4×NPU）· /dev/fastrpc-cdsp[1]&lt;/text&gt;
+&lt;rect x="660" y="398" width="560" height="50" rx="6" fill="#f3f4f6" stroke="#1d4ed8" stroke-width="1.2"/&gt;
+&lt;text x="940" y="418" text-anchor="middle" font-size="12" font-weight="bold"&gt;hfastrpc 驱动（platform + misc）&lt;/text&gt;
+&lt;text x="940" y="435" text-anchor="middle" font-size="11" fill="#374151"&gt;/sys/class/misc/hfastrpc&lt;/text&gt;
+&lt;rect x="660" y="476" width="560" height="50" rx="6" fill="#fef3c7" stroke="#b45309" stroke-width="1.2"/&gt;
+&lt;text x="940" y="496" text-anchor="middle" font-size="12" font-weight="bold"&gt;virtio9 → hfastrpc（vhost-user-frpc 虚拟设备）&lt;/text&gt;
+&lt;text x="940" y="512" text-anchor="middle" font-size="11" fill="#92400e"&gt;FastRPC 请求的虚拟化出口&lt;/text&gt;
+&lt;/g&gt;
+&lt;!-- ===== Hypervisor ===== --&gt;
+&lt;rect x="30" y="620" width="1190" height="66" rx="6" fill="#f6f2ff" stroke="#7c3aed" stroke-width="2"/&gt;
+&lt;text x="625" y="642" text-anchor="middle" font-size="14" font-weight="bold" fill="#7c3aed"&gt;Hypervisor · qcrosvm（--vm=autoghgvm）&lt;/text&gt;
+&lt;text x="625" y="662" text-anchor="middle" font-size="11" fill="#4b5563"&gt;--vhost-user-frpc /tmp/sock_file_frpc,label=45 ｜ --vhost-user-glinkpassthrough ｜ --vhost-user-hab（disp/aud/vid/cam…）｜ --vhost-user-scmi ｜ --vsock cid=100&lt;/text&gt;
+&lt;!-- ===== Hardware ===== --&gt;
+&lt;rect x="30" y="736" width="1190" height="120" rx="6" fill="#fffbf2" stroke="#d97706" stroke-width="2"/&gt;
+&lt;text x="625" y="758" text-anchor="middle" font-size="14" font-weight="bold" fill="#d97706"&gt;Hardware · Qualcomm SA8397（sa8797）&lt;/text&gt;
+&lt;rect x="60" y="772" width="360" height="68" rx="5" fill="#ffffff" stroke="#d97706"/&gt;
+&lt;text x="240" y="794" text-anchor="middle" font-size="12" font-weight="bold" fill="#b45309"&gt;4 × NPU（NSP0~NSP3，HTP V81）&lt;/text&gt;
+&lt;text x="240" y="812" text-anchor="middle" font-size="11" fill="#6b7280"&gt;scmi_nsp0~3 电源/配置 · nsp_sysmon 监控&lt;/text&gt;
+&lt;rect x="450" y="772" width="360" height="68" rx="5" fill="#ffffff" stroke="#d97706"/&gt;
+&lt;text x="630" y="794" text-anchor="middle" font-size="12" font-weight="bold" fill="#b45309"&gt;DSP 子系统（7 个）&lt;/text&gt;
+&lt;text x="630" y="812" text-anchor="middle" font-size="11" fill="#6b7280"&gt;adsp0/1/2（音频）· cdsp0/1/2/3（计算）&lt;/text&gt;
+&lt;rect x="840" y="772" width="350" height="68" rx="5" fill="#ffffff" stroke="#d97706"/&gt;
+&lt;text x="1015" y="794" text-anchor="middle" font-size="12" font-weight="bold" fill="#b45309"&gt;互连&lt;/text&gt;
+&lt;text x="1015" y="812" text-anchor="middle" font-size="11" fill="#6b7280"&gt;GLink / SMEM · SAIL mailbox&lt;/text&gt;
+&lt;!-- ===== GVM 请求流（实线向下） ===== --&gt;
+&lt;line x1="940" y1="118" x2="940" y2="146" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrBlue)"/&gt;
+&lt;line x1="940" y1="202" x2="940" y2="230" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrBlue)"/&gt;
+&lt;line x1="940" y1="286" x2="940" y2="314" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrBlue)"/&gt;
+&lt;line x1="940" y1="370" x2="940" y2="398" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrBlue)"/&gt;
+&lt;line x1="940" y1="448" x2="940" y2="476" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrBlue)"/&gt;
+&lt;!-- ===== GVM virtio9 → Hypervisor ===== --&gt;
+&lt;line x1="940" y1="526" x2="940" y2="620" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrBlue)"/&gt;
+&lt;text x="952" y="578" font-size="11" fill="#1d4ed8"&gt;virtio 请求 ▼&lt;/text&gt;
+&lt;!-- ===== Hypervisor → PVM vhost-user-frpc ===== --&gt;
+&lt;path d="M 600 620 L 600 85 L 560 85" fill="none" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrBlue)"/&gt;
+&lt;text x="612" y="380" font-size="11" fill="#1d4ed8" transform="rotate(90 612 380)"&gt;vhost-user socket&lt;/text&gt;
+&lt;text x="626" y="380" font-size="11" fill="#1d4ed8" transform="rotate(90 626 380)"&gt;/tmp/sock_file_frpc&lt;/text&gt;
+&lt;!-- ===== PVM frpc 路径 ===== --&gt;
+&lt;line x1="435" y1="118" x2="435" y2="146" stroke="#0f6b43" stroke-width="2" marker-end="url(#arr)"/&gt;
+&lt;line x1="435" y1="202" x2="435" y2="330" stroke="#0f6b43" stroke-width="2" marker-end="url(#arr)"/&gt;
+&lt;line x1="435" y1="386" x2="435" y2="414" stroke="#0f6b43" stroke-width="2" marker-end="url(#arr)"/&gt;
+&lt;!-- ===== PVM 本地路径 ===== --&gt;
+&lt;line x1="155" y1="118" x2="155" y2="146" stroke="#0f6b43" stroke-width="2" marker-end="url(#arr)"/&gt;
+&lt;line x1="155" y1="202" x2="155" y2="230" stroke="#0f6b43" stroke-width="2" marker-end="url(#arr)"/&gt;
+&lt;path d="M 155 286 L 155 310 L 295 310 L 295 330" fill="none" stroke="#0f6b43" stroke-width="2" marker-end="url(#arr)"/&gt;
+&lt;!-- ===== PVM 内核 → DSP 子系统 ===== --&gt;
+&lt;path d="M 390 470 L 390 708 L 630 708 L 630 772" fill="none" stroke="#0f6b43" stroke-width="2" marker-end="url(#arr)"/&gt;
+&lt;text x="407" y="520" font-size="11" fill="#0f6b43" transform="rotate(90 407 520)"&gt;GLink / SMEM&lt;/text&gt;
+&lt;!-- ===== 应答流（虚线向上，右缘） ===== --&gt;
+&lt;line x1="1195" y1="620" x2="1195" y2="52" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arrDash)"/&gt;
+&lt;text x="1206" y="340" font-size="11" fill="#6b7280" transform="rotate(90 1206 340)"&gt;应答/回调（signal · notification）&lt;/text&gt;
+&lt;!-- ===== 控制流（虚线） ===== --&gt;
+&lt;line x1="340" y1="470" x2="340" y2="772" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arrDash)"/&gt;
+&lt;text x="330" y="600" text-anchor="end" font-size="11" fill="#6b7280"&gt;SCMI 电源管理（nsp0~3）&lt;/text&gt;
+&lt;line x1="610" y1="202" x2="630" y2="202" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arrDash)"/&gt;
+&lt;text x="618" y="194" font-size="11" fill="#6b7280"&gt;PD 生命周期协作&lt;/text&gt;
+&lt;/svg&gt;
+&lt;/div&gt;
+&lt;h2 id="2-数据流总览"&gt;2. 数据流总览&lt;/h2&gt;
+&lt;p&gt;&lt;strong&gt;一次 NPU 推理的完整往返&lt;/strong&gt;：&lt;/p&gt;</description></item><item><title>RenderEngine 圆角抗锯齿：Freeform 窗口的描画链路与 Gaussian Coverage 改进</title><link>https://ethen-cao.github.io/ethenslab/android-dev/display/renderengine-rounded-corner-antialiasing/</link><pubDate>Sat, 01 Aug 2026 15:54:21 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/display/renderengine-rounded-corner-antialiasing/</guid><description>&lt;p&gt;本文记录一个 Android Freeform 窗口圆角锯齿问题的完整分析过程。现象是：窗口几何形状正确，但四个圆角在高对比背景上仍能看到明显的阶梯状边缘。最终修复不针对某个应用，也不依赖 1:1 变换，而是在 RenderEngine 中重建一条以设备像素为度量的圆角 coverage 路径。&lt;/p&gt;
+&lt;p&gt;配套代码见同目录的 &lt;a href="../renderengine-rounded-corner-antialiasing.patch"&gt;renderengine-rounded-corner-antialiasing.patch&lt;/a&gt;
+。Patch 以 &lt;code&gt;frameworks/native&lt;/code&gt; 为仓库根目录，包含 RenderEngine 接入、SkSL RuntimeEffect、容错与回归测试。&lt;/p&gt;
+&lt;h2 id="1-需求与验收标准"&gt;1. 需求与验收标准&lt;/h2&gt;
+&lt;p&gt;需求表面上是“消除 Freeform 窗口圆角锯齿”，但实际上包含几个很强的约束：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;对任意应用生效，不使用包名白名单。&lt;/li&gt;
+&lt;li&gt;不只支持 1:1 的 layer-to-display 变换；普通缩放、旋转和轻度 shear 也要保持相同的物理边缘宽度。&lt;/li&gt;
+&lt;li&gt;上层是深色或灰度画面、下层是高亮画面时，也不应出现明显阶梯。&lt;/li&gt;
+&lt;li&gt;不能通过改大圆角、移动几何边界或模糊整个内容来“遮住”问题。&lt;/li&gt;
+&lt;li&gt;直线边仍然要清晰，圆弧与直线的切点不能收紧或鼓包。&lt;/li&gt;
+&lt;li&gt;不支持的几何与数值情况必须回到原有描画路径，不影响正常合成。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;最终验收标准是：在实际显示尺寸与正常观看距离下，高对比场景中四个圆角的阶梯感肉眼基本不可见；同时圆角的 50% coverage 轮廓不偏移。&lt;/p&gt;
+&lt;h2 id="2-先理解-freeform-窗口是怎样被画出来的"&gt;2. 先理解 Freeform 窗口是怎样被画出来的&lt;/h2&gt;
+&lt;p&gt;要分析圆角，不能只看应用窗口的 Buffer。Freeform 的圆角往往是 SurfaceFlinger 合成 Layer 时附加的几何 coverage，而不是应用已经画进 Buffer 的透明像素。&lt;/p&gt;
+&lt;h3 id="21-从应用-buffer-到屏幕像素"&gt;2.1 从应用 Buffer 到屏幕像素&lt;/h3&gt;
+&lt;div class="mermaid"&gt;flowchart LR
+A[App 绘制 Buffer] --&gt; B[BufferQueue / Surface]
+B --&gt; C[WindowManager 提交窗口几何]
+C --&gt; D[SurfaceFlinger Layer 状态]
+D --&gt; E[LayerFE / LayerSettings]
+E --&gt; F[RenderEngine::drawLayers]
+F --&gt; G[SkiaRenderEngine::drawLayersInternal]
+G --&gt; H[内容 Shader + 颜色变换]
+G --&gt; I[边界 / 圆角 Coverage]
+H --&gt; J[Skia Canvas 光栅化]
+I --&gt; J
+J --&gt; K[Foreground / Background 混合]
+K --&gt; L[Display Output Buffer]
+L --&gt; M[HWC / Display]
+&lt;/div&gt;&lt;p&gt;这条链路中，与本问题最直接相关的是 &lt;code&gt;LayerSettings::geometry&lt;/code&gt;：&lt;/p&gt;</description></item><item><title>PVM 图形栈架构（SA8797 / Gunyah）</title><link>https://ethen-cao.github.io/ethenslab/gunyah/pvm-graphics-stack/</link><pubDate>Wed, 29 Jul 2026 00:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/pvm-graphics-stack/</guid><description>&lt;p&gt;本文描述 SA8797 座舱平台 Primary VM（PVM）的显示架构、OpenWFD 资源划分、LA-GVM（Android Guest）显示通路以及抓帧边界。结论由 PVM 源码、镜像配置与台架运行态交叉验证。&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;核验基线：设备 &lt;code&gt;e8cc24da&lt;/code&gt;，&lt;code&gt;auto-oem_a 202607262327&lt;/code&gt;，Linux &lt;code&gt;6.6.110-rt61-debug&lt;/code&gt;（PREEMPT_RT，aarch64），Weston &lt;code&gt;13.0.1&lt;/code&gt;。&lt;br&gt;
+运行态采集日期：2026-07-29。VFIO group 编号、PID 等动态标识不作为固定接口。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;h2 id="1-架构总览"&gt;1. 架构总览&lt;/h2&gt;
+&lt;p&gt;PVM 上存在两条相互独立的显示提交路径：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;PVM 原生应用通过 Wayland 向 Weston 提交 surface。Weston 使用 SDM 选择 GPU 合成或 overlay，再经 DRM Front End（DRM-FE）和 OpenWFD 客户端协议提交。&lt;/li&gt;
+&lt;li&gt;LA-GVM 的显示帧经 VirtIO/HAB 到达 &lt;code&gt;VirtIOGPU2DBackendService&lt;/code&gt;，由该进程以独立 OpenWFD 客户端身份提交，不进入 Weston 的 scene graph。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;两条路径最终由 &lt;code&gt;openwfd_server -i 0/1&lt;/code&gt; 按静态配置的 Port、Pipeline 和 z-order 汇合。OpenWFD Server 直接持有 KIUMD、VFIO 与 SCMI MDSS 设备，是 PVM 中面向 DPU 硬件的服务端。&lt;/p&gt;</description></item><item><title>Android Low Memory Killer Daemon (LMKD) 源码机制与策略分析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/lmkd/</link><pubDate>Sun, 07 Jun 2026 22:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/lmkd/</guid><description>&lt;h2 id="简介"&gt;简介&lt;/h2&gt;
+&lt;p&gt;Android 系统的 Low Memory Killer Daemon（lmkd）是一个用户空间守护进程。它接收内核内存压力信号，结合 zone watermark、Swap、page-cache refault、reclaim 状态和进程 &lt;code&gt;oom_score_adj&lt;/code&gt;，在系统进入不可接受的内存回收延迟前终止相对不重要的进程。&lt;/p&gt;
+&lt;p&gt;在 Linux Kernel 4.12 之前，该工作通常由内核态的 &lt;code&gt;lowmemorykiller&lt;/code&gt; 驱动完成。随着内核的发展，该内核驱动被移除，相关的逻辑被完全迁移到了用户空间的 &lt;code&gt;lmkd&lt;/code&gt; 守护进程中。&lt;/p&gt;
+&lt;p&gt;AOSP 源码路径：&lt;code&gt;system/memory/lmkd&lt;/code&gt;。本文的实现细节以 8397 QSSI 中该仓库的 &lt;code&gt;6591d1e&lt;/code&gt; 版本为基准；其他 Android 分支可能在属性、memevent 或厂商 hook 上存在差异。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="核心机制与架构"&gt;核心机制与架构&lt;/h2&gt;
+&lt;p&gt;lmkd 的工作流程可以分为四个环节：初始化、压力监控、决策与受害者选择、进程终止与回收。现代内核上的主路径是 PSI 驱动的新策略；vmpressure 和 minfree 属于兼容路径，不能与新策略混为一谈。&lt;/p&gt;
+&lt;div class="mermaid"&gt;flowchart TD
+A[init 根据 lmkd.rc 启动服务] --&gt; B[update_props 读取配置]
+B --&gt; C[初始化 epoll 与控制 Socket]
+C --&gt; D{存在可写的内核 LMK 接口?}
+D -- 是 --&gt; E[使用内核 LMK 接口]
+D -- 否 --&gt; F{PSI 已启用且初始化成功?}
+F -- 新 PSI 策略 --&gt; G[mp_event_psi → __mp_event_psi]
+F -- PSI 旧策略 --&gt; H[mp_event_common]
+F -- 否，回退 vmpressure --&gt; H
+G --&gt; I[每次评估至多选择一个受害者]
+H --&gt; I
+I --&gt; J[注册 pidfd 死亡等待并调用 reaper.kill]
+J --&gt; K[主线程记录结果并通知订阅客户端]
+J -. 线程池可用 .-&gt; L[Reaper: SIGKILL → process_mrelease]
+J -. 线程池忙或不支持异步 .-&gt; M[主线程同步发送 SIGKILL]
+L --&gt; N[pidfd 事件或 /proc 轮询确认进程死亡]
+M --&gt; N
+K --&gt; O[继续 epoll 或 PSI 窗口轮询]
+N --&gt; O
+&lt;/div&gt;&lt;h3 id="1-初始化与配置-initialization"&gt;1. 初始化与配置 (Initialization)&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;服务启动&lt;/strong&gt;：&lt;code&gt;init&lt;/code&gt; 解析 &lt;code&gt;lmkd.rc&lt;/code&gt; 并启动 lmkd；lmkd 本身不解析 rc 文件。服务属于 &lt;code&gt;class core&lt;/code&gt;，被标记为 &lt;code&gt;critical&lt;/code&gt;，并获得 &lt;code&gt;DAC_OVERRIDE KILL IPC_LOCK SYS_NICE SYS_RESOURCE&lt;/code&gt; capabilities。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;属性读取&lt;/strong&gt;：&lt;code&gt;update_props()&lt;/code&gt; 读取 &lt;code&gt;ro.lmk.&amp;lt;name&amp;gt;&lt;/code&gt;。若存在 &lt;code&gt;persist.device_config.lmkd_native.&amp;lt;name&amp;gt;&lt;/code&gt;，后者优先，用于运行时实验和重新初始化监控器。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;控制通道&lt;/strong&gt;：&lt;code&gt;init&lt;/code&gt; 预先创建 &lt;code&gt;/dev/socket/lmkd&lt;/code&gt;。lmkd 通过 &lt;code&gt;android_get_control_socket(&amp;quot;lmkd&amp;quot;)&lt;/code&gt; 取得监听 socket，AMS 等客户端连接后发送 &lt;code&gt;LMK_TARGET&lt;/code&gt;、&lt;code&gt;LMK_PROCPRIO&lt;/code&gt;、订阅和属性更新命令。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;内核接口探测&lt;/strong&gt;：&lt;code&gt;use_inkernel_interface&lt;/code&gt; 虽然在静态初始化时为 &lt;code&gt;true&lt;/code&gt;，但运行时会根据内核 lowmemorykiller 的 &lt;code&gt;minfree&lt;/code&gt; 节点是否可写重新赋值。因此它不是现代设备的实际默认工作模式。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;调度与锁页&lt;/strong&gt;：未使用内核 LMK 接口时，主线程调用 &lt;code&gt;mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)&lt;/code&gt;，并设置为 &lt;code&gt;SCHED_FIFO&lt;/code&gt;、实时优先级 1，以降低严重内存压力下的调度延迟。Reaper 工作线程随后被显式设置为 &lt;code&gt;SCHED_OTHER&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;事件循环&lt;/strong&gt;：控制 socket、压力监控 FD、pidfd、Reaper 通信管道和 memevent ring buffer 都注册到同一个 epoll 实例。Reaper、watchdog 初始化完成后，主线程进入 &lt;code&gt;mainloop()&lt;/code&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="2-内存压力监控-memory-pressure-monitoring"&gt;2. 内存压力监控 (Memory Pressure Monitoring)&lt;/h3&gt;
+&lt;p&gt;lmkd 使用 &lt;code&gt;epoll&lt;/code&gt; 监听压力事件。PSI 和 vmpressure 是两种互斥的主压力触发器，BPF memevent 则补充 reclaim 状态、厂商事件和 watermark 更新通知。&lt;/p&gt;</description></item><item><title>Android 13 AudioPlaybackCapture 技术原理与实现</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/audioflinger-playback-capture/</link><pubDate>Sun, 07 Jun 2026 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/audioflinger-playback-capture/</guid><description>&lt;h2 id="1-概述"&gt;1. 概述&lt;/h2&gt;
+&lt;p&gt;&lt;strong&gt;AudioPlaybackCapture&lt;/strong&gt; 是 Android 10 (API 29) 引入的 API,允许 App 捕获其他 App 正在播放的音频。典型场景包括:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;屏幕录制时同时录制内部音频 (SystemUI 的 ScreenRecord)&lt;/li&gt;
+&lt;li&gt;音乐律动可视化 (将播放的音频送入分析算法)&lt;/li&gt;
+&lt;li&gt;游戏直播时捕获游戏音效&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;技术方案核心思路&lt;/strong&gt;: 通过 &lt;strong&gt;Remote Submix 虚拟音频设备&lt;/strong&gt; + &lt;strong&gt;AudioPolicy 动态策略路由&lt;/strong&gt; + &lt;strong&gt;AudioFlinger 软件音频补丁&lt;/strong&gt; 三层协作,将播放音频流环回 (loopback) 到录制端,中间通过共享环形缓冲区实现高效的零拷贝传递。&lt;/p&gt;
+&lt;pre tabindex="0"&gt;&lt;code&gt;捕获App 播放App
+│ │
+│ AudioRecord │ AudioTrack
+│ source=REMOTE_SUBMIX │ usage=MEDIA
+│ │
+▼ ▼
+┌──────────────────────────────────────────────────────┐
+│ AudioPolicyManager │
+│ │
+│ registerPolicyMixes() ←── AudioMix │
+│ startOutput() → 路由到 REMOTE_SUBMIX_OUT │
+│ startInput() → 从 REMOTE_SUBMIX_IN 录制 │
+└──────────────────────────┬───────────────────────────┘
+│
+▼
+┌──────────────────────────────────────────────────────┐
+│ AudioFlinger │
+│ │
+│ 主 MixerThread (播放 Track 所在, 非 Duplicating) │
+│ └─ Track::releaseBuffer() → interceptBuffer() │
+│ └─ TeePatches: memcpy → PatchRecord 环缓 ────┐│
+│ ││
+│ REMOTE_SUBMIX MixerThread ││
+│ └─ PatchTrack ←── 共享环缓 ───────────────────────┘│
+│ └─ Mixer → HAL StreamOut │
+│ │
+│ RecordThread ← HAL StreamIn │
+│ └─ AudioRecord::read() → 捕获App │
+└──────────────────────┬───────────────────────────────┘
+│
+▼
+┌──────────────────────────────────────────────────────┐
+│ r_submix HAL (虚拟软件模块, 非真实硬件) │
+│ StreamOut ──→ StreamIn (进程内软件 pipe) │
+└──────────────────────────────────────────────────────┘
+&lt;/code&gt;&lt;/pre&gt;
+&lt;blockquote&gt;
+&lt;p&gt;下面是同一条链路的&lt;strong&gt;交互式动画版&lt;/strong&gt;（分层 App → HAL，动画粒子表示流动的 PCM 数据）。若未显示，请直接打开 &lt;a href="https://ethen-cao.github.io/ethenslab/diagrams/audioflinger-playback-capture-arch.html"&gt;架构图&lt;/a&gt;
+。&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>Android 13 WindowInfos Update Flow — 架构、Bug 分析与 Backpressure 修复</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/windowinfo-update-flow/</link><pubDate>Sun, 07 Jun 2026 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/windowinfo-update-flow/</guid><description>&lt;h2 id="1-概述"&gt;1. 概述&lt;/h2&gt;
+&lt;p&gt;WindowInfos Update Flow 是 Android 图形与输入系统协同工作的核心机制。SurfaceFlinger (SF) 每帧合成后将最新窗口属性（&lt;code&gt;WindowInfo&lt;/code&gt;：几何位置、Z-Order、触摸区域、输入标志、变换矩阵）通过 oneway Binder 实时同步给消费者进程。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;主要消费者&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;InputDispatcher&lt;/strong&gt; (system_server 进程)：根据窗口信息计算触摸事件的目标窗口（Hit Testing）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;PointerController&lt;/strong&gt; (system_server 进程)：处理鼠标/触控笔指针的显示与坐标映射。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;AccessibilityWindowsPopulator&lt;/strong&gt; (system_server 进程)：为无障碍服务（A11y）构建屏幕窗口节点树。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;该机制的高频跨进程特性（每 16ms 一次）使其成为 Binder 缓冲区耗尽的高发区。本文档描述了 8295/AOSP13 中该流程的原始实现、一个导致 system_server 冻屏的 bug 的完整根因分析，以及基于 backpressure 的修复方案。&lt;/p&gt;
+&lt;h2 id="2-核心架构"&gt;2. 核心架构&lt;/h2&gt;
+&lt;h3 id="21-注册链三个调用者一条-binder-通道"&gt;2.1 注册链：三个调用者，一条 Binder 通道&lt;/h3&gt;
+&lt;p&gt;所有消费者都调用 &lt;code&gt;SurfaceComposerClient::addWindowInfosListener()&lt;/code&gt;，该函数路由到本进程的 &lt;code&gt;WindowInfosListenerReporter&lt;/code&gt; 单例。Reporter 只在第一个本地 listener 注册时向 SF 建立 Binder 通道。Android 10 起 Input 栈（&lt;code&gt;libinputservice&lt;/code&gt;、&lt;code&gt;libinputdispatcher&lt;/code&gt;）编译进 system_server，因此所有三个消费者均在 system_server 进程内，共享同一个 Reporter 单例。&lt;/p&gt;
+&lt;pre tabindex="0"&gt;&lt;code&gt; SurfaceFlinger
+│
+│ oneway binder (唯一)
+▼
+system_server 的
+WindowInfosListenerReporter (单例)
+┌──────────────────────────────┐
+│ InputDispatcher (local cb) │
+│ PointerController (local cb) │
+│ A11yPop JNI (local cb) │
+└──────────────────────────────┘
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;从 SF 的 &lt;code&gt;WindowInfosListenerInvoker::mWindowInfosListeners&lt;/code&gt; 视角，只看到 &lt;strong&gt;1 个&lt;/strong&gt; binder 级 listener：system_server 的 Reporter。本机日志验证：全部 28996 条 &lt;code&gt;&amp;quot;Recorded window infos message ... for 1 listener(s)&amp;quot;&lt;/code&gt;。&lt;/p&gt;</description></item><item><title>AOSP 16 VSync 实现机制</title><link>https://ethen-cao.github.io/ethenslab/android-dev/display/vsync/</link><pubDate>Sat, 16 May 2026 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/display/vsync/</guid><description>&lt;p&gt;本文档基于 AOSP 16（Baklava）源码，自底向上详细剖析 VSync 的完整实现机制。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="架构总览"&gt;架构总览&lt;/h2&gt;
+&lt;p&gt;VSync 在 AOSP 16 中分为 &lt;strong&gt;八个层次&lt;/strong&gt;，数据流自底向上：&lt;/p&gt;
+&lt;pre tabindex="0"&gt;&lt;code&gt;HWC HAL → VsyncSchedule → VSyncReactor → VSyncPredictor → VSyncDispatchTimerQueue → EventThread → App (Choreographer)
+↑ ↑ ↑ ↑ ↑
+每显示器的总控 处理&amp;amp;确认期 线性回归预测 定时器触发回调 跨进程事件分发
+FrameTargeter → Scheduler (onFrameSignal)
+↑ ↑
+帧目标规划 Pacesetter 驱动 + Follower 对齐
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;核心调度器组件位于以下路径：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;frameworks/native/services/surfaceflinger/Scheduler/&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;frameworks/native/libs/gui/&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/IComposerCallback.aidl&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h2 id="第一层hwc-硬件-vsync-事件源"&gt;第一层：HWC 硬件 VSync 事件源&lt;/h2&gt;
+&lt;h3 id="aidl-接口定义"&gt;AIDL 接口定义&lt;/h3&gt;
+&lt;p&gt;硬件 Composer HAL 通过 AIDL 回调向 SurfaceFlinger 报告 VSync 事件。接口定义在 &lt;code&gt;IComposerCallback.aidl&lt;/code&gt;：&lt;/p&gt;
+&lt;div class="highlight"&gt;&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"&gt;&lt;code class="language-java" data-lang="java"&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// hardware/interfaces/graphics/composer/aidl/android/hardware/graphics/composer3/IComposerCallback.aidl&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;oneway &lt;span style="color:#66d9ef"&gt;void&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;onVsync&lt;/span&gt;(&lt;span style="color:#66d9ef"&gt;long&lt;/span&gt; display, &lt;span style="color:#66d9ef"&gt;long&lt;/span&gt; timestamp, &lt;span style="color:#66d9ef"&gt;int&lt;/span&gt; vsyncPeriodNanos);
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;oneway &lt;span style="color:#66d9ef"&gt;void&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;onVsyncPeriodTimingChanged&lt;/span&gt;(&lt;span style="color:#66d9ef"&gt;long&lt;/span&gt; display, in VsyncPeriodChangeTimeline updatedTimeline);
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;oneway &lt;span style="color:#66d9ef"&gt;void&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;onVsyncIdle&lt;/span&gt;(&lt;span style="color:#66d9ef"&gt;long&lt;/span&gt; display);
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id="aidlcomposerhal-的回调桥接"&gt;AidlComposerHal 的回调桥接&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;AidlComposerHal.cpp:192-196&lt;/code&gt; 中的 &lt;code&gt;AidlIComposerCallbackWrapper::onVsync&lt;/code&gt; 接收 AIDL 回调后，立即转发给 &lt;code&gt;ComposerCallback::onComposerHalVsync&lt;/code&gt;：&lt;/p&gt;</description></item><item><title>SA8397 CPU 子系统实机核对</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/soc8397_cpu_cluster/</link><pubDate>Tue, 14 Apr 2026 11:08:03 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/soc8397_cpu_cluster/</guid><description>&lt;h2 id="1-结论摘要"&gt;1. 结论摘要&lt;/h2&gt;
+&lt;p&gt;2026-04-14 在台架上分别登录 Linux host 与 Android guest 后，可得到下面的结论：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;条目&lt;/th&gt;
+&lt;th&gt;实机结论&lt;/th&gt;
+&lt;th&gt;状态&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;3 clusters x 6 QCC&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;可确认。SoC 总计暴露 &lt;code&gt;18&lt;/code&gt; 个 CPU，当前被切分为 &lt;code&gt;Android guest 12 核 + Linux host 6 核&lt;/code&gt;。&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;已确认&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;L1 cache 为每核私有&lt;/td&gt;
+&lt;td&gt;可确认。&lt;code&gt;cache/index0&lt;/code&gt; 和 &lt;code&gt;cache/index1&lt;/code&gt; 的 &lt;code&gt;shared_cpu_list&lt;/code&gt; 仅包含当前 CPU。&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;已确认&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;128K I-cache + 64K D-cache&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;当前 bench 的 &lt;code&gt;sysfs&lt;/code&gt; / &lt;code&gt;device tree&lt;/code&gt; 未导出容量字段，无法仅靠运行时接口直接读出。&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;未直读确认&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;code&gt;12 MB L2 per cluster&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;“cluster 共享一组 Unified cache”可部分确认，但 &lt;code&gt;12 MB&lt;/code&gt; 容量值当前无法在运行时接口中直读。&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;部分确认&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;当前最重要的修正点有两个：&lt;/p&gt;</description></item><item><title>HAB 通信机制与原理</title><link>https://ethen-cao.github.io/ethenslab/gunyah/hab-communication-mechanism/</link><pubDate>Sun, 05 Apr 2026 16:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/hab-communication-mechanism/</guid><description>&lt;h2 id="1-概述"&gt;1. 概述&lt;/h2&gt;
+&lt;p&gt;在 Qualcomm 虚拟化平台里，&lt;strong&gt;HAB (Hypervisor Abstraction)&lt;/strong&gt; 可以理解为一套面向跨 VM 通信的通用框架。它不是单纯的“发消息接口”，而是同时提供了三类能力：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;面向请求/响应的小消息通道&lt;/strong&gt;，接口形式接近 socket。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;面向大块数据的共享内存机制&lt;/strong&gt;，通过 &lt;code&gt;export/import&lt;/code&gt; 完成零拷贝或近零拷贝数据面。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;面向低时延事件的虚拟中断/doorbell 机制&lt;/strong&gt;，即 &lt;code&gt;VIRQ&lt;/code&gt;。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;对上层客户端来说，HAB 的 API 主要体现为：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;habmm_socket_open/close&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;habmm_socket_send/recv&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;habmm_export/import&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;habmm_virq_register&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;habmm_send_virq&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;habmm_virq_unregister&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;对底层传输来说，HAB 并不强绑定某一种 hypervisor transport。当前 SA8797 这套系统的运行形态是 &lt;code&gt;GVM side (Android Guest)&lt;/code&gt; 对接 &lt;code&gt;PVM side (Linux Host)&lt;/code&gt;，常见 transport 是 &lt;strong&gt;virtio + vhost&lt;/strong&gt;；但从 HAB 核心代码结构看，它本身是把“协议层”和“传输层”拆开的。&lt;/p&gt;
+&lt;p&gt;如果只保留一句最短定义，那么可以把 HAB 理解成：&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;让 &lt;code&gt;PVM side&lt;/code&gt; 和 &lt;code&gt;GVM side&lt;/code&gt; 像使用一条“跨 VM socket”那样通信；如果消息不够，还可以继续用同一套框架共享大块 buffer，或者触发 doorbell/virq。&lt;/strong&gt;&lt;/p&gt;
+&lt;p&gt;在本文里，&lt;code&gt;GVM side&lt;/code&gt; 专指 Android Guest 代码基线 &lt;code&gt;/home/ethen/workspace/company/projects/8397/code/vendor&lt;/code&gt;，&lt;code&gt;PVM side&lt;/code&gt; 专指 Linux Host 代码基线 &lt;code&gt;/home/ethen/workspace/company/projects/8397/code/linux/apps/apps_proc&lt;/code&gt;。两侧都各自带有 HAB 用户态库和 HAB 内核驱动，所以后文凡是引用具体实现，都会显式标出来自哪一侧。&lt;/p&gt;</description></item><item><title>PREEMPT_RT 下 AF_UNIX close() 与定时器超时的底层原理</title><link>https://ethen-cao.github.io/ethenslab/gunyah/preempt-rt-af-unix-watchdog-timeout/</link><pubDate>Sat, 28 Mar 2026 18:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/preempt-rt-af-unix-watchdog-timeout/</guid><description>&lt;h2 id="一问题模型"&gt;一、问题模型&lt;/h2&gt;
+&lt;h3 id="11-现象"&gt;1.1 现象&lt;/h3&gt;
+&lt;p&gt;在 PREEMPT_RT 内核 + 密集块设备 I/O 的系统上，可能同时观察到以下症状：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;多个 watchdog 几乎同一时刻报 timeout&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;select()&lt;/code&gt; / &lt;code&gt;poll()&lt;/code&gt; / &lt;code&gt;pthread_cond_timedwait()&lt;/code&gt; 超时不准，偏差达数秒&lt;/li&gt;
+&lt;li&gt;业务主线程、watchdog 管理端本身调度正常，不存在 CPU 饥饿&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;表面上像是上层 timeout 逻辑有 bug，实际根因在内核锁语义变化。&lt;/p&gt;
+&lt;h3 id="12-同一根因的两种表现"&gt;1.2 同一根因的两种表现&lt;/h3&gt;
+&lt;p&gt;这类问题的根因是 &lt;strong&gt;per-CPU BH 锁饥饿&lt;/strong&gt;（BH 锁：PREEMPT_RT 下 &lt;code&gt;local_bh_disable()&lt;/code&gt; 获取的 per-CPU sleeping lock，详见第二节）。它通过两条路径表现为上层 timeout：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;&lt;/th&gt;
+&lt;th&gt;路径一：socket close 阻塞&lt;/th&gt;
+&lt;th&gt;路径二：soft hrtimer 延迟&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;受害者&lt;/td&gt;
+&lt;td&gt;用户线程的 &lt;code&gt;close()&lt;/code&gt; → &lt;code&gt;write_lock_bh()&lt;/code&gt;&lt;/td&gt;
+&lt;td&gt;内核 softirq 线程（&lt;code&gt;ktimers/N&lt;/code&gt; 或 &lt;code&gt;ksoftirqd&lt;/code&gt;）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;直接阻塞点&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;sock_orphan()&lt;/code&gt; → &lt;code&gt;write_lock_bh()&lt;/code&gt; → &lt;code&gt;local_bh_disable()&lt;/code&gt; → &lt;code&gt;rt_spin_lock&lt;/code&gt;（BH 锁）&lt;/td&gt;
+&lt;td&gt;softirq 线程处理定时器时的 &lt;code&gt;local_bh_disable()&lt;/code&gt; → &lt;code&gt;rt_spin_lock&lt;/code&gt;（同一把 BH 锁）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;上层表现&lt;/td&gt;
+&lt;td&gt;心跳发送线程卡在 &lt;code&gt;close()&lt;/code&gt; 上，无法发出新心跳&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;futex_wait&lt;/code&gt; / &lt;code&gt;select&lt;/code&gt; / &lt;code&gt;poll&lt;/code&gt; 超时不准（偏差达数秒）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;线程状态&lt;/td&gt;
+&lt;td&gt;D（不可中断睡眠）&lt;/td&gt;
+&lt;td&gt;softirq 线程 D 状态；用户线程 S 状态（等待 hrtimer 到期）&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;影响范围&lt;/td&gt;
+&lt;td&gt;所有经过 &lt;code&gt;write_lock_bh()&lt;/code&gt; / &lt;code&gt;local_bh_disable()&lt;/code&gt; 的线程&lt;/td&gt;
+&lt;td&gt;所有 SCHED_NORMAL 线程的超时定时器&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;共同根因&lt;/td&gt;
+&lt;td&gt;IRQ handler 在 &lt;code&gt;irq_forced_thread_fn()&lt;/code&gt; 中持有 BH 锁，被内层 folio/writeback 锁阻塞，BH 锁长时间不释放&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;p&gt;两条路径已分别通过 ftrace 验证：路径一确认了用户线程 D 状态的完整等待链和锁持有时序；路径二确认了 softirq 线程（&lt;code&gt;ktimers/5&lt;/code&gt;）进入 D 状态 1.4 秒，期间无法处理 soft hrtimer，导致 500ms 定时器延迟到 1803ms。&lt;/p&gt;</description></item><item><title>Linux 存储栈全景解析：从用户空间到 UFS 的数据路径</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/zstdext_write_path/</link><pubDate>Sun, 15 Mar 2026 22:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/zstdext_write_path/</guid><description>&lt;p&gt;在 Android 与嵌入式 Linux 系统中，应用对块设备的写入通常不会直接到达存储介质，而是先进入内核 Page Cache，再由回写路径异步下沉到块层和 UFS。理解这一数据路径，是分析 OTA 刷写性能与稳定性问题的前提。&lt;/p&gt;
+&lt;p&gt;本文结合 &lt;code&gt;zstdext&lt;/code&gt; OTA 刷写案例与 kernel trace 数据，分析 &lt;code&gt;--seg-size=256&lt;/code&gt;（即 256MB）配置下单个写回窗口在 VFS、Page Cache、blk-mq 与 UFS 路径上的行为。当前工程已将 &lt;code&gt;seg-size&lt;/code&gt; 下调为 &lt;code&gt;64MB&lt;/code&gt;，其工程目的在于降低单次 &lt;code&gt;fsync()&lt;/code&gt; 所驱动的写回批量；本文重点说明 &lt;code&gt;256MB&lt;/code&gt; 配置为何更容易形成高密度的块层写回与完成回调。&lt;/p&gt;
+&lt;h2 id="1-架构总览从用户缓冲到完成回调"&gt;1. 架构总览：从用户缓冲到完成回调&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;zstdext&lt;/code&gt; 对目标块设备执行的是典型的 Buffered I/O 路径。应用写入首先进入 VFS 和 Page Cache，随后由回写机制将脏页转换为块层 I/O，再由 UFS 控制器完成 DMA 传输，最终通过中断完成路径清理写回状态。&lt;/p&gt;
+&lt;div class="mermaid"&gt;graph TD
+A[zstdext User Buffer]
+B[VFS 与块设备文件接口]
+C[Page Cache 与 address_space]
+D[write_cache_pages 与 writeback]
+E[LBA 区间]
+F[blk mq BIO 队列]
+G[blk mq Request 队列]
+H[UFS Host Controller]
+I[UFS Device]
+J[IRQ 线程]
+A --&gt; B
+B --&gt; C
+C --&gt; D
+D --&gt; E
+E --&gt; F
+F --&gt; G
+G --&gt; H
+H --&gt; I
+I --&gt; J
+J --&gt; C
+A1[64KiB 预填零 128KiB 解压输出 256MiB seg size 窗口]
+B1[write 或 fwrite]
+C1[copy_from_user dirty folio]
+D1[fsync 或脏页阈值触发]
+E1[LBA 由 start sector 与 nr_sectors 表示]
+F1[trace 为 block_bio_queue 主峰 8 sectors 等于 4KiB]
+G1[trace 为 block_rq_issue 主峰 1024 sectors 等于 512KiB]
+J1[trace 为 block_rq_complete]
+J2[bio_endio 与 folio_end_writeback]
+A -.-&gt; A1
+B -.-&gt; B1
+C -.-&gt; C1
+D -.-&gt; D1
+E -.-&gt; E1
+F -.-&gt; F1
+G -.-&gt; G1
+J -.-&gt; J1
+J -.-&gt; J2
+&lt;/div&gt;&lt;p&gt;图中的三个关键 trace 观测点分别位于块层提交、驱动下发和完成回调阶段：&lt;/p&gt;</description></item><item><title>Linux 内核 Hrtimer 机制解析：Hard 与 Soft 定时器的差异与应用层调度</title><link>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/hrtimer_mechanism/</link><pubDate>Sun, 15 Mar 2026 22:30:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/perf-stab/hrtimer_mechanism/</guid><description>&lt;p&gt;在 Linux 内核中，高精度定时器（High-Resolution Timer, Hrtimer）是提供微秒/纳秒级时间精度的核心子系统。在引入实时内核补丁（PREEMPT_RT）后，为了解决硬中断执行时间过长破坏系统实时性的问题，内核对 Hrtimer 进行了严格的区分：&lt;strong&gt;Hard Hrtimer&lt;/strong&gt;（硬高精度定时器）与 &lt;strong&gt;Soft Hrtimer&lt;/strong&gt;（软高精度定时器）。&lt;/p&gt;
+&lt;p&gt;本文将严格基于 Linux 内核源码，解析这两者的实现机制、关键时序，以及上层应用定时器是如何被调度和唤醒的。&lt;/p&gt;
+&lt;h2 id="1-hrtimer-核心机制区分"&gt;1. Hrtimer 核心机制区分&lt;/h2&gt;
+&lt;p&gt;Hrtimer 的底层依赖于每 CPU 的红黑树（Red-Black Tree）来组织定时器节点。所有的 Hrtimer 在物理时间上都是通过对硬件定时器（如 ARM Generic Timer，x86 APIC Timer）进行编程，使其在红黑树中最左侧（最近到期）的时间点触发硬件中断。&lt;/p&gt;
+&lt;p&gt;区别在于 &lt;strong&gt;硬件中断触发后，回调函数的执行上下文&lt;/strong&gt;。&lt;/p&gt;
+&lt;h3 id="11-hard-hrtimer硬高精度定时器"&gt;1.1 Hard Hrtimer（硬高精度定时器）&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;执行上下文&lt;/strong&gt;：直接在&lt;strong&gt;硬中断处理函数&lt;/strong&gt;（&lt;code&gt;hrtimer_interrupt&lt;/code&gt;）中执行。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;精度&lt;/strong&gt;：极高（微秒/纳秒级），因为一旦硬件时钟中断触发，无论当前 CPU 在执行什么任务，都会立刻被打断，当场执行定时器回调。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;适用场景&lt;/strong&gt;：内核关键实时操作，或调度类为实时调度类（&lt;code&gt;SCHED_FIFO&lt;/code&gt; / &lt;code&gt;SCHED_RR&lt;/code&gt;）的任务。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;限制&lt;/strong&gt;：回调函数内部绝对不能包含任何可能导致睡眠或长耗时的操作。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="12-soft-hrtimer软高精度定时器"&gt;1.2 Soft Hrtimer（软高精度定时器）&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;执行上下文&lt;/strong&gt;：被下放（Deferred）到&lt;strong&gt;软中断上下文&lt;/strong&gt;。在 PREEMPT_RT 内核下，软中断由特定优先级的内核线程（如 &lt;code&gt;ktimers/N&lt;/code&gt; 或 &lt;code&gt;ksoftirqd/N&lt;/code&gt;，默认优先级 98）专门处理。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;精度&lt;/strong&gt;：受限于系统调度。虽然硬件中断准时触发，但回调的实际执行需要等待 &lt;code&gt;ktimers/N&lt;/code&gt; 线程被调度上 CPU。在 I/O 密集或高优先级任务抢占的情况下，可能出现毫秒乃至秒级的延迟。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;适用场景&lt;/strong&gt;：普通调度类（&lt;code&gt;SCHED_NORMAL&lt;/code&gt; / &lt;code&gt;SCHED_OTHER&lt;/code&gt;）任务的阻塞超时控制，如应用层的 &lt;code&gt;select&lt;/code&gt;、&lt;code&gt;futex&lt;/code&gt;、&lt;code&gt;epoll_wait&lt;/code&gt; 超时。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="2-内核源码实现剖析"&gt;2. 内核源码实现剖析&lt;/h2&gt;
+&lt;h3 id="21-软硬定时器的分类决策"&gt;2.1 软硬定时器的分类决策&lt;/h3&gt;
+&lt;p&gt;当任务调用可能超时的系统调用时，内核会通过 &lt;code&gt;__hrtimer_init_sleeper()&lt;/code&gt; 初始化一个休眠定时器。在 &lt;code&gt;kernel/time/hrtimer.c&lt;/code&gt; 中，内核明确定义了分类逻辑：&lt;/p&gt;</description></item><item><title>Android 图形渲染架构详解 (Gunyah Hypervisor)</title><link>https://ethen-cao.github.io/ethenslab/gunyah/graphics/</link><pubDate>Tue, 13 Jan 2026 10:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/graphics/</guid><description>&lt;h2 id="1-概述"&gt;1. 概述&lt;/h2&gt;
+&lt;p&gt;本文档详细描述了在基于 &lt;strong&gt;Qualcomm SA8295/SA8255 (Gen5)&lt;/strong&gt; 智能座舱平台中，Android Guest VM 的图形渲染软件架构。&lt;/p&gt;
+&lt;p&gt;在该平台中，Android 运行在 &lt;strong&gt;Gunyah Hypervisor&lt;/strong&gt; 之上作为客户机（Guest VM）。图形系统采用&lt;strong&gt;前后端分离的虚拟化架构 (Split-Rendering Architecture)&lt;/strong&gt;。Android 侧（Guest）负责生成渲染指令，通过 &lt;strong&gt;HGSL (Hypervisor Graphics Service Layer)&lt;/strong&gt; 驱动栈穿透虚拟机边界，最终由 Host 端的物理驱动操控 Adreno GPU 硬件执行渲染。&lt;/p&gt;
+&lt;p&gt;本文档涵盖了从应用层 View 系统、Native 渲染管线、到内核虚拟化驱动的全链路技术细节。&lt;/p&gt;
+&lt;h2 id="2-整体架构图"&gt;2. 整体架构图&lt;/h2&gt;
+&lt;p&gt;下图展示了从应用层 &lt;code&gt;ViewRootImpl&lt;/code&gt; 到底层内核驱动 &lt;code&gt;gh_dbl&lt;/code&gt; 的完整调用链路。架构清晰地展示了 &lt;strong&gt;BLASTBufferQueue&lt;/strong&gt; 的引入、&lt;strong&gt;OpenGL ES / Vulkan&lt;/strong&gt; 的双链路支持，以及内核态的&lt;strong&gt;快慢通道分离&lt;/strong&gt;设计。&lt;/p&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/gunyah-graphics.png" alt="" /&gt;&lt;/p&gt;
+&lt;h2 id="3-应用层从-ui-到渲染线程-application-ui-layer"&gt;3. 应用层：从 UI 到渲染线程 (Application UI Layer)&lt;/h2&gt;
+&lt;p&gt;在 Android 16+ 架构中，应用层不仅负责 UI 逻辑，还直接参与图形缓冲区的管理。&lt;/p&gt;
+&lt;h3 id="viewrootimpl--blastbufferqueue"&gt;&lt;strong&gt;ViewRootImpl &amp;amp; BLASTBufferQueue&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;ViewRootImpl&lt;/strong&gt;：它是 View 树的管理者。在现代架构中，它直接持有并管理 &lt;strong&gt;&lt;code&gt;BLASTBufferQueue&lt;/code&gt;&lt;/strong&gt; 实例。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;BLASTBufferQueue (BBQ)&lt;/strong&gt;：
+&lt;ul&gt;
+&lt;li&gt;这是 Android 图形架构的重大变革。BufferQueue 的生产者逻辑现在运行在&lt;strong&gt;应用进程内部&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;它负责将应用绘制的内容与窗口属性（位置、大小）打包成原子化的 &lt;strong&gt;Transaction&lt;/strong&gt; 提交给 SurfaceFlinger，从而彻底解决了画面与窗口不同步（Tearing/Desync）的问题。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;本地 Surface&lt;/strong&gt;：应用使用的 &lt;code&gt;ANativeWindow&lt;/code&gt; (Surface) 直接连接到进程内的 BBQ，因此申请缓冲区 (&lt;code&gt;dequeueBuffer&lt;/code&gt;) 是极快的&lt;strong&gt;进程内操作&lt;/strong&gt;，不再频繁依赖 IPC 请求 SurfaceFlinger。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="录制与同步-record--sync"&gt;&lt;strong&gt;录制与同步 (Record &amp;amp; Sync)&lt;/strong&gt;&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;View / Canvas (RecordingCanvas)&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;当 &lt;code&gt;onDraw()&lt;/code&gt; 被调用时，Canvas 实际上是一个&lt;strong&gt;指令录制器&lt;/strong&gt;。开发者调用的 &lt;code&gt;drawRect&lt;/code&gt; 等 API 并没有产生像素，而是生成了 &lt;strong&gt;RenderNode&lt;/strong&gt; 中的绘图指令（DisplayList Ops）。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;ThreadedRenderer&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;负责将 UI 线程录制好的 RenderNode 数据，通过 &lt;strong&gt;SyncFrame&lt;/strong&gt; 机制同步给 Native 层的渲染线程 (&lt;code&gt;RenderThread&lt;/code&gt;)。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;</description></item><item><title>QNX-Android IVI 架构中的 virtio-net 通信</title><link>https://ethen-cao.github.io/ethenslab/qnx/qnx_hypervisor_net/</link><pubDate>Sat, 15 Nov 2025 17:17:50 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/qnx/qnx_hypervisor_net/</guid><description>&lt;p&gt;本文基于一张 QNX Host + Android guest + Hypervisor + T-Box 的 virtio-net 架构图整理而成，图中展示了从 Android App 到车外 T-Box 的完整网络路径。&lt;/p&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/virtio-net.drawio.png" alt="" /&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="1-概述"&gt;1. 概述&lt;/h2&gt;
+&lt;p&gt;在典型的 QNX-Android 车机（IVI）架构中：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Android guest&lt;/strong&gt; 负责 UI、应用、车载 App；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;QNX Host&lt;/strong&gt; 作为宿主 OS，负责底层驱动、网络、网关逻辑等；&lt;/li&gt;
+&lt;li&gt;两者之间通过 &lt;strong&gt;QNX Hypervisor&lt;/strong&gt; 实现虚拟化隔离；&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;virtio-net&lt;/strong&gt; 提供了一条高性能的“虚拟网线”，把 Android guest 的网络栈接入 QNX Host 的网络栈，再通过物理网卡连到车外 &lt;strong&gt;T-Box / 外部网络&lt;/strong&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h2 id="2-整体架构总览"&gt;2. 整体架构总览&lt;/h2&gt;
+&lt;p&gt;按图的布局，从右到左是：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Android guest&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Hypervisor（在底部，负责虚拟化）&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;QNX Host（包含 io-pkt / qvm / 驱动等）&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;T-Box / 外部网络&lt;/strong&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;自顶向下的数据路径（单向发送）可以概括为：&lt;/p&gt;
+&lt;blockquote&gt;
+&lt;p&gt;Android App
+→ Java 网络库
+→ libc
+→ Linux 网络协议栈
+→ virtio-net 驱动
+→ virtqueue / shared memory
+→ qvm process 中的 vdev-virtio-net
+→ QNX Host io-pkt 中的 vdevpeer
+→ bridge / route / VLAN
+→ 物理网卡驱动
+→ T-Box / 外部网络&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>Android InputChannel 原理与生命周期详解</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/inputchannel/</link><pubDate>Mon, 29 Sep 2025 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/inputchannel/</guid><description>&lt;h2 id="概述"&gt;概述&lt;/h2&gt;
+&lt;p&gt;&lt;code&gt;InputChannel&lt;/code&gt; 是 Android 输入系统中用于跨进程传输输入事件的核心通信机制。它连接 &lt;code&gt;InputDispatcher&lt;/code&gt;（运行在 &lt;code&gt;system_server&lt;/code&gt;）和应用窗口（运行在 App 进程），承载所有类型的输入事件，包括触摸、按键、拖拽等。&lt;/p&gt;
+&lt;h3 id="核心特性"&gt;核心特性&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;基于 Socket Pair&lt;/strong&gt;：底层通过 &lt;code&gt;socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets)&lt;/code&gt; 创建，两端共享同一个 &lt;code&gt;BBinder&lt;/code&gt; token 用于标识关联关系。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;双向通信&lt;/strong&gt;：Server 端写入事件、读取完成确认；Client 端读取事件、写回完成确认。不是单向投递，而是带有 ACK 机制的请求-响应模型。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;高性能&lt;/strong&gt;：通过 &lt;code&gt;::send()&lt;/code&gt; 系统调用直接写入 Socket 缓冲区，结合 &lt;code&gt;epoll&lt;/code&gt; 监听，绕过 Binder 调用开销，适合高频 &lt;code&gt;MotionEvent&lt;/code&gt; 场景。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;跨进程传输&lt;/strong&gt;：Client 端 &lt;code&gt;InputChannel&lt;/code&gt; 通过 Binder 的 &lt;code&gt;writeUniqueFileDescriptor&lt;/code&gt; / &lt;code&gt;readUniqueFileDescriptor&lt;/code&gt; 将文件描述符传递给应用进程。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="核心数据结构"&gt;核心数据结构&lt;/h2&gt;
+&lt;h3 id="inputchannel"&gt;InputChannel&lt;/h3&gt;
+&lt;p&gt;定义在 &lt;code&gt;frameworks/native/libs/input/InputTransport.cpp&lt;/code&gt;。&lt;/p&gt;
+&lt;p&gt;每个 &lt;code&gt;InputChannel&lt;/code&gt; 实例持有三个关键成员：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;mFd&lt;/code&gt;：底层 Socket 文件描述符&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;mToken&lt;/code&gt;：&lt;code&gt;sp&amp;lt;IBinder&amp;gt;&lt;/code&gt; 类型，Server 和 Client 两端共享同一个 token，系统通过它将窗口映射到对应的连接&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;mName&lt;/code&gt;：通道名称，用于调试，格式为 &lt;code&gt;&amp;quot;窗口名 (server)&amp;quot;&lt;/code&gt; / &lt;code&gt;&amp;quot;窗口名 (client)&amp;quot;&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;code&gt;openInputChannelPair&lt;/code&gt; 创建一对通道时，会为两端的 Socket 设置 &lt;code&gt;SO_SNDBUF&lt;/code&gt; / &lt;code&gt;SO_RCVBUF&lt;/code&gt; 缓冲区大小（&lt;code&gt;SOCKET_BUFFER_SIZE&lt;/code&gt;）：&lt;/p&gt;</description></item><item><title>Android InputFlinger</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/input_flinger/</link><pubDate>Mon, 29 Sep 2025 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/input_flinger/</guid><description>&lt;h1 id="android-inputflinger"&gt;Android InputFlinger&lt;/h1&gt;
+&lt;h2 id="架构图"&gt;架构图&lt;/h2&gt;
+&lt;div class="mermaid"&gt;flowchart TD
+%% 样式定义
+classDef kernel fill:#d5e8d4,stroke:#333,stroke-width:1px;
+classDef sysjava fill:#ffe6cc,stroke:#333,stroke-width:1px;
+classDef sysnative fill:#dae8fc,stroke:#333,stroke-width:1px;
+classDef sf fill:#f8cecc,stroke:#333,stroke-width:1px;
+classDef app fill:#e1d5e7,stroke:#333,stroke-width:1px;
+subgraph KernelSpace [Kernel Space]
+Driver[Touch Driver]:::kernel
+DevNode([/dev/input/event*]):::kernel
+end
+subgraph SystemServerJava [System Server Java]
+WMS[WindowManagerService]:::sysjava
+IMS[InputManagerService]:::sysjava
+end
+subgraph SurfaceFlingerSpace [SurfaceFlinger Process]
+SF[SurfaceFlinger]:::sf
+end
+subgraph SystemServerNative [System Server Native InputFlinger]
+subgraph ReaderThread [InputReader Thread]
+EventHub[EventHub]:::sysnative
+InputReader[InputReader]:::sysnative
+Mapper[MultiTouchInputMapper
+解析 Slot/TrackingID]:::sysnative
+end
+subgraph Pipeline [Processing Chain - Listener]
+Blocker[UnwantedInteractionBlocker
+掌误触抑制]:::sysnative
+Choreo[PointerChoreographer
+光标/坐标转换]:::sysnative
+Processor[InputProcessor]:::sysnative
+Filter[InputFilter]:::sysnative
+end
+subgraph DispatcherThread [InputDispatcher Thread]
+Dispatcher[InputDispatcher]:::sysnative
+InQueue[(InboundQueue)]:::sysnative
+OutQueue[(OutboundQueue)]:::sysnative
+end
+end
+subgraph AppSpace [App Process]
+ClientChannel[InputChannel Client]:::app
+ViewRoot[ViewRootImpl]:::app
+end
+%% --- 事件流 (Event Flow) ---
+Driver --&gt; DevNode
+DevNode -- "read()" --&gt; EventHub
+EventHub -- "RawEvents" --&gt; InputReader
+InputReader &lt;--&gt;|"process() / Cooked Data"| Mapper
+InputReader -- "notifyMotion()" --&gt; Blocker
+Blocker -- "notifyMotion()" --&gt; Choreo
+Choreo -- "notifyMotion()" --&gt; Processor
+Processor -- "notifyMotion()" --&gt; Filter
+Filter -- "notifyMotion()" --&gt; Dispatcher
+Dispatcher -- "enqueue" --&gt; InQueue
+InQueue -- "dispatch" --&gt; OutQueue
+OutQueue -. "SocketPair (InputChannel)" .-&gt; ClientChannel
+ClientChannel -- "onInputEvent()" --&gt; ViewRoot
+%% --- 控制流 (Control Flow - Window &amp; Config) ---
+WMS -. "1. 同步焦点与拦截规则" .-&gt; IMS
+IMS == "2. JNI 下发配置 (DisplayViewport等)" ==&gt; InputReader
+WMS == "3. WindowHandle (SurfaceControl Transaction)" ==&gt; SF
+SF == "4. 跨进程更新可见窗口列表 (setInputWindows)" ==&gt; Dispatcher
+&lt;/div&gt;&lt;h2 id="关键逻辑的实现与作用"&gt;关键逻辑的实现与作用&lt;/h2&gt;
+&lt;p&gt;在上述架构图中，Android Input 框架通过职责分离，将复杂的输入事件处理拆解为多个核心阶段。为了确保事件准确、安全、低延迟地送达 App，系统服务（WMS、IMS、SurfaceFlinger）与 Native Input 进行了深度的协同。以下是关键逻辑的实现细节与作用：&lt;/p&gt;</description></item><item><title>Android InputMethodService 交互流程技术说明文档</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/inputmethodservice/</link><pubDate>Mon, 29 Sep 2025 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/inputmethodservice/</guid><description>&lt;p&gt;本文以当前代码树中的 &lt;code&gt;ViewRootImpl&lt;/code&gt;、&lt;code&gt;ImeFocusController&lt;/code&gt;、&lt;code&gt;InputMethodManager&lt;/code&gt;、&lt;code&gt;InputMethodManagerService&lt;/code&gt;、&lt;code&gt;InputMethodService&lt;/code&gt; 实现为准。重点说明 3 条链路：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;控制链路：App -&amp;gt; IMMS -&amp;gt; IME&lt;/li&gt;
+&lt;li&gt;文本链路：IME -&amp;gt; &lt;code&gt;IInputContext&lt;/code&gt; -&amp;gt; App &lt;code&gt;InputConnection&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;事件链路：App -&amp;gt; &lt;code&gt;InputChannel&lt;/code&gt; -&amp;gt; IME &lt;code&gt;InputMethodSession&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="1-流程详细解析"&gt;1. 流程详细解析&lt;/h3&gt;
+&lt;div class="mermaid"&gt;sequenceDiagram
+actor User
+participant WMS as WindowManagerService
+participant VRI as ViewRootImpl
+participant IFC as ImeFocusController
+participant IMM as InputMethodManager
+participant View as EditText
+participant RIC as RemoteInputConnectionImpl
+participant IMMS as InputMethodManagerService
+participant IMS as InputMethodService
+participant IC as InputConnection
+WMS-&gt;&gt;VRI: windowFocusChanged(true)
+VRI-&gt;&gt;IFC: onPostWindowFocus(...)
+IFC-&gt;&gt;IMM: startInputAsyncOnWindowFocusGain(...)
+IMM-&gt;&gt;View: onCreateInputConnection(EditorInfo)
+View--&gt;&gt;IMM: InputConnection
+IMM-&gt;&gt;RIC: wrap as IInputContext
+IMM-&gt;&gt;IMMS: startInputOrWindowGainedFocus(...)
+Note over IMMS: if client changed&lt;br&gt;unbind old client first
+IMMS--&gt;&gt;IMM: InputBindResult&lt;br&gt;IInputMethodSession + InputChannel
+IMMS-&gt;&gt;IMS: bindInput(InputBinding)
+IMMS-&gt;&gt;IMS: startInput(...) or restartInput(...)
+Note over IMS: onBindInput&lt;br&gt;onStartInput
+User-&gt;&gt;View: tap editor
+View-&gt;&gt;IMM: showSoftInput(view)
+IMM-&gt;&gt;IMMS: showSoftInput(...)
+IMMS-&gt;&gt;IMS: showSoftInput(flags)
+IMS-&gt;&gt;IMS: onShowInputRequested(...)
+alt request accepted
+IMS-&gt;&gt;IMS: showWindow(true)
+else request rejected
+IMS-&gt;&gt;IMS: keep window hidden
+end
+IMS-&gt;&gt;RIC: commitText(...)
+RIC-&gt;&gt;IC: dispatch on IC looper
+IC-&gt;&gt;View: update editor state
+&lt;/div&gt;&lt;h4 id="11-连接建立与切换"&gt;1.1 连接建立与切换&lt;/h4&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;code&gt;WindowManagerService&lt;/code&gt; 把窗口焦点变化通知给 App 进程的 &lt;code&gt;ViewRootImpl&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;ViewRootImpl&lt;/code&gt; 把 IME 焦点相关逻辑交给 &lt;code&gt;ImeFocusController&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;ImeFocusController&lt;/code&gt; 先判断当前窗口是否 &lt;code&gt;mayUseInputMethod(...)&lt;/code&gt;，再通过 &lt;code&gt;onViewFocusChanged()&lt;/code&gt; 和 &lt;code&gt;checkFocus()&lt;/code&gt; 确认新的 &lt;code&gt;served view&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;InputMethodManager.startInputInner()&lt;/code&gt; 调用 &lt;code&gt;View.onCreateInputConnection(EditorInfo)&lt;/code&gt; 创建真实的 &lt;code&gt;InputConnection&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;App 并不是把 &lt;code&gt;InputConnection&lt;/code&gt; 自身直接跨进程传给 IME，而是把它包装成 &lt;code&gt;RemoteInputConnectionImpl&lt;/code&gt;，由后者实现 &lt;code&gt;IInputContext.Stub&lt;/code&gt;，再交给 &lt;code&gt;InputMethodManagerService&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;InputMethodManagerService&lt;/code&gt; 如果发现客户端切换，会先向旧客户端发送 &lt;code&gt;onUnbindMethod()&lt;/code&gt;。旧客户端收到 &lt;code&gt;MSG_UNBIND&lt;/code&gt; 后走的是 &lt;code&gt;clearBindingLocked()&lt;/code&gt; 清理绑定状态，而不是 &lt;code&gt;closeCurrentInput()&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;InputMethodManagerService&lt;/code&gt; 给新客户端返回 &lt;code&gt;InputBindResult&lt;/code&gt;。这个结果里同时包含：
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;IInputMethodSession&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;InputChannel&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;IME 侧真正进入 &lt;code&gt;InputMethodService&lt;/code&gt; 生命周期时，顺序是：
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;bindInput()&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;onBindInput()&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;startInput()&lt;/code&gt; 或 &lt;code&gt;restartInput()&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;doStartInput()&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;onStartInput()&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h4 id="12-显示控制"&gt;1.2 显示控制&lt;/h4&gt;
+&lt;ol&gt;
+&lt;li&gt;App 侧调用 &lt;code&gt;InputMethodManager.showSoftInput(view)&lt;/code&gt; 时，前提是这个 &lt;code&gt;view&lt;/code&gt; 已经是当前 &lt;code&gt;served view&lt;/code&gt;。如果不是，IMM 会直接忽略这次请求。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;InputMethodManagerService&lt;/code&gt; 收到显示请求后，会转发给当前 IME 的 &lt;code&gt;showSoftInput()&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;IME 侧并不是“收到请求就一定显示”。&lt;code&gt;InputMethodService.InputMethodImpl.showSoftInput()&lt;/code&gt; 会先执行 &lt;code&gt;dispatchOnShowInputRequested()&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;只有 &lt;code&gt;dispatchOnShowInputRequested()&lt;/code&gt; 返回 &lt;code&gt;true&lt;/code&gt;，IME 才会继续 &lt;code&gt;showWindow(true)&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;onShowInputRequested()&lt;/code&gt; 可能因为全屏模式、硬键盘策略等条件拒绝隐式显示，所以“App 发起 show 请求”和“IME 窗口已经可见”不是同一个语义。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h4 id="13-文本提交"&gt;1.3 文本提交&lt;/h4&gt;
+&lt;ol&gt;
+&lt;li&gt;用户在软键盘上输入字符后，IME 通过 &lt;code&gt;IInputContext&lt;/code&gt; 调用 App 侧的编辑接口，例如 &lt;code&gt;commitText()&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;这条文本链路在逻辑上绕过 &lt;code&gt;system_server&lt;/code&gt;，不经过 &lt;code&gt;InputMethodManagerService&lt;/code&gt; 的热路径。&lt;/li&gt;
+&lt;li&gt;App 侧真正接收 Binder 调用的是 &lt;code&gt;RemoteInputConnectionImpl&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;RemoteInputConnectionImpl&lt;/code&gt; 不会直接在 Binder 线程里修改文本，而是优先切到 &lt;code&gt;InputConnection.getHandler().getLooper()&lt;/code&gt;；如果取不到，再回退到 View 所在线程的 Looper。&lt;/li&gt;
+&lt;li&gt;真实的文本修改由 &lt;code&gt;InputConnection&lt;/code&gt; 实现完成，例如 &lt;code&gt;EditableInputConnection&lt;/code&gt; 或 &lt;code&gt;BaseInputConnection&lt;/code&gt; 的子类，随后再触发视图刷新。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h3 id="2-windowfocuschanged-的调用时机"&gt;2. &lt;code&gt;windowFocusChanged&lt;/code&gt; 的调用时机&lt;/h3&gt;
+&lt;p&gt;基于当前代码实现，App 侧至少有 3 条会影响 IME 焦点同步的路径。&lt;/p&gt;</description></item><item><title>Android SurfaceFlinger 深度解析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/display/surfaceflinger_composition/</link><pubDate>Mon, 29 Sep 2025 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/display/surfaceflinger_composition/</guid><description>&lt;p&gt;SurfaceFlinger 是 Android 图形栈的核心系统服务，负责全系统的图形合成与显示管理。本文基于 Android 源码，深入剖析其从 Display 创建、Layer 状态管理、合成策略决策到 RenderEngine 渲染执行及 HWC 提交的完整技术链路。&lt;/p&gt;</description></item><item><title>Android窗口焦点抢占与输入法连接断开技术时序分析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/android%E7%AA%97%E5%8F%A3%E7%84%A6%E7%82%B9%E6%8A%A2%E5%8D%A0%E4%B8%8E%E8%BE%93%E5%85%A5%E6%B3%95%E8%BF%9E%E6%8E%A5%E6%96%AD%E5%BC%80%E6%8A%80%E6%9C%AF%E6%97%B6%E5%BA%8F%E5%88%86%E6%9E%90/</link><pubDate>Mon, 29 Sep 2025 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/android%E7%AA%97%E5%8F%A3%E7%84%A6%E7%82%B9%E6%8A%A2%E5%8D%A0%E4%B8%8E%E8%BE%93%E5%85%A5%E6%B3%95%E8%BF%9E%E6%8E%A5%E6%96%AD%E5%BC%80%E6%8A%80%E6%9C%AF%E6%97%B6%E5%BA%8F%E5%88%86%E6%9E%90/</guid><description>&lt;h3 id="1-概述"&gt;1. 概述&lt;/h3&gt;
+&lt;pre tabindex="0"&gt;&lt;code class="language-plantuml" data-lang="plantuml"&gt;@startuml
+!theme plain
+autonumber
+skinparam backgroundColor white
+skinparam participantBackgroundColor white
+skinparam boxPadding 10
+skinparam noteBackgroundColor #FFFFA0
+skinparam noteBorderColor #808080
+actor &amp;#34;User&amp;#34; as User
+box &amp;#34;应用进程 A (Overlay - 当前焦点持有者)&amp;#34; #MistyRose
+participant &amp;#34;ViewRootImpl&amp;#34; as Overlay_VRI
+participant &amp;#34;ImeFocusController&amp;#34; as Overlay_Ctrl
+participant &amp;#34;InputMethodManager\n(IMM)&amp;#34; as Overlay_IMM
+end box
+box &amp;#34;系统服务 (System Server)&amp;#34; #LightBlue
+participant &amp;#34;InputDispatcher&amp;#34; as InputDispatcher
+participant &amp;#34;WindowManagerService\n(WMS)&amp;#34; as WMS
+participant &amp;#34;DisplayContent\n(DC)&amp;#34; as DC
+participant &amp;#34;InputMethodManagerService\n(IMMS)&amp;#34; as IMMS
+end box
+box &amp;#34;应用进程 B (Browser - 触摸事件接收者)&amp;#34; #Honeydew
+participant &amp;#34;ViewRootImpl&amp;#34; as Browser_VRI
+participant &amp;#34;Browser\nActivity&amp;#34; as Browser
+participant &amp;#34;InputMethodManager\n(IMM)&amp;#34; as Browser_IMM
+end box
+== 第一阶段：Overlay 窗口添加与焦点计算 ==
+Overlay_VRI -&amp;gt; WMS: &amp;lt;color:red&amp;gt;**addWindow**(TYPE_APPLICATION_OVERLAY)Flags 中**未包含** FLAG_NOT_FOCUSABLE
+activate WMS
+WMS -&amp;gt; WMS: **addWindowInner**() -&amp;gt; **updateFocusedWindowLocked**()
+group WMS 焦点更新逻辑
+WMS -&amp;gt; DC: **findFocusedWindowIfNeeded**()
+activate DC
+DC -&amp;gt; DC: 遍历窗口列表 (Z-Order Top-Down)
+DC -&amp;gt; DC: 检查 Overlay WindowState
+DC -&amp;gt; DC: **mayUseInputMethod**(flags)
+note right of DC
+**判定逻辑：**
+return (flags &amp;amp; FLAG_NOT_FOCUSABLE) == 0;
+**结果：TRUE**
+(系统判定该窗口具备处理 IME 输入的能力)
+end note
+DC --&amp;gt; WMS: 返回 **newFocus = Overlay**
+deactivate DC
+end
+WMS -&amp;gt; WMS: **mCurrentFocus = Overlay**
+par 并发通知焦点变更
+WMS -&amp;gt; Overlay_VRI: **windowFocusChanged**(hasWindowFocus=true)
+WMS -&amp;gt; Browser_VRI: **windowFocusChanged**(hasWindowFocus=false)
+end
+deactivate WMS
+== 第二阶段：Overlay 建立输入法连接 ==
+activate Overlay_VRI
+note right of Overlay_VRI
+触发条件：
+1. 收到 windowFocusChanged 回调
+2. 或执行 performTraversals 布局遍历
+end note
+Overlay_VRI -&amp;gt; Overlay_Ctrl: **onPostWindowFocus**() / **onTraversal**()
+activate Overlay_Ctrl
+Overlay_Ctrl -&amp;gt; Overlay_Ctrl: check **mayUseInputMethod**() == true
+Overlay_Ctrl -&amp;gt; Overlay_IMM: **onPostWindowGainedFocus**()
+activate Overlay_IMM
+note right of Overlay_IMM
+**IPC 请求：**
+请求建立输入连接
+end note
+Overlay_IMM -&amp;gt; IMMS: **startInputOrWindowGainedFocus**(\n reason=WINDOW_FOCUS_GAIN,\n client=Overlay,\n windowToken=OverlayToken)
+activate IMMS
+== 第三阶段：IMMS 执行客户端切换与解绑 ==
+group IMMS 服务端处理
+IMMS -&amp;gt; IMMS: **startInputOrWindowGainedFocusInternalLocked**()
+IMMS -&amp;gt; IMMS: check **mCurClient (Browser) != newClient (Overlay)**
+IMMS -&amp;gt; IMMS: **prepareClientSwitchLocked**()
+IMMS -&amp;gt; IMMS: **unbindCurrentClientLocked**(SWITCH_CLIENT)
+activate IMMS #FFBBBB
+note right of IMMS
+**状态清理：**
+1. userData.mCurClient.mClient.setActive(false)
+-&amp;gt; 通知 Browser 停止输入活动
+2. finishSessionLocked(session)
+-&amp;gt; 销毁 Browser 的 InputChannel
+3. **mCurClient = null**
+end note
+deactivate IMMS
+IMMS -&amp;gt; IMMS: **mCurClient = Overlay**
+note right of IMMS
+**当前状态：**
+IMMS 服务端记录的 Client 已变更为 Overlay
+end note
+end
+IMMS --&amp;gt; Overlay_IMM: return InputBindResult (SUCCESS)
+deactivate IMMS
+deactivate Overlay_IMM
+deactivate Overlay_Ctrl
+deactivate Overlay_VRI
+== 第四阶段：触摸事件派发 (Touch Dispatch) ==
+User -&amp;gt; InputDispatcher: 点击屏幕 (Touch Down)
+activate InputDispatcher
+note right of InputDispatcher
+**事件派发逻辑：**
+虽然 Overlay Z-Order 最高，但设置了
+FLAG_NOT_TOUCH_MODAL (或点击区域在 Overlay 范围外)
+事件向下穿透
+end note
+InputDispatcher -&amp;gt; Browser_VRI: **InputEvent (ACTION_DOWN)**
+deactivate InputDispatcher
+activate Browser_VRI
+Browser_VRI -&amp;gt; Browser: **dispatchTouchEvent**()
+Browser -&amp;gt; Browser: View.onTouchEvent() -&amp;gt; performClick()
+note right of Browser
+Browser 能够接收点击事件
+但此时 Window 焦点已丢失 (HasFocus=false)
+end note
+== 第五阶段：请求输入法失败 ==
+Browser -&amp;gt; Browser_IMM: **showSoftInput**(view)
+activate Browser_IMM
+group IMM 客户端自检
+Browser_IMM -&amp;gt; Browser_IMM: **checkFocus**()
+Browser_IMM -&amp;gt; Browser_IMM: **hasServedByInputMethodLocked**()
+note left
+**失败点 A (客户端拦截)：**
+由于之前收到 windowFocusChanged(false)
+ViewRootImpl 判定当前窗口无焦点
+mServedView 可能为 null 或不匹配
+**Result: return false** (Log: &amp;#34;Ignoring... is not served&amp;#34;)
+end note
+end
+alt 假设绕过客户端检查 (强制请求服务端)
+Browser_IMM -&amp;gt; IMMS: **showSoftInput**(client=Browser)
+activate IMMS
+IMMS -&amp;gt; IMMS: check **mCurClient (Overlay) == client (Browser)**
+note left of IMMS #FFAAAA
+**失败点 B (服务端拒绝)：**
+Validation Failed.
+请求者 Browser 与当前记录的 mCurClient (Overlay) 不一致。
+end note
+IMMS --&amp;gt;&amp;gt; Browser_IMM: return false
+deactivate IMMS
+end
+Browser_IMM --&amp;gt;&amp;gt; Browser: return false
+deactivate Browser_IMM
+deactivate Browser_VRI
+@enduml
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;本时序图展示了一个配置为 &lt;code&gt;TYPE_APPLICATION_OVERLAY&lt;/code&gt; 但缺失 &lt;code&gt;FLAG_NOT_FOCUSABLE&lt;/code&gt; 属性的悬浮窗口（Overlay），如何在系统层（WMS）和输入法服务层（IMMS）通过标准生命周期回调，强制剥夺底层应用（Browser）的输入法连接权（Input Connection），导致底层应用虽然能响应点击但无法弹出软键盘的异常流程。&lt;/p&gt;</description></item><item><title>InputMethodManagerService 技术文档</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/inputmethod/</link><pubDate>Mon, 29 Sep 2025 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/inputmethod/</guid><description>&lt;h2 id="架构概述与系统定位"&gt;架构概述与系统定位&lt;/h2&gt;
+&lt;p&gt;IME（Input Method Editor，输入法编辑器）是 Android 中负责文本输入的独立应用，典型例子是系统键盘。它运行在自己的进程中，通过软键盘界面接收用户输入，再将文本提交给当前获得焦点的应用。&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;InputMethodManagerService&lt;/code&gt; (IMMS) 是运行在 &lt;code&gt;system_server&lt;/code&gt; 中的系统输入法中枢。它本身不负责编辑文本，也不负责绘制键盘界面；它的主要职责是：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;判定当前哪个窗口、哪个客户端可以拥有输入法焦点&lt;/li&gt;
+&lt;li&gt;在 App 进程与 IME 进程之间建立输入会话&lt;/li&gt;
+&lt;li&gt;管理 IME 的绑定、切换、显示/隐藏，以及相关权限校验&lt;/li&gt;
+&lt;li&gt;与 WindowManager 协同处理输入法窗口、Insets 和可见性&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;从代码实现看，输入法系统是一个典型的三端架构：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;App 进程&lt;/strong&gt;（普通应用）负责产生 &lt;code&gt;InputConnection&lt;/code&gt;，并通过 &lt;code&gt;InputMethodManager&lt;/code&gt; 参与输入会话&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;system_server&lt;/code&gt;&lt;/strong&gt; 中的 IMMS 负责会话编排和 Binder 建链&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;IME 进程&lt;/strong&gt;（输入法应用）通过 &lt;code&gt;InputMethodService&lt;/code&gt; 提供输入 UI，并通过远程接口回调 App 执行真实文本编辑&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="组件关系"&gt;组件关系&lt;/h3&gt;
+&lt;pre tabindex="0"&gt;&lt;code class="language-plantuml" data-lang="plantuml"&gt;@startuml
+!theme plain
+scale 1024 width
+skinparam defaultFontColor black
+skinparam {
+rectangleRoundCorner 10
+defaultFontSize 12
+shadowing false
+rectangleBorderColor #666666
+arrowColor #333333
+arrowThickness 1.2
+}
+rectangle &amp;#34;应用层&amp;#34; as AppLayer {
+rectangle &amp;#34;普通应用进程 (App)&amp;#34; as APP {
+rectangle &amp;#34;EditText&amp;#34; as ET
+rectangle &amp;#34;ViewRootImpl&amp;#34; as VRI
+rectangle &amp;#34;ImeFocusController&amp;#34; as IFC
+rectangle &amp;#34;InputMethodManager (IMM)&amp;#34; as IMM
+rectangle &amp;#34;InputConnection\n(EditableInputConnection)&amp;#34; as IC
+rectangle &amp;#34;RemoteInputConnectionImpl\n(IInputContext.Stub)&amp;#34; as RIC
+rectangle &amp;#34;IInputMethodClient.Stub&amp;#34; as CLIENT
+ET -down-&amp;gt; VRI : 所属窗口
+ET -down-&amp;gt; IC : onCreateInputConnection()
+VRI -down-&amp;gt; IFC
+IFC -down-&amp;gt; IMM
+IMM -up-&amp;gt; IC
+IMM -down-&amp;gt; RIC
+IMM -down-&amp;gt; CLIENT
+}
+rectangle &amp;#34;输入法应用进程 (IME)&amp;#34; as IMEPROC {
+rectangle &amp;#34;IInputMethod.Stub&amp;#34; as IIM
+rectangle &amp;#34;IInputMethodSession.Stub&amp;#34; as SESSION
+rectangle &amp;#34;InputMethodService&amp;#34; as IMS
+rectangle &amp;#34;SoftInputWindow&amp;#34; as SIW
+IIM -up-&amp;gt; IMS
+SESSION -down-&amp;gt; IMS
+IMS -down-&amp;gt; SIW
+}
+}
+rectangle &amp;#34;system_server 层&amp;#34; as SSLayer {
+rectangle &amp;#34;InputMethodManagerService (IMMS)&amp;#34; as IMMS
+rectangle &amp;#34;WindowManagerService&amp;#34; as WMS
+IMMS -down-&amp;gt; WMS : focus / visibility / insets
+}
+&amp;#39; App → IMMS (同步 Binder)
+IMM -down-&amp;gt; IMMS : **IInputMethodManager**\nshow/hide / startInput
+&amp;#39; IMMS → App (回调)
+IMMS -up-&amp;gt; CLIENT : **IInputMethodClient**\nonBindMethod
+IMMS -up-&amp;gt; IMM : InputBindResult\n(Session + InputChannel)
+&amp;#39; IMMS → IME (oneway Binder)
+IMMS -up-&amp;gt; IIM : **IInputMethod**\nbind/start/show/hide
+&amp;#39; App ↔ IME (直连，不经过 IMMS)
+IMM -right-&amp;gt; SESSION : **IInputMethodSession**\n状态与通知同步
+IMS -left-&amp;gt; RIC : **IInputContext**\n真实文本编辑命令
+@enduml
+&lt;/code&gt;&lt;/pre&gt;&lt;p&gt;这张图里最关键的两点是：&lt;/p&gt;</description></item><item><title>Insets animation flow</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/insets_animation_flow/</link><pubDate>Mon, 29 Sep 2025 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/insets_animation_flow/</guid><description>&lt;p&gt;Insets 动画 API 的核心价值在于&lt;strong&gt;消除系统 UI 动画和应用 UI 动画之间的“割裂感”&lt;/strong&gt;，将两者融合成一个平滑、无缝的整体。&lt;/p&gt;
+&lt;p&gt;以下是一些典型的应用场景，从最常见到更高级的交互：&lt;/p&gt;
+&lt;h3 id="1-核心场景键盘的显示与隐藏-messaging--input"&gt;1. 核心场景：键盘的显示与隐藏 (Messaging &amp;amp; Input)&lt;/h3&gt;
+&lt;p&gt;这是最经典、最能体现其价值的场景。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;传统体验 (问题所在):&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;在一个聊天应用里，你点击底部的输入框。&lt;/li&gt;
+&lt;li&gt;键盘从底部滑出，这个动画是系统负责的。&lt;/li&gt;
+&lt;li&gt;在键盘动画的同时，应用收到一个“可用空间变小了”的通知。&lt;/li&gt;
+&lt;li&gt;应用为了防止输入框被键盘遮挡，只能&lt;strong&gt;跳变式地&lt;/strong&gt;将整个聊天列表和输入框向上移动。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;结果：&lt;/strong&gt; 用户会感觉键盘和聊天界面是两个独立的东西在动，体验很生硬。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;使用 Insets 动画 (解决方案):&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;点击输入框。&lt;/li&gt;
+&lt;li&gt;应用接管键盘的动画控制权。&lt;/li&gt;
+&lt;li&gt;在键盘从底部向上滑出的每一帧，应用都精确地计算出键盘的当前高度，并&lt;strong&gt;同步地、等速地&lt;/strong&gt;将自己的聊天列表和输入框也向上推。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;结果：&lt;/strong&gt; 在用户看来，整个过程是一个连贯的动画：&lt;strong&gt;仿佛是键盘“推”着聊天内容向上移动&lt;/strong&gt;，非常自然、流畅。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th style="text-align: left"&gt;场景&lt;/th&gt;
+&lt;th style="text-align: left"&gt;传统方式的问题&lt;/th&gt;
+&lt;th style="text-align: left"&gt;Insets 动画的效果&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;聊天应用&lt;/td&gt;
+&lt;td style="text-align: left"&gt;键盘动画与内容移动分离，内容&lt;strong&gt;跳变&lt;/strong&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;键盘&lt;strong&gt;平滑推起&lt;/strong&gt;内容，动画无缝衔接&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;h3 id="2-沉浸式模式的过渡-video--photo-apps"&gt;2. 沉浸式模式的过渡 (Video &amp;amp; Photo Apps)&lt;/h3&gt;
+&lt;p&gt;当应用进入或退出全屏（沉浸式）模式时，状态栏和导航栏会显示或隐藏。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;传统体验 (问题所在):&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;你在一个相册应用中全屏查看一张图片。你点击屏幕，希望退出全屏。&lt;/li&gt;
+&lt;li&gt;系统状态栏和导航栏&lt;strong&gt;突然出现&lt;/strong&gt;或&lt;strong&gt;淡入&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;应用内容区域（图片）为了适应变小的空间，&lt;strong&gt;突然缩放或移动&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;结果：&lt;/strong&gt; 动画不协调，感觉像是系统 UI 粗暴地“覆盖”在了内容上。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;使用 Insets 动画 (解决方案):&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;点击屏幕。&lt;/li&gt;
+&lt;li&gt;应用接管状态栏和导航栏的动画。&lt;/li&gt;
+&lt;li&gt;当状态栏从顶部滑入、导航栏从底部滑入的每一帧，应用都&lt;strong&gt;同步地、平滑地&lt;/strong&gt;将图片进行缩放和平移，使其正好填充在两个系统栏之间的新空间里。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;结果：&lt;/strong&gt; 整个过渡非常优雅，感觉像是&lt;strong&gt;画面和系统栏一起构成了一场精心编排的转场动画&lt;/strong&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="3-高级交互场景手势控制动画"&gt;3. 高级交互场景：手势控制动画&lt;/h3&gt;
+&lt;p&gt;这是 Insets 动画 API 强大灵活性的体现，允许开发者创造更丰富的交互。&lt;/p&gt;</description></item><item><title>RenderEngine：SurfaceFlinger 的 GPU 合成流程</title><link>https://ethen-cao.github.io/ethenslab/android-dev/display/renderengine/</link><pubDate>Mon, 29 Sep 2025 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/display/renderengine/</guid><description>沿一次客户端合成请求，说明 RenderEngine 的输入输出、Skia 绘制、线程与 Fence 同步，以及 GLES/Vulkan 后端。</description></item><item><title>PackageManagerService 快速上手：从源码结构到客制化调试</title><link>https://ethen-cao.github.io/ethenslab/android-dev/pms/packagemanagerservice-quickstart/</link><pubDate>Sun, 28 Sep 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/pms/packagemanagerservice-quickstart/</guid><description>&lt;h1 id="packagemanagerservice-快速上手"&gt;PackageManagerService 快速上手&lt;/h1&gt;
+&lt;blockquote&gt;
+&lt;p&gt;面向懂 Java、熟悉 AOSP 大致结构、但还没深入 PMS 的开发者。
+读完本文，你应当能：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;在脑子里画出 PMS 的核心组件图；&lt;/li&gt;
+&lt;li&gt;知道 PMS 在开机时序里发生了什么、什么时候发生；&lt;/li&gt;
+&lt;li&gt;知道哪些文件是只读配置、哪些是运行时可变数据、谁在读谁在写；&lt;/li&gt;
+&lt;li&gt;知道扫描 APK 之后的信息落到了哪里；&lt;/li&gt;
+&lt;li&gt;能看懂一个应用的权限来自哪个文件、何时被授予；&lt;/li&gt;
+&lt;li&gt;遇到 OTA 升级后异常时，能沿着升级处理流程逐段排查；&lt;/li&gt;
+&lt;li&gt;具备最小可行的客制化与调试手段。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;/blockquote&gt;
+&lt;blockquote&gt;
+&lt;p&gt;代码路径以 AOSP 主线为准，文件位于 &lt;code&gt;frameworks/base/services/core/java/com/android/server/pm/&lt;/code&gt;，权限相关位于 &lt;code&gt;.../pm/permission/&lt;/code&gt;。&lt;/p&gt;
+&lt;/blockquote&gt;
+&lt;hr&gt;
+&lt;h2 id="一核心组件图"&gt;一、核心组件图&lt;/h2&gt;
+&lt;p&gt;PackageManagerService（下文简称 &lt;strong&gt;PMS&lt;/strong&gt;）本身是个「门面 + 协调者」：它把&amp;quot;解析 APK / 管理元数据 / 分配 appId / 写磁盘 / 调 installd / 管权限 / 管用户&amp;quot;这一堆事拆成多个协作者。&lt;/p&gt;
+&lt;div class="mermaid"&gt;flowchart TB
+subgraph SS["SystemServer 进程"]
+PMS["PackageManagerService&lt;br/&gt;（门面/binder入口）"]
+subgraph Helpers["业务 Helper（PMS 注入）"]
+IPH["InstallPackageHelper&lt;br/&gt;安装/升级"]
+DPH["DeletePackageHelper&lt;br/&gt;卸载"]
+RPH["RemovePackageHelper"]
+ADH["AppDataHelper&lt;br/&gt;/data 目录准备"]
+DOH["DexOptHelper&lt;br/&gt;AOT/ODEX"]
+SPU["ScanPackageUtils&lt;br/&gt;APK 扫描静态工具"]
+end
+subgraph State["状态仓库（写操作需加锁）"]
+Settings["Settings&lt;br/&gt;mPackages / mSharedUsers / ..."]
+PS["PackageSetting"]
+SUS["SharedUserSetting"]
+Computer["Computer (snapshot)&lt;br/&gt;读优化只读快照"]
+end
+subgraph Sibling["强耦合兄弟服务"]
+PermMS["PermissionManagerService"]
+UMS["UserManagerService"]
+ApexM["ApexManager"]
+SysCfg["SystemConfig&lt;br/&gt;（/system/etc 解析）"]
+end
+Installer["Installer&lt;br/&gt;binder → installd"]
+end
+Installd["installd&lt;br/&gt;(native daemon)"]
+Disk[("/data/system/ 可变数据&lt;br/&gt;/system/etc 只读配置")]
+PMS --&gt; Helpers
+PMS --&gt; State
+PMS --&gt; Sibling
+IPH --&gt; SPU
+IPH --&gt; Settings
+IPH --&gt; PermMS
+ADH --&gt; Installer
+DPH --&gt; Installer
+DOH --&gt; Installer
+Installer -- binder --&gt; Installd
+Installd --&gt; Disk
+Settings --&gt; Disk
+SysCfg --&gt; Disk
+&lt;/div&gt;&lt;p&gt;记住三条主线，后续代码导航会快很多：&lt;/p&gt;</description></item><item><title>build.py 技术原理详解</title><link>https://ethen-cao.github.io/ethenslab/qnx/qualcomm_build.py/</link><pubDate>Mon, 22 Sep 2025 12:11:50 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/qnx/qualcomm_build.py/</guid><description>&lt;h2 id="buildpy-技术原理详解"&gt;&lt;code&gt;build.py&lt;/code&gt; 技术原理详解&lt;/h2&gt;
+&lt;h3 id="核心定位声明式构建的执行引擎"&gt;核心定位：声明式构建的执行引擎&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;build.py&lt;/code&gt; 脚本是高通平台 Meta-Build 系统的核心&lt;strong&gt;自动化执行引擎&lt;/strong&gt;。它本身不包含具体的构建逻辑（如编译哪个文件、打包哪些固件），而是作为一个通用的&lt;strong&gt;任务调度器和执行器&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;它的核心设计哲学是&lt;strong&gt;声明式驱动&lt;/strong&gt;：开发者在 &lt;code&gt;contents.xml&lt;/code&gt; 文件中以声明的方式（“我需要什么”）定义好所有的构建需求，而 &lt;code&gt;build.py&lt;/code&gt; 脚本则负责读取这份“蓝图”，并将其转化为一系列实际的文件操作和命令执行，最终完成复杂的打包任务。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h3 id="1-输入-inputs"&gt;1. 输入 (Inputs)&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;build.py&lt;/code&gt; 的正常运行依赖于以下几类输入：&lt;/p&gt;
+&lt;h4 id="主要输入"&gt;&lt;strong&gt;主要输入&lt;/strong&gt;&lt;/h4&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;contents.xml&lt;/code&gt;&lt;/strong&gt;: 这是最核心的输入，是整个构建过程的&lt;strong&gt;配置清单和指令集&lt;/strong&gt;。&lt;code&gt;build.py&lt;/code&gt; 的所有行为都由该文件驱动。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h4 id="次要输入"&gt;&lt;strong&gt;次要输入&lt;/strong&gt;&lt;/h4&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;命令行参数&lt;/strong&gt;: 用户在执行脚本时传入的参数，用于控制脚本的行为模式。
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;--nonhlos&lt;/code&gt;, &lt;code&gt;--hlos&lt;/code&gt;: 过滤器，让脚本只执行与 NON-HLOS 或 HLOS 相关的任务。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;--wflow_filter=&amp;lt;filter_name&amp;gt;&lt;/code&gt;: 更精细的过滤器，让脚本只执行 &lt;code&gt;&amp;lt;workflow&amp;gt;&lt;/code&gt; 中具有特定 &lt;code&gt;filter&lt;/code&gt; 属性的步骤。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;--clean&lt;/code&gt;: 模式切换，让脚本执行清理任务而非构建任务。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;--imf&lt;/code&gt;: 模式切换，忽略文件路径验证。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h4 id="隐式输入"&gt;&lt;strong&gt;隐式输入&lt;/strong&gt;&lt;/h4&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;各组件的编译产物&lt;/strong&gt;: 脚本运行前，各个独立的软件模块（如 &lt;code&gt;boot_images&lt;/code&gt;, &lt;code&gt;tz_images&lt;/code&gt;, &lt;code&gt;mpss&lt;/code&gt;, &lt;code&gt;apps&lt;/code&gt; 等）必须已经完成各自的编译，并将其产物放置在 &lt;code&gt;contents.xml&lt;/code&gt; 中指定的路径下。&lt;code&gt;build.py&lt;/code&gt; 会去消费这些产物。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;配置文件&lt;/strong&gt;: 如 &lt;code&gt;partition_la.xml&lt;/code&gt;，它定义了分区布局，是生成 &lt;code&gt;gpt_*.bin&lt;/code&gt; 和 &lt;code&gt;rawprogram.xml&lt;/code&gt; 的输入源。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h3 id="2-输出-outputs"&gt;2. 输出 (Outputs)&lt;/h3&gt;
+&lt;p&gt;脚本成功执行后，会生成一个结构化、可直接用于刷机的软件包。&lt;/p&gt;
+&lt;h4 id="核心产物"&gt;&lt;strong&gt;核心产物&lt;/strong&gt;&lt;/h4&gt;
+&lt;ul&gt;
+&lt;li&gt;一个&lt;strong&gt;完整的、按产品风味（Flavor）和存储类型（Storage Type）组织的刷机包&lt;/strong&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h4 id="具体文件清单"&gt;&lt;strong&gt;具体文件清单&lt;/strong&gt;&lt;/h4&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;刷机指令文件&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;rawprogram*.xml&lt;/code&gt;: 核心的 EDL 刷机脚本。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;patch*.xml&lt;/code&gt;: 动态修补脚本。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;分区表文件&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;gpt_*.bin&lt;/code&gt;: 二进制的 GUID 分区表文件。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;复合固件镜像&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;NON-HLOS.bin&lt;/code&gt;: 包含 Modem, aDSP, CDSP, WLAN 等固件的 FAT 格式镜像。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;BTFM.bin&lt;/code&gt;: 蓝牙固件镜像。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;dspso.bin&lt;/code&gt;: DSP 动态库镜像。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;签名与分割固件&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;multi_image.mbn&lt;/code&gt;: 经过安全签名的复合镜像。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;pil_split_bins/&lt;/code&gt; 目录: 被 &lt;code&gt;pil-splitter.py&lt;/code&gt; 分割后的固件，用于运行时加载。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;辅助与调试文件&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;Ver_Info.txt&lt;/code&gt;: JSON 格式的版本信息文件。&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;gen_buildflavor.cmm&lt;/code&gt;: Trace32 调试器使用的脚本。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h3 id="3-依赖-dependencies"&gt;3. 依赖 (Dependencies)&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;build.py&lt;/code&gt; 的依赖可以分为四类：&lt;/p&gt;</description></item><item><title>contents.xml 属性与字段说明文档</title><link>https://ethen-cao.github.io/ethenslab/qnx/qualcomm_contents/</link><pubDate>Mon, 22 Sep 2025 12:11:50 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/qnx/qualcomm_contents/</guid><description>&lt;h2 id="contentsxml-属性与字段说明文档"&gt;&lt;code&gt;contents.xml&lt;/code&gt; 属性与字段说明文档&lt;/h2&gt;
+&lt;h3 id="1-文档引言"&gt;1. 文档引言&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;contents.xml&lt;/code&gt; 文件是高通（Qualcomm）平台 Meta-Build 系统的核心配置文件。它作为一个&lt;strong&gt;元构建清单 (Meta-Build Manifest)&lt;/strong&gt;，以声明式 XML 的格式，精确定义了一个完整软件包从源代码到最终刷机包的&lt;strong&gt;所有环节&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;本说明文档旨在为开发者提供一份详尽的参考，解释 &lt;code&gt;contents.xml&lt;/code&gt; 文件中各个 XML 标签、属性及字段的含义，帮助开发者理解、调试和定制复杂的构建流程。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h3 id="2-顶层结构标签"&gt;2. 顶层结构标签&lt;/h3&gt;
+&lt;p&gt;&lt;code&gt;contents.xml&lt;/code&gt; 由多个顶层标签构成，每个标签负责一部分核心功能。&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th style="text-align: left"&gt;标签&lt;/th&gt;
+&lt;th style="text-align: left"&gt;含义&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;&amp;lt;product_flavors&amp;gt;&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;定义产品的不同“风味”或变种。&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;&amp;lt;product_info&amp;gt;&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;提供关于产品的元数据信息。&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;&amp;lt;partition_info&amp;gt;&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;定义与分区操作相关的信息。&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;&amp;lt;builds_flat&amp;gt;&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;&lt;strong&gt;核心部分&lt;/strong&gt;，定义所有独立软件组件的构建信息。&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;&amp;lt;build_tools&amp;gt;&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;（可选）定义构建系统内部使用的工具。&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;&amp;lt;external_tools&amp;gt;&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;声明构建或调试过程中依赖的外部工具。&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;&amp;lt;workflow&amp;gt;&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;定义构建完成后的自动化处理与打包流程。&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;hr&gt;
+&lt;h3 id="3-标签与属性详解"&gt;3. 标签与属性详解&lt;/h3&gt;
+&lt;h4 id="31-product_flavors-区域"&gt;&lt;strong&gt;3.1 &lt;code&gt;&amp;lt;product_flavors&amp;gt;&lt;/code&gt; 区域&lt;/strong&gt;&lt;/h4&gt;
+&lt;p&gt;此区域用于定义不同的产品形态。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;&amp;lt;product_flavors cmm_pf_var=&amp;quot;...&amp;quot;&amp;gt;&lt;/code&gt;&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;属性&lt;/strong&gt;: &lt;code&gt;cmm_pf_var&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;含义&lt;/strong&gt;: 定义一个变量名，该变量用于在 CMM (常用于 Trace32 调试器) 脚本中存储当前选择的产品风味（Product Flavor）。构建系统会根据用户选择的风味（如 &lt;code&gt;8155_la&lt;/code&gt;）为这个变量赋值。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h4 id="32-product_info-区域"&gt;&lt;strong&gt;3.2 &lt;code&gt;&amp;lt;product_info&amp;gt;&lt;/code&gt; 区域&lt;/strong&gt;&lt;/h4&gt;
+&lt;p&gt;此区域提供构建的元数据信息。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;&amp;lt;chipid flavor=&amp;quot;...&amp;quot; cmm_var=&amp;quot;...&amp;quot;&amp;gt;&lt;/code&gt;&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;属性&lt;/strong&gt;: &lt;code&gt;flavor&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;含义&lt;/strong&gt;: 建立产品风味与特定芯片 ID 之间的映射关系。这使得构建系统知道 &lt;code&gt;8155_la&lt;/code&gt; 风味对应的是 &lt;code&gt;SDM855&lt;/code&gt; 芯片。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;属性&lt;/strong&gt;: &lt;code&gt;cmm_var&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;含义&lt;/strong&gt;: 定义一个 CMM 脚本变量名。构建系统会将该标签的值赋给这个变量，供外部工具（尤其是 Trace32）使用。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h4 id="33-partition_info-区域"&gt;&lt;strong&gt;3.3 &lt;code&gt;&amp;lt;partition_info&amp;gt;&lt;/code&gt; 区域&lt;/strong&gt;&lt;/h4&gt;
+&lt;p&gt;此区域定义与分区操作相关的信息。&lt;/p&gt;</description></item><item><title>Android Binder 通信模型与内存管理机制详解</title><link>https://ethen-cao.github.io/ethenslab/android-dev/basic-communication-mechanism/binder/</link><pubDate>Thu, 28 Aug 2025 14:30:02 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/basic-communication-mechanism/binder/</guid><description>&lt;p&gt;Binder 是 Android 系统中进程间通信（IPC）的基石。不同于 Linux 传统的管道、Socket 或共享内存，Binder 提供了一种基于 C/S 架构、支持对象传输且内存高效的通信机制。&lt;/p&gt;
+&lt;p&gt;本文档将深入剖析 Binder 的同步/异步通信模型、线程调度策略以及内核层的内存管理机制。&lt;/p&gt;
+&lt;h2 id="1-通信模型概述"&gt;1. 通信模型概述&lt;/h2&gt;
+&lt;p&gt;Binder 驱动通过 &lt;code&gt;ioctl&lt;/code&gt; 系统调用与用户空间交互。根据事务标志位（Flags），通信模式主要分为两类。&lt;/p&gt;
+&lt;h3 id="11-同步通信-synchronous"&gt;1.1 同步通信 (Synchronous)&lt;/h3&gt;
+&lt;p&gt;这是 Binder 的默认通信模式。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;流程&lt;/strong&gt;：Client 发起调用后，其线程会被挂起（Blocked），进入等待状态。Binder 驱动唤醒 Server 端线程处理请求。Server 处理完毕并将结果写入驱动后，驱动唤醒 Client 线程，Client 获取返回值继续执行。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;特性&lt;/strong&gt;：&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;强一致性&lt;/strong&gt;：Client 确切知道 Server 何时处理完毕。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;优先级继承&lt;/strong&gt;：为防止优先级反转，驱动会将 Client 线程的优先级临时“借”给 Server 线程。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;资源限制&lt;/strong&gt;：受限于调用栈深度和线程池大小，过多的同步链调用可能导致死锁或 watchdog 超时。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h4 id="同步通信线程调度与优先级继承"&gt;同步通信线程调度与优先级继承&lt;/h4&gt;
+&lt;p&gt;在同步通信（Synchronous IPC）中，Client 端发起请求后会进入阻塞状态（Blocked），直到 Server 端返回结果。Binder 驱动在此过程中扮演了“调度员”的角色，不仅负责数据的传递，还负责协调双方线程的执行状态和优先级。&lt;/p&gt;
+&lt;h5 id="核心机制"&gt;核心机制&lt;/h5&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;阻塞等待&lt;/strong&gt;：Client 线程调用 &lt;code&gt;ioctl&lt;/code&gt; 发送事务后，会在内核中休眠，等待 Server 的回复（Reply）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;优先级继承&lt;/strong&gt;：如果 Client 的优先级高于 Server 线程，Binder 驱动会将 Server 线程的优先级临时提升至与 Client 一致，以避免“优先级反转”问题。当 Server 处理完请求后，恢复原优先级。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;线程栈管理&lt;/strong&gt;：Binder 驱动维护了 &lt;code&gt;transaction_stack&lt;/code&gt;，用于追踪跨进程调用的嵌套关系（如 A-&amp;gt;B-&amp;gt;C），确保回复能正确层层返回。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h5 id="同步通信时序图"&gt;同步通信时序图&lt;/h5&gt;
+&lt;p&gt;下图展示了一个完整的同步调用闭环：Client 发送请求 -&amp;gt; Server 被唤醒处理 -&amp;gt; Server 返回结果 -&amp;gt; Client 被唤醒。&lt;/p&gt;</description></item><item><title>QNN HTP (ONNX Runtime) 架构原理与全链路调用详解</title><link>https://ethen-cao.github.io/ethenslab/explore-ai/onnx-runtime/</link><pubDate>Wed, 27 Aug 2025 17:17:50 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/explore-ai/onnx-runtime/</guid><description>&lt;h2 id="1-架构全景图"&gt;1. 架构全景图&lt;/h2&gt;
+&lt;p&gt;本架构图展示了从 Android 应用层（CPU）到高通 Hexagon DSP（NPU）层的完整调用链路。&lt;/p&gt;
+&lt;p&gt;核心设计理念在于 &lt;strong&gt;控制与数据分离&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;控制流&lt;/strong&gt;：利用 &lt;strong&gt;FastRPC&lt;/strong&gt; 跨越处理器边界，将存储在 CPU 文件系统中的 NPU 驱动代码（Skel）动态“侧载” (Side-load) 到 DSP 中运行。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;数据流&lt;/strong&gt;：利用 &lt;strong&gt;ION/DMA-BUF&lt;/strong&gt; 共享内存实现零拷贝传输，确保证推理性能。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;pre tabindex="0"&gt;&lt;code class="language-plantuml" data-lang="plantuml"&gt;@startuml
+!theme plain
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam defaultFontColor black
+skinparam arrowColor #333333
+skinparam nodesep 50
+skinparam ranksep 40
+skinparam linetype ortho
+&amp;#39; --- 样式定义 ---
+skinparam rectangle {
+BackgroundColor #F5F5F5
+BorderColor #9E9E9E
+RoundCorner 6
+}
+skinparam component {
+BackgroundColor #E3F2FD
+BorderColor #1E88E5
+}
+skinparam file {
+BackgroundColor #FFF9C4
+BorderColor #FBC02D
+}
+title QNN HTP Architecture: Full Lifecycle
+&amp;#39; --- 图例 (Legend) ---
+legend right
+| 颜色 | 阶段 / 含义 |
+| &amp;lt;#FF0000&amp;gt; | &amp;lt;b&amp;gt;Phase 1: 初始化与建图&amp;lt;/b&amp;gt; (只运行一次) |
+| &amp;lt;#0000FF&amp;gt; | &amp;lt;b&amp;gt;Side-load 回环&amp;lt;/b&amp;gt; (驱动加载 Skel 文件) |
+| &amp;lt;#008000&amp;gt; | &amp;lt;b&amp;gt;Phase 2: 推理执行&amp;lt;/b&amp;gt; (每帧运行, 高频) |
+endlegend
+node &amp;#34;Qualcomm SoC&amp;#34; {
+rectangle &amp;#34;CPU Subsystem (Application Processor)&amp;#34; as CPU_DOMAIN {
+rectangle &amp;#34;1. App Process Space&amp;#34; as LAYER_APP {
+component &amp;#34;\tApp Code\t&amp;#34; as AppCode
+file &amp;#34;Assets/model.onnx&amp;#34; as Model
+rectangle &amp;#34;Native Libraries&amp;#34; {
+component &amp;#34;ONNX Runtime&amp;#34; as ORT
+component &amp;#34;\t\tQNN EP\t\t&amp;#34; as QNN_EP
+package &amp;#34;QNN SDK&amp;#34; {
+component &amp;#34;Backend Manager\n(libQnnHtp.so)&amp;#34; as QnnHtp
+component &amp;#34;\t\t\t\t\t\tStub(CPU Proxy)\t\t\t\t\t\t&amp;#34; as QnnStub
+}
+file &amp;#34;libQnnHtpVxxSkel.so\n(Disk Artifact)&amp;#34; as SkelFile
+}
+}
+rectangle &amp;#34;2. System / Kernel&amp;#34; as LAYER_SYS {
+component &amp;#34;\t\tFastRPC Lib\t\t&amp;#34; as FastRPC
+component &amp;#34;\t\t\tFastRPC Driver\t\t\t&amp;#34; as Driver
+database &amp;#34;Shared Memory\n(ION / DMA-BUF)&amp;#34; as Mem
+}
+}
+rectangle &amp;#34;DSP Subsystem&amp;#34; as DSP_DOMAIN {
+component &amp;#34;\t\tQuRT OS\t\t&amp;#34; as QuRT
+package &amp;#34;Signed PD&amp;#34; {
+component &amp;#34;Skel Instance\n(Running Code)&amp;#34; as SkelRun
+component &amp;#34;HTP Hardware\n(NPU)&amp;#34; as HTP_HW
+}
+}
+}
+&amp;#39; =======================
+&amp;#39; 逻辑连线
+&amp;#39; =======================
+&amp;#39; --- Phase 1: Initialization (红色箭头) ---
+AppCode -[#FF0000]down-&amp;gt; ORT : 1. CreateSession
+ORT .[#FF0000]right.&amp;gt; Model : 2. Parse
+ORT -[#FF0000]down-&amp;gt; QNN_EP : 3. Delegate
+QNN_EP -[#FF0000]down-&amp;gt; QnnHtp : 4. Init
+QnnHtp -[#FF0000]down-&amp;gt; QnnStub : 5. Load Stub
+&amp;#39; RPC 建立
+QnnStub -[#FF0000]down-&amp;gt; FastRPC : 6. Open Session
+FastRPC -[#FF0000]down-&amp;gt; Driver : 7. ioctl
+&amp;#39; DSP 唤醒
+Driver -[#FF0000]down-&amp;gt; QuRT : 8. WakeUp &amp;amp; Create PD
+&amp;#39; --- Side-load Loop (蓝色箭头 - 加载回环) ---
+QuRT .[#0000FF]up.&amp;gt; Driver : 9. Request Load
+Driver .[#0000FF]up.&amp;gt; FastRPC : 10. Upcall
+FastRPC .[#0000FF]left.&amp;gt; SkelFile : 11. READ FILE
+FastRPC .[#0000FF]down.&amp;gt; Mem : 12. Map to Shared Mem
+Mem .[#0000FF]down.&amp;gt; SkelRun : 13. Load into DSP Mem
+&amp;#39; --- Phase 2: Execution (绿色箭头 - 高频路径) ---
+AppCode -[#008000]right-&amp;gt; ORT : Run(Input)
+ORT -[#008000]down-&amp;gt; QNN_EP
+QNN_EP -[#008000]down-&amp;gt; QnnStub
+&amp;#39; 写入共享内存
+QnnStub .[#008000]right.&amp;gt; Mem : 14. Write Input Tensor\n(Zero-Copy)
+&amp;#39; RPC 执行链
+QnnStub -[#008000]down-&amp;gt; FastRPC : 15. Invoke Execute
+FastRPC -[#008000]down-&amp;gt; Driver
+Driver -[#008000]down-&amp;gt; SkelRun : 16. Signal
+SkelRun -[#008000]down-&amp;gt; HTP_HW : 17. Compute
+@enduml
+&lt;/code&gt;&lt;/pre&gt;&lt;hr&gt;
+&lt;h2 id="2-核心全生命周期解说"&gt;2. 核心全生命周期解说&lt;/h2&gt;
+&lt;p&gt;整个运行过程分为三个严格的时序阶段，对应架构图中的三种颜色。&lt;/p&gt;</description></item><item><title>Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</title><link>https://ethen-cao.github.io/ethenslab/explore-ai/qualcomm-hexagon-dsp-%E5%BC%80%E5%8F%91%E6%8C%87%E5%8D%97/</link><pubDate>Wed, 27 Aug 2025 17:17:50 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/explore-ai/qualcomm-hexagon-dsp-%E5%BC%80%E5%8F%91%E6%8C%87%E5%8D%97/</guid><description>&lt;h2 id="1-概述"&gt;1. 概述&lt;/h2&gt;
+&lt;p&gt;在 Qualcomm Hexagon DSP 的开发生态中，资源的使用方式并非单一路径。根据应用场景、开发难度及工具链的不同，开发模式被明确划分为两条主要赛道：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;赛道一：AI 推理 (AI Inference)&lt;/strong&gt; —— 核心逻辑为 &lt;strong&gt;&amp;ldquo;模型即代码&amp;rdquo;&lt;/strong&gt;。利用现成的推理引擎运行神经网络。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;赛道二：通用计算 (General Compute)&lt;/strong&gt; —— 核心逻辑为 &lt;strong&gt;&amp;ldquo;手写算子&amp;rdquo;&lt;/strong&gt;。利用底层 SDK 开发任意 C/C++ 算法。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;本文档将详细解析这两条赛道的技术细节、架构区别及选型策略。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="2-赛道一ai-推理-ai-inference"&gt;2. 赛道一：AI 推理 (AI Inference)&lt;/h2&gt;
+&lt;p&gt;这是目前移动端最主流的 DSP 用法，旨在利用 DSP/NPU 加速深度学习模型。&lt;/p&gt;
+&lt;h3 id="21-核心特征"&gt;2.1 核心特征&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;关键词&lt;/strong&gt;：&lt;code&gt;TFLite&lt;/code&gt;, &lt;code&gt;ONNX Runtime&lt;/code&gt;, &lt;code&gt;SNPE&lt;/code&gt;, &lt;code&gt;QNN&lt;/code&gt;, &lt;code&gt;NNAPI&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;输入物&lt;/strong&gt;：训练好的神经网络模型文件（如 &lt;code&gt;.onnx&lt;/code&gt;, &lt;code&gt;.tflite&lt;/code&gt;, &lt;code&gt;.qnn&lt;/code&gt;）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;开发模式&lt;/strong&gt;：配置式开发。开发者通常不需要编写 DSP 侧代码，只需在应用层配置“代理”（Delegate）或“后端”（Backend）。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="22-技术原理"&gt;2.2 技术原理&lt;/h3&gt;
+&lt;p&gt;在这条赛道中，&lt;strong&gt;IDL（接口定义语言）是隐形的&lt;/strong&gt;。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;高通或第三方框架（如 Google）已经预置了通用的 DSP 骨架库（例如 &lt;code&gt;libQnnDsp.so&lt;/code&gt; 或 &lt;code&gt;libhexagon_nn_skel.so&lt;/code&gt;）。&lt;/li&gt;
+&lt;li&gt;这些预置库充当“万能翻译官”，它们能读取神经网络层（如 &lt;code&gt;Conv2d&lt;/code&gt;, &lt;code&gt;Softmax&lt;/code&gt;）的定义，并将其转换为 DSP 指令执行。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="23-适用场景"&gt;2.3 适用场景&lt;/h3&gt;
+&lt;p&gt;本质上，此模式仅适用于&lt;strong&gt;可以用张量运算描述的任务&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;计算机视觉 (CV)&lt;/strong&gt;：物体检测 (YOLO)、图像分类 (ResNet)、语义分割、人脸关键点。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;音频 AI&lt;/strong&gt;：关键词唤醒 (KWS)、AI 降噪 (RNN/LSTM)。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;自然语言处理 (NLP)&lt;/strong&gt;：意图识别、Transformer 类模型。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="24-优缺点分析"&gt;2.4 优缺点分析&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;优点&lt;/strong&gt;：&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;开发门槛低，无需掌握汇编或嵌入式编程。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;模型迭代快，直接替换模型文件即可。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;缺点&lt;/strong&gt;：&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;灵活性受限&lt;/strong&gt;：无法处理非神经网络逻辑（如复杂的 &lt;code&gt;if-else&lt;/code&gt; 逻辑、传统图像算法）。&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ul&gt;</description></item><item><title>Android 13 TaskView 实现机制</title><link>https://ethen-cao.github.io/ethenslab/android-dev/activitymanager/taskview/</link><pubDate>Wed, 27 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/activitymanager/taskview/</guid><description>&lt;p&gt;&lt;code&gt;TaskView&lt;/code&gt; 是 WM Shell 提供的通用嵌入式任务容器，定义在 &lt;code&gt;frameworks/base/libs/WindowManager/Shell/src/com/android/wm/shell/TaskView.java&lt;/code&gt;。它继承自 &lt;code&gt;SurfaceView&lt;/code&gt;，核心能力是把一个独立的 Task（及其内部的 Activity）嵌入到宿主应用的 View 树中显示。&lt;/p&gt;
+&lt;p&gt;本文从两个维度展开：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;框架层&lt;/strong&gt;：&lt;code&gt;TaskView&lt;/code&gt; 本身如何加入 &lt;code&gt;ViewRootImpl&lt;/code&gt; 的 View 树、如何分配 Surface、Activity 如何被启动并嵌入到 &lt;code&gt;TaskView&lt;/code&gt; 中&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;应用层&lt;/strong&gt;：以 &lt;code&gt;CarLauncher&lt;/code&gt;（&lt;code&gt;packages/apps/Car/Launcher/&lt;/code&gt;）的地图卡片为例，说明上层如何使用 &lt;code&gt;TaskView&lt;/code&gt;&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;其中，”CarLauncher 示例”特指 &lt;code&gt;CarLauncher#setUpTaskView()&lt;/code&gt; 这条地图卡片路径，不包含以下分支：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;CarLauncherUtils.isCustomDisplayPolicyDefined()&lt;/code&gt; 为 &lt;code&gt;true&lt;/code&gt; 时，直接启动 &lt;code&gt;ControlBarActivity&lt;/code&gt; 和地图应用，不走 &lt;code&gt;TaskView&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;CarLauncher&lt;/code&gt; 处于 multi-window 或 PiP 时，不创建地图卡片&lt;/li&gt;
+&lt;li&gt;headless system user 0 下，不创建地图卡片&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="1-先给结论"&gt;1. 先给结论&lt;/h2&gt;
+&lt;p&gt;如果只看默认 &lt;code&gt;CarLauncher&lt;/code&gt; 的地图卡片，实际链路并不复杂：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;code&gt;CarLauncher&lt;/code&gt; 在 &lt;code&gt;maps_card&lt;/code&gt; 容器里创建一个 &lt;code&gt;ControlledCarTaskView&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;ControlledCarTaskView&lt;/code&gt; 底层继承自 &lt;code&gt;TaskView&lt;/code&gt;，本质上是一个 &lt;code&gt;SurfaceView&lt;/code&gt; + &lt;code&gt;ShellTaskOrganizer.TaskListener&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;当 &lt;code&gt;SurfaceView&lt;/code&gt; 的 surface 创建完成后，&lt;code&gt;ControlledCarTaskView&lt;/code&gt; 自动调用 &lt;code&gt;startActivity()&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;TaskView.startActivity()&lt;/code&gt; 会把 &lt;code&gt;launchCookie&lt;/code&gt;、&lt;code&gt;launchBounds&lt;/code&gt;、&lt;code&gt;WINDOWING_MODE_MULTI_WINDOW&lt;/code&gt; 注入到启动参数里&lt;/li&gt;
+&lt;li&gt;目标任务真正创建出来后，&lt;code&gt;ShellTaskOrganizer&lt;/code&gt; 根据 &lt;code&gt;launchCookie&lt;/code&gt; 把 &lt;code&gt;onTaskAppeared()&lt;/code&gt; 回调给这个 &lt;code&gt;TaskView&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;TaskView&lt;/code&gt; 在 &lt;code&gt;onTaskAppeared()&lt;/code&gt; 里把目标 task 的 &lt;code&gt;leash&lt;/code&gt; reparent 到自己的 &lt;code&gt;SurfaceControl&lt;/code&gt;，嵌入显示完成&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;因此，理解 &lt;code&gt;TaskView&lt;/code&gt; 的关键不是“CarLauncher 自己管理任务栈”，而是：&lt;/p&gt;</description></item><item><title>Android Internals: Activity Launch into PiP 流程深度解析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/activitymanager/activity-pip/</link><pubDate>Wed, 27 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/activitymanager/activity-pip/</guid><description>&lt;h2 id="1-概述-overview"&gt;1. 概述 (Overview)&lt;/h2&gt;
+&lt;p&gt;在 Android 系统中，Activity 进入画中画（PiP）并非简单的 UI 缩放，而是一次复杂的&lt;strong&gt;窗口层级重构 (Hierarchy Reparenting)&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;特别是当通过 Intent 标志 (&lt;code&gt;isLaunchIntoPip&lt;/code&gt;) 触发时，系统实际上执行了一个“欺骗”操作：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;先按标准流程启动 Activity（Resume, Add to Task）。&lt;/li&gt;
+&lt;li&gt;在启动流程收尾阶段，拦截并立即将其移动到 &lt;strong&gt;Pinned Root Task&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;利用 &lt;code&gt;SurfaceFreezer&lt;/code&gt; 冻结画面，执行无缝的进入动画。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="2-核心流程图-architecture-flow"&gt;2. 核心流程图 (Architecture Flow)&lt;/h2&gt;
+&lt;p&gt;下面的时序图展示了从 &lt;code&gt;startActivity&lt;/code&gt; 到最终通过 &lt;code&gt;SurfaceAnimator&lt;/code&gt; 执行动画的完整调用链。&lt;/p&gt;
+&lt;pre tabindex="0"&gt;&lt;code class="language-plantuml" data-lang="plantuml"&gt;@startuml
+!theme plain
+skinparam dpi 120
+skinparam wrapWidth 200
+participant &amp;#34;ActivityStarter&amp;#34; as Starter
+participant &amp;#34;RootWindowContainer&amp;#34; as RWC
+participant &amp;#34;Task (Current)&amp;#34; as OldTask
+participant &amp;#34;Task (New PiP)&amp;#34; as NewTask
+participant &amp;#34;WindowContainer&amp;#34; as WC
+participant &amp;#34;TransitionController&amp;#34; as TC
+participant &amp;#34;SurfaceFreezer&amp;#34; as SF
+note over Starter
+1. 标准启动流程结束
+(startActivityInner)
+end note
+Starter -&amp;gt; Starter: Check mOptions.isLaunchIntoPip()
+activate Starter
+note right
+代码最后一道防线：
+若包含 PiP 标志，则触发移动
+end note
+Starter -&amp;gt; RWC: moveActivityToPinnedRootTask(r, source, ...)
+activate RWC
+RWC -&amp;gt; OldTask: getNonFinishingActivityCount()
+alt Case A: 单个 Activity (独占 Task)
+RWC -&amp;gt; RWC: rootTask = OldTask
+note right: 直接将当前 Task\n变更为 Pinned 模式
+else Case B: 多个 Activities (共享 Task)
+RWC -&amp;gt; NewTask: new Task.Builder().build()
+activate NewTask
+note right: 必须剥离：创建新 Task\n作为 PiP 容器
+RWC -&amp;gt; WC: r.reparent(NewTask, MAX, ...)
+WC -&amp;gt; OldTask: Remove Child
+WC -&amp;gt; NewTask: Add Child
+note right: 将 ActivityRecord\n移动到新 Task
+end
+RWC -&amp;gt; NewTask: reparent(TaskDisplayArea, ON_TOP)
+note right: 确保 PiP 窗口\n悬浮于所有 Task 之上
+RWC -&amp;gt; NewTask: setWindowingMode(PINNED)
+RWC -&amp;gt; TC: requestStartTransition(TRANSIT_PIP)
+activate TC
+note left: 触发过渡动画
+TC -&amp;gt; SF: freeze()
+activate SF
+SF -&amp;gt; SF: captureLayers()
+SF -&amp;gt; SF: createAnimationLeash()
+note right: 截图并创建\n动画容器
+deactivate SF
+deactivate TC
+deactivate RWC
+deactivate Starter
+@enduml
+&lt;/code&gt;&lt;/pre&gt;&lt;h2 id="3-关键机制详解-implementation-details"&gt;3. 关键机制详解 (Implementation Details)&lt;/h2&gt;
+&lt;h3 id="31-启动拦截-the-hook"&gt;3.1 启动拦截 (The Hook)&lt;/h3&gt;
+&lt;p&gt;&lt;strong&gt;文件&lt;/strong&gt;: &lt;code&gt;ActivityStarter.java&lt;/code&gt;&lt;/p&gt;</description></item><item><title>Android SELinux 编译与加载机制解析（基于 AOSP 16）</title><link>https://ethen-cao.github.io/ethenslab/android-dev/build/selinux_compilation/</link><pubDate>Wed, 27 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/build/selinux_compilation/</guid><description>&lt;p&gt;本文基于 AOSP 16 源码详细讲解 Android 系统中 SELinux 的文件分类、按分区隔离的构建配置项与编译机制、常用编译与验证命令，以及在系统启动时的动态校验与加载机制。&lt;/p&gt;
+&lt;h2 id="1-selinux-文件分类"&gt;1. SELinux 文件分类&lt;/h2&gt;
+&lt;p&gt;系统中的 SELinux 文件主要可以分为两大类：&lt;strong&gt;Policy 文件&lt;/strong&gt; 和 &lt;strong&gt;Context 文件&lt;/strong&gt;。&lt;/p&gt;
+&lt;h3 id="11-policy-文件"&gt;1.1 Policy 文件&lt;/h3&gt;
+&lt;p&gt;Policy 文件通常是以 &lt;code&gt;.te&lt;/code&gt; 结尾的文件。这些文件主要用于定义 Domain（域）、Type（类型）以及各种访问控制策略（Allow, Neverallow 等）。在 Android 中，它们还广泛使用了 M4 宏来精简策略。&lt;/p&gt;
+&lt;h3 id="12-context-文件"&gt;1.2 Context 文件&lt;/h3&gt;
+&lt;p&gt;Context 文件的主要作用是给一个 Object（如文件、属性、服务、进程等）分配 SELinux Label（标签）。Context 文件主要分为以下几类：&lt;/p&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th style="text-align: left"&gt;文件类型&lt;/th&gt;
+&lt;th style="text-align: left"&gt;作用描述&lt;/th&gt;
+&lt;th style="text-align: left"&gt;示例/说明&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;file_contexts&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;给文件系统中的文件分配 Label。&lt;/td&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;/system/bin/urmservice u:object_r:urmservice_exec:s0&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;genfs_contexts&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;给类似 &lt;code&gt;/proc&lt;/code&gt;, &lt;code&gt;/sys&lt;/code&gt; 这种不支持扩展属性 (Extended attributes) 的虚拟文件系统分配 Label。因为它们不能持久化保存 Label，挂载时需要重新分配。&lt;/td&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;genfscon proc /net/if_inet6 u:object_r:proc_net:s0&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;property_contexts&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;给 Android 的系统属性 (System Properties) 分配 Label。&lt;/td&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;ro.boot.vendor. u:object_r:vendor_default_prop:s0&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;service_contexts&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;给 Android Binder Services 分配 Label。&lt;/td&gt;
+&lt;td style="text-align: left"&gt;-&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;seapp_contexts&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;给 App 进程以及 &lt;code&gt;/data/data&lt;/code&gt; 目录分配 Label。Zygote 和 Installd 会读取此文件。&lt;/td&gt;
+&lt;td style="text-align: left"&gt;-&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td style="text-align: left"&gt;&lt;code&gt;mac_permissions.xml&lt;/code&gt;&lt;/td&gt;
+&lt;td style="text-align: left"&gt;根据 App 的签名或包名，给 App 分配 &lt;code&gt;seinfo&lt;/code&gt;。&lt;code&gt;seinfo&lt;/code&gt; 作为 Key 在 &lt;code&gt;seapp_contexts&lt;/code&gt; 中匹配具体的 Domain。&lt;/td&gt;
+&lt;td style="text-align: left"&gt;-&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;blockquote&gt;
+&lt;p&gt;&lt;strong&gt;什么是 Extended attributes (xattr)?&lt;/strong&gt;
+扩展属性是永久关联到文件和目录的 name:value 对，常见于 ext4、f2fs 等现代文件系统。&lt;/p&gt;
+&lt;/blockquote&gt;</description></item><item><title>Protocol Buffers (Protobuf) 技术指南</title><link>https://ethen-cao.github.io/ethenslab/android-dev/debug/protocol_buffers/</link><pubDate>Wed, 27 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/debug/protocol_buffers/</guid><description>&lt;h2 id="1-简介"&gt;1. 简介&lt;/h2&gt;
+&lt;p&gt;&lt;strong&gt;Protocol Buffers&lt;/strong&gt; (简称 Protobuf) 是 Google 开发的一种语言无关、平台无关、可扩展的&lt;strong&gt;序列化结构数据&lt;/strong&gt;的机制。&lt;/p&gt;
+&lt;p&gt;相比于 XML 和 JSON，Protobuf 的主要特点是：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;体积更小&lt;/strong&gt;：二进制格式，数据紧凑。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;速度更快&lt;/strong&gt;：解析和序列化速度极快。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;强类型&lt;/strong&gt;：通过 &lt;code&gt;.proto&lt;/code&gt; 文件定义数据结构，编译时自动生成代码。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;兼容性&lt;/strong&gt;：良好的向后兼容性支持。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;在 Android 系统中，Protobuf 被广泛用于 StatsD (指标上报)、Incidentd (事故报告)、Binder IPC 数据传输等场景。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="2-工作流程与架构"&gt;2. 工作流程与架构&lt;/h2&gt;
+&lt;p&gt;Protobuf 的核心工作流分为：&lt;strong&gt;定义&lt;/strong&gt;、&lt;strong&gt;编译&lt;/strong&gt;、&lt;strong&gt;使用&lt;/strong&gt;、&lt;strong&gt;序列化/反序列化&lt;/strong&gt;。&lt;/p&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/Protobuf.png" alt="" /&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="3-语法指南-proto"&gt;3. 语法指南 (.proto)&lt;/h2&gt;
+&lt;p&gt;目前主流版本为 &lt;strong&gt;proto3&lt;/strong&gt;。以下是一个典型的 &lt;code&gt;.proto&lt;/code&gt; 文件示例。&lt;/p&gt;
+&lt;h3 id="31-基础结构"&gt;3.1 基础结构&lt;/h3&gt;
+&lt;p&gt;创建一个名为 &lt;code&gt;car_event.proto&lt;/code&gt; 的文件：&lt;/p&gt;
+&lt;div class="highlight"&gt;&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"&gt;&lt;code class="language-protobuf" data-lang="protobuf"&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// 1. 指定语法版本 (必须)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;syntax&lt;/span&gt; &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#e6db74"&gt;&amp;#34;proto3&amp;#34;&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// 2. 定义包名 (防止命名冲突)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#f92672"&gt;package&lt;/span&gt; com.example.cockpit;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// 3. 配置生成选项 (Java相关)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;option&lt;/span&gt; java_package &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#e6db74"&gt;&amp;#34;com.example.cockpit.proto&amp;#34;&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 生成的Java包路径
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;option&lt;/span&gt; java_outer_classname &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#e6db74"&gt;&amp;#34;CarEventProto&amp;#34;&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 生成的Java外层类名
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// 4. 定义消息 (Message)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;message&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;VehicleStatus&lt;/span&gt; {
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 字段格式: 类型 字段名 = 字段编号;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 标量类型
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;int32&lt;/span&gt; speed &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;1&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 整数
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;string&lt;/span&gt; vin_code &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;2&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 字符串
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;bool&lt;/span&gt; is_moving &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;3&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 布尔值
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 枚举类型
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;enum&lt;/span&gt; Gear {
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_UNKNOWN &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;0&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// proto3 枚举第一个值必须为0
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_P &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;1&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_R &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;2&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_N &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;3&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; GEAR_D &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;4&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; }
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; Gear current_gear &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;4&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 嵌套消息
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; EngineInfo engine &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;5&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;// 数组 (Repeated)
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;repeated&lt;/span&gt; &lt;span style="color:#66d9ef"&gt;string&lt;/span&gt; error_codes &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;6&lt;/span&gt;; &lt;span style="color:#75715e"&gt;// 相当于 List&amp;lt;String&amp;gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;}
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;message&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;EngineInfo&lt;/span&gt; {
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;float&lt;/span&gt; rpm &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;1&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#66d9ef"&gt;float&lt;/span&gt; temperature &lt;span style="color:#f92672"&gt;=&lt;/span&gt; &lt;span style="color:#ae81ff"&gt;2&lt;/span&gt;;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;}
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;h3 id="32-关键概念"&gt;3.2 关键概念&lt;/h3&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;字段编号 (Field Number)&lt;/strong&gt;：例如 &lt;code&gt;speed = 1&lt;/code&gt; 中的 &lt;code&gt;1&lt;/code&gt;。
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;非常重要&lt;/strong&gt;：这是二进制数据中字段的唯一标识，而不是字段名。&lt;/li&gt;
+&lt;li&gt;一旦数据投入使用，&lt;strong&gt;绝对不能修改&lt;/strong&gt;已存在字段的编号。&lt;/li&gt;
+&lt;li&gt;1~15 占用 1 个字节，16~2047 占用 2 个字节（建议将频繁使用的字段放在 1~15）。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;类型映射&lt;/strong&gt;：
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;int32/int64&lt;/code&gt; -&amp;gt; Java &lt;code&gt;int/long&lt;/code&gt;, C++ &lt;code&gt;int32_t/int64_t&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;string&lt;/code&gt; -&amp;gt; Java &lt;code&gt;String&lt;/code&gt;, C++ &lt;code&gt;std::string&lt;/code&gt;&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;bool&lt;/code&gt; -&amp;gt; Java &lt;code&gt;boolean&lt;/code&gt;, C++ &lt;code&gt;bool&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;hr&gt;
+&lt;h2 id="4-编译方法"&gt;4. 编译方法&lt;/h2&gt;
+&lt;p&gt;将 &lt;code&gt;.proto&lt;/code&gt; 文件转换为目标语言代码。&lt;/p&gt;</description></item><item><title>Chromium + Android Widevine：L1/L3 选择与视频播放架构</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/chromium-drm/</link><pubDate>Mon, 25 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/chromium-drm/</guid><description>&lt;h2 id="概述"&gt;概述&lt;/h2&gt;
+&lt;p&gt;在 Android 端的 Chromium (或 WebView) 中播放受 Widevine 保护的加密视频，涉及到网页前端 (JavaScript EME API)、浏览器内核 (Chromium Media)、Android 原生媒体框架 (MediaDrm / MediaCodec) 以及底层安全环境 (TEE) 的多方协同。&lt;/p&gt;
+&lt;p&gt;本文档梳理了 Chromium 在 Android 上处理 Widevine DRM 的核心交互流程，重点解析 &lt;strong&gt;L1/L3 安全等级的协商机制&lt;/strong&gt;、&lt;strong&gt;会话生命周期&lt;/strong&gt; 以及 &lt;strong&gt;排错指南&lt;/strong&gt;。&lt;/p&gt;
+&lt;div class="github-alert github-alert-note"&gt;
+&lt;p class="github-alert-title"&gt;&lt;svg aria-hidden="true" height="16" viewBox="0 0 16 16" version="1.1" width="16" data-view-component="true" class="octicon octicon-info"&gt;&lt;path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"&gt;&lt;/path&gt;&lt;/svg&gt; Note&lt;/p&gt;
+&lt;div class="github-alert-content"&gt;
+&lt;p&gt;设备硬件支持 Widevine L1，并不意味着每次网页播放都会自动启用 L1。实际使用的安全等级由&lt;strong&gt;网页播放器提出的候选配置&lt;/strong&gt;、&lt;strong&gt;Chromium 的安全策略约束&lt;/strong&gt; 以及 &lt;strong&gt;Android 框架能力&lt;/strong&gt; 共同协商决定。&lt;/p&gt;
+&lt;/div&gt;
+&lt;/div&gt;</description></item><item><title>Android MediaSession 管理与路由机制</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/android.media/</link><pubDate>Fri, 08 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/android.media/</guid><description>&lt;h2 id="1-概述"&gt;1. 概述&lt;/h2&gt;
+&lt;p&gt;在 Android 系统中，&lt;strong&gt;MediaSessionService&lt;/strong&gt; 负责管理所有的媒体会话，并决定哪个应用应当接收媒体按键事件（如耳机线控的播放/暂停）。这一决策机制并非仅仅依赖应用自身的状态上报，而是深度结合了 &lt;strong&gt;AudioService&lt;/strong&gt; 的物理发声状态，实现了“所听即所得”的控制体验。&lt;/p&gt;
+&lt;h2 id="2-核心组件交互"&gt;2. 核心组件交互&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;AudioService &amp;amp; AudioPlayerStateMonitor (APSM)&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;作为“事实的来源”。APSM 监听底层 &lt;code&gt;AudioTrack&lt;/code&gt; 的状态。&lt;/li&gt;
+&lt;li&gt;维护一个 &lt;strong&gt;UID 历史队列 (&lt;code&gt;mSortedAudioPlaybackClientUids&lt;/code&gt;)&lt;/strong&gt;。这个队列按照“最后开始播放的时间”倒序排列。即使应用暂停播放，只要它未被后续应用挤出或被清理，它依然保留在队列中。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;MediaSessionService (MSS)&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;作为系统服务的中枢，协调 Audio 和 Media 组件。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;MediaSessionStack&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;作为“决策大脑”。它根据 APSM 提供的 UID 队列，在已注册的 Session 中查找匹配项，确定 &lt;strong&gt;MediaButtonSession&lt;/strong&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="3-mediabuttonsession-的选择逻辑"&gt;3. MediaButtonSession 的选择逻辑&lt;/h2&gt;
+&lt;p&gt;系统通过 &lt;code&gt;MediaSessionStack.updateMediaButtonSessionIfNeeded()&lt;/code&gt; 方法选择接收按键的目标。选择优先级如下：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;Audio 驱动 (最高优先级)&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;系统优先查看 APSM 提供的音频 UID 列表。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;正在发声的应用&lt;/strong&gt;: 如果列表首位的应用正在发声 (&lt;code&gt;isActive=true&lt;/code&gt;)，且拥有 Session，它直接成为 MediaButtonSession。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;历史活跃的应用 (粘性机制)&lt;/strong&gt;: 如果列表首位的应用暂停了 (&lt;code&gt;isActive=false&lt;/code&gt;)，但它是列表中仅存的或最新的记录，且拥有 Session，它依然保持为 MediaButtonSession。这确保了用户暂停音乐后，按耳机键能恢复该应用的播放。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Stack 历史兜底 (低优先级)&lt;/strong&gt;:
+&lt;ul&gt;
+&lt;li&gt;只有当 APSM 的音频列表为空（所有记录都被清理）时，Stack 才会根据 Session 自身的 &lt;code&gt;PlaybackState&lt;/code&gt; 或 &lt;code&gt;Active&lt;/code&gt; 状态来选择最近的会话。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="4-典型场景流程解析"&gt;4. 典型场景流程解析&lt;/h2&gt;
+&lt;p&gt;以下流程描述了用户从 App A 切换到 App B 并进行播放控制的完整生命周期。
+&lt;img src="https://ethen-cao.github.io/ethenslab/images/android-MediaSessionService-updateMediaSession.png" alt="" /&gt;&lt;/p&gt;</description></item><item><title>Android Theme</title><link>https://ethen-cao.github.io/ethenslab/android-dev/resource/android-theme/</link><pubDate>Fri, 08 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/resource/android-theme/</guid><description>&lt;h2 id="简介"&gt;简介&lt;/h2&gt;
+&lt;p&gt;Android的&lt;strong&gt;Theme（主题）&lt;/strong&gt;，简单来说，就是一组预定义的视觉样式和属性集合，应用于整个应用或界面，决定界面元素的颜色、字体、控件样式、间距、背景等外观表现。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h3 id="详细解释"&gt;详细解释&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;作用&lt;/strong&gt;：统一管理应用界面风格，保持整体视觉一致性，避免在每个控件上单独设置样式。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;内容&lt;/strong&gt;：包含颜色（primary color、accent color等）、文字样式、按钮样式、控件默认背景、动画、间距、图标等多种属性。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;继承&lt;/strong&gt;：Theme是基于&lt;code&gt;style&lt;/code&gt;构建的，且支持继承，常见有系统默认主题（如&lt;code&gt;Theme.Holo&lt;/code&gt;、&lt;code&gt;Theme.MaterialComponents&lt;/code&gt;），开发者可继承这些主题自定义。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;应用范围&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;全局&lt;/strong&gt;：在&lt;code&gt;AndroidManifest.xml&lt;/code&gt;中通过&lt;code&gt;application&lt;/code&gt;标签的&lt;code&gt;android:theme&lt;/code&gt;属性设置，影响整个App。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;局部&lt;/strong&gt;：可在&lt;code&gt;Activity&lt;/code&gt;或&lt;code&gt;View&lt;/code&gt;中单独设置，覆盖全局主题。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h3 id="举例"&gt;举例&lt;/h3&gt;
+&lt;div class="highlight"&gt;&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"&gt;&lt;code class="language-xml" data-lang="xml"&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;&amp;lt;!-- 应用主题 --&amp;gt;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#f92672"&gt;&amp;lt;style&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;name=&lt;/span&gt;&lt;span style="color:#e6db74"&gt;&amp;#34;AppTheme&amp;#34;&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;parent=&lt;/span&gt;&lt;span style="color:#e6db74"&gt;&amp;#34;Theme.MaterialComponents.DayNight.NoActionBar&amp;#34;&lt;/span&gt;&lt;span style="color:#f92672"&gt;&amp;gt;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#f92672"&gt;&amp;lt;item&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;name=&lt;/span&gt;&lt;span style="color:#e6db74"&gt;&amp;#34;colorPrimary&amp;#34;&lt;/span&gt;&lt;span style="color:#f92672"&gt;&amp;gt;&lt;/span&gt;@color/my_primary_color&lt;span style="color:#f92672"&gt;&amp;lt;/item&amp;gt;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#f92672"&gt;&amp;lt;item&lt;/span&gt; &lt;span style="color:#a6e22e"&gt;name=&lt;/span&gt;&lt;span style="color:#e6db74"&gt;&amp;#34;colorAccent&amp;#34;&lt;/span&gt;&lt;span style="color:#f92672"&gt;&amp;gt;&lt;/span&gt;@color/my_accent_color&lt;span style="color:#f92672"&gt;&amp;lt;/item&amp;gt;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#75715e"&gt;&amp;lt;!-- 更多自定义属性 --&amp;gt;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#f92672"&gt;&amp;lt;/style&amp;gt;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;p&gt;在&lt;code&gt;AndroidManifest.xml&lt;/code&gt;：&lt;/p&gt;
+&lt;div class="highlight"&gt;&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"&gt;&lt;code class="language-xml" data-lang="xml"&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#f92672"&gt;&amp;lt;application&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#a6e22e"&gt;android:theme=&lt;/span&gt;&lt;span style="color:#e6db74"&gt;&amp;#34;@style/AppTheme&amp;#34;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; &lt;span style="color:#960050;background-color:#1e0010"&gt;...&lt;/span&gt;&lt;span style="color:#f92672"&gt;&amp;gt;&lt;/span&gt;
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;&lt;hr&gt;
+&lt;h3 id="主题与样式的区别"&gt;主题与样式的区别&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;样式（Style）&lt;/strong&gt;：作用于单个View控件的外观定义（如按钮颜色、字体大小）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;主题（Theme）&lt;/strong&gt;：是作用于整个界面或应用的样式集合，包含大量样式属性，能控制全局控件默认行为和外观。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h3 id="主题的演进"&gt;主题的演进&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Theme.Holo&lt;/strong&gt;：Android 3.x 引入的较早现代主题。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Theme.AppCompat&lt;/strong&gt;：支持旧版本Android的兼容库主题，广泛使用。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Theme.MaterialComponents&lt;/strong&gt;：实现Material Design规范，适合Android 5.0及以上。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Theme.Material3&lt;/strong&gt;：最新Material You设计，支持动态色彩等新特性。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;p&gt;Android主题演进和结构的图参考如下：&lt;/p&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/theme.png" alt="Android主题演进" /&gt;&lt;/p&gt;
+&lt;hr&gt;
+&lt;h3 id="平台主题"&gt;平台主题&lt;/h3&gt;
+&lt;p&gt;&lt;strong&gt;平台主题（Platform Theme）&lt;/strong&gt;，指的是 Android 操作系统自身提供的、内置在系统框架中的主题样式集合。它们是 Android 系统从一开始就带有的基础视觉风格，定义了系统默认的界面外观和控件样式。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h4 id="详细说明"&gt;详细说明&lt;/h4&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;由谁提供&lt;/strong&gt;：由 Android 系统平台（Framework）自带，随着系统版本升级而演进和扩展。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;作用&lt;/strong&gt;：为所有应用和系统界面提供默认的视觉风格基准。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;特点&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;包含了一系列基础样式属性，例如颜色、字体、控件样式、背景等。&lt;/li&gt;
+&lt;li&gt;应用默认继承平台主题（如果没有显式指定主题），保证了不同应用界面风格的一致性。&lt;/li&gt;
+&lt;li&gt;是所有兼容库主题（如 AppCompat）和第三方主题的基底。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h4 id="常见的平台主题"&gt;常见的平台主题&lt;/h4&gt;
+&lt;table&gt;
+&lt;thead&gt;
+&lt;tr&gt;
+&lt;th&gt;主题名称&lt;/th&gt;
+&lt;th&gt;适用API版本&lt;/th&gt;
+&lt;th&gt;特点&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;strong&gt;Theme&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;API 1+&lt;/td&gt;
+&lt;td&gt;最基础的系统主题&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;strong&gt;Theme.Holo&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;API 11（Android 3.0）到API 20&lt;/td&gt;
+&lt;td&gt;现代化蓝色调主题，首次引入较统一的视觉风格&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;strong&gt;Theme.Material&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;API 21（Android 5.0）及以后&lt;/td&gt;
+&lt;td&gt;实现 Google Material Design规范&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr&gt;
+&lt;td&gt;&lt;strong&gt;Theme.DeviceDefault&lt;/strong&gt;&lt;/td&gt;
+&lt;td&gt;API 14+&lt;/td&gt;
+&lt;td&gt;根据设备定制的默认主题&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;hr&gt;
+&lt;h4 id="为什么要用平台主题"&gt;为什么要用平台主题？&lt;/h4&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;兼容性&lt;/strong&gt;：系统提供的主题保证应用在不同Android版本上的基本一致性和兼容性。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;性能&lt;/strong&gt;：系统主题经过优化，能保证界面流畅。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;扩展性&lt;/strong&gt;：开发者可以基于平台主题进一步自定义自己的主题。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;h4 id="平台主题与appcompat主题的关系"&gt;平台主题与AppCompat主题的关系&lt;/h4&gt;
+&lt;ul&gt;
+&lt;li&gt;AppCompat是 Google 支持库提供的兼容方案，允许在旧版本Android（比如API 14以下）也能使用现代风格的控件和主题。&lt;/li&gt;
+&lt;li&gt;AppCompat主题是基于平台主题（Holo 或 Material）做了二次封装和增强，实现更广泛的兼容。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;
+&lt;p&gt;平台主题演进：&lt;/p&gt;</description></item><item><title>Android Widevine DRM 核心架构与核心流程解析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/android-drm/</link><pubDate>Fri, 08 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/android-drm/</guid><description>&lt;h2 id="1-架构总览-architecture-overview"&gt;1. 架构总览 (Architecture Overview)&lt;/h2&gt;
+&lt;h3 id="11-端到端媒体流转"&gt;1.1 端到端媒体流转&lt;/h3&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/Widevine_architect.png" alt="" /&gt;&lt;/p&gt;
+&lt;p&gt;Widevine DRM（数字版权管理）实现了一套从内容打包、分发到终端设备解密播放的完整安全链路。整个流程涉及以下核心环节：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;内容准备与分发 (Content Preparation &amp;amp; Distribution)&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Source Media&lt;/strong&gt;：未经加密的原始音视频源文件。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Shaka Packager&lt;/strong&gt;：核心打包器，将原始文件加密、分片，并打包为自适应流媒体格式（如 DASH Presentation）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;CDN&lt;/strong&gt;：分发加密后的媒体分片及 MPD（Media Presentation Description）文件供终端拉取。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;授权与密钥服务 (License Service)&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;License Service / Proxy&lt;/strong&gt;：云端后端服务，负责管理内容密钥（CEK/KID），并根据终端请求动态签发播放许可证（License）。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;设备安全环境 (Device Security)&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Keysmith / Provisioning&lt;/strong&gt;：针对设备的身份认证与密钥配置服务，确保只有合法的授权设备能接入网络。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;OEMCrypto HAL &amp;amp; TEE&lt;/strong&gt;：设备制造商（OEM）提供的硬件级安全运行环境，确保所有加密和解密操作对操作系统其余部分不可见。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;终端播放流程 (Client Playback)&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Media Player&lt;/strong&gt;：解析 MPD 并从 CDN 获取加密内容。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;CDM (Content Decryption Module)&lt;/strong&gt;：向外负责与 License Service 通信获取许可证，向内负责将密钥请求下发给 OEMCrypto HAL。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Media Output&lt;/strong&gt;：经过硬件解密的音视频流将经由安全视频路径（SVP）送入显示链路。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="12-android-软件栈-software-stack"&gt;1.2 Android 软件栈 (Software Stack)&lt;/h3&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/widevine-software-architect.png" alt="" /&gt;&lt;/p&gt;
+&lt;p&gt;在 Android 系统中，DRM 架构呈现出典型的垂直分层：&lt;/p&gt;</description></item><item><title>AOSP Camera 快门音播放控制机制</title><link>https://ethen-cao.github.io/ethenslab/android-dev/media/camera/</link><pubDate>Fri, 08 Aug 2025 11:36:11 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/media/camera/</guid><description>&lt;h1 id="aosp-camera-快门音播放控制机制-android-16"&gt;AOSP Camera 快门音播放控制机制 (Android 16)&lt;/h1&gt;
+&lt;p&gt;在 Android (AOSP) 框架中，相机快门音（Shutter Sound）的播放受到一套严格的合规机制控制，以满足部分地区防偷拍的法律要求。其核心设计思想是将&lt;strong&gt;播放请求&lt;/strong&gt;与&lt;strong&gt;合规裁决&lt;/strong&gt;分离：相机服务层（Native）无条件发起强制播放请求，而音频服务层（Java）结合系统属性、全局配置和动态网络（SIM 卡）环境进行最终裁决与音量路由。&lt;/p&gt;
+&lt;p&gt;本文档基于 Android 16 源码，详述了快门音从资源加载、策略评估到底层硬件输出的完整生命周期。&lt;/p&gt;
+&lt;h2 id="1-资源加载与客制化替换-cameraservice"&gt;1. 资源加载与客制化替换 (CameraService)&lt;/h2&gt;
+&lt;p&gt;相机提示音文件硬编码在底层原生服务中，而非由上层 App 传递。资源加载遵循按需加载（Lazy Loading）和双分区回退（Fallback）机制。&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;核心代码路径&lt;/strong&gt;：&lt;code&gt;frameworks/av/services/camera/libcameraservice/CameraService.cpp&lt;/code&gt;&lt;/p&gt;
+&lt;div class="highlight"&gt;&lt;pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"&gt;&lt;code class="language-cpp" data-lang="cpp"&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#75715e"&gt;// CameraService::loadSoundLocked()
+&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;mSoundPlayer[SOUND_SHUTTER] &lt;span style="color:#f92672"&gt;=&lt;/span&gt; newMediaPlayer(&lt;span style="color:#e6db74"&gt;&amp;#34;/product/media/audio/ui/camera_click.ogg&amp;#34;&lt;/span&gt;);
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;&lt;span style="color:#66d9ef"&gt;if&lt;/span&gt; (mSoundPlayer[SOUND_SHUTTER] &lt;span style="color:#f92672"&gt;==&lt;/span&gt; &lt;span style="color:#66d9ef"&gt;nullptr&lt;/span&gt;) {
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt; mSoundPlayer[SOUND_SHUTTER] &lt;span style="color:#f92672"&gt;=&lt;/span&gt; newMediaPlayer(&lt;span style="color:#e6db74"&gt;&amp;#34;/system/media/audio/ui/camera_click.ogg&amp;#34;&lt;/span&gt;);
+&lt;/span&gt;&lt;/span&gt;&lt;span style="display:flex;"&gt;&lt;span&gt;}
+&lt;/span&gt;&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/div&gt;
+&lt;div class="github-alert github-alert-tip"&gt;
+&lt;p class="github-alert-title"&gt;&lt;svg aria-hidden="true" height="16" viewBox="0 0 16 16" version="1.1" width="16" data-view-component="true" class="octicon octicon-light-bulb"&gt;&lt;path d="M8 1.5c-2.363 0-4 1.69-4 3.75 0 .984.424 1.625.984 2.304l.214.253c.223.264.47.556.673.848.284.411.537.896.621 1.49a.75.75 0 0 1-1.484.211c-.04-.282-.163-.547-.37-.847a8.456 8.456 0 0 0-.542-.68c-.084-.1-.173-.205-.268-.32C3.201 7.75 2.5 6.766 2.5 5.25 2.5 2.31 4.863 0 8 0s5.5 2.31 5.5 5.25c0 1.516-.701 2.5-1.328 3.259-.095.115-.184.22-.268.319-.207.245-.383.453-.541.681-.208.3-.33.565-.37.847a.751.751 0 0 1-1.485-.212c.084-.593.337-1.078.621-1.489.203-.292.45-.584.673-.848.075-.088.147-.173.213-.253.561-.679.985-1.32.985-2.304 0-2.06-1.637-3.75-4-3.75ZM5.75 12h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1 0-1.5ZM6 15.25a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"&gt;&lt;/path&gt;&lt;/svg&gt; Tip&lt;/p&gt;
+&lt;div class="github-alert-content"&gt;
+&lt;p&gt;&lt;strong&gt;无侵入替换方案&lt;/strong&gt;：得益于双分区机制，定制开发时无需修改框架源码。只需在 &lt;code&gt;device.mk&lt;/code&gt; 中通过 &lt;code&gt;PRODUCT_COPY_FILES&lt;/code&gt; 将自定义音频文件拷贝至 &lt;code&gt;product&lt;/code&gt; 分区目录（&lt;code&gt;/product/media/audio/ui/camera_click.ogg&lt;/code&gt;），即可实现拦截覆盖。&lt;/p&gt;
+&lt;/div&gt;
+&lt;/div&gt;</description></item><item><title>高通 Gunyah Virtio-blk实现机制</title><link>https://ethen-cao.github.io/ethenslab/gunyah/gunyah-virtio-blk/</link><pubDate>Mon, 04 Aug 2025 09:49:58 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/gunyah-virtio-blk/</guid><description>&lt;h4 id="1-概述"&gt;1. 概述&lt;/h4&gt;
+&lt;p&gt;本图展示了在 Android 虚拟化场景下，Guest OS（Android 虚拟机）如何通过 &lt;strong&gt;Virtio-blk&lt;/strong&gt; 协议高效地访问 Host 侧的物理存储设备。该架构采用 &lt;strong&gt;Userspace Backend&lt;/strong&gt; 模式，即虚拟磁盘的后端处理逻辑集成在 VMM（此处为 &lt;code&gt;qcrosvm&lt;/code&gt;）的用户态进程中。&lt;/p&gt;
+&lt;pre tabindex="0"&gt;&lt;code class="language-plantuml" data-lang="plantuml"&gt;@startuml
+!theme plain
+skinparam componentStyle rectangle
+skinparam shadowing false
+top to bottom direction
+legend right
+&amp;lt;color:#1F77B4&amp;gt;━━ Shared Memory / Data Plane（共享内存，非数据流）&amp;lt;/color&amp;gt;
+&amp;lt;color:#FF7F0E&amp;gt;━━ Control Plane（kick / irq / 状态推进）&amp;lt;/color&amp;gt;
+endlegend
+&amp;#39; =======================
+&amp;#39; Guest
+&amp;#39; =======================
+frame &amp;#34;Android Guest (VM)&amp;#34; as G #E3F2FD {
+component &amp;#34;Android App&amp;#34; as App
+component &amp;#34;VFS / FS&amp;#34; as FS
+component &amp;#34;Block Layer&amp;#34; as BL
+component &amp;#34;virtio-blk\n(frontend driver)&amp;#34; as FE
+App --&amp;gt; FS
+FS --&amp;gt; BL
+BL --&amp;gt; FE : submit block request
+}
+&amp;#39; =======================
+&amp;#39; Shared Memory (Guest-owned, Host-mapped)
+&amp;#39; =======================
+frame &amp;#34;Guest RAM (Shared Memory)&amp;#34; as RAM #ECEFF1 {
+component &amp;#34;Virtqueue\n- Descriptor Table\n- Avail Ring\n- Used Ring&amp;#34; as VQ
+component &amp;#34;Guest Data Buffers\n(Block I/O payload)&amp;#34; as BUF
+}
+&amp;#39; =======================
+&amp;#39; Host
+&amp;#39; =======================
+frame &amp;#34;Linux Host&amp;#34; as H #E8F5E9 {
+frame &amp;#34;User Space&amp;#34; as USER {
+component &amp;#34;qcrosvm\n(VMM + virtio-blk backend)&amp;#34; as BE
+}
+frame &amp;#34;Linux Kernel&amp;#34; as KERNEL {
+component &amp;#34;Host Block Layer / FS&amp;#34; as HBLK
+}
+}
+&amp;#39; =======================
+&amp;#39; Hardware
+&amp;#39; =======================
+frame &amp;#34;Hardware&amp;#34; as HW {
+component &amp;#34;Physical Block Device\n(eMMC / UFS / NVMe)&amp;#34; as DISK
+}
+&amp;#39; =======================
+&amp;#39; Hypervisor (mechanism only)
+&amp;#39; =======================
+rectangle &amp;#34;Gunyah Hypervisor\n(Memory Mapping, eventfd, irqfd)&amp;#34; as HV #F5F5F5
+&amp;#39; =======================
+&amp;#39; Data Plane (shared memory access, NOT data flow)
+&amp;#39; =======================
+FE ..[#1F77B4]..&amp;gt; VQ : access
+FE ..[#1F77B4]..&amp;gt; BUF : access
+BE ..[#1F77B4]..&amp;gt; VQ : access
+BE ..[#1F77B4]..&amp;gt; BUF : access
+&amp;#39; =======================
+&amp;#39; Control Plane
+&amp;#39; =======================
+FE -[#FF7F0E]-&amp;gt; HV : QueueNotify (kick)
+HV -[#FF7F0E]-&amp;gt; BE : eventfd wakeup
+BE -[#FF7F0E]-&amp;gt; HV : inject IRQ (irqfd)
+HV -[#FF7F0E]-&amp;gt; FE : virtual interrupt
+&amp;#39; =======================
+&amp;#39; Backend I/O Path
+&amp;#39; =======================
+BE --&amp;gt; HBLK : read / write
+HBLK --&amp;gt; DISK
+@enduml
+&lt;/code&gt;&lt;/pre&gt;&lt;h4 id="2-核心组件与角色"&gt;2. 核心组件与角色&lt;/h4&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Guest (Android VM):&lt;/strong&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Virtio-blk Frontend:&lt;/strong&gt; 运行在 Android 内核中的驱动程序。它不进行实际的数据拷贝，而是负责将上层文件系统（App/VFS）的读写请求封装成 Virtio 格式的描述符。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Block Layer:&lt;/strong&gt; 生成标准的块 I/O 请求。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Shared Memory (数据平面):&lt;/strong&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;这是 Guest 的部分 RAM，被 Hypervisor 映射给 Host 侧的 &lt;code&gt;qcrosvm&lt;/code&gt; 访问。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Virtqueue (VQ):&lt;/strong&gt; 核心数据结构，包含描述符表（Descriptors）、可用环（Avail Ring）和已用环（Used Ring）。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Data Buffers:&lt;/strong&gt; 实际存放读写数据的内存区域。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;机制:&lt;/strong&gt; 前后端通过共享内存直接读写数据，实现了 &lt;strong&gt;Zero-Copy（零拷贝）&lt;/strong&gt; 的高效数据传输。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Host (Linux &amp;amp; qcrosvm):&lt;/strong&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;qcrosvm (VMM + Backend):&lt;/strong&gt; 这是宿主机上的虚拟机管理进程。它内部集成了 virtio-blk 的后端逻辑，负责从共享内存中取出请求，并将其转化为宿主机的文件读写操作。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Host Block Layer:&lt;/strong&gt; Linux 内核的通用块设备层，负责最终驱动物理硬件。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;Hypervisor (Gunyah):&lt;/strong&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;负责特权级切换、内存映射管理、以及中断和通知（Kick）的路由（通过 &lt;code&gt;eventfd&lt;/code&gt; 和 &lt;code&gt;irqfd&lt;/code&gt;）。&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ul&gt;</description></item><item><title>高通 Gunyah 虚拟化平台设备树 (Device Tree) 全解：从源码到 Boot Image</title><link>https://ethen-cao.github.io/ethenslab/gunyah/gunyah_devicetree/</link><pubDate>Mon, 04 Aug 2025 09:49:58 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/gunyah/gunyah_devicetree/</guid><description>&lt;p&gt;在基于 Gunyah Hypervisor 的高通汽车平台（如 SA8797P）中，设备树（Device Tree）扮演着双重角色：它不仅描述了 Linux Host 的物理硬件，还充当了 Hypervisor 的“资源授权合约”，定义了虚拟机（VM）可以访问哪些内存和虚拟设备。&lt;/p&gt;
+&lt;p&gt;本文将深入解析其文件结构、编译配置、构建流程以及打包机制。&lt;/p&gt;
+&lt;h2 id="1-源码结构与文件路径"&gt;1. 源码结构与文件路径&lt;/h2&gt;
+&lt;p&gt;在 Yocto 项目中，设备树源码通常独立于内核源码管理，位于 &lt;code&gt;vendor/qcom/opensource/base-devicetree&lt;/code&gt; 目录下。&lt;/p&gt;
+&lt;h3 id="关键文件类型与路径"&gt;关键文件类型与路径&lt;/h3&gt;
+&lt;p&gt;所有核心文件位于 &lt;code&gt;arch/arm64/boot/dts/qcom/&lt;/code&gt; 目录下：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;SoC 基础定义 (&lt;code&gt;.dtsi&lt;/code&gt;)&lt;/strong&gt;:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;sa8797p.dtsi&lt;/code&gt;&lt;/strong&gt;: 定义了芯片级的硬件，如 CPU、中断控制器 (GIC)、总线、时钟等。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;sa8x97p.dtsi&lt;/code&gt;&lt;/strong&gt;: 系列通用的定义。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;虚拟机资源定义 (&amp;ldquo;The Contract&amp;rdquo;)&lt;/strong&gt;:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;sa8797p-vms.dtsi&lt;/code&gt;&lt;/strong&gt;: &lt;strong&gt;这是配置虚拟设备的核心文件&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;它定义了 &lt;code&gt;auto_vm&lt;/code&gt; (Android Guest) 的资源，包括：
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;reserved-memory&lt;/code&gt;&lt;/strong&gt;: 为 Virtio 环形缓冲区（Ring Buffers）预留的物理内存（带有 &lt;code&gt;gunyah-label&lt;/code&gt;）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;virtio-backends&lt;/code&gt;&lt;/strong&gt;: 定义 Host 内核可见的后端逻辑设备（带有 &lt;code&gt;qcom,label&lt;/code&gt;）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;gh-secure-vm-loader&lt;/code&gt;&lt;/strong&gt;: 将上述资源绑定到特定的 VMID。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;项目级覆盖 (Overlay) (&lt;code&gt;.dtso&lt;/code&gt;)&lt;/strong&gt;:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;sa8797p-overlay.dtso&lt;/code&gt;&lt;/strong&gt;: 通用的 Overlay入口。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;sa8797p-company-common-overlay.dtso&lt;/code&gt;&lt;/strong&gt;: &lt;strong&gt;特定项目（Company）的扩展配置&lt;/strong&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;em&gt;最佳实践&lt;/em&gt;：当需要添加新设备（如 &lt;code&gt;virtio-fs&lt;/code&gt;）时，推荐修改此文件，以利用其覆盖机制，避免破坏基础平台定义。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;板级顶层定义 (&lt;code&gt;.dts&lt;/code&gt;)&lt;/strong&gt;:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;sa8797p-company-v20.dts&lt;/code&gt;&lt;/strong&gt;: 针对具体硬件板卡的顶层描述文件。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h2 id="2-编译配置-bitbake-recipe"&gt;2. 编译配置 (Bitbake Recipe)&lt;/h2&gt;
+&lt;p&gt;Yocto 构建系统通过 Recipe 来管理编译过程。&lt;/p&gt;</description></item><item><title>WindowManagerService 解析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/windowmanagerservice/</link><pubDate>Tue, 29 Jul 2025 10:22:54 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/windowmanagerservice/</guid><description>&lt;h2 id="windowmanagerservice-概述"&gt;WindowManagerService 概述&lt;/h2&gt;
+&lt;p&gt;WindowManagerService（简称WMS）是Android系统中负责窗口（Window）管理的核心系统服务。它是屏幕上所有可见元素的“总管家”，决定了所有窗口的外观、行为和交互方式。&lt;/p&gt;
+&lt;p&gt;作为Android框架层（Framework Layer）的关键部分，WMS随系统启动，并稳定运行在权限极高的 system_server 进程中。这个位置赋予了它管理所有应用窗口和系统窗口的最高权限。&lt;/p&gt;
+&lt;p&gt;WMS的角色像一个“总指挥”，它并不亲自执行所有底层操作，而是协调系统中的多个组件来共同完成对窗口的生命周期管理。其核心作用包括：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;p&gt;窗口的创建与管理 (Creation &amp;amp; Management): 与 ActivityManagerService (AMS) 协同工作。当AMS决定要显示某个Activity时，WMS负责为其创建和管理对应的窗口实例（WindowState）。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;布局与计算 (Layout &amp;amp; Calculation): 通过自顶向下的遍历，精确计算出每个窗口在屏幕上的最终位置和尺寸（Frame），从而适配不同尺寸的屏幕以及分屏、小窗等各种显示模式。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;层级与Z序 (Layer &amp;amp; Z-Order): 维护所有窗口的前后堆叠顺序（Z-Order），决定哪个窗口显示在最上层，哪个窗口被遮挡，确保界面元素以正确的次序呈现。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;绘制与合成 (Drawing &amp;amp; Composition): WMS自身不负责绘制窗口内容。它管理窗口的绘图表面（Surface），并将所有窗口的元数据（位置、层级、透明度等）统一提交给 SurfaceFlinger，由后者完成最终的画面合成。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;窗口动画 (Window Animation): 负责实现窗口切换、应用启动/退出、调整大小等过程中的过渡动画，为用户提供流畅的视觉体验。&lt;/p&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;输入事件分发 (Input Event Dispatching): 作为输入系统的关键一环，WMS接收原始的触摸、按键等事件，准确判断事件应该由哪个窗口接收，并交由 InputDispatcher 进行精确投递。&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2 id="窗口的创建与管理"&gt;窗口的创建与管理&lt;/h2&gt;
+&lt;p&gt;窗口的创建请求总是由应用进程发起的，WMS 则是请求的响应者和执行者。&lt;/p&gt;
+&lt;p&gt;&lt;img src="https://ethen-cao.github.io/ethenslab/images/windowstate-creation.png" alt="WindowState 创建时序示意图" /&gt;&lt;/p&gt;
+&lt;p&gt;&lt;strong&gt;触发流程&lt;/strong&gt;：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;应用层调用：当一个 Activity 的 onResume() 回调被触发，准备变得可见时，其内部的 PhoneWindow 会通过 WindowManager.addView() 方法将它的根视图（DecorView）添加到窗口中。这个调用是应用请求显示UI的起点。&lt;/li&gt;
+&lt;li&gt;ViewRootImpl 的桥梁作用：addView() 的调用会创建一个名为 ViewRootImpl 的关键对象。ViewRootImpl 充当了应用UI和WMS之间的“信使”和“桥梁”。&lt;/li&gt;
+&lt;li&gt;Binder IPC 调用：ViewRootImpl 通过一个名为 IWindowSession 的 Binder 接口，向 WMS 发起一个远程调用，通常是 addToDisplay()。这个调用会携带两个核心信息：
+&lt;ul&gt;
+&lt;li&gt;Window Token: 一个唯一的 Binder 令牌，用于将这个窗口与 AMS 中的 ActivityRecord 关联起来，WMS据此知道这个窗口属于哪个Activity。
+&lt;img src="https://ethen-cao.github.io/ethenslab/images/windowtoken-creation-transport.png" alt="WindowToken创建与使用示意图" /&gt;&lt;/li&gt;
+&lt;li&gt;WindowManager.LayoutParams: 一个包含了窗口所有期望属性的参数集，如窗口的类型（应用窗口、系统窗口）、尺寸（MATCH_PARENT等）、标志（FLAG_NOT_FOCUSABLE等）和 gravity。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;WMS 的响应动作&lt;/strong&gt;：&lt;/p&gt;</description></item><item><title>Android AccessibilityService 架构与原理深度剖析-1</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibility_service/</link><pubDate>Thu, 15 May 2025 10:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibility_service/</guid><description>&lt;p&gt;&lt;code&gt;AccessibilityService&lt;/code&gt;（无障碍服务）是 Android 系统中权限最高、能力最强的系统级后门之一。它原本是为视障、听障或肢体障碍用户设计的辅助功能框架（例如 TalkBack），但在实际的系统级开发（尤其是智能座舱 AAOS、自动化测试、按键精灵类 App）中，它常被用来实现全局手势监听、实体按键重映射以及“可见即可说”等高频商业功能。&lt;/p&gt;
+&lt;p&gt;本文将深入 Android Framework 底层，解析 &lt;code&gt;AccessibilityService&lt;/code&gt; 的架构拓扑，并重点推演它截获全局 &lt;code&gt;onMotionEvent&lt;/code&gt; 与 &lt;code&gt;onKeyEvent&lt;/code&gt; 的完整调用时序。&lt;/p&gt;
+&lt;h2 id="架构一览"&gt;架构一览&lt;/h2&gt;
+&lt;h3 id="系统架构"&gt;系统架构&lt;/h3&gt;
+&lt;pre tabindex="0"&gt;&lt;code class="language-plantuml" data-lang="plantuml"&gt;@startuml
+!theme plain
+skinparam componentStyle rectangle
+top to bottom direction
+frame &amp;#34;Accessibility App Process (辅助服务进程)&amp;#34; {
+[AccessibilityService\n(无障碍服务基类)] as A11yService #e1d5e7
+}
+frame &amp;#34;Target App Process (目标应用进程)&amp;#34; {
+[ViewRootImpl\n(目标应用视图根节点)] as ViewRoot #d5e8d4
+[AccessibilityNodeInfo\n(无障碍节点信息 / Parcelable 节点快照)] as A11yNode #d5e8d4
+}
+frame &amp;#34;Binder IPC 接口&amp;#34; {
+interface &amp;#34;IAccessibilityServiceClient&amp;#34; as IA11yClient #fff2cc
+interface &amp;#34;IAccessibilityServiceConnection&amp;#34; as IA11yConn #fff2cc
+interface &amp;#34;IAccessibilityManager&amp;#34; as IA11yManager #fff2cc
+interface &amp;#34;IAccessibilityInteractionConnection&amp;#34; as IA11yInteract #fff2cc
+}
+frame &amp;#34;System Server (Java Framework)&amp;#34; {
+[AccessibilityManagerService\n(AMS 大管家)] as AMS #ffe6cc
+[AccessibilityServiceConnection\n(AMS 内的 Per-Service 连接)] as Conn #ffe6cc
+[UiAutomationManager\n(自动化测试代理)] as UiTest #ffe6cc
+[AccessibilityInputFilter\n(事件过滤器)] as InputFilter #ffe6cc
+[WindowManagerService\n(WMS 窗口管理)] as WMS #ffe6cc
+[InputManagerService] as InputManagerService #ffe6cc
+}
+frame &amp;#34;Native C++ 层&amp;#34; {
+[InputDispatcher(输入分发器)] as InputDispatcher #dae8fc
+[NativeInputManager\n(JNI Bridge)] as NativeInputManager #dae8fc
+[SurfaceFlinger(图层合成)] as SurfaceFlinger #dae8fc
+}
+&amp;#39; ==========================================
+&amp;#39; 关系连线 (强制 Top to Bottom 布局)
+&amp;#39; ==========================================
+&amp;#39; 1. App &amp;lt;--&amp;gt; Binder 接口
+IA11yClient -up-&amp;gt; A11yService : 持有/调用\n(onAccessibilityEvent 等)
+A11yService -down-&amp;gt; IA11yConn : 主动查询节点树 / 执行动作\n(via AccessibilityInteractionClient)
+IA11yInteract -up-&amp;gt; ViewRoot : 跨进程查询节点
+&amp;#39; 2. App 内部视图树流转
+ViewRoot .right.&amp;gt; A11yNode : 生成并返回
+A11yNode .right.&amp;gt; A11yService : 跨进程序列化传递
+&amp;#39; 3. Binder 接口 &amp;lt;--&amp;gt; System Server
+Conn -up-&amp;gt; IA11yClient : 持有/调用
+IA11yConn -down-&amp;gt; Conn
+IA11yManager -down-&amp;gt; AMS
+AMS -up-&amp;gt; IA11yInteract
+&amp;#39; 4. System Server 内部交互
+AMS -right-&amp;gt; Conn : 管理与绑定
+AMS -left-&amp;gt; UiTest : 测试注入
+InputFilter -up-&amp;gt; AMS : 传递过滤事件
+InputFilter -left-&amp;gt; InputManagerService : sendInputEvent\n(via super.sendInputEvent / IInputFilterHost)
+WMS -up-&amp;gt; AMS : 同步窗口状态/焦点\n(via WindowManagerInternal)
+AMS -down-&amp;gt; WMS : magnification / window transform
+&amp;#39; 5. System Server &amp;lt;--&amp;gt; Native
+InputDispatcher -up-&amp;gt; NativeInputManager : filterInputEvent
+NativeInputManager -up-&amp;gt; InputManagerService : filterInputEvent (JNI)
+InputManagerService -up-&amp;gt; InputFilter : filterInputEvent\nInputFilter内部异步处理Touch事件
+InputManagerService --&amp;gt; NativeInputManager : injectInputEvent\n(via mNative/InputFilterHost)
+NativeInputManager --&amp;gt; InputDispatcher : injectInputEvent
+WMS -down-&amp;gt; SurfaceFlinger : SurfaceControl\n图层变换
+@enduml
+&lt;/code&gt;&lt;/pre&gt;&lt;h3 id="系统流程图"&gt;系统流程图&lt;/h3&gt;
+&lt;div class="mermaid"&gt;flowchart TD
+%% 样式定义
+classDef native fill:#dae8fc,stroke:#333,stroke-width:1px;
+classDef sysjava fill:#ffe6cc,stroke:#333,stroke-width:1px;
+classDef app fill:#e1d5e7,stroke:#333,stroke-width:1px;
+classDef binder fill:#d5e8d4,stroke:#333,stroke-width:1px;
+subgraph NativeSpace [Native 层 System Server]
+Dispatcher[InputDispatcher]:::native
+NativeIMS[NativeInputManager&lt;br&gt;JNI Bridge]:::native
+end
+subgraph SysJavaSpace [System Server Java 层]
+IMS[InputManagerService]:::sysjava
+AMS[AccessibilityManagerService]:::sysjava
+A11yFilter[AccessibilityInputFilter\n事件加工责任链]:::sysjava
+A11yConn[AccessibilityServiceConnection]:::sysjava
+end
+subgraph AppSpace [Accessibility App 进程]
+A11yService[AccessibilityService]:::app
+Wrapper[AccessibilityServiceClientWrapper\nIAccessibilityServiceClient.Stub]:::app
+end
+%% 连接关系
+Dispatcher -- "1. 拦截底层物理事件\nfilterInputEvent" --&gt; NativeIMS
+NativeIMS -- "JNI 回调 Java 层" --&gt; IMS
+IMS -- "2. 交给无障碍流水线处理" --&gt; A11yFilter
+A11yFilter -- "3. 提取特征并广播" --&gt; AMS
+AMS --&gt; A11yConn
+A11yConn -- "4. Binder IPC" --&gt; Wrapper
+Wrapper -- "5. Handler 切主线程" --&gt; A11yService
+&lt;/div&gt;&lt;hr&gt;
+&lt;h2 id="关键时序全局按键与触摸事件的监听闭环"&gt;关键时序：全局按键与触摸事件的监听闭环&lt;/h2&gt;
+&lt;p&gt;许多车机应用会在继承 &lt;code&gt;AccessibilityService&lt;/code&gt; 的类中重写 &lt;code&gt;onKeyEvent&lt;/code&gt;，或是通过配置 &lt;code&gt;FLAG_REQUEST_TOUCH_EXPLORATION_MODE&lt;/code&gt; 来重写 &lt;code&gt;onMotionEvent&lt;/code&gt;（或 &lt;code&gt;onGesture&lt;/code&gt;）。&lt;/p&gt;</description></item><item><title>AccessibilityService</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibilityservice/</guid><description>&lt;h2 id="简介"&gt;简介&lt;/h2&gt;
+&lt;h2 id="架构"&gt;架构&lt;/h2&gt;
+&lt;p&gt;Android 无障碍系统的整体架构采用了典型的 &lt;strong&gt;Hub-and-Spoke (星型/中介)&lt;/strong&gt; 拓扑结构。在这个架构中，无论是目标应用还是无障碍服务，都不会进行点对点的直接通信，所有的跨进程交互（IPC）必须经过 SystemServer 进程中的系统服务进行安全校验和路由转发。&lt;/p&gt;
+&lt;p&gt;整个架构可以清晰地划分为三个核心域（Block）：&lt;strong&gt;target应用&lt;/strong&gt;、&lt;strong&gt;SystemServer&lt;/strong&gt; 和 &lt;strong&gt;AccessibilityService&lt;/strong&gt;。&lt;/p&gt;
+&lt;h3 id="核心组件关系图"&gt;核心组件关系图&lt;/h3&gt;
+&lt;div class="mermaid"&gt;graph TD
+%% 定义样式
+classDef app fill:#e1f5fe,stroke:#4fc3f7,stroke-width:2px,color:#01579b;
+classDef system fill:#fff3e0,stroke:#ffb74d,stroke-width:2px,color:#e65100;
+classDef service fill:#e8f5e9,stroke:#81c784,stroke-width:2px,color:#1b5e20;
+subgraph TargetApp ["1. target应用 (Client Process)"]
+direction TB
+ViewTree["View Tree / UI层次结构"]
+VRI["ViewRootImpl&lt;br&gt;(窗口根视图)"]
+AIC_App["AccessibilityInteractionConnection&lt;br&gt;(响应系统转发的节点查询)"]
+ViewTree --- VRI
+VRI --&gt;|挂载时注册| AIC_App
+end
+subgraph SystemServer ["2. SystemServer (System Process)"]
+direction TB
+ID["InputDispatcher&lt;br&gt;(Native: 拦截底层输入事件)"]
+AIF["AccessibilityInputFilter&lt;br&gt;(拦截事件与手势识别)"]
+AMS["AccessibilityManagerService&lt;br&gt;(中枢路由与权限校验)"]
+AWM["AccessibilityWindowManager&lt;br&gt;(Window与全系统连接管理)"]
+ID --&gt;|"InputEvent"| AIF
+AIF --&gt;|"上报特征事件/手势"| AMS
+AMS --- AWM
+end
+subgraph AccService ["3. AccessibilityService (Service Process)"]
+direction TB
+AS_Dev["开发者自定义的&lt;br&gt;AccessibilityService"]
+AIC_Client["AccessibilityInteractionClient&lt;br&gt;(缓存池与主动查询代理)"]
+ASC_Wrapper["IAccessibilityServiceClientWrapper&lt;br&gt;(接收系统下行推送)"]
+AIC_Client &lt;-- "调用 API" --&gt; AS_Dev
+ASC_Wrapper --&gt;|"回调 onAccessibilityEvent 等"| AS_Dev
+end
+%% 跨进程通信 IPC 连线
+AIC_App &lt;==&gt;|"IPC (注册与返回结果)"| AWM
+AMS ==&gt;|"IPC: 下行通道 (推送事件/手势)"| ASC_Wrapper
+AIC_Client ==&gt;|"IPC: 上行通道 (主动拉取节点/执行Action)"| AMS
+%% 应用样式
+class TargetApp app;
+class SystemServer system;
+class AccService service;
+&lt;/div&gt;&lt;h3 id="架构域功能解析"&gt;架构域功能解析&lt;/h3&gt;
+&lt;ol&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;target应用 (被操作的目标 App)&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;目标应用在它的 UI 挂载（&lt;code&gt;ViewRootImpl&lt;/code&gt; 创建）时，会主动向系统注册一个 &lt;code&gt;AccessibilityInteractionConnection&lt;/code&gt;（AIDL 的 Binder 对象）。&lt;/li&gt;
+&lt;li&gt;它的职责是被动的：只有当收到系统转发来的查询指令时，它才会在自己的主线程或专用线程中遍历 &lt;code&gt;View Tree&lt;/code&gt;，将真实的 View 转换为跨进程安全的扁平结构 &lt;code&gt;AccessibilityNodeInfo&lt;/code&gt;，然后打包返回。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;SystemServer (安全与路由中枢)&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;底层的事件拦截&lt;/strong&gt;：&lt;code&gt;InputDispatcher&lt;/code&gt; 将硬件事件拦截，并交给 &lt;code&gt;AccessibilityInputFilter&lt;/code&gt; 进行分析（例如区分普通点击和双指滑动探索手势）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;AccessibilityManagerService&lt;/code&gt; (AMS)&lt;/strong&gt;：它是整个架构的大脑。它负责启动和绑定无障碍服务、校验所有请求的权限。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;AccessibilityWindowManager&lt;/code&gt; (AWM)&lt;/strong&gt;：掌管着全系统所有目标应用的 Window 映射表。它是实现“隔山打牛”的关键，能够精确地将 &lt;code&gt;AccessibilityService&lt;/code&gt; 发出的请求路由到具体的 &lt;code&gt;target应用&lt;/code&gt;。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;
+&lt;p&gt;&lt;strong&gt;AccessibilityService (无障碍服务提供方)&lt;/strong&gt;&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;下行通道接受者 (&lt;code&gt;IAccessibilityServiceClientWrapper&lt;/code&gt;)&lt;/strong&gt;：它是一个被动接收器，用于接收 AMS 推送过来的屏幕焦点变化、窗口状态改变或用户手势等事件。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;上行查询代理 (&lt;code&gt;AccessibilityInteractionClient&lt;/code&gt;)&lt;/strong&gt;：当开发者在代码中调用 &lt;code&gt;getRootInActiveWindow()&lt;/code&gt; 时，实际上是通过这个类代理发起跨进程的 IPC 请求。它内部自带了节点缓存池（Node Cache），并在缓存未命中时向 AMS 发出查询指令。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;</description></item><item><title>WMShell 宏观定位与设计初衷</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/</guid><description>&lt;h1 id="wmshell-宏观定位与设计初衷"&gt;WMShell 宏观定位与设计初衷&lt;/h1&gt;
+&lt;p&gt;本文档基于当前 AOSP/QSSI 源码树，说明 WMShell 的职责边界、跨进程通信方式，以及它在车载产品形态中的落点与扩展方向。&lt;/p&gt;
+&lt;h2 id="android-窗口架构演进为什么需要-wmshell"&gt;Android 窗口架构演进：为什么需要 WMShell&lt;/h2&gt;
+&lt;p&gt;在 WMShell 成形之前，大量多窗口策略、交互控制和动画逻辑都更紧密地堆在 &lt;code&gt;system_server&lt;/code&gt; 一侧。随着分屏、画中画、recent tasks、desktop mode 等复杂场景增加，这种做法很容易带来三个问题：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;稳定性风险更高&lt;/strong&gt;：交互状态机和动画逻辑一旦在 &lt;code&gt;system_server&lt;/code&gt; 侧出错，影响面会直接扩大到系统核心进程。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;定制与升级成本更高&lt;/strong&gt;：OEM 若要改分屏或转场，往往要侵入 &lt;code&gt;frameworks/base/services/core/&lt;/code&gt; 一侧，版本升级冲突会很重。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;交互演进受限&lt;/strong&gt;：布局计算、手势反馈、动画编排如果都绑在核心服务里，功能迭代会更慢，调试成本也更高。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;&lt;strong&gt;WMShell 的核心思想是“机制与策略分离”&lt;/strong&gt;。&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;system_server&lt;/code&gt; 保留窗口容器树、生命周期推进、安全边界、输入与 surface placement 等机制&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;SystemUI&lt;/code&gt; 进程中的 WMShell 承接多窗口策略、交互控制、具体功能模块的动画和对外能力导出&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;这种分层把“谁负责状态一致性”和“谁负责交互与动画”区分开来：前者留在 &lt;code&gt;system_server&lt;/code&gt;，后者主要由 WMShell 承接。&lt;/p&gt;
+&lt;h2 id="进程边界划分system_server-vs-systemui"&gt;进程边界划分：system_server vs SystemUI&lt;/h2&gt;
+&lt;p&gt;WMShell 的跨进程结构可以从三个层面来理解：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;进程归属&lt;/strong&gt;：WMShell 运行在 &lt;code&gt;SystemUI&lt;/code&gt; 进程&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;服务端入口&lt;/strong&gt;：organizer / transition 的 Binder 服务端挂在 &lt;code&gt;system_server&lt;/code&gt; 的 &lt;code&gt;ActivityTaskManagerService&lt;/code&gt; 一侧&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;核心状态维护&lt;/strong&gt;：&lt;code&gt;WindowManagerService&lt;/code&gt;、&lt;code&gt;RootWindowContainer&lt;/code&gt;、&lt;code&gt;InputMonitor&lt;/code&gt; 仍掌握全局窗口状态、焦点、输入窗口和 surface placement&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="图-1进程归属与组件分层"&gt;图 1：进程归属与组件分层&lt;/h3&gt;
+&lt;div class="mermaid"&gt;flowchart LR
+subgraph SysUI["SystemUI 进程"]
+Init["SystemUIInitializer / CarSystemUIInitializer"]
+WMComp["WMComponent / CarWMComponent"]
+WMShell["WMShell CoreStartable"]
+STO["ShellTaskOrganizer"]
+Trans["Transitions"]
+SplitCtl["SplitScreenController"]
+Stage["StageCoordinator"]
+PipOrg["PipTaskOrganizer"]
+end
+subgraph SS["system_server 进程"]
+ATMS["ActivityTaskManagerService"]
+WOC["WindowOrganizerController"]
+TOC["TaskOrganizerController"]
+TC["TransitionController"]
+WMS["WindowManagerService"]
+RWC["RootWindowContainer"]
+IM["InputMonitor"]
+end
+Init --&gt; WMComp
+WMComp --&gt; WMShell
+WMComp --&gt; STO
+WMComp --&gt; Trans
+WMComp --&gt; SplitCtl
+WMComp --&gt; PipOrg
+SplitCtl --&gt; Stage
+ATMS --&gt; WOC
+WOC --&gt; TOC
+WOC --&gt; TC
+WMS --&gt; RWC
+WMS --&gt; IM
+STO -. "TaskOrganizer / ITaskOrganizer" .-&gt; TOC
+Trans -. "WindowOrganizer / ITransitionPlayer" .-&gt; WOC
+WOC --&gt; WMS
+TC --&gt; WMS
+&lt;/div&gt;&lt;p&gt;图 1 展示组件所在的进程和主要从属关系：&lt;/p&gt;</description></item><item><title>WMShell 架构与源码解析 Wiki</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</link><pubDate>Mon, 01 Jan 0001 00:00:00 +0000</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/wmshell-%E6%9E%B6%E6%9E%84%E4%B8%8E%E6%BA%90%E7%A0%81%E8%A7%A3%E6%9E%90-wiki/</guid><description>&lt;h1 id="wmshell-架构与源码解析-wiki"&gt;WMShell 架构与源码解析 Wiki&lt;/h1&gt;
+&lt;p&gt;本文档库旨在深入剖析 Android WMShell 的系统架构、核心机制与关键业务源码。内容编排由浅入深，涵盖基础架构、跨进程渲染同步机制以及车载环境下的定制化扩展。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="目录结构"&gt;目录结构&lt;/h2&gt;
+&lt;h3 id="1-wmshell-宏观定位与设计初衷"&gt;&lt;a href="https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/01-wmshell-architecture-and-positioning/"&gt;1. WMShell 宏观定位与设计初衷&lt;/a&gt;
+&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Android 窗口架构演进&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;为什么需要引入 WMShell 架构&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;进程边界划分&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;system_server&lt;/code&gt; (WM Core)：维护全局容器树、Z 轴层级、状态机与安全策略&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;SystemUI&lt;/code&gt; (WMShell)：承接用户交互、视觉呈现与复杂动画逻辑&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;WMShell 在车载 OS 中的位置&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;标准 Phone UI 与 CarSystemUI 在 WMShell 接入与初始化上的差异&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="2-wmshell-典型业务场景"&gt;2. WMShell 典型业务场景&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;分屏模式 (Split Screen)&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;画中画 (Picture-in-Picture / PiP)&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;自由窗口与桌面模式 (Freeform / Desktop Mode)&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;气泡与多任务概览 (Bubbles &amp;amp; Recents)&lt;/strong&gt;&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;系统级窗口动画 (Back Animation, Starting Window)&lt;/strong&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="3-wmshell-核心技术原理"&gt;3. WMShell 核心技术原理&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;任务管理基础设施&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;TaskOrganizer&lt;/code&gt;：Task 状态变更的事件总线与系统接管机制&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;WindowOrganizer&lt;/code&gt; 与 &lt;code&gt;WindowContainerTransaction&lt;/code&gt; (WCT)：跨进程窗口事务的构建与提交&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;跨进程动画与渲染同步底座（核心难点）&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;Transitions&lt;/code&gt; 框架：动画播放权的移交链路与责任链分发&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;BLAST Sync 机制&lt;/strong&gt;：SurfaceFlinger 如何保障 WMShell 动画与 App 绘制帧的级联同步（必读）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;输入与事件处理&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;基于 &lt;code&gt;InputMonitor&lt;/code&gt; 的全局手势拦截&lt;/li&gt;
+&lt;li&gt;焦点转移与 IME (输入法) 的跨容器层级协同&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="4-wmshell-内部架构与生命周期"&gt;4. WMShell 内部架构与生命周期&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;初始化链路&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;Dagger 与 &lt;code&gt;WMComponent&lt;/code&gt; 子图：内部依赖注入、作用域隔离与实例管理&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;ShellInit&lt;/code&gt;：各业务控制器的按序启动与回调注册&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;内外通信模型&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;对内协作：&lt;code&gt;ShellController&lt;/code&gt; 处理系统配置、Keyguard 状态、用户切换事件&lt;/li&gt;
+&lt;li&gt;对外暴露：通过 Binder 接口（如 &lt;code&gt;ISplitScreen&lt;/code&gt;）向 Launcher 等外部进程导出控制能力&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="5-深度案例剖析以-splitscreen-为例"&gt;5. 深度案例剖析：以 SplitScreen 为例&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;核心类图与职责域&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;门面模式 &lt;code&gt;SplitScreenController&lt;/code&gt; 与总协调者 &lt;code&gt;StageCoordinator&lt;/code&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;容器构建&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;Root Task 与 Stage Task (Main/Side) 的创建及挂载时序&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;状态机运转（三阶段解析）&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;进入分屏：WCT 构造、&lt;code&gt;EnterTransition&lt;/code&gt; 拦截与动画播放&lt;/li&gt;
+&lt;li&gt;动态交互：拖动 Divider 时的纯 &lt;code&gt;SurfaceControl&lt;/code&gt; 形变处理（不经 WM Core）&lt;/li&gt;
+&lt;li&gt;定稿与退出：Snap 吸附算法计算与 Dismiss 逻辑的事务提交&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3 id="6-系统调试与座舱客制化实践"&gt;6. 系统调试与座舱客制化实践&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;排查工具集&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;code&gt;dumpsys activity service SystemUIService WMShell&lt;/code&gt; 状态树分析&lt;/li&gt;
+&lt;li&gt;&lt;code&gt;protolog&lt;/code&gt; 在 WMShell 中的使用规范与动态开关&lt;/li&gt;
+&lt;li&gt;使用 &lt;code&gt;Winscope&lt;/code&gt; 抓取并分析 WMShell 动画异常（Transaction Trace）&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;座舱扩展场景探讨（架构级）&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;多屏互动：WMShell 如何应对副驾/后排的 &lt;code&gt;DisplayArea&lt;/code&gt; 跨屏 Task 拖拽与接力&lt;/li&gt;
+&lt;li&gt;多用户并发：MUMD (Multi-User Multi-Display) 架构下，WMShell 的实例隔离与事件路由策略&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ul&gt;
+&lt;hr&gt;</description></item></channel></rss>
