@@ -12,28 +12,9 @@ ShowToc = true
 
 ## 进程与组件
 
-<style>
-  .a2dp-overview { container-type: inline-size; margin: 1rem 0; }
-  .a2dp-overview > figcaption { margin-bottom: .5rem; }
-  .a2dp-overview > iframe {
-    display: block;
-    box-sizing: border-box;
-    width: 100%;
-    border: 1px solid var(--border, #dadce0);
-    border-radius: 8px;
-  }
-  /* The article renderer caps the SVG at its logical width and adds 52px around it. */
-  .a2dp-overview > .a2dp-overview-wide { display: none; max-width: 664px; }
-  .a2dp-overview > .a2dp-overview-narrow { max-width: 344px; }
-  @container (min-width: 34rem) {
-    .a2dp-overview > .a2dp-overview-wide { display: block; }
-    .a2dp-overview > .a2dp-overview-narrow { display: none; }
-  }
-</style>
-<figure class="a2dp-overview">
-  <figcaption><a href="../../diagrams/8397-a2dp-architecture.html" target="_blank" rel="noopener">查看副驾与后排 A2DP 完整架构图（新标签页）</a></figcaption>
-  <iframe class="a2dp-overview-wide" data-architecture-diagram="a2dp-service-layers" src="../../diagrams/8397-a2dp-architecture-article.html" title="Android guest audio service layers" loading="lazy" height="640"></iframe>
-  <iframe class="a2dp-overview-narrow" data-architecture-diagram="a2dp-service-layers-narrow" src="../../diagrams/8397-a2dp-architecture-article-narrow.html" title="Android guest audio service layers" loading="lazy" height="640"></iframe>
+<figure style="margin:1rem 0;">
+  <figcaption style="margin-bottom:.5rem;"><a href="../../diagrams/8397-a2dp-architecture.html" target="_blank" rel="noopener">副驾与后排 A2DP 完整架构图（新标签页）</a></figcaption>
+  <iframe data-architecture-diagram="a2dp-session-paths" src="../../diagrams/8397-a2dp-architecture-article.html" title="Complete 8397 A2DP architecture for the front passenger and rear zones" loading="lazy" height="640" style="display:block;box-sizing:border-box;width:100%;border:1px solid var(--border,#dadce0);border-radius:8px;"></iframe>
 </figure>
 <script src="../../diagrams/embed.js" defer></script>
 

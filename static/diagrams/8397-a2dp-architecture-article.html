@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="generator" content="architecture-diagram v2">
-  <title>Audio service layers</title>
+  <title>8397 A2DP architecture</title>
   <style>
 @font-face {
   font-family: 'Roboto';
@@ -81,6 +81,8 @@ body { padding: 24px; background: var(--page); color: var(--ink); }
 svg#architecture { display: block; max-width: none; flex: none; background: var(--panel); }
 html[data-presentation="article"] .diagram-shell { width: 100%; max-width: calc(var(--diagram-width) + 2px); }
 html[data-presentation="article"] svg#architecture { width: 100%; max-width: 100%; height: auto; }
+/* Keep font metrics stable when the same SVG fits different article widths. */
+html[data-presentation="article"] svg#architecture text { text-rendering: geometricPrecision; }
 svg#architecture text { font-family: var(--font-sans); fill: var(--ink); }
 svg#architecture text.code { font-family: var(--font-mono); }
 .container-frame { fill: var(--layer); stroke: var(--line); stroke-width: var(--stroke-frame); }
@@ -134,22 +136,31 @@ svg#architecture text.code { font-family: var(--font-mono); }
   <script id="diagram-model" type="application/json">{
   "version": 2,
   "meta": {
-    "id": "a2dp-service-layers",
-    "title": "Audio service layers",
-    "subtitle": "Front passenger and rear A2DP",
-    "description": "System services, the native audio server and the Bluetooth module in the Android guest.",
+    "id": "a2dp-session-paths",
+    "title": "8397 A2DP architecture",
+    "subtitle": "Front passenger and rear A2DP software encoding",
+    "description": "The front-passenger output is on the left and the rear output is on the right. The diagram shows per-output PCM queues, Bluetooth hosts and HCI UART links.",
     "scope": "system",
     "view": "layered",
     "colorMode": "technical"
   },
   "canvas": {
-    "width": 612,
-    "height": 788
+    "width": 1448,
+    "height": 2828
   },
   "deployment": {
-    "profile": "single-domain",
+    "profile": "virtualized-soc",
+    "soc": "soc",
+    "vms": [
+      "gvm"
+    ],
+    "hypervisor": "gunyah",
+    "hardware": "hardware",
     "evidence": [
-      "guest"
+      "guest",
+      "uart-dt",
+      "controller",
+      "front-controller"
     ]
   },
   "sources": [
@@ -164,9 +175,44 @@ svg#architecture text.code { font-family: var(--font-mono); }
       "locator": "frameworks/av/services/audioflinger/Threads.cpp::PlaybackThread::threadLoop_write"
     },
     {
-      "id": "route",
-      "title": "Bluetooth module output stream creation",
-      "locator": "hardware/interfaces/audio/aidl/default/bluetooth/ModuleBluetooth.cpp:215"
+      "id": "adapter",
+      "title": "Audio stream data queue writer",
+      "locator": "frameworks/av/media/libaudiohal/impl/StreamHalAidl.cpp:575"
+    },
+    {
+      "id": "worker",
+      "title": "Audio stream worker",
+      "locator": "hardware/interfaces/audio/aidl/default/Stream.cpp:701"
+    },
+    {
+      "id": "stream",
+      "title": "Bluetooth output forwarding",
+      "locator": "hardware/interfaces/audio/aidl/default/bluetooth/StreamBluetooth.cpp:177"
+    },
+    {
+      "id": "proxy",
+      "title": "Bus address and session index",
+      "locator": "hardware/interfaces/audio/aidl/default/bluetooth/DevicePortProxy.cpp:147"
+    },
+    {
+      "id": "btwrite",
+      "title": "Indexed session data queue writer",
+      "locator": "hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothAudioSession.cpp:697"
+    },
+    {
+      "id": "reader",
+      "title": "Secondary native stack audio reader",
+      "locator": "libbluetooth_quec_second.so::ReadAudioData / btif_a2dp_source_read_callback"
+    },
+    {
+      "id": "process",
+      "title": "Secondary stack process declaration",
+      "locator": "BluetoothSecond/AndroidManifest.xml:4,89-112"
+    },
+    {
+      "id": "session",
+      "title": "Session data queue descriptor handoff",
+      "locator": "hardware/interfaces/bluetooth/audio/aidl/default/A2dpSoftwareAudioProvider.cpp:107"
     },
     {
       "id": "daemon",
@@ -184,9 +230,29 @@ svg#architecture text.code { font-family: var(--font-mono); }
       "locator": "frameworks/base/services/core/java/com/android/server/audio/AudioService.java:14718"
     },
     {
+      "id": "apm",
+      "title": "Routing mix and output selection",
+      "locator": "frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:1490"
+    },
+    {
+      "id": "afpolicy",
+      "title": "Server track binding to an output",
+      "locator": "frameworks/av/services/audioflinger/AudioFlinger.cpp:1092"
+    },
+    {
+      "id": "track",
+      "title": "Client shared-buffer writer",
+      "locator": "frameworks/av/media/libaudioclient/AudioTrack.cpp::AudioTrack::write"
+    },
+    {
       "id": "server",
       "title": "Native audio service registration",
       "locator": "frameworks/av/media/audioserver/main_audioserver.cpp::main"
+    },
+    {
+      "id": "aps",
+      "title": "Audio policy Binder handler",
+      "locator": "frameworks/av/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp:2185"
     },
     {
       "id": "sys",
@@ -197,29 +263,90 @@ svg#architecture text.code { font-family: var(--font-mono); }
       "id": "carhost",
       "title": "Car audio service instantiation",
       "locator": "packages/services/Car/service/src/com/android/car/ICarImpl.java::ICarImpl"
+    },
+    {
+      "id": "hci-stack",
+      "title": "Second-stack ACL and H4 transport",
+      "locator": "libbluetooth_quec_second.so::DT_NEEDED; libQuecBT_second.so::hci_hal_get_interface / bt_entry_main_hci_send"
+    },
+    {
+      "id": "uart-config",
+      "title": "Second Bluetooth serial device",
+      "locator": "quec_bt.conf::QUEC_BT_UART_PORT / QUEC_BT_UART_PORT2"
+    },
+    {
+      "id": "uart-driver",
+      "title": "GENI UART driver and tty alias lookup",
+      "locator": "soc-repo/drivers/tty/serial/qcom_geni_serial_msm.c:1662,1841; soc-repo/configs/autogvm_perf.bzl:160"
+    },
+    {
+      "id": "uart-dt",
+      "title": "Gunyah guest BT2 UART resource",
+      "locator": "Android guest board device tree: hsuart0 / QUPv3 SE17 and hsuart1 / QUPv3 SE16"
+    },
+    {
+      "id": "controller",
+      "title": "Second controller firmware target",
+      "locator": "quec-bluetooth.mk:58; Factoryautotest.cpp::sebttest_init; BCM20703A1_001.001.005.0433.0984.hcd build identifier"
+    },
+    {
+      "id": "front-stack",
+      "title": "Primary Bluetooth app and JNI",
+      "locator": "AdapterService.java::System.loadLibrary(bluetooth_jni_quec); libbluetooth_quec.so::DT_NEEDED"
+    },
+    {
+      "id": "front-hci",
+      "title": "Primary FMQ reader and H4 transport",
+      "locator": "libbluetooth_quec.so::btif_a2dp_source_read_callback / ReadAudioData; libQuecBT.so::hci_hal_get_interface"
+    },
+    {
+      "id": "front-controller",
+      "title": "Primary controller firmware build identity",
+      "locator": "quec-bluetooth.mk:59; hpbtfw21.tlv at 0x28978 (PF=QCA6490)"
+    },
+    {
+      "id": "dual-output",
+      "title": "Separate output stream for each headset bus",
+      "locator": "bluetooth_audio_policy_configuration.xml::bt_headset_1 / bt_headset_2; AudioFlinger.cpp::openOutput_l"
     }
   ],
   "containers": [
     {
-      "id": "gvm",
-      "kind": "group",
-      "title": "Android guest audio",
+      "id": "soc",
+      "kind": "domain",
+      "domainType": "soc",
+      "title": "8397 SoC",
       "x": 12,
       "y": 12,
-      "w": 588,
-      "h": 764,
+      "w": 1420,
+      "h": 2602,
+      "evidence": [
+        "uart-dt"
+      ]
+    },
+    {
+      "id": "gvm",
+      "kind": "domain",
+      "title": "Android guest VM",
+      "x": 30,
+      "y": 100,
+      "w": 1384,
+      "h": 2202,
+      "domainType": "vm",
+      "platform": "android",
       "evidence": [
         "guest"
-      ]
+      ],
+      "parent": "soc"
     },
     {
       "id": "services-layer",
       "kind": "layer",
       "title": "System services",
-      "x": 30,
-      "y": 100,
-      "w": 552,
-      "h": 274,
+      "x": 50,
+      "y": 188,
+      "w": 1338,
+      "h": 278,
       "parent": "gvm",
       "order": 0,
       "role": "system-services"
@@ -228,10 +355,10 @@ svg#architecture text.code { font-family: var(--font-mono); }
       "id": "system-server",
       "kind": "process",
       "title": "system_server",
-      "x": 46,
-      "y": 182,
-      "w": 218,
-      "h": 174,
+      "x": 68,
+      "y": 270,
+      "w": 670,
+      "h": 178,
       "parent": "services-layer",
       "evidence": [
         "sys"
@@ -241,10 +368,10 @@ svg#architecture text.code { font-family: var(--font-mono); }
       "id": "car-services",
       "kind": "group",
       "title": "Car services",
-      "x": 284,
-      "y": 182,
-      "w": 282,
-      "h": 174,
+      "x": 762,
+      "y": 270,
+      "w": 608,
+      "h": 178,
       "parent": "services-layer",
       "evidence": [
         "carhost"
@@ -254,25 +381,136 @@ svg#architecture text.code { font-family: var(--font-mono); }
       "id": "native-layer",
       "kind": "layer",
       "title": "Native audio services",
-      "x": 30,
-      "y": 390,
-      "w": 552,
-      "h": 176,
-      "parent": "gvm",
+      "x": 50,
+      "y": 586,
+      "w": 1338,
+      "h": 492,
       "order": 1,
-      "role": "services"
+      "role": "services",
+      "parent": "gvm"
+    },
+    {
+      "id": "audioserver",
+      "kind": "process",
+      "title": "audioserver",
+      "x": 68,
+      "y": 668,
+      "w": 1302,
+      "h": 392,
+      "evidence": [
+        "server"
+      ],
+      "parent": "native-layer"
+    },
+    {
+      "id": "bluetooth-layer",
+      "kind": "layer",
+      "title": "Bluetooth stack",
+      "x": 268,
+      "y": 1208,
+      "w": 931,
+      "h": 374,
+      "order": 1,
+      "role": "services",
+      "parent": "gvm"
+    },
+    {
+      "id": "bt-front",
+      "kind": "process",
+      "title": "com.android.bluetooth",
+      "x": 286,
+      "y": 1290,
+      "w": 408,
+      "h": 276,
+      "evidence": [
+        "front-stack"
+      ],
+      "parent": "bluetooth-layer"
+    },
+    {
+      "id": "bt-rear",
+      "kind": "process",
+      "title": "com.android.bluetooth_second",
+      "x": 715,
+      "y": 1290,
+      "w": 466,
+      "h": 276,
+      "evidence": [
+        "process"
+      ],
+      "parent": "bluetooth-layer"
     },
     {
       "id": "hal-layer",
       "kind": "layer",
-      "title": "Audio HAL",
-      "x": 30,
-      "y": 582,
-      "w": 552,
-      "h": 176,
-      "parent": "gvm",
+      "title": "Hardware abstraction layer",
+      "x": 50,
+      "y": 1710,
+      "w": 1338,
+      "h": 360,
       "order": 2,
-      "role": "hal"
+      "role": "hal",
+      "parent": "gvm"
+    },
+    {
+      "id": "halhost",
+      "kind": "process",
+      "title": "audiohalservice.qti",
+      "x": 68,
+      "y": 1792,
+      "w": 1302,
+      "h": 260,
+      "evidence": [
+        "daemon"
+      ],
+      "parent": "hal-layer"
+    },
+    {
+      "id": "kernel-layer",
+      "kind": "layer",
+      "title": "Linux kernel",
+      "x": 50,
+      "y": 2100,
+      "w": 1338,
+      "h": 184,
+      "order": 3,
+      "role": "kernel",
+      "parent": "gvm"
+    },
+    {
+      "id": "gunyah",
+      "kind": "hypervisor",
+      "title": "Gunyah hypervisor",
+      "x": 30,
+      "y": 2320,
+      "w": 1384,
+      "h": 80,
+      "hosts": [
+        "gvm"
+      ],
+      "evidence": [
+        "uart-dt"
+      ],
+      "parent": "soc"
+    },
+    {
+      "id": "hardware",
+      "kind": "hardware-region",
+      "title": "SoC hardware",
+      "x": 30,
+      "y": 2416,
+      "w": 1384,
+      "h": 178,
+      "parent": "soc"
+    },
+    {
+      "id": "external",
+      "kind": "hardware-region",
+      "title": "Board peripherals",
+      "x": 30,
+      "y": 2632,
+      "w": 1384,
+      "h": 178
     }
   ],
   "nodes": [
@@ -281,10 +519,10 @@ svg#architecture text.code { font-family: var(--font-mono); }
       "entityType": "class",
       "canonicalName": "AudioService",
       "parent": "system-server",
-      "x": 62,
-      "y": 264,
-      "w": 186,
-      "h": 57,
+      "x": 262,
+      "y": 355,
+      "w": 230,
+      "h": 58,
       "evidence": [
         "sys",
         "affinityapi"
@@ -296,10 +534,10 @@ svg#architecture text.code { font-family: var(--font-mono); }
       "entityType": "class",
       "canonicalName": "CarAudioService",
       "parent": "car-services",
-      "x": 316,
-      "y": 264,
-      "w": 218,
-      "h": 57,
+      "x": 936,
+      "y": 355,
+      "w": 260,
+      "h": 58,
       "evidence": [
         "carhost",
         "affinity"
@@ -307,39 +545,821 @@ svg#architecture text.code { font-family: var(--font-mono); }
       "layerRole": "system-services"
     },
     {
-      "id": "af",
-      "entityType": "process",
-      "canonicalName": "audioserver",
-      "parent": "native-layer",
-      "x": 180,
-      "y": 472,
-      "w": 252,
-      "h": 76,
+      "id": "track-ring",
+      "entityType": "memory",
+      "canonicalName": "AudioTrack shared ring",
+      "parent": "gvm",
+      "x": 569,
+      "y": 489,
+      "w": 300,
+      "h": 86,
       "evidence": [
-        "server",
-        "flinger"
+        "track",
+        "afpolicy"
       ],
-      "layerRole": "services",
-      "description": "AudioFlinger"
+      "resourceId": "track-ring",
+      "description": "PCM from the playback client"
     },
     {
-      "id": "halhost",
-      "entityType": "process",
-      "canonicalName": "audiohalservice.qti",
-      "parent": "hal-layer",
-      "x": 180,
-      "y": 664,
-      "w": 252,
+      "id": "aps",
+      "entityType": "class",
+      "canonicalName": "AudioPolicyService",
+      "parent": "audioserver",
+      "x": 236,
+      "y": 754,
+      "w": 282,
       "h": 76,
       "evidence": [
-        "daemon",
-        "route"
+        "aps",
+        "server"
       ],
-      "layerRole": "hal",
-      "description": "IModule/bluetooth"
+      "layerRole": "services"
+    },
+    {
+      "id": "af",
+      "entityType": "class",
+      "canonicalName": "AudioFlinger",
+      "parent": "audioserver",
+      "x": 557,
+      "y": 754,
+      "w": 324,
+      "h": 76,
+      "evidence": [
+        "flinger",
+        "afpolicy",
+        "server"
+      ],
+      "layerRole": "services",
+      "description": "One selected output per Track"
+    },
+    {
+      "id": "apm",
+      "entityType": "class",
+      "canonicalName": "AudioPolicyManager",
+      "parent": "audioserver",
+      "x": 236,
+      "y": 856,
+      "w": 282,
+      "h": 60,
+      "evidence": [
+        "apm",
+        "aps"
+      ],
+      "layerRole": "services"
+    },
+    {
+      "id": "out-front",
+      "entityType": "class",
+      "parent": "audioserver",
+      "x": 89,
+      "y": 966,
+      "w": 272,
+      "h": 76,
+      "evidence": [
+        "adapter",
+        "dual-output"
+      ],
+      "description": "Front passenger · Zone 1",
+      "canonicalName": "StreamOutHalAidl",
+      "layerRole": "services"
+    },
+    {
+      "id": "core-front",
+      "entityType": "memory",
+      "parent": "gvm",
+      "x": 96,
+      "y": 1102,
+      "w": 258,
+      "h": 76,
+      "evidence": [
+        "adapter",
+        "worker",
+        "dual-output"
+      ],
+      "resourceId": "core-stream-data-mq-front",
+      "canonicalName": "Audio stream FMQ"
+    },
+    {
+      "id": "encoder-front",
+      "entityType": "library",
+      "parent": "bt-front",
+      "x": 319,
+      "y": 1372,
+      "w": 342,
+      "h": 78,
+      "evidence": [
+        "front-hci"
+      ],
+      "description": "A2DP PCM reader",
+      "canonicalName": "libbluetooth_quec.so",
+      "layerRole": "services"
+    },
+    {
+      "id": "transport-front",
+      "entityType": "library",
+      "parent": "bt-front",
+      "x": 325,
+      "y": 1474,
+      "w": 330,
+      "h": 76,
+      "evidence": [
+        "front-hci"
+      ],
+      "description": "A2DP encoding and HCI H4",
+      "canonicalName": "libQuecBT.so",
+      "layerRole": "services"
+    },
+    {
+      "id": "session-fmq-front",
+      "entityType": "memory",
+      "parent": "gvm",
+      "x": 338,
+      "y": 1602,
+      "w": 304,
+      "h": 86,
+      "evidence": [
+        "session",
+        "btwrite",
+        "front-hci"
+      ],
+      "description": "Index 0 · /default",
+      "resourceId": "a2dp-session-data-mq-0",
+      "canonicalName": "A2DP session FMQ"
+    },
+    {
+      "id": "worker-front",
+      "entityType": "class",
+      "parent": "halhost",
+      "x": 85,
+      "y": 1876,
+      "w": 280,
+      "h": 58,
+      "evidence": [
+        "worker",
+        "dual-output"
+      ],
+      "canonicalName": "StreamOutWorkerLogic",
+      "layerRole": "hal"
+    },
+    {
+      "id": "stream-front",
+      "entityType": "class",
+      "parent": "halhost",
+      "x": 92,
+      "y": 1960,
+      "w": 266,
+      "h": 76,
+      "evidence": [
+        "stream",
+        "proxy",
+        "dual-output"
+      ],
+      "description": "BUS18_BT_HEADPHONE_1",
+      "canonicalName": "StreamBluetooth",
+      "layerRole": "hal"
+    },
+    {
+      "id": "session-front",
+      "entityType": "class",
+      "parent": "halhost",
+      "x": 382,
+      "y": 1960,
+      "w": 304,
+      "h": 76,
+      "evidence": [
+        "btwrite",
+        "proxy",
+        "session"
+      ],
+      "description": "Session index 0",
+      "canonicalName": "BluetoothAudioSession",
+      "layerRole": "hal"
+    },
+    {
+      "id": "tty-front",
+      "entityType": "kernel-interface",
+      "parent": "kernel-layer",
+      "x": 284,
+      "y": 2182,
+      "w": 412,
+      "h": 86,
+      "evidence": [
+        "uart-driver",
+        "uart-config",
+        "uart-dt"
+      ],
+      "interfacePath": "/dev/ttyHS0",
+      "moduleName": "qcom_geni_serial_msm",
+      "executionContext": "kernel",
+      "layerRole": "kernel"
+    },
+    {
+      "id": "uart-front",
+      "entityType": "hardware",
+      "parent": "hardware",
+      "x": 355,
+      "y": 2498,
+      "w": 270,
+      "h": 76,
+      "evidence": [
+        "uart-dt"
+      ],
+      "description": "Bluetooth 1 UART",
+      "canonicalName": "QUPv3 SE17"
+    },
+    {
+      "id": "controller-front",
+      "entityType": "hardware",
+      "parent": "external",
+      "x": 304,
+      "y": 2714,
+      "w": 372,
+      "h": 76,
+      "evidence": [
+        "front-controller"
+      ],
+      "description": "Qualcomm · firmware target",
+      "canonicalName": "QCA6490"
+    },
+    {
+      "id": "out-rear",
+      "entityType": "class",
+      "parent": "audioserver",
+      "x": 1077,
+      "y": 966,
+      "w": 272,
+      "h": 76,
+      "evidence": [
+        "adapter",
+        "dual-output"
+      ],
+      "description": "Rear · Zone 2",
+      "canonicalName": "StreamOutHalAidl",
+      "layerRole": "services"
+    },
+    {
+      "id": "core-rear",
+      "entityType": "memory",
+      "parent": "gvm",
+      "x": 1084,
+      "y": 1102,
+      "w": 258,
+      "h": 76,
+      "evidence": [
+        "adapter",
+        "worker",
+        "dual-output"
+      ],
+      "resourceId": "core-stream-data-mq-rear",
+      "canonicalName": "Audio stream FMQ"
+    },
+    {
+      "id": "encoder-rear",
+      "entityType": "library",
+      "parent": "bt-rear",
+      "x": 733,
+      "y": 1372,
+      "w": 430,
+      "h": 78,
+      "evidence": [
+        "reader"
+      ],
+      "description": "A2DP PCM reader",
+      "canonicalName": "libbluetooth_quec_second.so",
+      "layerRole": "services"
+    },
+    {
+      "id": "transport-rear",
+      "entityType": "library",
+      "parent": "bt-rear",
+      "x": 783,
+      "y": 1474,
+      "w": 330,
+      "h": 76,
+      "evidence": [
+        "hci-stack"
+      ],
+      "description": "A2DP encoding and HCI H4",
+      "canonicalName": "libQuecBT_second.so",
+      "layerRole": "services"
+    },
+    {
+      "id": "session-fmq-rear",
+      "entityType": "memory",
+      "parent": "gvm",
+      "x": 796,
+      "y": 1602,
+      "w": 304,
+      "h": 86,
+      "evidence": [
+        "session",
+        "btwrite",
+        "reader"
+      ],
+      "description": "Index 1 · /new",
+      "resourceId": "a2dp-session-data-mq-1",
+      "canonicalName": "A2DP session FMQ"
+    },
+    {
+      "id": "worker-rear",
+      "entityType": "class",
+      "parent": "halhost",
+      "x": 1073,
+      "y": 1876,
+      "w": 280,
+      "h": 58,
+      "evidence": [
+        "worker",
+        "dual-output"
+      ],
+      "canonicalName": "StreamOutWorkerLogic",
+      "layerRole": "hal"
+    },
+    {
+      "id": "stream-rear",
+      "entityType": "class",
+      "parent": "halhost",
+      "x": 1080,
+      "y": 1960,
+      "w": 266,
+      "h": 76,
+      "evidence": [
+        "stream",
+        "proxy",
+        "dual-output"
+      ],
+      "description": "BUS19_BT_HEADPHONE_2",
+      "canonicalName": "StreamBluetooth",
+      "layerRole": "hal"
+    },
+    {
+      "id": "session-rear",
+      "entityType": "class",
+      "parent": "halhost",
+      "x": 752,
+      "y": 1960,
+      "w": 304,
+      "h": 76,
+      "evidence": [
+        "btwrite",
+        "proxy",
+        "session"
+      ],
+      "description": "Session index 1",
+      "canonicalName": "BluetoothAudioSession",
+      "layerRole": "hal"
+    },
+    {
+      "id": "tty-rear",
+      "entityType": "kernel-interface",
+      "parent": "kernel-layer",
+      "x": 742,
+      "y": 2182,
+      "w": 412,
+      "h": 86,
+      "evidence": [
+        "uart-driver",
+        "uart-config",
+        "uart-dt"
+      ],
+      "interfacePath": "/dev/ttyHS1",
+      "moduleName": "qcom_geni_serial_msm",
+      "executionContext": "kernel",
+      "layerRole": "kernel"
+    },
+    {
+      "id": "uart-rear",
+      "entityType": "hardware",
+      "parent": "hardware",
+      "x": 813,
+      "y": 2498,
+      "w": 270,
+      "h": 76,
+      "evidence": [
+        "uart-dt"
+      ],
+      "description": "Bluetooth 2 UART",
+      "canonicalName": "QUPv3 SE16"
+    },
+    {
+      "id": "controller-rear",
+      "entityType": "hardware",
+      "parent": "external",
+      "x": 762,
+      "y": 2714,
+      "w": 372,
+      "h": 76,
+      "evidence": [
+        "controller"
+      ],
+      "description": "Quectel AH20C · firmware target",
+      "canonicalName": "CYW89072A1"
     }
   ],
-  "edges": []
+  "edges": [
+    {
+      "id": "uid-affinity",
+      "from": "car",
+      "to": "java",
+      "relation": "ipc",
+      "evidence": [
+        "affinity",
+        "affinityapi"
+      ],
+      "fromSide": "left",
+      "toSide": "right",
+      "mechanism": "Binder",
+      "label": "UID device affinity",
+      "labelPosition": {
+        "x": 727,
+        "y": 356
+      }
+    },
+    {
+      "id": "policy-binder",
+      "from": "java",
+      "to": "aps",
+      "relation": "ipc",
+      "evidence": [
+        "affinityapi",
+        "aps"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top",
+      "mechanism": "Binder",
+      "label": "IAudioPolicyService",
+      "labelPosition": {
+        "x": 268,
+        "y": 523
+      }
+    },
+    {
+      "id": "track-pcm",
+      "from": "track-ring",
+      "to": "af",
+      "relation": "read",
+      "evidence": [
+        "track",
+        "flinger"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "output-selection",
+      "from": "af",
+      "to": "aps",
+      "relation": "call",
+      "evidence": [
+        "afpolicy"
+      ],
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "policy-impl",
+      "from": "aps",
+      "to": "apm",
+      "relation": "call",
+      "evidence": [
+        "aps",
+        "apm"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "select-front",
+      "from": "af",
+      "to": "out-front",
+      "relation": "transfer",
+      "evidence": [
+        "flinger",
+        "adapter",
+        "dual-output"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top",
+      "fromOffset": -48,
+      "via": [
+        {
+          "y": 933
+        }
+      ]
+    },
+    {
+      "id": "core-write-front",
+      "from": "out-front",
+      "to": "core-front",
+      "relation": "write",
+      "evidence": [
+        "adapter",
+        "dual-output"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "core-read-front",
+      "from": "core-front",
+      "to": "worker-front",
+      "relation": "read",
+      "evidence": [
+        "worker",
+        "dual-output"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top",
+      "via": [
+        {
+          "y": 1700
+        },
+        {
+          "x": 449
+        },
+        {
+          "y": 1852
+        }
+      ]
+    },
+    {
+      "id": "worker-transfer-front",
+      "from": "worker-front",
+      "to": "stream-front",
+      "relation": "transfer",
+      "evidence": [
+        "worker",
+        "stream"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "session-write-front",
+      "from": "stream-front",
+      "to": "session-front",
+      "relation": "transfer",
+      "evidence": [
+        "stream",
+        "proxy",
+        "btwrite"
+      ],
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "session-fmq-write-front",
+      "from": "session-front",
+      "to": "session-fmq-front",
+      "relation": "write",
+      "evidence": [
+        "btwrite"
+      ],
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "session-fmq-read-front",
+      "from": "session-fmq-front",
+      "to": "encoder-front",
+      "relation": "read",
+      "evidence": [
+        "front-hci",
+        "session"
+      ],
+      "fromSide": "left",
+      "toSide": "left",
+      "via": [
+        {
+          "x": 278
+        },
+        {
+          "y": 1411
+        }
+      ]
+    },
+    {
+      "id": "encode-front",
+      "from": "encoder-front",
+      "to": "transport-front",
+      "relation": "transfer",
+      "evidence": [
+        "front-hci"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "h4-front",
+      "from": "transport-front",
+      "to": "tty-front",
+      "relation": "transfer",
+      "evidence": [
+        "front-hci",
+        "uart-config"
+      ],
+      "fromSide": "right",
+      "toSide": "top",
+      "via": [
+        {
+          "x": 704
+        },
+        {
+          "y": 2084
+        }
+      ]
+    },
+    {
+      "id": "assigned-uart-front",
+      "from": "tty-front",
+      "to": "uart-front",
+      "relation": "transfer",
+      "evidence": [
+        "uart-driver",
+        "uart-dt"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "phy-front",
+      "from": "uart-front",
+      "to": "controller-front",
+      "relation": "transfer",
+      "evidence": [
+        "uart-dt",
+        "front-hci",
+        "front-controller"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "UART · HCI H4",
+      "labelPosition": {
+        "x": 586,
+        "y": 2615
+      }
+    },
+    {
+      "id": "select-rear",
+      "from": "af",
+      "to": "out-rear",
+      "relation": "transfer",
+      "evidence": [
+        "flinger",
+        "adapter",
+        "dual-output"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top",
+      "fromOffset": 48,
+      "via": [
+        {
+          "y": 933
+        }
+      ]
+    },
+    {
+      "id": "core-write-rear",
+      "from": "out-rear",
+      "to": "core-rear",
+      "relation": "write",
+      "evidence": [
+        "adapter",
+        "dual-output"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "core-read-rear",
+      "from": "core-rear",
+      "to": "worker-rear",
+      "relation": "read",
+      "evidence": [
+        "worker",
+        "dual-output"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "worker-transfer-rear",
+      "from": "worker-rear",
+      "to": "stream-rear",
+      "relation": "transfer",
+      "evidence": [
+        "worker",
+        "stream"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "session-write-rear",
+      "from": "stream-rear",
+      "to": "session-rear",
+      "relation": "transfer",
+      "evidence": [
+        "stream",
+        "proxy",
+        "btwrite"
+      ],
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "session-fmq-write-rear",
+      "from": "session-rear",
+      "to": "session-fmq-rear",
+      "relation": "write",
+      "evidence": [
+        "btwrite"
+      ],
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "session-fmq-read-rear",
+      "from": "session-fmq-rear",
+      "to": "encoder-rear",
+      "relation": "read",
+      "evidence": [
+        "reader",
+        "session"
+      ],
+      "fromSide": "right",
+      "toSide": "right",
+      "via": [
+        {
+          "x": 1190
+        },
+        {
+          "y": 1411
+        }
+      ]
+    },
+    {
+      "id": "encode-rear",
+      "from": "encoder-rear",
+      "to": "transport-rear",
+      "relation": "transfer",
+      "evidence": [
+        "hci-stack"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "h4-rear",
+      "from": "transport-rear",
+      "to": "tty-rear",
+      "relation": "transfer",
+      "evidence": [
+        "hci-stack",
+        "uart-config"
+      ],
+      "fromSide": "left",
+      "toSide": "top",
+      "via": [
+        {
+          "x": 738
+        },
+        {
+          "y": 2084
+        }
+      ]
+    },
+    {
+      "id": "assigned-uart-rear",
+      "from": "tty-rear",
+      "to": "uart-rear",
+      "relation": "transfer",
+      "evidence": [
+        "uart-driver",
+        "uart-dt"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "phy-rear",
+      "from": "uart-rear",
+      "to": "controller-rear",
+      "relation": "transfer",
+      "evidence": [
+        "uart-dt",
+        "hci-stack",
+        "controller"
+      ],
+      "fromSide": "bottom",
+      "toSide": "top",
+      "label": "UART · HCI H4",
+      "labelPosition": {
+        "x": 1044,
+        "y": 2615
+      }
+    }
+  ]
 }</script>
   <script id="diagram-theme" type="application/json">{
   "version": 1,
