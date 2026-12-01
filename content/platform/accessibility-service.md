@@ -8,7 +8,7 @@ categories = ["Android 系统框架"]
 tags = ["Android", "AccessibilityService", "InputFilter", "InputDispatcher", "Binder", "AAOS"]
 +++
 
-`AccessibilityService`（无障碍服务）是 Android 系统中权限最高、能力最强的系统级辅助框架之一。它最初是为视障、听障或肢体障碍用户设计的辅助交互基础设施（例如屏幕阅读器 TalkBack、开关控制 Switch Access），但在系统级工程研发（尤其是智能座舱 AAOS、UI 自动化测试 `UiAutomation`、无障碍辅助工具）中，它同样承担着**全局手势监听**、**方向盘/实体按键强制重映射**以及**“可见即可说”屏幕语义抓取**等核心能力。
+`AccessibilityService`（无障碍服务）是 Android 系统中权限最高、能力最强的系统级辅助框架之一。它最初是为视障、听障或肢体障碍用户设计的辅助交互基础设施（例如屏幕阅读器 TalkBack、开关控制 Switch Access），但在系统级工程研发（尤其是智能座舱 AAOS、UI 自动化测试 `UiAutomation`、无障碍辅助工具）中，它同样承担着* *全局手势监听**、 **方向盘/实体按键强制重映射** 以及 **“可见即可说”屏幕语义抓取** 等核心能力。
 
 本文将结合 AOSP 源码（`frameworks/base/core/java/android/accessibilityservice/` 与 `frameworks/base/services/accessibility/`），从全局拓扑结构出发，完整剖析 `AccessibilityService` 的启动握手、视图树跨进程检索、`onAccessibilityEvent` 上报下发、`AccessibilityInputFilter` 动态挂载与多用户热切换，以及底层 `InputEvent` 责任链加工与 `onKeyEvent` / `onMotionEvent` / `onGesture` 的闭环机制。
 
