@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><title>Binder on Ethen 的实验室</title><link>https://ethen-cao.github.io/ethenslab/tags/binder/</link><description>Recent content in Binder on Ethen 的实验室</description><generator>Hugo</generator><language>zh</language><lastBuildDate>Thu, 15 May 2025 10:00:00 +0800</lastBuildDate><atom:link href="https://ethen-cao.github.io/ethenslab/tags/binder/index.xml" rel="self" type="application/rss+xml"/><item><title>Android AccessibilityService 架构与源码原理深度剖析</title><link>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibility_service/</link><pubDate>Thu, 15 May 2025 10:00:00 +0800</pubDate><guid>https://ethen-cao.github.io/ethenslab/android-dev/windowmanager/accessibility_service/</guid><description>&lt;p&gt;&lt;code&gt;AccessibilityService&lt;/code&gt;（无障碍服务）是 Android 系统中权限最高、能力最强的系统级辅助框架之一。它最初是为视障、听障或肢体障碍用户设计的辅助交互基础设施（例如屏幕阅读器 TalkBack、开关控制 Switch Access），但在系统级工程研发（尤其是智能座舱 AAOS、UI 自动化测试 &lt;code&gt;UiAutomation&lt;/code&gt;、无障碍辅助工具）中，它同样承担着&lt;strong&gt;全局手势监听&lt;/strong&gt;、&lt;strong&gt;方向盘/实体按键强制重映射&lt;/strong&gt;以及**“可见即可说”屏幕语义抓取**等核心能力。&lt;/p&gt;
+&lt;p&gt;本文将结合 AOSP 源码（&lt;code&gt;frameworks/base/core/java/android/accessibilityservice/&lt;/code&gt; 与 &lt;code&gt;frameworks/base/services/accessibility/&lt;/code&gt;），从全局拓扑结构出发，完整剖析 &lt;code&gt;AccessibilityService&lt;/code&gt; 的启动握手、视图树跨进程检索、&lt;code&gt;onAccessibilityEvent&lt;/code&gt; 上报下发、&lt;code&gt;AccessibilityInputFilter&lt;/code&gt; 动态挂载与多用户热切换，以及底层 &lt;code&gt;InputEvent&lt;/code&gt; 责任链加工与 &lt;code&gt;onKeyEvent&lt;/code&gt; / &lt;code&gt;onMotionEvent&lt;/code&gt; / &lt;code&gt;onGesture&lt;/code&gt; 的闭环机制。&lt;/p&gt;
+&lt;hr&gt;
+&lt;h2 id="1-系统架构与核心类模型"&gt;1. 系统架构与核心类模型&lt;/h2&gt;
+&lt;h3 id="11-三大核心域与-hub-and-spoke-拓扑"&gt;1.1 三大核心域与 Hub-and-Spoke 拓扑&lt;/h3&gt;
+&lt;p&gt;Android 无障碍系统的横向跨进程架构采用了典型的 &lt;strong&gt;Hub-and-Spoke（星型/中介）&lt;/strong&gt; 拓扑结构。无论是被操作的目标应用还是无障碍服务，&lt;strong&gt;彼此之间绝不建立点对点（P2P）的直接连接&lt;/strong&gt;；所有的跨进程交互（IPC）都必须经由 &lt;code&gt;system_server&lt;/code&gt; 进程中的系统服务完成安全审计、权限校验与路由转发。&lt;/p&gt;
+&lt;p&gt;整个横向拓扑可清晰划分为三个核心进程域：&lt;/p&gt;
+&lt;div class="mermaid"&gt;graph TD
+classDef app fill:#e1f5fe,stroke:#4fc3f7,stroke-width:2px,color:#01579b;
+classDef system fill:#fff3e0,stroke:#ffb74d,stroke-width:2px,color:#e65100;
+classDef service fill:#e8f5e9,stroke:#81c784,stroke-width:2px,color:#1b5e20;
+subgraph TargetApp ["1. Target 应用进程 (Client Process)"]
+direction TB
+ViewTree["View Tree / UI 层次结构"]
+VRI["ViewRootImpl&lt;br/&gt;(窗口根视图)"]
+AIC_App["AccessibilityInteractionConnection&lt;br/&gt;(响应系统转发的节点查询与 Action)"]
+ViewTree --- VRI
+VRI --&gt;|"挂载时按需注册"| AIC_App
+end
+subgraph SystemServer ["2. SystemServer (System Process)"]
+direction TB
+ID["InputDispatcher&lt;br/&gt;(Native: 拦截底层物理输入事件)"]
+AIF["AccessibilityInputFilter&lt;br/&gt;(事件加工责任链与手势识别)"]
+AMS["AccessibilityManagerService&lt;br/&gt;(中枢路由、生命周期与权限校验)"]
+AWM["AccessibilityWindowManager&lt;br/&gt;(全系统 Window 映射与连接管理)"]
+ID --&gt;|"filterInputEvent"| AIF
+AIF --&gt;|"上报按键 / 运动 / 手势事件"| AMS
+AMS --- AWM
+end
+subgraph AccService ["3. AccessibilityService 进程 (Service Process)"]
+direction TB
+AS_Dev["开发者自定义的&lt;br/&gt;AccessibilityService"]
+AIC_Client["AccessibilityInteractionClient&lt;br/&gt;(节点缓存池与上行查询代理)"]
+ASC_Wrapper["IAccessibilityServiceClientWrapper&lt;br/&gt;(接收系统下行推送)"]
+AIC_Client &lt;-- "主动调用查询 / Action API" --&gt; AS_Dev
+ASC_Wrapper --&gt;|"主线程回调 onAccessibilityEvent / onKeyEvent 等"| AS_Dev
+end
+AIC_App &lt;==&gt;|"IPC: 注册窗口连接 / 异步回传节点快照"| AWM
+AMS ==&gt;|"IPC 下行通道: 推送 UI 事件 / 按键 / 手势"| ASC_Wrapper
+AIC_Client ==&gt;|"IPC 上行通道: 拉取节点树 / 执行 Action / 回报按键消费"| AMS
+class TargetApp app;
+class SystemServer system;
+class AccService service;
+&lt;/div&gt;&lt;ol&gt;
+&lt;li&gt;&lt;strong&gt;Target 应用进程（被操作的目标 App）&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;目标应用在窗口视图挂载（&lt;code&gt;ViewRootImpl.setView&lt;/code&gt;）或无障碍开关动态开启时，向系统注册一个 &lt;code&gt;AccessibilityInteractionConnection&lt;/code&gt;（&lt;code&gt;IAccessibilityInteractionConnection.Stub&lt;/code&gt; 本地 Binder 对象），并在 UI 交互发生时通过 &lt;code&gt;AccessibilityManager&lt;/code&gt; 上报 &lt;code&gt;AccessibilityEvent&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;节点检索侧它是被动响应者：仅当收到 &lt;code&gt;system_server&lt;/code&gt; 转发来的检索或动作指令时，才会在 UI 线程遍历 &lt;code&gt;View Tree&lt;/code&gt;，将真实的 &lt;code&gt;View&lt;/code&gt; 裁剪、序列化为跨进程安全的扁平快照 &lt;code&gt;AccessibilityNodeInfo&lt;/code&gt; 并异步回传。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;SystemServer（安全与路由中枢）&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;底层输入拦截&lt;/strong&gt;：Native 层的 &lt;code&gt;InputDispatcher&lt;/code&gt; 拦截硬件输入事件，经 JNI 交由 &lt;code&gt;AccessibilityInputFilter&lt;/code&gt; 组成的责任链分析（如区分普通点击、放大镜三击与触摸探索手势）。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;AccessibilityManagerService&lt;/code&gt; (AMS)&lt;/strong&gt;：整个无障碍子系统的大脑，负责管理多用户状态（&lt;code&gt;AccessibilityUserState&lt;/code&gt;）、绑定无障碍服务、维护 &lt;code&gt;AccessibilityServiceConnection&lt;/code&gt;，并联合 &lt;code&gt;AccessibilitySecurityPolicy&lt;/code&gt; 执行权限校验。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;&lt;code&gt;AccessibilityWindowManager&lt;/code&gt; (AWM)&lt;/strong&gt;：维护全系统所有可见与活动窗口的映射表及 &lt;code&gt;RemoteAccessibilityConnection&lt;/code&gt; 连接池，实现将无障碍服务的请求精准路由到目标窗口的“隔山打牛”机制。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;AccessibilityService 进程（无障碍服务提供方）&lt;/strong&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;下行接收通道 (&lt;code&gt;IAccessibilityServiceClientWrapper&lt;/code&gt;)&lt;/strong&gt;：继承自 &lt;code&gt;IAccessibilityServiceClient.Stub&lt;/code&gt;（&lt;code&gt;oneway&lt;/code&gt; 接口），被动接收 AMS 推送的 UI 变动、窗口状态、物理按键、原始运动事件与语义手势，并切回主线程回调 &lt;code&gt;AccessibilityService&lt;/code&gt;。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;上行查询代理 (&lt;code&gt;AccessibilityInteractionClient&lt;/code&gt;)&lt;/strong&gt;：进程内单例，当开发者调用 &lt;code&gt;getRootInActiveWindow()&lt;/code&gt;、&lt;code&gt;findAccessibilityNodeInfosByText()&lt;/code&gt; 或 &lt;code&gt;performAction()&lt;/code&gt; 时，负责先查询进程内的节点缓存池（&lt;code&gt;AccessibilityCache&lt;/code&gt;），未命中时通过上行通道 &lt;code&gt;IAccessibilityServiceConnection&lt;/code&gt; 向 AMS 发起跨进程请求。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;h3 id="12-全栈分层与-binder-ipc-架构全景"&gt;1.2 全栈分层与 Binder IPC 架构全景&lt;/h3&gt;
+&lt;p&gt;如果从纵向系统分层的视角展开，无障碍框架横跨了 &lt;strong&gt;Native C++ 层（InputFlinger / SurfaceFlinger）&lt;/strong&gt;、&lt;strong&gt;System Server Java 框架层&lt;/strong&gt;、&lt;strong&gt;四大核心 Binder IPC 接口&lt;/strong&gt; 以及 &lt;strong&gt;双端应用进程&lt;/strong&gt;：&lt;/p&gt;</description></item></channel></rss>
