@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Check editable draw.io structure, optionally against an architecture v2 model.
-
-This checks the native graph and exporter contract, not appearance or the truth
-of an architecture. It does not invoke draw.io or modify either input file.
-"""
+"""Check editable draw.io structure and optional native-renderer measurements."""
 
 from __future__ import annotations
 
@@ -11,18 +7,23 @@ import argparse
 import base64
 import binascii
 from dataclasses import dataclass
+from hashlib import sha256
 from html.parser import HTMLParser
 import json
 import math
 from pathlib import Path
+import struct
 import sys
 from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 import zlib
 
+from drawio_proportions import measure_proportions
+
 
 EPSILON = 0.001
 CANVAS_ID = "architecture-canvas"
+DEFAULT_THEME = Path(__file__).resolve().parents[2] / "architecture-diagram/assets/theme.json"
 NORMAL = {"top": (0, -1), "bottom": (0, 1), "left": (-1, 0), "right": (1, 0)}
 ORIGINS = {"oem": "#4285f4", "native": "#34a853", "vendor": "#fbbc04"}
 PALETTE = {
@@ -122,6 +123,7 @@ class Report:
         self.errors = []
         self.warnings = []
         self.pages = []
+        self.visual = None
 
     def issue(self, code, message, page=None, cell=None, warning=False):
         item = {"code": code, "message": message}
@@ -132,11 +134,15 @@ class Report:
         (self.warnings if warning else self.errors).append(item)
 
     def output(self):
-        return {
+        result = {
             "ok": not self.errors, "file": self.file, "model": self.model,
             "pages": self.pages, "errors": self.errors, "warnings": self.warnings,
             "scope": "Native XML structure and optional exporter/model consistency; no rendering or architecture semantics validation.",
         }
+        if self.visual is not None:
+            result["visual"] = self.visual
+            result["scope"] = "Native structure and captured layout at 100% zoom, with optional article-size checks. Review the actual export for font fidelity and visual quality."
+        return result
 
 
 def parse_xml(raw):
@@ -487,7 +493,7 @@ def label_geometry(points, position):
 def compare_model(graph, model, theme_file=None):
     containers = {item["id"]: item for item in model["containers"]}
     nodes = {item["id"]: item for item in model["nodes"]}
-    theme_file = theme_file or Path(__file__).resolve().parents[2] / "architecture-diagram/assets/theme.json"
+    theme_file = theme_file or DEFAULT_THEME
     if not theme_file.is_file():
         raise ValueError(f"model style comparison needs {theme_file}; provide --theme <theme.json> from the builder's architecture skill")
     strokes = json.loads(theme_file.read_text(encoding="utf-8")).get("strokes", {})
@@ -650,12 +656,103 @@ def read_model(file):
     return model
 
 
+def positive(value):
+    result = number(value)
+    if result <= 0:
+        raise ValueError("dimensions, font sizes, and scales must be positive")
+    return result
+
+
+def png_size(path):
+    with path.open("rb") as stream:
+        header = stream.read(24)
+    if len(header) != 24 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+        raise ValueError(f"expected a Draw.io PNG export: {path}")
+    return tuple(positive(value) for value in struct.unpack(">II", header[16:24]))
+
+
+def measured_box(rect):
+    if len(rect) != 4:
+        raise ValueError("measured boxes must contain four coordinates")
+    left, top, right, bottom = map(number, rect)
+    if right < left or bottom < top:
+        raise ValueError("measured box coordinates are reversed")
+    return left, top, right, bottom
+
+
+def text_overflows(text, limit):
+    left, top, right, bottom = text
+    bound_left, bound_top, bound_right, bound_bottom = limit
+    tolerance = 1  # Fractional rounding in renderer text bounds.
+    return max(bound_left-left, bound_top-top, right-bound_right, bottom-bound_bottom) > tolerance
+
+
+def check_visual(report, graphs, args):
+    layout = json.loads(args.layout.read_text(encoding="utf-8"))
+    if layout["sourceSha256"] != sha256(args.file.read_bytes()).hexdigest():
+        raise ValueError("layout was captured from a different .drawio revision")
+    page = layout["page"]
+    candidates = [graph for graph in graphs if graph.name == page]
+    if len(candidates) != 1:
+        raise ValueError(f"layout must identify one diagram page, got {page!r}")
+    graph = candidates[0]
+    theme = json.loads((args.theme or DEFAULT_THEME).read_text(encoding="utf-8"))
+    fonts = {"node": [], "other": []}
+    for issue in layout.get("errors", []):
+        report.issue("measurement", issue["message"], page, issue.get("id"))
+    for item in layout["text"]:
+        identity = item["id"]
+        if identity not in graph.cells:
+            raise ValueError(f"measured text references an unknown cell: {identity}")
+        font = positive(item["fontSize"])
+        fonts[item["kind"]].append((font, identity))
+        rect = measured_box(item["box"])
+        if item.get("within") is not None and text_overflows(rect, measured_box(item["within"])):
+            report.issue("text-overflow", "rendered text exceeds its available bounds", page, identity)
+    if not fonts["node"]:
+        report.issue("measurement", "capture contains no measured node names", page)
+
+    proportions = measure_proportions(
+        nodes=layout["nodes"], containers=layout["containers"], edges=layout["edges"],
+        labels=layout["labels"], marks=layout["marks"], font_size=positive(theme["type"]["node"]),
+    )
+    visual = {"page": page, "textRuns": {kind: len(runs) for kind, runs in fonts.items()},
+              "proportions": proportions, "article": []}
+    if args.display_width:
+        width, height = png_size(args.export_png)
+        export_scale = positive(args.export_scale if args.export_scale is not None else 1)
+        limits = {"node": positive(theme["presentation"]["minNodeFontSize"]),
+                  "other": positive(theme["presentation"]["minTextFontSize"])}
+        visual["export"] = {"width": int(width), "height": int(height), "scale": export_scale}
+        for display_width in args.display_width:
+            scale = export_scale * positive(display_width) / width
+            minimums = {}
+            for kind, runs in fonts.items():
+                if not runs:
+                    continue
+                font, identity = min(runs)
+                effective = font * scale
+                minimums[kind] = round(effective, 2)
+                if effective + EPSILON < limits[kind]:
+                    report.issue("article-font-size", f"{kind} text is {effective:.2f} CSS px at {display_width:g} CSS px wide, needs {limits[kind]:g} CSS px", page, identity)
+            visual["article"].append({"displayWidth": display_width, "scale": scale, "minFontSize": minimums})
+    report.visual = visual
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path, help="native .drawio XML, compressed or uncompressed")
     parser.add_argument("--model", type=Path, help="optional architecture v2 .diagram.json to compare")
-    parser.add_argument("--theme", type=Path, help="override sibling architecture-diagram/assets/theme.json for --model style widths")
+    parser.add_argument("--theme", type=Path, help="override the sibling architecture theme for style and visual checks")
+    parser.add_argument("--layout", type=Path, help="measurements from capture-drawio-layout.cjs")
+    parser.add_argument("--export-png", type=Path, help="the PNG published in the article")
+    parser.add_argument("--export-scale", type=float, help="PNG export scale, e.g. 2 for 2x (default: 1)")
+    parser.add_argument("--display-width", type=float, action="append", help="measured CSS width of the PNG in the article, repeatable")
     args = parser.parse_args(argv)
+    if args.display_width and not (args.layout and args.export_png):
+        parser.error("--display-width requires --layout and --export-png")
+    if (args.export_png or args.export_scale is not None) and not args.display_width:
+        parser.error("--export-png and --export-scale need --display-width")
     report = Report(args.file, args.model)
     try:
         pages = graph_pages(args.file)
@@ -673,6 +770,8 @@ def main(argv=None):
                 report.issue("model-page", "--model must identify exactly one page by architecture-canvas.modelId")
             else:
                 compare_model(candidates[0], model, args.theme)
+        if args.layout:
+            check_visual(report, graphs, args)
     except (OSError, ValueError, TypeError, KeyError, ET.ParseError, RecursionError) as error:
         report.issue("invalid-input", str(error))
     print(json.dumps(report.output(), ensure_ascii=False, indent=2))

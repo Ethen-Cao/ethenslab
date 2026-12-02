@@ -52,6 +52,30 @@ drawio --export --format svg --border 24 --theme light \
 - 关系端点贴边且末段垂直进入，多个入口有序；标签不遮挡文字 / 线 / 拐点。
 - 避免无必要交叉；不可避免交叉为非连接弧，真实分支为点；内存三层可辨且 group 不多出一层边框。
 
+## Text size and spacing
+
+排版正文图前，先量目标页面实际可用图宽。用 `max(主名下限 / 主名字号, 其他文字下限 / 最小其他字号)` 求最低缩放比，再用可用图宽除以该比值估算画布上限。下限取同级 `architecture-diagram/assets/theme.json` 的 `presentation`，目前主名 18 CSS px、其他文字 14 CSS px。超宽时先收掉空带、调整节点排列和文字换行。完整图仍无法在正文读清时，提供可读总览和完整原图。
+
+已有 Node.js、可用的 Playwright 和 Chromium 时，用本机 Draw.io 的渲染代码在 100% 比例测量文字、边界和走线。命令只读取本地文件。传入实际 Draw.io 安装的 `app.asar`，或用 `--drawio-webapp` 指向其 webapp 目录。多页文件用 `--page` 选页。需要时用 `PLAYWRIGHT_MODULE` 指定现有模块路径，或用 `--browser` 指定现有 Chromium。没有可用环境时，目视检查实际导出，并明确记录缺少的测量。
+
+```bash
+node scripts/capture-drawio-layout.cjs "$diagram_file" \
+  --drawio-asar "$drawio_app_archive" > "$drawio_qa_dir/layout.json"
+python scripts/check-drawio.py "$diagram_file" --layout "$drawio_qa_dir/layout.json"
+```
+
+留白报告包含节点文字四侧内边距、容器标题区到首个子节点的距离，以及考虑走线和标签后的空白。过量留白提示逐项复核。长直连本身不会占满一整条空带，横穿走线、并行端口、折点和标签需要相应净空。文字超出节点或标题区时调整布局并重新测量。捕获结果与 `.drawio` 修订版绑定，编辑后重新运行捕获。
+
+正文图额外传入同页实际发布的 PNG、导出比例，以及浏览器测得的图片宽度。针对每个支持的桌面和移动宽度重复 `--display-width`。下例的宽度仅为示意：
+
+```bash
+python scripts/check-drawio.py "$diagram_file" --layout "$drawio_qa_dir/layout.json" \
+  --export-png "$published_png" --export-scale 1 \
+  --display-width 835 --display-width 342
+```
+
+用图片的 `getBoundingClientRect().width` 量 CSS 宽度。实显字号 = 100% 字号 × PNG 导出比例 × CSS 显示宽度 ÷ PNG 像素宽度。正文图的字号不达标会报错。检查当前页面是否有横向裁切、溢出或额外缩放，并查看实际 PNG 的文字换行和字体。测量结果不代替 CLI 导出、保存往返和移动测试。
+
 ## Movement test
 
 只在临时副本测试。选择有多条边的主链节点，修改其原生 `mxGeometry x/y`，例如 +40 / +16；保持 ID、父级、source / target 不变，且**不运行构建器、不重写折点**。导出前后使用同一 scale、border 和 theme，避免把裁切原点差异误判为连线偏移。
