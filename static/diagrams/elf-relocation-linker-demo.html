@@ -504,6 +504,7 @@ code, .mono { font-family: var(--mono); }
   font: 550 0.74rem/1.45 var(--mono);
   color: var(--ink);
   overflow-x: auto;
+  white-space: pre-wrap;
 }
 
 /* 8-Byte Little-Endian Inspector */
@@ -601,7 +602,7 @@ code, .mono { font-family: var(--mono); }
   <header class="topbar">
     <div class="title-group">
       <h1>静态 ELF 按页映射与动态链接器（Linker）重定位 Patch 演示</h1>
-      <p>追踪 <code>libdemo.so</code> 从磁盘文件映射到 <code>4 KiB</code> 虚拟内存页，再到 <code>linker64</code> 重算指针、触发 CoW 与锁定 <code>RELRO</code></p>
+      <p>以 <code>4 KiB</code> 页为例，追踪 <code>libdemo.so</code> 从磁盘映射进内存，再到 <code>linker64</code> 重算指针、触发 CoW 与执行 <code>soinfo::protect_relro()</code></p>
     </div>
     <div class="controls">
       <button type="button" class="btn btn-primary" id="btn-play">▶ 自动演示</button>
@@ -654,8 +655,8 @@ code, .mono { font-family: var(--mono); }
         <div class="elf-sub">含符号表 <code>.dynsym</code> 与三张重定位账单：</div>
         <div class="rela-list">
           <div class="rela-item" id="rel-item-relr">
-            <span>.relr.dyn: off=0x3040</span>
-            <span>RELR (+B)</span>
+            <span>.relr.dyn: addr=0x3040</span>
+            <span>RELR (bit0==0)</span>
           </div>
           <div class="rela-item" id="rel-item-rel">
             <span>.rela.dyn[0]: off=0x2080</span>
@@ -666,7 +667,7 @@ code, .mono { font-family: var(--mono); }
             <span>GLOB_DAT g_ext_cfg</span>
           </div>
           <div class="rela-item" id="rel-item-jump">
-            <span>.rela.plt[0]: off=0x3018</span>
+            <span>.rela.plt[0]: off=0x2090</span>
             <span>JUMP_SLOT puts</span>
           </div>
         </div>
@@ -682,18 +683,18 @@ code, .mono { font-family: var(--mono); }
 
       <div class="elf-sec" id="elf-relro">
         <div class="elf-sec-top">
-          <span>.data.rel.ro / .got (PT_LOAD #2 · RW)</span>
+          <span>.data.rel.ro / .got / .got.plt (RELRO)</span>
           <code>vaddr 0x2000</code>
         </div>
-        <div class="elf-sub">磁盘初值：<code>@0x2080 = 0x0</code>，<code>@0x2088 = 0x0</code>（待填槽位）</div>
+        <div class="elf-sub">属 <code>PT_GNU_RELRO</code>：<code>@0x2080</code> / <code>@0x2088</code> / <code>@0x2090</code> 初值均为 <code>0x0</code></div>
       </div>
 
       <div class="elf-sec" id="elf-data">
         <div class="elf-sec-top">
-          <span>.got.plt / .data (PT_LOAD #2 · RW)</span>
+          <span>.data 非 RELRO 读写区 (PT_LOAD #2 · RW)</span>
           <code>vaddr 0x3000</code>
         </div>
-        <div class="elf-sub">磁盘初值：<code>@0x3018 = 0x0</code>，<code>@0x3040 = 0x1280</code>（RELR 隐式加数）</div>
+        <div class="elf-sub">位于 <code>RELRO</code> 之外：<code>@0x3040 = 0x1280</code>（RELR 预存隐式加数）</div>
       </div>
     </div>
 
@@ -714,11 +715,11 @@ code, .mono { font-family: var(--mono); }
           <code id="kv-bias">0x7000000000</code>
         </div>
         <div class="kv-row">
-          <span>当前记录 (r_type)</span>
+          <span>当前操作 / r_type</span>
           <code id="kv-rtype">—</code>
         </div>
         <div class="kv-row">
-          <span>目标槽位 (rel_target)</span>
+          <span>目标区间 / rel_target</span>
           <code id="kv-target">—</code>
         </div>
         <div class="calc-screen" id="calc-screen"></div>
@@ -776,7 +777,7 @@ code, .mono { font-family: var(--mono); }
           <span class="badge b-unmap" id="p2-badge">Unmapped</span>
         </div>
         <div class="vm-desc">
-          <span>.data.rel.ro / .got (PT_GNU_RELRO)</span>
+          <span>.data.rel.ro / .got / .got.plt (PT_GNU_RELRO)</span>
           <span id="p2-phys">无物理页</span>
         </div>
         <div class="slot-grid">
@@ -788,6 +789,10 @@ code, .mono { font-family: var(--mono); }
             <span id="slot-2088-addr">@ +0x2088 (.got)</span>
             <span class="slot-val" id="slot-2088-val">未映射</span>
           </div>
+          <div class="slot-row" id="slot-2090" data-slot="jump">
+            <span id="slot-2090-addr">@ +0x2090 (.got.plt)</span>
+            <span class="slot-val" id="slot-2090-val">未映射</span>
+          </div>
         </div>
       </div>
 
@@ -797,14 +802,10 @@ code, .mono { font-family: var(--mono); }
           <span class="badge b-unmap" id="p3-badge">Unmapped</span>
         </div>
         <div class="vm-desc">
-          <span>.got.plt / .data (可写全局数据页)</span>
+          <span>.data 非 RELRO 可写全局数据页（保持 RW）</span>
           <span id="p3-phys">无物理页</span>
         </div>
         <div class="slot-grid">
-          <div class="slot-row" id="slot-3018" data-slot="jump">
-            <span id="slot-3018-addr">@ +0x3018 (.got.plt)</span>
-            <span class="slot-val" id="slot-3018-val">未映射</span>
-          </div>
           <div class="slot-row" id="slot-3040" data-slot="relr">
             <span id="slot-3040-addr">@ +0x3040 (.data · RELR)</span>
             <span class="slot-val" id="slot-3040-val">未映射</span>
@@ -831,10 +832,10 @@ code, .mono { font-family: var(--mono); }
         <span id="byte-slot-meta">@ +0x2080</span>
       </div>
       <div class="slot-tabs" id="slot-tabs">
-        <button type="button" class="slot-tab" data-slot="relr">@+0x3040 RELR</button>
+        <button type="button" class="slot-tab" data-slot="relr">@+0x3040 RELR (.data)</button>
         <button type="button" class="slot-tab is-active" data-slot="rel">@+0x2080 RELATIVE</button>
         <button type="button" class="slot-tab" data-slot="glob">@+0x2088 GLOB_DAT</button>
-        <button type="button" class="slot-tab" data-slot="jump">@+0x3018 JUMP_SLOT</button>
+        <button type="button" class="slot-tab" data-slot="jump">@+0x2090 JUMP_SLOT</button>
       </div>
       <div class="byte-compare">
         <div class="byte-row-wrap">
@@ -842,7 +843,7 @@ code, .mono { font-family: var(--mono); }
           <div class="byte-cells" id="bytes-before"></div>
         </div>
         <div class="byte-row-wrap">
-          <span class="byte-row-label" id="bytes-after-label">Patch 后</span>
+          <span class="byte-row-label" id="bytes-after-label">当前内存</span>
           <div class="byte-cells is-after" id="bytes-after"></div>
         </div>
       </div>
@@ -862,14 +863,14 @@ code, .mono { font-family: var(--mono); }
 
   const STEPS = [
     { id: 0, short: '静态 ELF 文件', badge: 'DISK ELF', syscall: 'Static ELF on Disk' },
-    { id: 1, short: 'ASLR 预留空间', badge: 'RESERVE', syscall: 'mmap(PROT_NONE, 0x4000)' },
-    { id: 2, short: '按页 mmap 映射', badge: 'MMAP', syscall: 'mmap(MAP_FIXED | MAP_PRIVATE)' },
+    { id: 1, short: 'ASLR 预留空间', badge: 'RESERVE', syscall: 'ElfReader::ReserveAddressSpace()' },
+    { id: 2, short: '按页 mmap 映射', badge: 'MMAP', syscall: 'ElfReader::LoadSegments()' },
     { id: 3, short: '解析 PT_DYNAMIC', badge: 'PRELINK', syscall: 'soinfo::prelink_image()' },
     { id: 4, short: 'Patch #1 RELR', badge: 'DT_RELR', syscall: 'relocate_relr() · CoW Page 3' },
     { id: 5, short: 'Patch #2 RELATIVE', badge: 'RELATIVE', syscall: 'plain_relocate() · CoW Page 2' },
     { id: 6, short: 'Patch #3 GLOB_DAT', badge: 'GLOB_DAT', syscall: 'lookup_symbol("g_ext_cfg")' },
-    { id: 7, short: 'Patch #4 JUMP_SLOT', badge: 'JUMP_SLOT', syscall: 'lookup_symbol("puts")' },
-    { id: 8, short: 'RELRO 只读锁定', badge: 'RELRO LOCK', syscall: 'mprotect(Page 2, PROT_READ)' }
+    { id: 7, short: 'Patch #4 JUMP_SLOT', badge: 'JUMP_SLOT', syscall: 'soinfo::relocate() · .rela.plt' },
+    { id: 8, short: 'RELRO 只读锁定', badge: 'RELRO LOCK', syscall: 'soinfo::protect_relro()' }
   ];
 
   let bias = 0x7000000000n;
@@ -894,7 +895,6 @@ code, .mono { font-family: var(--mono); }
     return out;
   };
 
-  // Build stepper buttons
   const stepperEl = $('stepper');
   const stepButtons = STEPS.map((s, idx) => {
     const btn = document.createElement('button');
@@ -917,12 +917,12 @@ code, .mono { font-family: var(--mono); }
     return {
       relr: {
         key: 'relr',
-        label: '.data · DT_RELR',
+        label: '.data · DT_RELR (非 RELRO 区)',
         off: 0x3040n,
         before: 0x1280n,
         after: bias + 0x1280n,
         patchedAt: 4,
-        note: 'RELR 在编译期将隐式加数 0x1280 直接预存在目标槽位中；加载时原地累加 load_bias，首次写入触发 Page 3 写时复制（CoW）。'
+        note: 'RELR 地址项（bit 0 == 0）：编译期已将隐式加数 0x1280 预存在 .data 槽位内，加载时原地累加 load_bias。该槽位在 PT_GNU_RELRO 之外，运行期保持 RW。'
       },
       rel: {
         key: 'rel',
@@ -931,7 +931,7 @@ code, .mono { font-family: var(--mono); }
         before: 0n,
         after: bias + 0x1140n,
         patchedAt: 5,
-        note: 'R_AARCH64_RELATIVE 无需查符号表，直接计算 B + r_addend (0x1140) 指向 Page 1 中的 internal_fn，首次写入触发 Page 2 的 CoW 私有页分配。'
+        note: 'R_AARCH64_RELATIVE 无需查符号表，直接计算 B + r_addend (0x1140) 指向 Page 1 中的 internal_fn，首次写入触发 Page 2 的文件页 CoW。'
       },
       glob: {
         key: 'glob',
@@ -940,16 +940,16 @@ code, .mono { font-family: var(--mono); }
         before: 0n,
         after: SYM_CFG,
         patchedAt: 6,
-        note: 'R_AARCH64_GLOB_DAT 从 libc.so 解析全局变量 g_ext_cfg 真实地址写入 .got。因 Page 2 在上一步已完成 CoW 私有化，本次直接写入无需再次拷贝页。'
+        note: 'R_AARCH64_GLOB_DAT 从 libc.so 解析全局变量 g_ext_cfg 真实地址写入 .got。因 Page 2 在上一步已完成 CoW 私有化，本次直接写入同一私有页。'
       },
       jump: {
         key: 'jump',
         label: '.got.plt · R_AARCH64_JUMP_SLOT',
-        off: 0x3018n,
+        off: 0x2090n,
         before: 0n,
         after: SYM_PUTS,
         patchedAt: 7,
-        note: 'R_AARCH64_JUMP_SLOT 将 libc.so 中 puts 入口写入 .got.plt；Page 1 只读 .plt 桩通过 ADRP + LDR X17 + BR X17 间接跳转，代码页零修改。'
+        note: 'Bionic 不实现延迟 PLT 解析，在加载期一次性将 libc.so 中 puts 入口写入 .got.plt（位于 Page 2 PT_GNU_RELRO 内），随后连同 .got 一并锁死为只读。'
       }
     };
   }
@@ -968,20 +968,20 @@ code, .mono { font-family: var(--mono); }
         return {
           rtype: '尚未开始',
           target: '—',
-          calc: `磁盘静态文件 libdemo.so (min_vaddr = 0x0)\n• 代码页偏移固定：internal_fn = 0x1140\n• 待填指针槽位：0x2080 / 0x2088 / 0x3018 均为 0x0`,
+          calc: `磁盘静态文件 libdemo.so (min_vaddr = 0x0)\n• 代码页偏移固定：internal_fn = 0x1140\n• RELRO 待填槽位：0x2080 / 0x2088 / 0x2090 均为 0x0`,
           title: '阶段 0：磁盘上的静态 ELF 文件（加载前）',
-          desc: '编译期生成的 libdemo.so 只包含静态相对虚拟偏移（0x0000–0x3FFF）。凡是涉及绝对地址的全局指针、GOT 表项和函数跳转槽位均无法在编译期确定真实地址，编译器在 .relr.dyn / .rela.dyn / .rela.plt 中记下重定位账单。',
-          code: 'readelf -rW libdemo.so  # 查看待由动态链接器在加载期修正的重定位条目',
+          desc: '编译期生成的 libdemo.so 只包含静态相对虚拟偏移（0x0000–0x3FFF）。凡是涉及绝对地址的全局指针、GOT 表项和函数跳转槽位均无法在编译期确定真实地址，工具链在 .relr.dyn / .rela.dyn / .rela.plt 中记下重定位账单。',
+          code: 'llvm-readelf -lW -rW libdemo.so  # 查看 PT_LOAD / PT_GNU_RELRO 范围及待修正重定位项',
           wires: []
         };
       case 1:
         return {
           rtype: 'ReserveAddressSpace',
           target: `${hex(bias)} .. ${hex(bias + 0x4000n)}`,
-          calc: `内核 ASLR 选定起始地址：\nstart_addr = <span class="hl">${B}</span>\nload_bias  = start_addr - 0x0 = <span class="hl">${B}</span>`,
-          title: '阶段 1：预留连续虚拟地址空间并确定 ASLR load_bias',
-          desc: `linker64 先扫描所有 PT_LOAD 段计算总跨度（0x4000 = 16 KiB，共 4 个 4 KiB 页），调用匿名 mmap(PROT_NONE) 让内核通过 ASLR 随机挑选一块空闲虚拟地址区间，得出本次加载基址 B = ${B}。此时尚未分配任何物理内存页。`,
-          code: `void* start = mmap(nullptr, 0x4000, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);\nload_bias = reinterpret_cast<Elf64_Addr>(start) - min_vaddr; // ${B}`,
+          calc: `内核 ASLR 选定起始地址：\nstart_addr = <span class="hl">${B}</span>\nload_bias  = start_addr - page_start(min_vaddr) = <span class="hl">${B}</span>`,
+          title: '阶段 1：预留连续虚拟地址空间并计算 ASLR load_bias',
+          desc: `ElfReader::ReserveAddressSpace() 扫描所有 PT_LOAD 段计算总跨度（0x4000 = 16 KiB，共 4 个 4 KiB 页），调用匿名 mmap(PROT_NONE) 让内核通过 ASLR 随机选定一块空闲虚拟地址区间，得出 load_bias = ${B}。此时尚未分配任何物理内存页。`,
+          code: `void* start = mmap(nullptr, 0x4000, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);\nload_bias_ = reinterpret_cast<Elf64_Addr>(start) - min_vaddr; // ${B}`,
           wires: [
             { from: 'elf-hdr', to: 'linker-engine', color: '#1d6396', label: 'Phdr span 0x4000' }
           ]
@@ -990,15 +990,15 @@ code, .mono { font-family: var(--mono); }
         return {
           rtype: 'LoadSegments (mmap)',
           target: 'Page 0 .. Page 3',
-          calc: `按 4 KiB 页边界映射文件段：\n• Page 0 (${hex(bias)}) ← R  共享文件页\n• Page 1 (${hex(bias + 0x1000n)}) ← RX 共享代码页\n• Page 2/3 ← RW MAP_PRIVATE (写前零拷贝)`,
-          title: '阶段 2：按页将静态 ELF 各段映射进虚拟内存（Page Cache 共享）',
-          desc: 'linker64 使用 MAP_FIXED | MAP_PRIVATE 将 ELF 文件的各个 PT_LOAD 段覆盖映射到预留的 4 个虚拟页上。注意：此刻即使是 RW 权限的 Page 2 和 Page 3，底层也依然直接指向内核 Page Cache 中的只读文件页（Shared Clean），在真正写入前不消耗私有物理页。',
+          calc: `按页映射文件支撑的 PT_LOAD 段：\n• Page 0/1 ← R / RX 共享文件页\n• Page 2/3 ← RW MAP_PRIVATE (写前零拷贝)\n(若有跨页 .bss 尾部则由 MapBssSection 映射匿名零页)`,
+          title: '阶段 2：按页将静态 ELF 文件段映射进虚拟内存（Page Cache 共享）',
+          desc: 'ElfReader::LoadSegments() 使用 MAP_FIXED | MAP_PRIVATE 将文件支撑的 PT_LOAD 段覆盖映射到预留的 4 个虚拟页上（若有超出文件尾页的 .bss 则由 MapBssSection 映射匿名零页）。此刻文件支撑的 Page 2 和 Page 3 底层仍关联内核 Page Cache 中的同一份只读文件页（Shared Clean）。',
           code: `mmap((void*)(${B} + 0x0000), 0x1000, PROT_READ, MAP_FIXED|MAP_PRIVATE, fd, 0x0);\nmmap((void*)(${B} + 0x1000), 0x1000, PROT_READ|PROT_EXEC, MAP_FIXED|MAP_PRIVATE, fd, 0x1000);\nmmap((void*)(${B} + 0x2000), 0x2000, PROT_READ|PROT_WRITE, MAP_FIXED|MAP_PRIVATE, fd, 0x2000);`,
           wires: [
             { from: 'elf-ro', to: 'vm-p0', color: '#1d6396', label: 'mmap R' },
             { from: 'elf-text', to: 'vm-p1', color: '#1d6396', label: 'mmap RX' },
-            { from: 'elf-relro', to: 'vm-p2', color: '#b8621b', label: 'mmap RW (CoW)' },
-            { from: 'elf-data', to: 'vm-p3', color: '#b8621b', label: 'mmap RW (CoW)' }
+            { from: 'elf-relro', to: 'vm-p2', color: '#b8621b', label: 'mmap RW (RELRO)' },
+            { from: 'elf-data', to: 'vm-p3', color: '#b8621b', label: 'mmap RW (.data)' }
           ]
         };
       case 3:
@@ -1006,23 +1006,23 @@ code, .mono { font-family: var(--mono); }
           rtype: 'PT_DYNAMIC 字典解析',
           target: hex(bias + 0x0100n),
           calc: `定位内存中的重定位表指针：\nrelr_     = B + DT_RELR   (Page 0)\nrela_     = B + DT_RELA   (Page 0)\nplt_rela_ = B + DT_JMPREL (Page 0)`,
-          title: '阶段 3：扫描 PT_DYNAMIC，提取重定位表与符号表运行期地址',
-          desc: 'linker64 在运行期完全不依赖 Section Header Table，而是读取 PT_DYNAMIC 数组中的 DT_RELR、DT_RELA、DT_JMPREL、DT_SYMTAB 标签，将它们的静态偏移加上 load_bias 后转化为指向 Page 0 的内存指针。',
-          code: `// bionic/linker/linker.cpp: soinfo::prelink_image()\ncase DT_RELA:   rela_ = reinterpret_cast<Elf64_Rela*>(load_bias + d->d_un.d_ptr);\ncase DT_JMPREL: plt_rela_ = reinterpret_cast<Elf64_Rela*>(load_bias + d->d_un.d_ptr);`,
+          title: '阶段 3：扫描 PT_DYNAMIC，提取重定位表与符号表运行期指针',
+          desc: 'soinfo::prelink_image() 读取 PT_DYNAMIC 数组中的 DT_RELR、DT_RELA、DT_JMPREL、DT_SYMTAB 等标签（不依赖可被 strip 抹除的 Section Header Table），加上 load_bias 后转化为指向 Page 0 的内存指针。',
+          code: `// bionic/linker/linker.cpp: soinfo::prelink_image()\ncase DT_RELR:   relr_     = reinterpret_cast<Elf64_Relr*>(load_bias + d->d_un.d_ptr);\ncase DT_RELA:   rela_     = reinterpret_cast<Elf64_Rela*>(load_bias + d->d_un.d_ptr);\ncase DT_JMPREL: plt_rela_ = reinterpret_cast<Elf64_Rela*>(load_bias + d->d_un.d_ptr);`,
           wires: [
             { from: 'vm-p0', to: 'linker-engine', color: '#087566', label: 'DT_RELR / DT_RELA / DT_JMPREL' }
           ]
         };
       case 4:
         return {
-          rtype: 'DT_RELR (相对位图)',
+          rtype: 'DT_RELR (bit 0 == 0 地址项)',
           target: hex(bias + 0x3040n),
-          calc: `target = ${B} + 0x3040 = ${hex(bias + 0x3040n)}\n原槽位隐式加数 = 0x1280 (helper_fn)\n*target += B → <span class="hl">${hex(slots.relr.after)}</span>`,
-          title: '阶段 4：执行 DT_RELR 紧凑相对重定位（触发 Page 3 写时复制 CoW）',
-          desc: `soinfo::relocate() 首先执行最高效的 DT_RELR 位图循环。槽位 ${hex(bias + 0x3040n)} 中预先存放了编译期写入的内部偏移 0x1280；linker64 执行 *slot += B 时触发 Page 3 首次写缺页异常，内核分配私有物理页（Private Dirty）并写入运行期指针 ${hex(slots.relr.after)}。`,
-          code: `Elf64_Addr* slot = reinterpret_cast<Elf64_Addr*>(${B} + 0x3040);\n*slot += ${B}; // 0x1280 -> ${hex(slots.relr.after)} (Page 3 CoW -> Private_Dirty)`,
+          calc: `entry = 0x3040 (bit 0 == 0 地址项)\ntarget = ${B} + 0x3040 = ${hex(bias + 0x3040n)}\n*target += B → <span class="hl">${hex(slots.relr.after)}</span>`,
+          title: '阶段 4：执行 relocate_relr() 紧凑相对重定位（触发 Page 3 CoW）',
+          desc: `soinfo::relocate() 首先执行 DT_RELR 循环：条目 0x3040 最低位 bit 0 == 0 表示地址项（随后若有 bit 0 == 1 的位图项则从 base = 0x3048 起按 63 槽位批量修正）。槽位中预存了隐式加数 0x1280，执行 *slot += B 时触发 Page 3 首次写 CoW，分配私有物理页并写入 ${hex(slots.relr.after)}。`,
+          code: `// entry = 0x3040 ((entry & 1) == 0 -> 地址项, base = 0x3040 + 8)\n*(Elf64_Addr*)(${B} + 0x3040) += ${B}; // 0x1280 -> ${hex(slots.relr.after)} (Page 3 CoW)`,
           wires: [
-            { from: 'rel-item-relr', to: 'linker-engine', color: '#1d6396', label: 'RELR @0x3040' },
+            { from: 'rel-item-relr', to: 'linker-engine', color: '#1d6396', label: 'RELR addr=0x3040' },
             { from: 'linker-engine', to: 'slot-3040', color: '#be2e63', label: `STR ${hex(slots.relr.after)} ⚡CoW` }
           ]
         };
@@ -1032,8 +1032,8 @@ code, .mono { font-family: var(--mono); }
           target: hex(bias + 0x2080n),
           calc: `target = B + 0x2080 = ${hex(bias + 0x2080n)}\nresult = B + r_addend (0x1140)\n       = <span class="hl">${hex(slots.rel.after)}</span>`,
           title: '阶段 5：Patch R_AARCH64_RELATIVE（修正内部指针，触发 Page 2 CoW）',
-          desc: `处理 .rela.dyn[0]：r_sym == 0 无需查符号表，直接将基址 B 与显式加数 r_addend (0x1140，即 Page 1 中 internal_fn 的偏移) 相加得到 ${hex(slots.rel.after)}。向 Page 2 的 +0x2080 槽位首次执行 STR 写入，触发内核 CoW 为 Page 2 分配本进程独享的物理页。`,
-          code: `// r_offset = 0x2080, r_info = R_AARCH64_RELATIVE (1027), r_addend = 0x1140\n*(Elf64_Addr*)(${B} + 0x2080) = ${B} + 0x1140; // -> ${hex(slots.rel.after)}`,
+          desc: `处理 .rela.dyn[0]：r_sym == 0 无需查符号表，直接将基址 B 与显式加数 r_addend (0x1140，即 Page 1 中 internal_fn 的偏移) 相加得到 ${hex(slots.rel.after)}。向 Page 2 的 +0x2080 槽位首次写入，触发文件页 CoW 为 Page 2 分配本进程私有物理页。`,
+          code: `// r_offset = 0x2080, r_info = R_AARCH64_RELATIVE (1027), r_addend = 0x1140\n*(Elf64_Addr*)(${B} + 0x2080) = ${B} + 0x1140; // -> ${hex(slots.rel.after)} (Page 2 CoW)`,
           wires: [
             { from: 'rel-item-rel', to: 'linker-engine', color: '#b8621b', label: 'r_addend=0x1140' },
             { from: 'linker-engine', to: 'slot-2080', color: '#be2e63', label: `STR ${hex(slots.rel.after)} ⚡CoW` }
@@ -1045,8 +1045,8 @@ code, .mono { font-family: var(--mono); }
           target: hex(bias + 0x2088n),
           calc: `查符号 "g_ext_cfg" → libc.so + 0x4200\nS = <span class="hl-amber">${hex(SYM_CFG)}</span>, A = 0\nresult = S + A = <span class="hl">${hex(SYM_CFG)}</span>`,
           title: '阶段 6：Patch R_AARCH64_GLOB_DAT（跨库符号查找 + 同页直接写入）',
-          desc: `处理 .rela.dyn[1]：r_sym 指向符号 "g_ext_cfg"。linker64 在已加载的依赖库 libc.so 中通过 .gnu.hash 查得其实时地址 S = ${hex(SYM_CFG)}，写入 Page 2 的 .got 槽位 (+0x2088)。注意：由于 Page 2 在上一步已完成 CoW 私有化，本次写入直接命中可写私有页，不再产生缺页异常！`,
-          code: `Elf64_Addr S = lookup_symbol("g_ext_cfg"); // libc.so: ${hex(SYM_CFG)}\n*(Elf64_Addr*)(${B} + 0x2088) = S + 0;     // 直接写入已私有化的 Page 2`,
+          desc: `处理 .rela.dyn[1]：linker64 在已加载的 libc.so 中经 .gnu.hash 查得全局变量 "g_ext_cfg" 地址 S = ${hex(SYM_CFG)}，写入 Page 2 的 .got 槽位 (+0x2088)。由于 Page 2 在上一步已完成 CoW 私有化，同页后续写入直接命中该私有物理页，不再产生缺页拷贝。`,
+          code: `Elf64_Addr S = lookup_symbol("g_ext_cfg"); // libc.so: ${hex(SYM_CFG)}\n*(Elf64_Addr*)(${B} + 0x2088) = S + 0;     // 直接命中已私有化的 Page 2`,
           wires: [
             { from: 'rel-item-glob', to: 'linker-engine', color: '#b8621b', label: 'sym="g_ext_cfg"' },
             { from: 'dep-libc', to: 'linker-engine', color: '#6443a3', label: `S=${hex(SYM_CFG)}` },
@@ -1056,25 +1056,25 @@ code, .mono { font-family: var(--mono); }
       case 7:
         return {
           rtype: 'R_AARCH64_JUMP_SLOT (1026)',
-          target: hex(bias + 0x3018n),
+          target: hex(bias + 0x2090n),
           calc: `查函数符号 "puts" → libc.so + 0x19a0\nS = <span class="hl-amber">${hex(SYM_PUTS)}</span>\n写入 .got.plt → <span class="hl">${hex(SYM_PUTS)}</span>`,
-          title: '阶段 7：Patch R_AARCH64_JUMP_SLOT（完成 PLT 外部函数跳转绑定）',
-          desc: `处理 .rela.plt[0]：Android Bionic 默认采用立即绑定（BIND_NOW），在加载期一次性查出 libc.so 中 puts 的入口地址 ${hex(SYM_PUTS)} 并填入 Page 3 的 .got.plt 槽位 (+0x3018)。此后 Page 1 中的 .plt 只读桩代码只需读取该槽位并 BR X17 即可跳转，全程不修改代码段一字节。`,
-          code: `Elf64_Addr S = lookup_symbol("puts");      // libc.so: ${hex(SYM_PUTS)}\n*(Elf64_Addr*)(${B} + 0x3018) = S;         // .plt 桩通过 LDR X17, [.got.plt] 跳转`,
+          title: '阶段 7：Patch R_AARCH64_JUMP_SLOT（Bionic 加载期无条件绑定 .rela.plt）',
+          desc: `处理 .rela.plt[0]：Bionic 不实现延迟 PLT 解析，soinfo::relocate() 无条件在加载期一次性查出 libc.so 中 puts 的地址 ${hex(SYM_PUTS)} 并填入 Page 2 的 .got.plt 槽位 (+0x2090)。Page 1 中的只读 .plt 桩通过 ADRP + LDR X17 + BR X17 跳转，代码段保持零修改。`,
+          code: `Elf64_Addr S = lookup_symbol("puts");      // libc.so: ${hex(SYM_PUTS)}\n*(Elf64_Addr*)(${B} + 0x2090) = S;         // .got.plt 位于 Page 2 (PT_GNU_RELRO 内)`,
           wires: [
             { from: 'rel-item-jump', to: 'linker-engine', color: '#b8621b', label: 'sym="puts"' },
             { from: 'dep-libc', to: 'linker-engine', color: '#6443a3', label: `S=${hex(SYM_PUTS)}` },
-            { from: 'linker-engine', to: 'slot-3018', color: '#087566', label: `STR ${hex(SYM_PUTS)}` }
+            { from: 'linker-engine', to: 'slot-2090', color: '#087566', label: `STR ${hex(SYM_PUTS)}` }
           ]
         };
       default:
         return {
-          rtype: 'ProtectRelro · 完成',
-          target: `${hex(bias + 0x2000n)} (4 KiB)`,
-          calc: `mprotect(${hex(bias + 0x2000n)}, 0x1000, PROT_READ)\n• Page 1 (.text): RX 跨进程共享干净页\n• Page 2 (.got):  RO 私有锁定页 🔒`,
-          title: '阶段 8：激活 PT_GNU_RELRO 只读保护，重定位全部完成',
-          desc: '所有重定位账单填完后，linker64 对 PT_GNU_RELRO 覆盖的 Page 2（含 .data.rel.ro 虚表与 .got）调用 mprotect 降权为纯只读 PROT_READ：既保留了本进程专属的重定位指针，又彻底阻断了运行期篡改 GOT 表的内存攻击；随后执行 .init_array 构造函数并移交控制权。',
-          code: `mprotect((void*)(${B} + 0x2000), 0x1000, PROT_READ); // RW -> RO (RELRO Locked)\ncall_constructors(); // 移交程序正常执行`,
+          rtype: 'soinfo::protect_relro()',
+          target: `${hex(bias + 0x2000n)} (Page 2 · 4 KiB)`,
+          calc: `phdr_table_protect_gnu_relro() 按页取整：\nmprotect(${hex(bias + 0x2000n)}, 0x1000, PROT_READ)\n• Page 2 (RELRO): RO 锁定 🔒 | Page 3 (.data): 保持 RW`,
+          title: '阶段 8：soinfo::protect_relro() 锁定 PT_GNU_RELRO，区分非 RELRO .data 页',
+          desc: '重定位全部完成后，soinfo::protect_relro() 调用 phdr_table_protect_gnu_relro() 将 PT_GNU_RELRO 覆盖的 Page 2（含 .data.rel.ro / .got / .got.plt）按页 mprotect 为纯只读 PROT_READ，防止运行期 GOT 覆写；而位于 RELRO 之外的 Page 3（.data）则继续保持 RW 供业务读写。',
+          code: `// bionic/linker/linker.cpp: soinfo::protect_relro() -> phdr_table_protect_gnu_relro()\nmprotect((void*)(${B} + 0x2000), 0x1000, PROT_READ); // Page 2 锁为 RO；Page 3 (.data) 仍为 RW`,
           wires: [
             { from: 'linker-engine', to: 'vm-p2', color: '#087566', label: 'mprotect(PROT_READ) 🔒' }
           ]
@@ -1176,7 +1176,6 @@ code, .mono { font-family: var(--mono); }
     const info = stepDetails(step, slots);
     currentWires = info.wires;
 
-    // Stepper state
     stepButtons.forEach((btn, idx) => {
       btn.classList.toggle('is-active', idx === step);
       btn.classList.toggle('is-done', idx < step);
@@ -1188,7 +1187,6 @@ code, .mono { font-family: var(--mono); }
     $('btn-next').disabled = step === STEPS.length - 1;
     $('btn-play').textContent = playing ? '⏸ 暂停' : (step === STEPS.length - 1 ? '↻ 重新播放' : '▶ 自动演示');
 
-    // Disk highlights
     $('elf-hdr').classList.toggle('is-hot', step === 1);
     $('elf-ro').classList.toggle('is-hot', step === 2 || step === 3);
     $('elf-text').classList.toggle('is-hot', step === 2);
@@ -1207,7 +1205,6 @@ code, .mono { font-family: var(--mono); }
       el.classList.toggle('is-done', step > at);
     });
 
-    // Linker center box
     $('linker-phase-badge').textContent = STEPS[step].badge;
     $('linker-engine').classList.toggle('is-busy', step >= 1 && step <= 8);
     $('kv-bias').textContent = hex(bias);
@@ -1215,17 +1212,15 @@ code, .mono { font-family: var(--mono); }
     $('kv-target').textContent = info.target;
     $('calc-screen').innerHTML = info.calc.replace(/\n/g, '<br/>');
 
-    // External libc box
     $('dep-libc').classList.toggle('is-hot', step === 6 || step === 7);
     $('sym-cfg').classList.toggle('is-hit', step === 6);
     $('sym-puts').classList.toggle('is-hit', step === 7);
 
-    // VM Pages
     const reserved = step >= 1;
     const mapped = step >= 2;
     $('vm-summary').textContent = !reserved ? '尚未映射'
       : !mapped ? `已预留 ${hex(bias)}..${hex(bias + 0x4000n)}`
-      : step === 8 ? '2 页共享干净页 + 2 页 CoW 私有页（RELRO 已锁定）'
+      : step === 8 ? 'Page 2 (RELRO) 已锁 RO · Page 3 (.data) 保持 RW'
       : '4 个 4 KiB 虚拟页已建立映射';
 
     const pageDefs = [
@@ -1237,7 +1232,7 @@ code, .mono { font-family: var(--mono); }
           : step >= 8 ? 'r--p · RELRO 🔒'
           : step >= 5 ? 'rw-p · Private Dirty' : 'rw-p · CoW Armed',
         cls: !mapped ? 'b-unmap' : step >= 8 ? 'b-lock' : step >= 5 ? 'b-cow' : 'b-rw',
-        phys: !mapped ? (reserved ? '仅预留 VMA' : '无物理页')
+        phys: !mapped ? (reserved ? '仅预留 VMA' : 'Unmapped')
           : step >= 8 ? '私有脏页 (已 mprotect 锁只读)'
           : step >= 5 ? '⚡ CoW 私有物理页 (Private_Dirty)' : '写前共享文件页 (0 拷贝)'
       },
@@ -1246,7 +1241,8 @@ code, .mono { font-family: var(--mono); }
         prot: !mapped ? (reserved ? '---p · Reserved' : 'Unmapped')
           : step >= 4 ? 'rw-p · Private Dirty' : 'rw-p · CoW Armed',
         cls: !mapped ? 'b-unmap' : step >= 4 ? 'b-cow' : 'b-rw',
-        phys: !mapped ? (reserved ? '仅预留 VMA' : '无物理页')
+        phys: !mapped ? (reserved ? '仅预留 VMA' : 'Unmapped')
+          : step >= 8 ? '私有脏页 (非 RELRO · 仍保持 RW)'
           : step >= 4 ? '⚡ CoW 私有物理页 (Private_Dirty)' : '写前共享文件页 (0 拷贝)'
       }
     ];
@@ -1255,7 +1251,7 @@ code, .mono { font-family: var(--mono); }
       const card = $(`vm-p${p.id}`);
       card.classList.toggle('is-unmapped', !mapped);
       card.classList.toggle('is-mapped', mapped);
-      card.classList.toggle('is-target', (p.id === 3 && (step === 4 || step === 7)) || (p.id === 2 && (step === 5 || step === 6)));
+      card.classList.toggle('is-target', (p.id === 3 && step === 4) || (p.id === 2 && (step === 5 || step === 6 || step === 7)));
       card.classList.toggle('is-locked', p.id === 2 && step === 8);
       $(`p${p.id}-addr`).textContent = reserved ? `Page ${p.id} · ${hex(bias + p.off)}` : `Page ${p.id} · 未映射`;
       const badge = $(`p${p.id}-badge`);
@@ -1264,12 +1260,11 @@ code, .mono { font-family: var(--mono); }
       $(`p${p.id}-phys`).textContent = p.phys;
     });
 
-    // Update 4 target slots
     const slotDomMap = [
       ['slot-3040', slots.relr],
       ['slot-2080', slots.rel],
       ['slot-2088', slots.glob],
-      ['slot-3018', slots.jump]
+      ['slot-2090', slots.jump]
     ];
     slotDomMap.forEach(([domId, sObj]) => {
       const row = $(domId);
@@ -1283,13 +1278,11 @@ code, .mono { font-family: var(--mono); }
         : isPatched ? hex(sObj.after) : `${hex(sObj.before)} (待修正)`;
     });
 
-    // Bottom Inspector narrative
     $('insp-title').textContent = info.title;
     $('insp-syscall').textContent = STEPS[step].syscall;
     $('insp-desc').textContent = info.desc;
     $('insp-code').textContent = info.code;
 
-    // 8-byte inspector
     const curSlot = slots[selectedSlot];
     const curPatched = step >= curSlot.patchedAt;
     document.querySelectorAll('.slot-tab').forEach(t => {
@@ -1384,6 +1377,7 @@ code, .mono { font-family: var(--mono); }
     render();
   });
   $('btn-rand').addEventListener('click', () => {
+    initialPreview = false;
     const rand20 = BigInt(Math.floor(Math.random() * 0x8ffff) + 0x10000);
     bias = (0x7000000000n) + (rand20 << 12n);
     const sel = $('sel-bias');
@@ -1414,7 +1408,6 @@ code, .mono { font-family: var(--mono); }
 
   window.addEventListener('resize', () => drawWires(currentWires, progress));
 
-  // embed.js height sync protocol for Ethen's Lab Hugo theme
   function notifyHeight() {
     if (window.parent === window) return;
     const h = Math.ceil($('demo-root').getBoundingClientRect().height);
@@ -1434,7 +1427,6 @@ code, .mono { font-family: var(--mono); }
     new ResizeObserver(notifyHeight).observe($('demo-root'));
   }
 
-  // Start at Step 5 by default if reduced motion, otherwise show Step 0 and let user play or auto-advance
   render();
 })();
 </script>
