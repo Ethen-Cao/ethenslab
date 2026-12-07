@@ -1,0 +1,1442 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>静态 ELF 页面加载与动态链接器重定位 Patch 交互演示</title>
+<style>
+:root {
+  --bg: #f8fbf9;
+  --surface: #ffffff;
+  --surface-alt: #f2f7f4;
+  --ink: #192820;
+  --body: #34453c;
+  --muted: #5b6d63;
+  --rule: #d5e0da;
+  --accent: #087566;
+  --accent-soft: #e2f2eb;
+  --blue: #1d6396;
+  --blue-soft: #e6f1f9;
+  --amber: #b8621b;
+  --amber-soft: #fdf0e2;
+  --rose: #be2e63;
+  --rose-soft: #fce8f0;
+  --purple: #6443a3;
+  --purple-soft: #efeafd;
+  --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --sans: Inter, Roboto, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #181e1b;
+    --surface: #202724;
+    --surface-alt: #26302c;
+    --ink: #e7f0ea;
+    --body: #cdd9d1;
+    --muted: #9ab0a3;
+    --rule: #36443d;
+    --accent: #63d2b4;
+    --accent-soft: #1f3b32;
+    --blue: #70b7eb;
+    --blue-soft: #1d3344;
+    --amber: #f0a25a;
+    --amber-soft: #3d2c1c;
+    --rose: #f27da7;
+    --rose-soft: #3f212d;
+    --purple: #b89cf2;
+    --purple-soft: #2e2540;
+  }
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.5;
+}
+button, select {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+code, .mono { font-family: var(--mono); }
+
+.demo-root {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 14px clamp(10px, 1.8vw, 22px) 18px;
+}
+
+/* Header & Toolbar */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.title-group h1 {
+  margin: 0;
+  font-size: clamp(1rem, 1.5vw, 1.2rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.title-group p {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.btn {
+  border: 1px solid var(--rule);
+  background: var(--surface-alt);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  min-height: 31px;
+  transition: background .15s, border-color .15s;
+}
+.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn:disabled { opacity: 0.42; cursor: default; }
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  min-width: 92px;
+}
+@media (prefers-color-scheme: dark) {
+  .btn-primary { color: #0e1f1a; }
+}
+.ctrl-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.ctrl-select select {
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  min-height: 31px;
+}
+
+/* Stepper */
+.stepper {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 10px;
+}
+.step-pill {
+  position: relative;
+  text-align: left;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  border-radius: 7px;
+  padding: 6px 7px 8px;
+  overflow: hidden;
+  transition: border-color .15s, background .15s;
+}
+.step-pill:hover { border-color: var(--accent); }
+.step-pill.is-done { background: var(--surface-alt); }
+.step-pill.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.step-pill .s-num {
+  display: block;
+  font: 700 0.69rem/1.2 var(--mono);
+  color: var(--muted);
+}
+.step-pill.is-active .s-num { color: var(--accent); }
+.step-pill .s-name {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.74rem;
+  font-weight: 650;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.step-pill .s-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2.5px;
+  width: 0;
+  background: var(--accent);
+}
+@media (max-width: 920px) {
+  .stepper { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* Stage Layout */
+.stage-wrap {
+  position: relative;
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: minmax(250px, 1.02fr) minmax(225px, 0.88fr) minmax(290px, 1.22fr);
+  gap: 16px;
+  align-items: stretch;
+}
+.flow-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+  overflow: visible;
+}
+@media (max-width: 900px) {
+  .stage-wrap { grid-template-columns: 1fr; gap: 12px; }
+  .flow-svg { display: none; }
+}
+
+.col-card {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.col-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rule);
+}
+.col-head h2 {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+.col-head span {
+  font-size: 0.73rem;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+
+/* Blocks inside Disk ELF */
+.elf-sec {
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  padding: 7px 9px;
+  background: var(--surface-alt);
+  transition: transform .18s, border-color .18s, box-shadow .18s;
+}
+.elf-sec.is-hot {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  box-shadow: 0 0 0 2px rgba(29, 99, 150, 0.16);
+}
+.elf-sec-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+.elf-sec-top code {
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.elf-sub {
+  margin-top: 3px;
+  font-size: 0.73rem;
+  color: var(--body);
+}
+.rela-list {
+  margin-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rela-item {
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  border-radius: 5px;
+  padding: 4px 6px;
+  font: 500 0.7rem/1.38 var(--mono);
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  transition: border-color .15s, background .15s;
+}
+.rela-item.is-active {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  font-weight: 650;
+}
+.rela-item.is-done {
+  border-left: 3px solid var(--accent);
+}
+.badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 650 0.67rem/1.35 var(--mono);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+.b-ro { background: var(--blue-soft); color: var(--blue); border-color: rgba(29,99,150,.25); }
+.b-rw { background: var(--amber-soft); color: var(--amber); border-color: rgba(184,98,27,.28); }
+.b-cow { background: var(--rose-soft); color: var(--rose); border-color: rgba(190,46,99,.3); }
+.b-lock { background: var(--accent-soft); color: var(--accent); border-color: rgba(8,117,102,.32); }
+.b-unmap { background: var(--surface-alt); color: var(--muted); border-color: var(--rule); }
+
+/* Center Column: Linker & External DSO */
+.linker-box {
+  border: 1.5px solid var(--accent);
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: var(--surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.linker-box.is-busy {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px rgba(8, 117, 102, 0.16);
+}
+.kv-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.74rem;
+  padding: 3px 6px;
+  background: var(--surface);
+  border-radius: 5px;
+  border: 1px solid var(--rule);
+}
+.kv-row span { color: var(--muted); font-size: 0.71rem; }
+.kv-row code { font-weight: 650; font-size: 0.74rem; }
+.calc-screen {
+  border: 1px dashed var(--accent);
+  border-radius: 6px;
+  padding: 7px 8px;
+  background: var(--surface);
+  font: 550 0.72rem/1.5 var(--mono);
+  min-height: 76px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.calc-screen .hl { color: var(--accent); font-weight: 700; }
+.calc-screen .hl-amber { color: var(--amber); font-weight: 700; }
+
+.dep-box {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface-alt);
+  margin-top: auto;
+}
+.dep-box.is-hot {
+  border-color: var(--purple);
+  background: var(--purple-soft);
+}
+.sym-row {
+  margin-top: 4px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  display: flex;
+  justify-content: space-between;
+  font: 550 0.71rem/1.35 var(--mono);
+}
+.sym-row.is-hit {
+  border-color: var(--purple);
+  background: var(--purple-soft);
+  font-weight: 700;
+}
+
+/* Right Column: 4 KiB Virtual Memory Pages */
+.vm-page {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: var(--surface-alt);
+  transition: border-color .2s, background .2s, opacity .2s;
+}
+.vm-page.is-unmapped {
+  border-style: dashed;
+  opacity: 0.62;
+}
+.vm-page.is-mapped {
+  opacity: 1;
+  background: var(--surface);
+}
+.vm-page.is-target {
+  border-color: var(--rose);
+  box-shadow: 0 0 0 2px rgba(190, 46, 99, 0.16);
+}
+.vm-page.is-locked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.vm-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 6px;
+}
+.vm-addr {
+  font: 700 0.74rem/1.3 var(--mono);
+}
+.vm-desc {
+  margin-top: 2px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.slot-grid {
+  margin-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.slot-row {
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 4px 7px;
+  background: var(--surface-alt);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 8px;
+  font: 550 0.71rem/1.35 var(--mono);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.slot-row:hover { border-color: var(--accent); }
+.slot-row.is-selected {
+  outline: 1.5px solid var(--blue);
+}
+.slot-row.is-patching {
+  border-color: var(--rose);
+  background: var(--rose-soft);
+  font-weight: 700;
+}
+.slot-row.is-patched {
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+}
+.slot-val { color: var(--muted); }
+.slot-row.is-patched .slot-val { color: var(--accent); font-weight: 700; }
+.slot-row.is-patching .slot-val { color: var(--rose); font-weight: 700; }
+
+/* Bottom Inspector */
+.inspector {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 12px;
+}
+@media (max-width: 860px) {
+  .inspector { grid-template-columns: 1fr; }
+}
+.insp-card {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 11px 14px;
+}
+.insp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.insp-head h3 {
+  margin: 0;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+.insp-head span {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.step-narrative {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.62;
+  color: var(--body);
+}
+.code-strip {
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--surface-alt);
+  border: 1px solid var(--rule);
+  font: 550 0.74rem/1.45 var(--mono);
+  color: var(--ink);
+  overflow-x: auto;
+}
+
+/* 8-Byte Little-Endian Inspector */
+.slot-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+.slot-tab {
+  border: 1px solid var(--rule);
+  background: var(--surface-alt);
+  border-radius: 5px;
+  padding: 2px 7px;
+  font: 600 0.7rem/1.4 var(--mono);
+}
+.slot-tab.is-active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+.byte-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.byte-row-wrap {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.byte-row-label {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.byte-cells {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 3px;
+}
+.byte-cell {
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 4px 2px;
+  text-align: center;
+  background: var(--surface-alt);
+  font: 650 0.74rem/1.2 var(--mono);
+}
+.byte-cell small {
+  display: block;
+  font-size: 0.58rem;
+  font-weight: 500;
+  color: var(--muted);
+  margin-bottom: 1px;
+}
+.byte-cells.is-after.is-patched .byte-cell.changed {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.byte-footnote {
+  margin: 6px 0 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+/* SVG Wire Styling */
+.wire-bg {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-dasharray: 5 4;
+  opacity: 0.55;
+}
+.wire-live {
+  fill: none;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+}
+.wire-label-bg {
+  rx: 5;
+  ry: 5;
+  stroke-width: 1;
+}
+.wire-label-txt {
+  font: 700 11px/1 var(--mono);
+  dominant-baseline: central;
+  text-anchor: middle;
+}
+</style>
+</head>
+<body>
+<main class="demo-root" id="demo-root">
+  <header class="topbar">
+    <div class="title-group">
+      <h1>静态 ELF 按页映射与动态链接器（Linker）重定位 Patch 演示</h1>
+      <p>追踪 <code>libdemo.so</code> 从磁盘文件映射到 <code>4 KiB</code> 虚拟内存页，再到 <code>linker64</code> 重算指针、触发 CoW 与锁定 <code>RELRO</code></p>
+    </div>
+    <div class="controls">
+      <button type="button" class="btn btn-primary" id="btn-play">▶ 自动演示</button>
+      <button type="button" class="btn" id="btn-prev">◀ 上一步</button>
+      <button type="button" class="btn" id="btn-next">下一步 ▶</button>
+      <button type="button" class="btn" id="btn-reset">↺ 重置</button>
+      <label class="ctrl-select">基址 B
+        <select id="sel-bias" aria-label="选择 ASLR load_bias">
+          <option value="0x7000000000">0x7000000000 (示例基址)</option>
+          <option value="0x76a4c00000">0x76a4c00000 (ASLR #1)</option>
+          <option value="0x7b19200000">0x7b19200000 (ASLR #2)</option>
+        </select>
+      </label>
+      <button type="button" class="btn" id="btn-rand" title="随机生成页对齐 ASLR 加载基址">🎲 随机 ASLR</button>
+      <label class="ctrl-select">速度
+        <select id="sel-speed" aria-label="播放速度">
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.6">1.6×</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <nav class="stepper" id="stepper" aria-label="重定位加载阶段"></nav>
+
+  <section class="stage-wrap" id="stage-wrap">
+    <svg class="flow-svg" id="flow-svg" aria-hidden="true"></svg>
+
+    <!-- Column 1: Static ELF on Disk -->
+    <div class="col-card" id="col-disk">
+      <div class="col-head">
+        <h2>1. 磁盘静态 ELF 文件</h2>
+        <span>libdemo.so · ET_DYN</span>
+      </div>
+
+      <div class="elf-sec" id="elf-hdr">
+        <div class="elf-sec-top">
+          <span>ELF Header &amp; Program Headers</span>
+          <code>File +0x0000</code>
+        </div>
+        <div class="elf-sub">声明 <code>PT_LOAD</code> 映射段、<code>PT_DYNAMIC</code> 入口与 <code>PT_GNU_RELRO</code> 范围</div>
+      </div>
+
+      <div class="elf-sec" id="elf-ro">
+        <div class="elf-sec-top">
+          <span>只读元数据段 (PT_LOAD #0 · R)</span>
+          <code>vaddr 0x0000</code>
+        </div>
+        <div class="elf-sub">含符号表 <code>.dynsym</code> 与三张重定位账单：</div>
+        <div class="rela-list">
+          <div class="rela-item" id="rel-item-relr">
+            <span>.relr.dyn: off=0x3040</span>
+            <span>RELR (+B)</span>
+          </div>
+          <div class="rela-item" id="rel-item-rel">
+            <span>.rela.dyn[0]: off=0x2080</span>
+            <span>RELATIVE +0x1140</span>
+          </div>
+          <div class="rela-item" id="rel-item-glob">
+            <span>.rela.dyn[1]: off=0x2088</span>
+            <span>GLOB_DAT g_ext_cfg</span>
+          </div>
+          <div class="rela-item" id="rel-item-jump">
+            <span>.rela.plt[0]: off=0x3018</span>
+            <span>JUMP_SLOT puts</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="elf-sec" id="elf-text">
+        <div class="elf-sec-top">
+          <span>代码段 .plt / .text (PT_LOAD #1 · RX)</span>
+          <code>vaddr 0x1000</code>
+        </div>
+        <div class="elf-sub"><code>internal_fn</code> @ <code>0x1140</code> · <code>helper_fn</code> @ <code>0x1280</code><br/>采用 <code>ADRP + LDR</code> 相对寻址，文件字节永不修改</div>
+      </div>
+
+      <div class="elf-sec" id="elf-relro">
+        <div class="elf-sec-top">
+          <span>.data.rel.ro / .got (PT_LOAD #2 · RW)</span>
+          <code>vaddr 0x2000</code>
+        </div>
+        <div class="elf-sub">磁盘初值：<code>@0x2080 = 0x0</code>，<code>@0x2088 = 0x0</code>（待填槽位）</div>
+      </div>
+
+      <div class="elf-sec" id="elf-data">
+        <div class="elf-sec-top">
+          <span>.got.plt / .data (PT_LOAD #2 · RW)</span>
+          <code>vaddr 0x3000</code>
+        </div>
+        <div class="elf-sub">磁盘初值：<code>@0x3018 = 0x0</code>，<code>@0x3040 = 0x1280</code>（RELR 隐式加数）</div>
+      </div>
+    </div>
+
+    <!-- Column 2: Dynamic Linker Engine & External Library -->
+    <div class="col-card" id="col-linker">
+      <div class="col-head">
+        <h2>2. 动态链接器引擎</h2>
+        <span>/system/bin/linker64</span>
+      </div>
+
+      <div class="linker-box" id="linker-engine">
+        <div class="elf-sec-top">
+          <span>Bionic soinfo::relocate()</span>
+          <span class="badge b-lock" id="linker-phase-badge">IDLE</span>
+        </div>
+        <div class="kv-row">
+          <span>模块基址 B (load_bias)</span>
+          <code id="kv-bias">0x7000000000</code>
+        </div>
+        <div class="kv-row">
+          <span>当前记录 (r_type)</span>
+          <code id="kv-rtype">—</code>
+        </div>
+        <div class="kv-row">
+          <span>目标槽位 (rel_target)</span>
+          <code id="kv-target">—</code>
+        </div>
+        <div class="calc-screen" id="calc-screen"></div>
+      </div>
+
+      <div class="dep-box" id="dep-libc">
+        <div class="elf-sec-top">
+          <span>已加载依赖库：libc.so</span>
+          <code id="libc-base">Base 0x7100080000</code>
+        </div>
+        <div class="elf-sub">提供外部导出符号（经 <code>.gnu.hash</code> 查找）：</div>
+        <div class="sym-row" id="sym-cfg">
+          <span>g_ext_cfg (+0x4200)</span>
+          <code>0x7100084200</code>
+        </div>
+        <div class="sym-row" id="sym-puts">
+          <span>puts (+0x19a0)</span>
+          <code>0x71000819a0</code>
+        </div>
+      </div>
+    </div>
+
+    <!-- Column 3: Process 4 KiB Virtual Memory Pages -->
+    <div class="col-card" id="col-vm">
+      <div class="col-head">
+        <h2>3. 进程虚拟内存页（4 KiB Pages）</h2>
+        <span id="vm-summary">尚未映射</span>
+      </div>
+
+      <div class="vm-page is-unmapped" id="vm-p0">
+        <div class="vm-top">
+          <span class="vm-addr" id="p0-addr">Page 0 · 未映射</span>
+          <span class="badge b-unmap" id="p0-badge">Unmapped</span>
+        </div>
+        <div class="vm-desc">
+          <span>.dynsym / .relr.dyn / .rela.*</span>
+          <span id="p0-phys">无物理页</span>
+        </div>
+      </div>
+
+      <div class="vm-page is-unmapped" id="vm-p1">
+        <div class="vm-top">
+          <span class="vm-addr" id="p1-addr">Page 1 · 未映射</span>
+          <span class="badge b-unmap" id="p1-badge">Unmapped</span>
+        </div>
+        <div class="vm-desc">
+          <span>.plt / .text (internal_fn @ +0x140)</span>
+          <span id="p1-phys">无物理页</span>
+        </div>
+      </div>
+
+      <div class="vm-page is-unmapped" id="vm-p2">
+        <div class="vm-top">
+          <span class="vm-addr" id="p2-addr">Page 2 · 未映射</span>
+          <span class="badge b-unmap" id="p2-badge">Unmapped</span>
+        </div>
+        <div class="vm-desc">
+          <span>.data.rel.ro / .got (PT_GNU_RELRO)</span>
+          <span id="p2-phys">无物理页</span>
+        </div>
+        <div class="slot-grid">
+          <div class="slot-row" id="slot-2080" data-slot="rel">
+            <span id="slot-2080-addr">@ +0x2080 (.data.rel.ro)</span>
+            <span class="slot-val" id="slot-2080-val">未映射</span>
+          </div>
+          <div class="slot-row" id="slot-2088" data-slot="glob">
+            <span id="slot-2088-addr">@ +0x2088 (.got)</span>
+            <span class="slot-val" id="slot-2088-val">未映射</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="vm-page is-unmapped" id="vm-p3">
+        <div class="vm-top">
+          <span class="vm-addr" id="p3-addr">Page 3 · 未映射</span>
+          <span class="badge b-unmap" id="p3-badge">Unmapped</span>
+        </div>
+        <div class="vm-desc">
+          <span>.got.plt / .data (可写全局数据页)</span>
+          <span id="p3-phys">无物理页</span>
+        </div>
+        <div class="slot-grid">
+          <div class="slot-row" id="slot-3018" data-slot="jump">
+            <span id="slot-3018-addr">@ +0x3018 (.got.plt)</span>
+            <span class="slot-val" id="slot-3018-val">未映射</span>
+          </div>
+          <div class="slot-row" id="slot-3040" data-slot="relr">
+            <span id="slot-3040-addr">@ +0x3040 (.data · RELR)</span>
+            <span class="slot-val" id="slot-3040-val">未映射</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Bottom Inspector -->
+  <section class="inspector">
+    <div class="insp-card">
+      <div class="insp-head">
+        <h3 id="insp-title">阶段说明</h3>
+        <span id="insp-syscall">ELF Image</span>
+      </div>
+      <p class="step-narrative" id="insp-desc"></p>
+      <div class="code-strip" id="insp-code"></div>
+    </div>
+
+    <div class="insp-card">
+      <div class="insp-head">
+        <h3>64-bit 目标槽位小端字节检视（点击任意槽位切换）</h3>
+        <span id="byte-slot-meta">@ +0x2080</span>
+      </div>
+      <div class="slot-tabs" id="slot-tabs">
+        <button type="button" class="slot-tab" data-slot="relr">@+0x3040 RELR</button>
+        <button type="button" class="slot-tab is-active" data-slot="rel">@+0x2080 RELATIVE</button>
+        <button type="button" class="slot-tab" data-slot="glob">@+0x2088 GLOB_DAT</button>
+        <button type="button" class="slot-tab" data-slot="jump">@+0x3018 JUMP_SLOT</button>
+      </div>
+      <div class="byte-compare">
+        <div class="byte-row-wrap">
+          <span class="byte-row-label">Patch 前</span>
+          <div class="byte-cells" id="bytes-before"></div>
+        </div>
+        <div class="byte-row-wrap">
+          <span class="byte-row-label" id="bytes-after-label">Patch 后</span>
+          <div class="byte-cells is-after" id="bytes-after"></div>
+        </div>
+      </div>
+      <p class="byte-footnote" id="byte-note"></p>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const DIAGRAM_ID = 'elf-relocation-linker-demo';
+  const LIBC_BASE = 0x7100080000n;
+  const SYM_CFG = LIBC_BASE + 0x4200n;
+  const SYM_PUTS = LIBC_BASE + 0x19a0n;
+
+  const STEPS = [
+    { id: 0, short: '静态 ELF 文件', badge: 'DISK ELF', syscall: 'Static ELF on Disk' },
+    { id: 1, short: 'ASLR 预留空间', badge: 'RESERVE', syscall: 'mmap(PROT_NONE, 0x4000)' },
+    { id: 2, short: '按页 mmap 映射', badge: 'MMAP', syscall: 'mmap(MAP_FIXED | MAP_PRIVATE)' },
+    { id: 3, short: '解析 PT_DYNAMIC', badge: 'PRELINK', syscall: 'soinfo::prelink_image()' },
+    { id: 4, short: 'Patch #1 RELR', badge: 'DT_RELR', syscall: 'relocate_relr() · CoW Page 3' },
+    { id: 5, short: 'Patch #2 RELATIVE', badge: 'RELATIVE', syscall: 'plain_relocate() · CoW Page 2' },
+    { id: 6, short: 'Patch #3 GLOB_DAT', badge: 'GLOB_DAT', syscall: 'lookup_symbol("g_ext_cfg")' },
+    { id: 7, short: 'Patch #4 JUMP_SLOT', badge: 'JUMP_SLOT', syscall: 'lookup_symbol("puts")' },
+    { id: 8, short: 'RELRO 只读锁定', badge: 'RELRO LOCK', syscall: 'mprotect(Page 2, PROT_READ)' }
+  ];
+
+  let bias = 0x7000000000n;
+  let step = 5;
+  let progress = 0.62;
+  let initialPreview = true;
+  let playing = false;
+  let speed = 1;
+  let selectedSlot = 'rel';
+  let rafId = 0;
+  let lastTick = 0;
+
+  const $ = id => document.getElementById(id);
+  const hex = (v, pad = 0) => '0x' + v.toString(16).padStart(pad, '0');
+  const toLEBytes = val => {
+    const out = [];
+    let cur = BigInt(val);
+    for (let i = 0; i < 8; i++) {
+      out.push(Number(cur & 0xffn).toString(16).toUpperCase().padStart(2, '0'));
+      cur >>= 8n;
+    }
+    return out;
+  };
+
+  // Build stepper buttons
+  const stepperEl = $('stepper');
+  const stepButtons = STEPS.map((s, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'step-pill';
+    btn.innerHTML = `<span class="s-num">STEP ${idx}</span><span class="s-name">${s.short}</span><i class="s-bar"></i>`;
+    btn.addEventListener('click', () => {
+      initialPreview = false;
+      stopPlay();
+      step = idx;
+      progress = 1;
+      autoSelectSlotForStep(idx);
+      render();
+    });
+    stepperEl.appendChild(btn);
+    return btn;
+  });
+
+  function slotModel() {
+    return {
+      relr: {
+        key: 'relr',
+        label: '.data · DT_RELR',
+        off: 0x3040n,
+        before: 0x1280n,
+        after: bias + 0x1280n,
+        patchedAt: 4,
+        note: 'RELR 在编译期将隐式加数 0x1280 直接预存在目标槽位中；加载时原地累加 load_bias，首次写入触发 Page 3 写时复制（CoW）。'
+      },
+      rel: {
+        key: 'rel',
+        label: '.data.rel.ro · R_AARCH64_RELATIVE',
+        off: 0x2080n,
+        before: 0n,
+        after: bias + 0x1140n,
+        patchedAt: 5,
+        note: 'R_AARCH64_RELATIVE 无需查符号表，直接计算 B + r_addend (0x1140) 指向 Page 1 中的 internal_fn，首次写入触发 Page 2 的 CoW 私有页分配。'
+      },
+      glob: {
+        key: 'glob',
+        label: '.got · R_AARCH64_GLOB_DAT',
+        off: 0x2088n,
+        before: 0n,
+        after: SYM_CFG,
+        patchedAt: 6,
+        note: 'R_AARCH64_GLOB_DAT 从 libc.so 解析全局变量 g_ext_cfg 真实地址写入 .got。因 Page 2 在上一步已完成 CoW 私有化，本次直接写入无需再次拷贝页。'
+      },
+      jump: {
+        key: 'jump',
+        label: '.got.plt · R_AARCH64_JUMP_SLOT',
+        off: 0x3018n,
+        before: 0n,
+        after: SYM_PUTS,
+        patchedAt: 7,
+        note: 'R_AARCH64_JUMP_SLOT 将 libc.so 中 puts 入口写入 .got.plt；Page 1 只读 .plt 桩通过 ADRP + LDR X17 + BR X17 间接跳转，代码页零修改。'
+      }
+    };
+  }
+
+  function autoSelectSlotForStep(s) {
+    if (s === 4) selectedSlot = 'relr';
+    else if (s === 5) selectedSlot = 'rel';
+    else if (s === 6) selectedSlot = 'glob';
+    else if (s === 7) selectedSlot = 'jump';
+  }
+
+  function stepDetails(s, slots) {
+    const B = hex(bias);
+    switch (s) {
+      case 0:
+        return {
+          rtype: '尚未开始',
+          target: '—',
+          calc: `磁盘静态文件 libdemo.so (min_vaddr = 0x0)\n• 代码页偏移固定：internal_fn = 0x1140\n• 待填指针槽位：0x2080 / 0x2088 / 0x3018 均为 0x0`,
+          title: '阶段 0：磁盘上的静态 ELF 文件（加载前）',
+          desc: '编译期生成的 libdemo.so 只包含静态相对虚拟偏移（0x0000–0x3FFF）。凡是涉及绝对地址的全局指针、GOT 表项和函数跳转槽位均无法在编译期确定真实地址，编译器在 .relr.dyn / .rela.dyn / .rela.plt 中记下重定位账单。',
+          code: 'readelf -rW libdemo.so  # 查看待由动态链接器在加载期修正的重定位条目',
+          wires: []
+        };
+      case 1:
+        return {
+          rtype: 'ReserveAddressSpace',
+          target: `${hex(bias)} .. ${hex(bias + 0x4000n)}`,
+          calc: `内核 ASLR 选定起始地址：\nstart_addr = <span class="hl">${B}</span>\nload_bias  = start_addr - 0x0 = <span class="hl">${B}</span>`,
+          title: '阶段 1：预留连续虚拟地址空间并确定 ASLR load_bias',
+          desc: `linker64 先扫描所有 PT_LOAD 段计算总跨度（0x4000 = 16 KiB，共 4 个 4 KiB 页），调用匿名 mmap(PROT_NONE) 让内核通过 ASLR 随机挑选一块空闲虚拟地址区间，得出本次加载基址 B = ${B}。此时尚未分配任何物理内存页。`,
+          code: `void* start = mmap(nullptr, 0x4000, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);\nload_bias = reinterpret_cast<Elf64_Addr>(start) - min_vaddr; // ${B}`,
+          wires: [
+            { from: 'elf-hdr', to: 'linker-engine', color: '#1d6396', label: 'Phdr span 0x4000' }
+          ]
+        };
+      case 2:
+        return {
+          rtype: 'LoadSegments (mmap)',
+          target: 'Page 0 .. Page 3',
+          calc: `按 4 KiB 页边界映射文件段：\n• Page 0 (${hex(bias)}) ← R  共享文件页\n• Page 1 (${hex(bias + 0x1000n)}) ← RX 共享代码页\n• Page 2/3 ← RW MAP_PRIVATE (写前零拷贝)`,
+          title: '阶段 2：按页将静态 ELF 各段映射进虚拟内存（Page Cache 共享）',
+          desc: 'linker64 使用 MAP_FIXED | MAP_PRIVATE 将 ELF 文件的各个 PT_LOAD 段覆盖映射到预留的 4 个虚拟页上。注意：此刻即使是 RW 权限的 Page 2 和 Page 3，底层也依然直接指向内核 Page Cache 中的只读文件页（Shared Clean），在真正写入前不消耗私有物理页。',
+          code: `mmap((void*)(${B} + 0x0000), 0x1000, PROT_READ, MAP_FIXED|MAP_PRIVATE, fd, 0x0);\nmmap((void*)(${B} + 0x1000), 0x1000, PROT_READ|PROT_EXEC, MAP_FIXED|MAP_PRIVATE, fd, 0x1000);\nmmap((void*)(${B} + 0x2000), 0x2000, PROT_READ|PROT_WRITE, MAP_FIXED|MAP_PRIVATE, fd, 0x2000);`,
+          wires: [
+            { from: 'elf-ro', to: 'vm-p0', color: '#1d6396', label: 'mmap R' },
+            { from: 'elf-text', to: 'vm-p1', color: '#1d6396', label: 'mmap RX' },
+            { from: 'elf-relro', to: 'vm-p2', color: '#b8621b', label: 'mmap RW (CoW)' },
+            { from: 'elf-data', to: 'vm-p3', color: '#b8621b', label: 'mmap RW (CoW)' }
+          ]
+        };
+      case 3:
+        return {
+          rtype: 'PT_DYNAMIC 字典解析',
+          target: hex(bias + 0x0100n),
+          calc: `定位内存中的重定位表指针：\nrelr_     = B + DT_RELR   (Page 0)\nrela_     = B + DT_RELA   (Page 0)\nplt_rela_ = B + DT_JMPREL (Page 0)`,
+          title: '阶段 3：扫描 PT_DYNAMIC，提取重定位表与符号表运行期地址',
+          desc: 'linker64 在运行期完全不依赖 Section Header Table，而是读取 PT_DYNAMIC 数组中的 DT_RELR、DT_RELA、DT_JMPREL、DT_SYMTAB 标签，将它们的静态偏移加上 load_bias 后转化为指向 Page 0 的内存指针。',
+          code: `// bionic/linker/linker.cpp: soinfo::prelink_image()\ncase DT_RELA:   rela_ = reinterpret_cast<Elf64_Rela*>(load_bias + d->d_un.d_ptr);\ncase DT_JMPREL: plt_rela_ = reinterpret_cast<Elf64_Rela*>(load_bias + d->d_un.d_ptr);`,
+          wires: [
+            { from: 'vm-p0', to: 'linker-engine', color: '#087566', label: 'DT_RELR / DT_RELA / DT_JMPREL' }
+          ]
+        };
+      case 4:
+        return {
+          rtype: 'DT_RELR (相对位图)',
+          target: hex(bias + 0x3040n),
+          calc: `target = ${B} + 0x3040 = ${hex(bias + 0x3040n)}\n原槽位隐式加数 = 0x1280 (helper_fn)\n*target += B → <span class="hl">${hex(slots.relr.after)}</span>`,
+          title: '阶段 4：执行 DT_RELR 紧凑相对重定位（触发 Page 3 写时复制 CoW）',
+          desc: `soinfo::relocate() 首先执行最高效的 DT_RELR 位图循环。槽位 ${hex(bias + 0x3040n)} 中预先存放了编译期写入的内部偏移 0x1280；linker64 执行 *slot += B 时触发 Page 3 首次写缺页异常，内核分配私有物理页（Private Dirty）并写入运行期指针 ${hex(slots.relr.after)}。`,
+          code: `Elf64_Addr* slot = reinterpret_cast<Elf64_Addr*>(${B} + 0x3040);\n*slot += ${B}; // 0x1280 -> ${hex(slots.relr.after)} (Page 3 CoW -> Private_Dirty)`,
+          wires: [
+            { from: 'rel-item-relr', to: 'linker-engine', color: '#1d6396', label: 'RELR @0x3040' },
+            { from: 'linker-engine', to: 'slot-3040', color: '#be2e63', label: `STR ${hex(slots.relr.after)} ⚡CoW` }
+          ]
+        };
+      case 5:
+        return {
+          rtype: 'R_AARCH64_RELATIVE (1027)',
+          target: hex(bias + 0x2080n),
+          calc: `target = B + 0x2080 = ${hex(bias + 0x2080n)}\nresult = B + r_addend (0x1140)\n       = <span class="hl">${hex(slots.rel.after)}</span>`,
+          title: '阶段 5：Patch R_AARCH64_RELATIVE（修正内部指针，触发 Page 2 CoW）',
+          desc: `处理 .rela.dyn[0]：r_sym == 0 无需查符号表，直接将基址 B 与显式加数 r_addend (0x1140，即 Page 1 中 internal_fn 的偏移) 相加得到 ${hex(slots.rel.after)}。向 Page 2 的 +0x2080 槽位首次执行 STR 写入，触发内核 CoW 为 Page 2 分配本进程独享的物理页。`,
+          code: `// r_offset = 0x2080, r_info = R_AARCH64_RELATIVE (1027), r_addend = 0x1140\n*(Elf64_Addr*)(${B} + 0x2080) = ${B} + 0x1140; // -> ${hex(slots.rel.after)}`,
+          wires: [
+            { from: 'rel-item-rel', to: 'linker-engine', color: '#b8621b', label: 'r_addend=0x1140' },
+            { from: 'linker-engine', to: 'slot-2080', color: '#be2e63', label: `STR ${hex(slots.rel.after)} ⚡CoW` }
+          ]
+        };
+      case 6:
+        return {
+          rtype: 'R_AARCH64_GLOB_DAT (1025)',
+          target: hex(bias + 0x2088n),
+          calc: `查符号 "g_ext_cfg" → libc.so + 0x4200\nS = <span class="hl-amber">${hex(SYM_CFG)}</span>, A = 0\nresult = S + A = <span class="hl">${hex(SYM_CFG)}</span>`,
+          title: '阶段 6：Patch R_AARCH64_GLOB_DAT（跨库符号查找 + 同页直接写入）',
+          desc: `处理 .rela.dyn[1]：r_sym 指向符号 "g_ext_cfg"。linker64 在已加载的依赖库 libc.so 中通过 .gnu.hash 查得其实时地址 S = ${hex(SYM_CFG)}，写入 Page 2 的 .got 槽位 (+0x2088)。注意：由于 Page 2 在上一步已完成 CoW 私有化，本次写入直接命中可写私有页，不再产生缺页异常！`,
+          code: `Elf64_Addr S = lookup_symbol("g_ext_cfg"); // libc.so: ${hex(SYM_CFG)}\n*(Elf64_Addr*)(${B} + 0x2088) = S + 0;     // 直接写入已私有化的 Page 2`,
+          wires: [
+            { from: 'rel-item-glob', to: 'linker-engine', color: '#b8621b', label: 'sym="g_ext_cfg"' },
+            { from: 'dep-libc', to: 'linker-engine', color: '#6443a3', label: `S=${hex(SYM_CFG)}` },
+            { from: 'linker-engine', to: 'slot-2088', color: '#087566', label: `STR ${hex(SYM_CFG)}` }
+          ]
+        };
+      case 7:
+        return {
+          rtype: 'R_AARCH64_JUMP_SLOT (1026)',
+          target: hex(bias + 0x3018n),
+          calc: `查函数符号 "puts" → libc.so + 0x19a0\nS = <span class="hl-amber">${hex(SYM_PUTS)}</span>\n写入 .got.plt → <span class="hl">${hex(SYM_PUTS)}</span>`,
+          title: '阶段 7：Patch R_AARCH64_JUMP_SLOT（完成 PLT 外部函数跳转绑定）',
+          desc: `处理 .rela.plt[0]：Android Bionic 默认采用立即绑定（BIND_NOW），在加载期一次性查出 libc.so 中 puts 的入口地址 ${hex(SYM_PUTS)} 并填入 Page 3 的 .got.plt 槽位 (+0x3018)。此后 Page 1 中的 .plt 只读桩代码只需读取该槽位并 BR X17 即可跳转，全程不修改代码段一字节。`,
+          code: `Elf64_Addr S = lookup_symbol("puts");      // libc.so: ${hex(SYM_PUTS)}\n*(Elf64_Addr*)(${B} + 0x3018) = S;         // .plt 桩通过 LDR X17, [.got.plt] 跳转`,
+          wires: [
+            { from: 'rel-item-jump', to: 'linker-engine', color: '#b8621b', label: 'sym="puts"' },
+            { from: 'dep-libc', to: 'linker-engine', color: '#6443a3', label: `S=${hex(SYM_PUTS)}` },
+            { from: 'linker-engine', to: 'slot-3018', color: '#087566', label: `STR ${hex(SYM_PUTS)}` }
+          ]
+        };
+      default:
+        return {
+          rtype: 'ProtectRelro · 完成',
+          target: `${hex(bias + 0x2000n)} (4 KiB)`,
+          calc: `mprotect(${hex(bias + 0x2000n)}, 0x1000, PROT_READ)\n• Page 1 (.text): RX 跨进程共享干净页\n• Page 2 (.got):  RO 私有锁定页 🔒`,
+          title: '阶段 8：激活 PT_GNU_RELRO 只读保护，重定位全部完成',
+          desc: '所有重定位账单填完后，linker64 对 PT_GNU_RELRO 覆盖的 Page 2（含 .data.rel.ro 虚表与 .got）调用 mprotect 降权为纯只读 PROT_READ：既保留了本进程专属的重定位指针，又彻底阻断了运行期篡改 GOT 表的内存攻击；随后执行 .init_array 构造函数并移交控制权。',
+          code: `mprotect((void*)(${B} + 0x2000), 0x1000, PROT_READ); // RW -> RO (RELRO Locked)\ncall_constructors(); // 移交程序正常执行`,
+          wires: [
+            { from: 'linker-engine', to: 'vm-p2', color: '#087566', label: 'mprotect(PROT_READ) 🔒' }
+          ]
+        };
+    }
+  }
+
+  function renderByteCells(container, bytes, refBytes) {
+    container.innerHTML = '';
+    bytes.forEach((b, idx) => {
+      const cell = document.createElement('div');
+      const changed = refBytes && b !== refBytes[idx];
+      cell.className = 'byte-cell' + (changed ? ' changed' : '');
+      cell.innerHTML = `<small>+${idx}</small>${b}`;
+      container.appendChild(cell);
+    });
+  }
+
+  let currentWires = [];
+
+  function drawWires(wires, prog) {
+    const svg = $('flow-svg');
+    const stageRect = $('stage-wrap').getBoundingClientRect();
+    if (stageRect.width < 900 || !wires.length) {
+      svg.innerHTML = '';
+      return;
+    }
+    svg.setAttribute('viewBox', `0 0 ${stageRect.width} ${stageRect.height}`);
+    svg.innerHTML = '';
+    const ns = 'http://www.w3.org/2000/svg';
+
+    wires.forEach((w, i) => {
+      const fromEl = $(w.from);
+      const toEl = $(w.to);
+      if (!fromEl || !toEl) return;
+      const r1 = fromEl.getBoundingClientRect();
+      const r2 = toEl.getBoundingClientRect();
+
+      const goRight = r1.left <= r2.left;
+      const x1 = (goRight ? r1.right : r1.left) - stageRect.left;
+      const y1 = (r1.top + r1.height / 2) - stageRect.top;
+      const x2 = (goRight ? r2.left : r2.right) - stageRect.left;
+      const y2 = (r2.top + r2.height / 2) - stageRect.top;
+      const dx = Math.max(38, Math.abs(x2 - x1) * 0.46);
+      const c1x = goRight ? x1 + dx : x1 - dx;
+      const c2x = goRight ? x2 - dx : x2 + dx;
+      const d = `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`;
+
+      const bgPath = document.createElementNS(ns, 'path');
+      bgPath.setAttribute('d', d);
+      bgPath.setAttribute('class', 'wire-bg');
+      bgPath.setAttribute('stroke', w.color);
+      svg.appendChild(bgPath);
+
+      const livePath = document.createElementNS(ns, 'path');
+      livePath.setAttribute('d', d);
+      livePath.setAttribute('class', 'wire-live');
+      livePath.setAttribute('stroke', w.color);
+      svg.appendChild(livePath);
+
+      const total = livePath.getTotalLength();
+      const t = playing ? ((prog + i * 0.18) % 1) : 0.62;
+      const pt = livePath.getPointAtLength(total * Math.max(0.08, Math.min(0.92, t)));
+
+      const dot = document.createElementNS(ns, 'circle');
+      dot.setAttribute('cx', pt.x);
+      dot.setAttribute('cy', pt.y);
+      dot.setAttribute('r', '5');
+      dot.setAttribute('fill', w.color);
+      dot.setAttribute('stroke', '#ffffff');
+      dot.setAttribute('stroke-width', '1.6');
+      svg.appendChild(dot);
+
+      const mid = livePath.getPointAtLength(total * 0.5);
+      const ly = mid.y - 12 + (i % 2 === 1 ? 22 : 0);
+      const labelW = Math.max(64, w.label.length * 7.1 + 14);
+
+      const rect = document.createElementNS(ns, 'rect');
+      rect.setAttribute('x', mid.x - labelW / 2);
+      rect.setAttribute('y', ly - 9.5);
+      rect.setAttribute('width', labelW);
+      rect.setAttribute('height', 19);
+      rect.setAttribute('class', 'wire-label-bg');
+      rect.setAttribute('fill', w.color);
+      svg.appendChild(rect);
+
+      const txt = document.createElementNS(ns, 'text');
+      txt.setAttribute('x', mid.x);
+      txt.setAttribute('y', ly);
+      txt.setAttribute('class', 'wire-label-txt');
+      txt.setAttribute('fill', '#ffffff');
+      txt.textContent = w.label;
+      svg.appendChild(txt);
+    });
+  }
+
+  function render() {
+    const slots = slotModel();
+    const info = stepDetails(step, slots);
+    currentWires = info.wires;
+
+    // Stepper state
+    stepButtons.forEach((btn, idx) => {
+      btn.classList.toggle('is-active', idx === step);
+      btn.classList.toggle('is-done', idx < step);
+      const bar = btn.querySelector('.s-bar');
+      bar.style.width = idx < step ? '100%' : idx === step ? `${Math.round((playing ? progress : 1) * 100)}%` : '0%';
+    });
+
+    $('btn-prev').disabled = step === 0;
+    $('btn-next').disabled = step === STEPS.length - 1;
+    $('btn-play').textContent = playing ? '⏸ 暂停' : (step === STEPS.length - 1 ? '↻ 重新播放' : '▶ 自动演示');
+
+    // Disk highlights
+    $('elf-hdr').classList.toggle('is-hot', step === 1);
+    $('elf-ro').classList.toggle('is-hot', step === 2 || step === 3);
+    $('elf-text').classList.toggle('is-hot', step === 2);
+    $('elf-relro').classList.toggle('is-hot', step === 2);
+    $('elf-data').classList.toggle('is-hot', step === 2);
+
+    const relMap = [
+      ['rel-item-relr', 4],
+      ['rel-item-rel', 5],
+      ['rel-item-glob', 6],
+      ['rel-item-jump', 7]
+    ];
+    relMap.forEach(([id, at]) => {
+      const el = $(id);
+      el.classList.toggle('is-active', step === at);
+      el.classList.toggle('is-done', step > at);
+    });
+
+    // Linker center box
+    $('linker-phase-badge').textContent = STEPS[step].badge;
+    $('linker-engine').classList.toggle('is-busy', step >= 1 && step <= 8);
+    $('kv-bias').textContent = hex(bias);
+    $('kv-rtype').textContent = info.rtype;
+    $('kv-target').textContent = info.target;
+    $('calc-screen').innerHTML = info.calc.replace(/\n/g, '<br/>');
+
+    // External libc box
+    $('dep-libc').classList.toggle('is-hot', step === 6 || step === 7);
+    $('sym-cfg').classList.toggle('is-hit', step === 6);
+    $('sym-puts').classList.toggle('is-hit', step === 7);
+
+    // VM Pages
+    const reserved = step >= 1;
+    const mapped = step >= 2;
+    $('vm-summary').textContent = !reserved ? '尚未映射'
+      : !mapped ? `已预留 ${hex(bias)}..${hex(bias + 0x4000n)}`
+      : step === 8 ? '2 页共享干净页 + 2 页 CoW 私有页（RELRO 已锁定）'
+      : '4 个 4 KiB 虚拟页已建立映射';
+
+    const pageDefs = [
+      { id: 0, off: 0x0000n, prot: mapped ? 'r--p · Shared' : (reserved ? '---p · Reserved' : 'Unmapped'), cls: mapped ? 'b-ro' : 'b-unmap', phys: mapped ? '共享文件页 (Page Cache)' : (reserved ? '仅预留 VMA' : '无物理页') },
+      { id: 1, off: 0x1000n, prot: mapped ? 'r-xp · Shared' : (reserved ? '---p · Reserved' : 'Unmapped'), cls: mapped ? 'b-ro' : 'b-unmap', phys: mapped ? '共享代码页 (0 字节修改)' : (reserved ? '仅预留 VMA' : '无物理页') },
+      {
+        id: 2, off: 0x2000n,
+        prot: !mapped ? (reserved ? '---p · Reserved' : 'Unmapped')
+          : step >= 8 ? 'r--p · RELRO 🔒'
+          : step >= 5 ? 'rw-p · Private Dirty' : 'rw-p · CoW Armed',
+        cls: !mapped ? 'b-unmap' : step >= 8 ? 'b-lock' : step >= 5 ? 'b-cow' : 'b-rw',
+        phys: !mapped ? (reserved ? '仅预留 VMA' : '无物理页')
+          : step >= 8 ? '私有脏页 (已 mprotect 锁只读)'
+          : step >= 5 ? '⚡ CoW 私有物理页 (Private_Dirty)' : '写前共享文件页 (0 拷贝)'
+      },
+      {
+        id: 3, off: 0x3000n,
+        prot: !mapped ? (reserved ? '---p · Reserved' : 'Unmapped')
+          : step >= 4 ? 'rw-p · Private Dirty' : 'rw-p · CoW Armed',
+        cls: !mapped ? 'b-unmap' : step >= 4 ? 'b-cow' : 'b-rw',
+        phys: !mapped ? (reserved ? '仅预留 VMA' : '无物理页')
+          : step >= 4 ? '⚡ CoW 私有物理页 (Private_Dirty)' : '写前共享文件页 (0 拷贝)'
+      }
+    ];
+
+    pageDefs.forEach(p => {
+      const card = $(`vm-p${p.id}`);
+      card.classList.toggle('is-unmapped', !mapped);
+      card.classList.toggle('is-mapped', mapped);
+      card.classList.toggle('is-target', (p.id === 3 && (step === 4 || step === 7)) || (p.id === 2 && (step === 5 || step === 6)));
+      card.classList.toggle('is-locked', p.id === 2 && step === 8);
+      $(`p${p.id}-addr`).textContent = reserved ? `Page ${p.id} · ${hex(bias + p.off)}` : `Page ${p.id} · 未映射`;
+      const badge = $(`p${p.id}-badge`);
+      badge.className = `badge ${p.cls}`;
+      badge.textContent = p.prot;
+      $(`p${p.id}-phys`).textContent = p.phys;
+    });
+
+    // Update 4 target slots
+    const slotDomMap = [
+      ['slot-3040', slots.relr],
+      ['slot-2080', slots.rel],
+      ['slot-2088', slots.glob],
+      ['slot-3018', slots.jump]
+    ];
+    slotDomMap.forEach(([domId, sObj]) => {
+      const row = $(domId);
+      const isPatching = step === sObj.patchedAt;
+      const isPatched = step >= sObj.patchedAt;
+      row.classList.toggle('is-patching', isPatching);
+      row.classList.toggle('is-patched', isPatched && !isPatching);
+      row.classList.toggle('is-selected', selectedSlot === sObj.key);
+      $(`${domId}-addr`).textContent = mapped ? `${hex(bias + sObj.off)} (+${hex(sObj.off)})` : `@ +${hex(sObj.off)}`;
+      $(`${domId}-val`).textContent = !mapped ? '未映射'
+        : isPatched ? hex(sObj.after) : `${hex(sObj.before)} (待修正)`;
+    });
+
+    // Bottom Inspector narrative
+    $('insp-title').textContent = info.title;
+    $('insp-syscall').textContent = STEPS[step].syscall;
+    $('insp-desc').textContent = info.desc;
+    $('insp-code').textContent = info.code;
+
+    // 8-byte inspector
+    const curSlot = slots[selectedSlot];
+    const curPatched = step >= curSlot.patchedAt;
+    document.querySelectorAll('.slot-tab').forEach(t => {
+      t.classList.toggle('is-active', t.dataset.slot === selectedSlot);
+    });
+    $('byte-slot-meta').textContent = `${hex(bias + curSlot.off)} · ${curSlot.label}`;
+    const beforeBytes = toLEBytes(curSlot.before);
+    const afterBytes = toLEBytes(curPatched ? curSlot.after : curSlot.before);
+    renderByteCells($('bytes-before'), beforeBytes, null);
+    const afterWrap = $('bytes-after');
+    afterWrap.classList.toggle('is-patched', curPatched);
+    $('bytes-after-label').textContent = curPatched ? '当前内存' : '当前(未改)';
+    renderByteCells(afterWrap, afterBytes, beforeBytes);
+    $('byte-note').textContent = curSlot.note;
+
+    drawWires(currentWires, progress);
+    notifyHeight();
+  }
+
+  function stopPlay() {
+    playing = false;
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = 0;
+    lastTick = 0;
+  }
+
+  function loop(now) {
+    if (!playing) return;
+    const dt = lastTick ? Math.min(100, now - lastTick) : 16;
+    lastTick = now;
+    progress += (dt * speed) / 2800;
+    if (progress >= 1) {
+      if (step < STEPS.length - 1) {
+        step += 1;
+        progress = 0;
+        autoSelectSlotForStep(step);
+      } else {
+        progress = 1;
+        stopPlay();
+      }
+    }
+    render();
+    if (playing) rafId = requestAnimationFrame(loop);
+  }
+
+  function startPlay() {
+    if (initialPreview || step === STEPS.length - 1) {
+      step = 0;
+      initialPreview = false;
+    }
+    progress = 0;
+    autoSelectSlotForStep(step);
+    playing = true;
+    lastTick = 0;
+    render();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  $('btn-play').addEventListener('click', () => {
+    if (playing) { stopPlay(); render(); }
+    else startPlay();
+  });
+  $('btn-prev').addEventListener('click', () => {
+    initialPreview = false;
+    stopPlay();
+    if (step > 0) step -= 1;
+    progress = 1;
+    autoSelectSlotForStep(step);
+    render();
+  });
+  $('btn-next').addEventListener('click', () => {
+    initialPreview = false;
+    stopPlay();
+    if (step < STEPS.length - 1) step += 1;
+    progress = 1;
+    autoSelectSlotForStep(step);
+    render();
+  });
+  $('btn-reset').addEventListener('click', () => {
+    initialPreview = false;
+    stopPlay();
+    step = 0;
+    progress = 0;
+    selectedSlot = 'rel';
+    render();
+  });
+  $('sel-speed').addEventListener('change', e => {
+    speed = Number(e.target.value) || 1;
+  });
+  $('sel-bias').addEventListener('change', e => {
+    bias = BigInt(e.target.value);
+    render();
+  });
+  $('btn-rand').addEventListener('click', () => {
+    const rand20 = BigInt(Math.floor(Math.random() * 0x8ffff) + 0x10000);
+    bias = (0x7000000000n) + (rand20 << 12n);
+    const sel = $('sel-bias');
+    const valStr = hex(bias);
+    let customOpt = sel.querySelector('option[data-custom="1"]');
+    if (!customOpt) {
+      customOpt = document.createElement('option');
+      customOpt.dataset.custom = '1';
+      sel.appendChild(customOpt);
+    }
+    customOpt.value = valStr;
+    customOpt.textContent = `${valStr} (随机 ASLR)`;
+    sel.value = valStr;
+    if (step < 4) {
+      step = 5;
+      progress = 1;
+      selectedSlot = 'rel';
+    }
+    render();
+  });
+
+  document.querySelectorAll('[data-slot]').forEach(el => {
+    el.addEventListener('click', () => {
+      selectedSlot = el.dataset.slot;
+      render();
+    });
+  });
+
+  window.addEventListener('resize', () => drawWires(currentWires, progress));
+
+  // embed.js height sync protocol for Ethen's Lab Hugo theme
+  function notifyHeight() {
+    if (window.parent === window) return;
+    const h = Math.ceil($('demo-root').getBoundingClientRect().height);
+    const targetOrigin = window.location.origin && window.location.origin !== 'null' ? window.location.origin : '*';
+    try {
+      window.parent.postMessage({ type: `${DIAGRAM_ID}-height`, height: h }, targetOrigin);
+    } catch (_) {}
+  }
+
+  window.addEventListener('message', event => {
+    if (event.data && event.data.type === `${DIAGRAM_ID}-request-height`) {
+      notifyHeight();
+    }
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(notifyHeight).observe($('demo-root'));
+  }
+
+  // Start at Step 5 by default if reduced motion, otherwise show Step 0 and let user play or auto-advance
+  render();
+})();
+</script>
+</body>
+</html>
