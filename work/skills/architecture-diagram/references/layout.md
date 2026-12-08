@@ -99,11 +99,11 @@
 
 | 关系 | 色值 | 线型 / 宽度 |
 | --- | --- | --- |
-| Dependency | `#5f6368` | Thin solid / 1.5 |
-| Call / control / IPC | `#356dc9` | Solid / 1.8 |
-| Data / pixels | `#237a44` | Solid / 2.6 |
-| Notification / doorbell / IRQ | `#356dc9` | Dotted `3 5` / 1.8 |
-| Configuration / allocation | `#5f6368` | Dashed `6 5` / 1.5 |
+| Dependency | `#64748b` | Thin solid / 1.5 |
+| Call / control / IPC | `#2563eb` | Solid / 1.8 |
+| Data / pixels | `#0d9668` | Solid / 2.6 |
+| Notification / doorbell / IRQ | `#2563eb` | Dotted `3 5` / 1.8 |
+| Configuration / allocation | `#64748b` | Dashed `6 5` / 1.5 |
 
 `MUST`：配置线不表示每次数据必经路径。控制和数据共享端点不等于相同传输机制。
 
@@ -128,7 +128,7 @@
 
 ## Purpose-specific node colors
 
-- **Technical (default)**：使用模板的中性软件色、低对比容器和硬件 / 内存灰；不要求来源数据。
+- **Technical (default)**：使用模板的清透天青软件色、纯白/浅冷白递进容器、冰靛蓝共享内存与冷银灰物理硬件；不要求来源数据。
 - **Origin**：`oem` 蓝 `#4285F4`、`native` 绿 `#34A853`、`vendor` 黄 `#FBBC04`；来源未知中性。节点文字使用深色，容器不使用来源色。
 - **Responsibility**：模型声明单一责任维度及本图责任方 → 颜色映射；每种颜色只表示一个已使用责任方，图例必须说明该维度。默认类别映射为 OEM 蓝、Tier1 黄、SoC Vendor 紫、OS Vendor 绿、Other 青；多个同类别责任方使用不同的预置 paletteKey，不能直接拿 origin 字段代替责任证据。
 

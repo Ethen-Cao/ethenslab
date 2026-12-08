@@ -84,7 +84,7 @@ for (Elf64_Relr entry : relr_entries) {
 > [!TIP]
 > 在排查第三方预编译 `.so`（尤其是未传 `--pack-dyn-relocs=relr` 的外部工具链产物）时，常会看到 `.rela.dyn` 中存有数万条原始 `24 B` 的 `R_AARCH64_RELATIVE` 记录，每次进程加载都会触发数万次通用重定位解析与密集写操作。
 
-### 3.3 AArch64（ARM64）核心重定位种类与计算公式速查表
+### 3.3 AArch64（ARM64）核心重定位种类与计算公式速查表 {#aarch64-reloc-table}
 
 设符号含义如下：
 - **`B`（`load_bias`）**：当前模块实际映射起始地址与 ELF 静态最低页对齐 `p_vaddr` 的差值（运行期基址偏移）。
@@ -94,17 +94,17 @@ for (Elf64_Relr entry : relr_entries) {
 
 #### 表 A：AArch64 动态重定位种类速查表（以 Android Bionic `linker64` 为主，兼顾通用 ELF ABI）
 
-| 重定位类型名称 | `r_type` 数值 | 地址计算公式 | 是否查符号表（`r_sym`） | Patch 目标区域 | 核心作用与平台行为说明 |
-| --- | --- | --- | --- | --- | --- |
-| **`R_AARCH64_NONE`** | `0` (`0x0`) | 无操作 | 否 | 无 | 占位符或链接器裁剪废弃后的空记录，`linker64` 直接跳过 |
-| **`R_AARCH64_RELATIVE`** | `1027` (`0x403`) | `B + A` | **否**（`r_sym == 0`） | `.data.rel.ro`、`.data`、`.got`、`.init_array`、`.fini_array` | **占比最高（常占 80%~99%）**。修正指向**本模块内部**函数、字符串常量、全局变量的绝对指针，例如 C++ `vtable` 虚函数表、全局 `struct` 中的函数回调表、`static void (*fn)() = &foo;` |
-| **`R_AARCH64_GLOB_DAT`** | `1025` (`0x401`) | `S + A` | **是** | `.got`（属 `RELRO` 区） | 解析跨模块（或可被外部符号介入的）**全局变量地址**及取地址的外部函数指针，将其真实运行期地址填入本模块的 GOT 表项 |
-| **`R_AARCH64_JUMP_SLOT`** | `1026` (`0x402`) | `S + A`（通常 `A = 0`） | **是** | `.got.plt`（Android 上并入 `RELRO` 区） | **外部函数调用绑定**。代码通过 `.plt` 桩间接读取 `.got.plt` 槽位并 `BR X17` 跳转；`linker64` 在加载期将目标函数（如 `libc.so` 的 `puts`）入口写入该槽位 |
-| **`R_AARCH64_ABS64`** | `257` (`0x101`) | `S + A` | **是** | `.data`、`.data.rel.ro` | 直接在全局数据结构中用**外部符号地址 + 常量偏移**做静态初始化，例如 `extern int ext_arr[]; int *p = &ext_arr[4];`（此时 `A = 16`） |
-| **`R_AARCH64_IRELATIVE`** | `1032` (`0x408`) | `(*(fn*)(B + A))(hwcap, ...)` | **否** | `.got.plt` / `.got` | **GNU IFUNC 多版本函数分发**。加载时调用位于 `B + A` 的 `resolver` 解析函数（可根据 CPU 特性选择 `SVE` / `NEON` / 标量实现），将其返回的函数地址写入目标槽位 |
-| **`R_AARCH64_TLS_TPREL64`**<br/>*(Bionic 亦称 `TLS_TPREL`)* | `1030` (`0x406`) | `S_tls + A + (mod.static_offset - tls_tp_base)` | 视局部/全局而定 | `.got` | **静态线程局部存储（Static TLS）**。`mod.static_offset - tls_tp_base` 为目标模块静态 TLS 块相对于硬件线程寄存器 `TPIDR_EL0`（`TP`）的基址偏移；最终写入值为目标 `thread_local` 变量运行期地址相对于 `TPIDR_EL0` 的字节偏移 |
-| **`R_AARCH64_TLSDESC`** | `1031` (`0x407`) | 填入 `{resolver_fn, arg}` 双字描述符（`16 B`） | 视局部/全局而定 | `.got`（连续两个 `8 B` 槽位） | **AArch64 默认动态 TLS 描述符机制**：支持 `dlopen` 动态加载含 `thread_local` / `__thread` 变量的共享库 |
-| **`R_AARCH64_COPY`**<br/>*(仅 Linux `ET_EXEC`，Bionic 不支持)* | `1024` (`0x400`) | `memcpy(target, S, sym.st_size)` | **是** | 非 PIE 可执行文件（`ET_EXEC`）的 `.bss` | 传统 Linux/glibc 下供非 PIE 主程序直接访问共享库导出全局变量的兼容重定位。**Android 仅支持 PIE，Bionic `linker64` 显式拒绝该类型（报 `COPY relocations are not supported` 并直接加载失败）** |
+| 重定位类型名称 | `r_type` 数值 | 地址计算公式 | 是否查符号表（`r_sym`） | Patch 目标区域 | 核心作用与平台行为说明 | 代码示例 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`R_AARCH64_NONE`** | `0` (`0x0`) | 无操作 | 否 | 无 | 占位符或链接器裁剪废弃后的空记录，`linker64` 直接跳过 | [7.1](#ex-none) |
+| **`R_AARCH64_RELATIVE`** | `1027` (`0x403`) | `B + A` | **否**（`r_sym == 0`） | `.data.rel.ro`、`.data`、`.got`、`.init_array`、`.fini_array` | **占比最高（常占 80%~99%）**。修正指向**本模块内部**函数、字符串常量、全局变量的绝对指针，例如 C++ `vtable` 虚函数表、全局 `struct` 中的函数回调表 | [7.2](#ex-relative) |
+| **`R_AARCH64_GLOB_DAT`** | `1025` (`0x401`) | `S + A` | **是** | `.got`（属 `RELRO` 区） | 解析跨模块（或可被外部符号介入的）**全局变量地址**及取地址的外部函数指针，将其真实运行期地址填入本模块的 GOT 表项 | [7.3](#ex-glob-dat) |
+| **`R_AARCH64_JUMP_SLOT`** | `1026` (`0x402`) | `S + A`（通常 `A = 0`） | **是** | `.got.plt`（Android 上并入 `RELRO` 区） | **外部函数调用绑定**。代码通过 `.plt` 桩间接读取 `.got.plt` 槽位并 `BR X17` 跳转；`linker64` 在加载期将目标函数（如 `libc.so` 的 `puts`）入口写入该槽位 | [7.4](#ex-jump-slot) |
+| **`R_AARCH64_ABS64`** | `257` (`0x101`) | `S + A` | **是** | `.data`、`.data.rel.ro` | 直接在全局数据结构中用**外部符号地址 + 常量偏移**做静态初始化，例如 `extern int ext_arr[]; int *p = &ext_arr[4];`（此时 `A = 16`） | [7.5](#ex-abs64) |
+| **`R_AARCH64_IRELATIVE`** | `1032` (`0x408`) | `(*(fn*)(B + A))(hwcap, arg)` | **否** | `.got.plt` / `.got` | **GNU IFUNC 多版本函数分发**。加载时调用位于 `B + A` 的 `resolver` 解析函数（可根据 CPU 特性选择 `SVE` / `NEON` / 标量实现），将其返回的函数地址写入目标槽位 | [7.6](#ex-irelative) |
+| **`R_AARCH64_TLS_TPREL64`**<br/>*(Bionic 亦称 `TLS_TPREL`)* | `1030` (`0x406`) | `S_tls + A + (mod.static_offset - tls_tp_base)` | 视局部/全局而定 | `.got` | **静态线程局部存储（Static TLS）**。`mod.static_offset - tls_tp_base` 为目标模块静态 TLS 块相对于硬件线程寄存器 `TPIDR_EL0`（`TP`）的基址偏移；最终写入值为目标 `thread_local` 变量运行期地址相对于 `TPIDR_EL0` 的字节偏移 | [7.7](#ex-tls-tprel64) |
+| **`R_AARCH64_TLSDESC`** | `1031` (`0x407`) | 填入 `{resolver_fn, arg}` 双字描述符（`16 B`） | 视局部/全局而定 | `.got`（连续两个 `8 B` 槽位） | **AArch64 默认动态 TLS 描述符机制**：支持 `dlopen` 动态加载含 `thread_local` / `__thread` 变量的共享库 | [7.8](#ex-tlsdesc) |
+| **`R_AARCH64_COPY`**<br/>*(仅 Linux `ET_EXEC`，Bionic 不支持)* | `1024` (`0x400`) | `memcpy(target, S, sym.st_size)` | **是** | 非 PIE 可执行文件（`ET_EXEC`）的 `.bss` | 传统 Linux/glibc 下供非 PIE 主程序直接访问共享库导出全局变量的兼容重定位。**Android 仅支持 PIE，Bionic `linker64` 显式拒绝该类型（报 `COPY relocations are not supported` 并直接加载失败）** | [7.9](#ex-copy) |
 
 #### 表 B（对照理解）：为什么 `.text` 代码段不需要运行期重定位？（常见静态编译期重定位）
 
@@ -202,3 +202,219 @@ flowchart LR
 | **列出全部动态重定位明细** | `llvm-readelf -rW libxxx.so` | 逐行输出 `.relr.dyn`、`.rela.dyn`、`.rela.plt` 的 `Offset`、`Info`、`Type`（如 `R_AARCH64_RELATIVE`）、符号名与 `+ Addend` |
 | **对照反汇编查看 `.plt` / `.got` 寻址指令** | `llvm-objdump -d -R libxxx.so` | 观察 `.text` 中的 `adrp` + `ldr` 如何指向 `.got` 偏移，以及 `.plt` 桩如何加载 `.got.plt` 槽位并执行 `br x17` |
 | **实机核验运行期 `load_bias` 与 CoW 私有脏页数** | `cat /proc/<pid>/smaps`（筛选目标 `.so`） | 当 ELF 最低 `PT_LOAD.p_vaddr == 0` 时（常规 `.so` 均满足），首段映射起始地址 `map_start` 即等于 `load_bias`（通用公式为 `map_start - page_start(min p_vaddr)`）；观察 `r--p`（原 `RELRO` 区）与 `rw-p` 段的 **`Private_Dirty`** 大小，其页数即对应被 `linker64` 重定位 Patch 及业务写入实际私有化的物理页数 |
+
+
+---
+
+## 七、AArch64 各动态重定位种类的代码示例与加载期解算对照
+
+本章与 [3.3 节表 A](#aarch64-reloc-table) 一一对应，针对每一种动态重定位类型给出**触发该条目的最小 C/C++ 代码**、**Clang 编译后的 `llvm-readelf -rW` 输出形态**，以及 **动态链接器 `linker64` 在加载期的实际修正动作**。以下示例设当前模块加载基址 `B = 0x7000000000`，依赖库 `libext.so`（或 `libc.so`）加载基址为 `0x7100080000`。
+
+### 7.1 `R_AARCH64_NONE` (`0` / `0x0`)：空占位记录 {#ex-none}
+
+- **产生原因（无业务 C 代码直接对应）**：日常编写业务 C/C++ 代码不会主动请求 `R_AARCH64_NONE`。它通常由静态链接器或二进制后处理工具产生——例如链接器已为 `.rela.dyn` 预分配了表空间，随后在节垃圾回收（`--gc-sections`）、架构松弛优化（Relaxation）或符号消除阶段发现某条重定位不再需要，便将其 `r_info` 清零保留为无害占位项（也可在汇编中通过 `.reloc 0, R_AARCH64_NONE, 0` 人工构造）。
+- **`llvm-readelf -rW` 输出形态**：
+  ```text
+  Offset            Info              Type            Symbol's Value  Symbol's Name + Addend
+  0000000000000000  0000000000000000  R_AARCH64_NONE                  0
+  ```
+- **`linker64` 加载期动作**：在 `linker_relocate.cpp` 入口命中 `if (r_type == R_GENERIC_NONE) return true;`，不做符号查找、也不写任何内存页，直接跳过。
+
+---
+
+### 7.2 `R_AARCH64_RELATIVE` (`1027` / `0x403`)：模块内部绝对指针基址平移 {#ex-relative}
+
+- **触发代码示例**：在全局变量、常量函数表或 C++ 类（编译器自动生成的虚函数表 `vtable`）中保存了**指向本 `.so` 内部函数、字符串字面量或静态变量**的绝对指针：
+  ```c
+  // 编译后落在 .text 代码段，库内相对偏移假设为 +0x1140
+  static void internal_fn(void) { /* ... */ }
+
+  // 编译后落在 .data.rel.ro 段（只读重定位区），库内相对偏移假设为 +0x2080
+  void (*const g_handler)(void) = &internal_fn;
+  ```
+- **`llvm-readelf -rW` 输出形态**（未启用 `RELR` 压缩时输出在 `.rela.dyn`；启用 `--pack-dyn-relocs=relr` 时同类条目被压缩进 `.relr.dyn`）：
+  ```text
+  Offset            Info              Type                Symbol's Value  Symbol's Name + Addend
+  0000000000002080  0000000000000403  R_AARCH64_RELATIVE                  1140
+  ```
+- **`linker64` 加载期动作**：
+  - `Info` 高 32 位 `r_sym == 0`，无需查符号表；
+  - 将本模块加载基址 `B` 与 `r_addend (0x1140)` 相加，写回 `B + 0x2080`：
+    $$\text{*(uint64\_t*)(0x7000000000 + 0x2080)} = \text{0x7000000000 + 0x1140} = \text{0x7000001140}$$
+  - 完成后，全局指针 `g_handler` 即指向当次 ASLR 基址下的 `internal_fn` 入口。
+
+---
+
+### 7.3 `R_AARCH64_GLOB_DAT` (`1025` / `0x401`)：外部全局变量（或导出符号）GOT 填表 {#ex-glob-dat}
+
+- **触发代码示例**：在函数代码中读写**定义在外部共享库（或默认可见性、允许外部符号介入）的全局变量**，或在函数内取外部函数地址：
+  ```c
+  // 定义在外部 libext.so 中（假设运行期位于 0x7100084200）
+  extern int g_ext_cfg;
+
+  int read_cfg(void) {
+    // 编译生成的指令先用 ADRP + LDR 从本模块 .got[+0x2088] 取出 g_ext_cfg 的地址，再解引用读 int
+    return g_ext_cfg;
+  }
+  ```
+- **`llvm-readelf -rW` 输出形态**（位于 `.rela.dyn`）：
+  ```text
+  Offset            Info              Type                Symbol's Value    Symbol's Name + Addend
+  0000000000002088  0000000300000401  R_AARCH64_GLOB_DAT  0000000000000000  g_ext_cfg + 0
+  ```
+- **`linker64` 加载期动作**：
+  - 提取 `Info` 高 32 位符号索引 `r_sym = 3`，从 `.dynsym[3]` 拿到符号名 `"g_ext_cfg"`；
+  - 在依赖库链（如 `libext.so`）中经 `.gnu.hash` 查找得真实虚拟地址 `S = 0x7100084200`；
+  - 执行 `*(uint64_t*)(B + 0x2088) = S + 0 = 0x7100084200`。运行期 `read_cfg()` 从 `.got` 读出该指针即可访问外部 `g_ext_cfg`。
+
+---
+
+### 7.4 `R_AARCH64_JUMP_SLOT` (`1026` / `0x402`)：外部函数 PLT 跳转槽绑定 {#ex-jump-slot}
+
+- **触发代码示例**：直接调用外部共享库（如 `libc.so`）导出的函数：
+  ```c
+  #include <stdio.h>
+
+  void greet(void) {
+    // .text 中生成 `bl puts@plt`，跳到本模块只读 .plt 桩；
+    // .plt 桩再读取 .got.plt[+0x2090] 中的函数指针并执行 `br x17`
+    puts("hello relocation");
+  }
+  ```
+- **`llvm-readelf -rW` 输出形态**（位于 `.rela.plt`）：
+  ```text
+  Offset            Info              Type                 Symbol's Value    Symbol's Name + Addend
+  0000000000002090  0000000500000402  R_AARCH64_JUMP_SLOT  0000000000000000  puts + 0
+  ```
+- **`linker64` 加载期动作**：
+  - Android Bionic 不实现延迟 PLT 解析，在加载期无条件遍历 `.rela.plt`：根据 `r_sym = 5` 在 `libc.so` 中查出 `puts` 入口地址 `S = 0x71000819A0`；
+  - 执行 `*(uint64_t*)(B + 0x2090) = 0x71000819A0`，随后在 `soinfo::protect_relro()` 阶段把包含 `.got.plt` 的 `RELRO` 页一并锁为只读。
+
+---
+
+### 7.5 `R_AARCH64_ABS64` (`257` / `0x101`)：全局数据中的外部符号地址 + 常量偏移初始化 {#ex-abs64}
+
+- **触发代码示例**：与 `7.3`（代码里通过 `.got` 间接访问外部变量）不同，如果**直接在全局数据变量或全局结构体初值中引用“外部符号地址 + 固定字节偏移”**，编译器就会为该数据槽位直接生成一条 `R_AARCH64_ABS64`：
+  ```c
+  // 定义在外部 libext.so 中（假设 ext_arr 运行期首地址 S = 0x7100085000）
+  extern int ext_arr[8];
+
+  // 全局指针静态初始化为 &ext_arr[4]，即外部数组首地址向后偏移 4 * sizeof(int) = 16 (0x10) 字节
+  // 该全局变量自身落在 .data 段偏移 +0x3050
+  int *g_elem4_ptr = &ext_arr[4];
+  ```
+- **`llvm-readelf -rW` 输出形态**（位于 `.rela.dyn`，注意末尾 `+ 10` 为十六进制 `0x10 = 16` 字节）：
+  ```text
+  Offset            Info              Type             Symbol's Value    Symbol's Name + Addend
+  0000000000003050  0000000400000101  R_AARCH64_ABS64  0000000000000000  ext_arr + 10
+  ```
+- **`linker64` 加载期动作**：
+  - 查符号表得出 `libext.so` 中 `ext_arr` 首地址 `S = 0x7100085000`，加上显式加数 `A = 0x10`：
+    $$\text{*(uint64\_t*)(B + 0x3050)} = \text{0x7100085000 + 0x10} = \text{0x7100085010}$$
+
+---
+
+### 7.6 `R_AARCH64_IRELATIVE` (`1032` / `0x408`)：基于 CPU 特性的 GNU IFUNC 加载期多版本分发 {#ex-irelative}
+
+- **触发代码示例**：在底层库（如 `libc.so` 的 `memcpy` / `memchr` 或音视频编解码算子库）中，利用 `__attribute__((ifunc("...")))` 让动态链接器在加载时根据当前 SoC 的硬件能力标志（`hwcap`）一次性选定最优指令集实现：
+  ```c
+  #include <stdint.h>
+  #include <sys/auxv.h>
+
+  static int dot_sve(int x)  { return x * 4; }  // 假设位于库内 +0x1300
+  static int dot_neon(int x) { return x * 2; }  // 假设位于库内 +0x1320
+
+  // 解析器（resolver）位于库内 +0x1340；Bionic 在 AArch64 上向其传入 (uint64_t hwcap, __ifunc_arg_t* arg)
+  static void *resolve_dot(uint64_t hwcap, void *arg) {
+    (void)arg;
+    return (hwcap & HWCAP_SVE) ? (void *)&dot_sve : (void *)&dot_neon;
+  }
+
+  // 声明 fast_dot 为隐藏可见性的 IFUNC 函数（避免走外部符号查找，直接生成 IRELATIVE）
+  __attribute__((visibility("hidden"), ifunc("resolve_dot")))
+  int fast_dot(int x);
+
+  int run_calc(int x) { return fast_dot(x); }
+  ```
+  *(注：若 `resolver` 不依赖任何入参且固定返回唯一函数，Clang `-O2` 可能会在编译期直接将其静态常量折叠为普通函数调用而不再生成 `IRELATIVE`。)*
+- **`llvm-readelf -rW` 输出形态**（位于 `.rela.dyn` 或 `.rela.plt`，`r_sym == 0`，加数 `1340` 为 `resolve_dot` 的库内偏移）：
+  ```text
+  Offset            Info              Type                 Symbol's Value  Symbol's Name + Addend
+  0000000000002098  0000000000000408  R_AARCH64_IRELATIVE                  1340
+  ```
+- **`linker64` 加载期动作**：
+  - 计算解析器函数地址 `resolver_addr = B + 0x1340 = 0x7000001340`；
+  - **在加载现场直接调用 `call_ifunc_resolver(0x7000001340)`**（传入内核辅助向量中的 CPU `AT_HWCAP`）；
+  - 假设当前 CPU 支持 SVE，解析器返回 `&dot_sve`（`0x7000001300`），`linker64` 将返回值写入目标 GOT/PLT 槽位 `*(uint64_t*)(B + 0x2098) = 0x7000001300`。此后整个进程生命周期内调用 `fast_dot()` 均直达 `dot_sve()`，无每次调用的 `if` 判断开销。
+
+---
+
+### 7.7 `R_AARCH64_TLS_TPREL64` (`1030` / `0x406`)：静态 TLS 模型（Initial-Exec）线程指针偏移 {#ex-tls-tprel64}
+
+- **触发代码示例**：当线程局部变量（`__thread` / `thread_local`）位于主可执行文件，或共享库显式指定了 `initial-exec` 静态 TLS 访问模型（要求该库随进程启动即加载，追求最快单次读取性能）时：
+  ```c
+  // 显式指定 initial-exec 静态 TLS 模型；变量在模块 PT_TLS 段内的偏移 S_tls = 0x0
+  __thread int g_tls_errno __attribute__((tls_model("initial-exec"))) = 0;
+
+  int get_last_err(void) {
+    // 编译生成的指令：先从 .got[+0x20a0] 读出字节偏移 tpoff，再执行 `mrs x9, TPIDR_EL0` 并读 `[x9, tpoff]`
+    return g_tls_errno;
+  }
+  ```
+- **`llvm-readelf -rW` 输出形态**（位于 `.rela.dyn`）：
+  ```text
+  Offset            Info              Type                   Symbol's Value    Symbol's Name + Addend
+  00000000000020a0  0000000700000406  R_AARCH64_TLS_TPREL64  0000000000000000  g_tls_errno + 0
+  ```
+- **`linker64` 加载期动作**：
+  - 在进程静态 TLS 布局表中查出所属模块被分配的静态 TLS 块偏移 `mod.static_offset`；
+  - 计算 `tpoff = S_tls + A + (mod.static_offset - tls_tp_base)`（例如得出 `+0x38`），写入 `.got` 槽位 `*(uint64_t*)(B + 0x20a0) = 0x38`；
+  - 运行期任意线程读取 `TPIDR_EL0 + 0x38`，访问到的都是该线程自己栈/TLS 块中独立的 `g_tls_errno` 实例。
+
+---
+
+### 7.8 `R_AARCH64_TLSDESC` (`1031` / `0x407`)：AArch64 默认动态 TLS 描述符 {#ex-tlsdesc}
+
+- **触发代码示例**：在普通共享库（`.so`，将来可能被运行时 `dlopen()` 动态按需加载）中声明标准线程局部变量，不加任何特殊 `tls_model` 属性时，AArch64 默认采用 **TLSDESC** 模型：
+  ```c
+  // 普通 .so 中的默认线程局部变量（假设在模块 PT_TLS 段内的偏移 S_tls = 0x4）
+  __thread int g_trace_depth = 0;
+
+  int enter_trace(void) {
+    return ++g_trace_depth;
+  }
+  ```
+- **`llvm-readelf -rW` 输出形态**（位于 `.rela.dyn`，目标槽位占用 `.got` 中**连续 `16` 字节**，即 `+0x20a8` 与 `+0x20b0` 两个 8B 槽位）：
+  ```text
+  Offset            Info              Type               Symbol's Value    Symbol's Name + Addend
+  00000000000020a8  0000000800000407  R_AARCH64_TLSDESC  0000000000000004  g_trace_depth + 0
+  ```
+- **`linker64` 加载期动作**：
+  - 向 `B + 0x20a8` 处的 `16 B` `TlsDescriptor { func, arg }` 写入一对函数指针与参数：
+    - **快路径（该库在进程启动静态 TLS 池内）**：`func = tlsdesc_resolver_static`，`arg = S_tls + A + (mod.static_offset - tls_tp_base)`（调用只花几条指令直接返回偏移）；
+    - **动态路径（该库由运行期 `dlopen` 加载）**：`func = tlsdesc_resolver_dynamic`，`arg` 指向动态 TLS 模块索引元数据，首次在某线程访问时按需为该线程懒分配动态 TLS 块。
+
+---
+
+### 7.9 `R_AARCH64_COPY` (`1024` / `0x400`)：非 PIE 主程序拷贝外部变量（Android Bionic 不支持） {#ex-copy}
+
+- **触发代码示例**：仅在**传统桌面/服务器或车载 PVM Linux（glibc）** 下，当主可执行文件**关闭了位置无关编译（`-fno-pic -no-pie`，产物类型为固定地址 `ET_EXEC`）**，却直接按值引用了外部共享库（`libext.so`）导出的全局变量时产生：
+  ```c
+  // 定义在外部共享库 libext.so 中：int g_ext_cfg = 42;（大小 st_size = 4 字节）
+  extern int g_ext_cfg;
+
+  // 使用 `clang --target=aarch64-linux-gnu -fno-pic -no-pie main.c libext.so` 编译为非 PIE 主程序
+  int main(void) {
+    // 因为主程序开启了 -fno-pic，编译器不愿通过 .got 间接寻址，
+    // 于是静态链接器在主程序自己的 .bss 段（如固定地址 0x230470）预留了 4 字节副本
+    return g_ext_cfg;
+  }
+  ```
+- **`llvm-readelf -rW` 输出形态**（仅出现在 `ET_EXEC` 主可执行文件的 `.rela.dyn` 中）：
+  ```text
+  Offset            Info              Type            Symbol's Value    Symbol's Name + Addend
+  0000000000230470  0000000100000400  R_AARCH64_COPY  0000000000230470  g_ext_cfg + 0
+  ```
+- **不同平台动态链接器的行为差异**：
+  - **Linux GNU `ld-linux-aarch64.so.1`（glibc）**：加载时找到 `libext.so` 中 `g_ext_cfg` 的初始值地址 `S`，执行 `memcpy((void*)0x230470, (void*)S, 4)` 把初值 `42` 拷入主程序 `.bss`，并通过全局符号介入（Symbol Interposition）让 `libext.so` 内部后续也统一读写主程序 `0x230470` 这份副本。
+  - **Android Bionic `/system/bin/linker64`**：Android 自 Android 5.0 起强制所有可执行文件必须为 PIE（`ET_DYN`），全局变量统一走 `7.3` 的 `R_AARCH64_GLOB_DAT`（GOT 间接寻址）。若强行将含 `R_AARCH64_COPY` 的二进制放到 Android 上运行，`linker_relocate.cpp` 会直接命中 `DL_ERR("%s COPY relocations are not supported")` 并拒绝加载。
