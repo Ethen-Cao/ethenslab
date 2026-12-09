@@ -1,0 +1,999 @@
+{
+  "version": 2,
+  "meta": {
+    "id": "android-sensor-service-arch",
+    "title": "Android SensorService Architecture",
+    "subtitle": "End-to-end control, fusion and event delivery from IMU hardware to apps",
+    "description": "Architecture of Android 13 SensorService from SPI IMU hardware and Linux IIO driver through MultiHAL 2.1 and Event FMQ to system_server (Java SensorService, libandroid_servers.so and libsensorservice.so), BitTube sockets and client applications.",
+    "scope": "system",
+    "view": "dataflow",
+    "colorMode": "technical"
+  },
+  "canvas": {
+    "width": 900,
+    "height": 2980
+  },
+  "deployment": {
+    "profile": "single-domain",
+    "evidence": [
+      "aosp-ss",
+      "multihal",
+      "drv-spi"
+    ]
+  },
+  "sources": [
+    {
+      "id": "aosp-sm",
+      "title": "AOSP SystemSensorManager client registration and Looper binding",
+      "locator": "frameworks/base/core/java/android/hardware/SystemSensorManager.java"
+    },
+    {
+      "id": "aosp-jni",
+      "title": "AOSP SensorManager JNI Receiver and BitTube event reader",
+      "locator": "frameworks/base/core/jni/android_hardware_SensorManager.cpp"
+    },
+    {
+      "id": "aosp-java-ss",
+      "title": "AOSP Java SystemService for sensors startup and SensorManagerInternal",
+      "locator": "frameworks/base/services/core/java/com/android/server/sensors/SensorService.java"
+    },
+    {
+      "id": "aosp-jni-ss",
+      "title": "AOSP system_server JNI bridge in libandroid_servers.so instantiating native SensorService",
+      "locator": "frameworks/base/services/core/jni/com_android_server_sensor_SensorService.cpp"
+    },
+    {
+      "id": "aosp-ss",
+      "title": "AOSP native SensorService event loop and virtual sensor dispatch in libsensorservice.so",
+      "locator": "frameworks/native/services/sensorservice/SensorService.cpp"
+    },
+    {
+      "id": "aosp-sd",
+      "title": "AOSP SensorDevice min-period arbitration and HIDL/FMQ polling",
+      "locator": "frameworks/native/services/sensorservice/SensorDevice.cpp"
+    },
+    {
+      "id": "aosp-sf",
+      "title": "AOSP SensorFusion 6-axis software fusion (200 Hz gyro target)",
+      "locator": "frameworks/native/services/sensorservice/SensorFusion.cpp"
+    },
+    {
+      "id": "aosp-sec",
+      "title": "AOSP SensorEventConnection BitTube fan-out without per-client decimation",
+      "locator": "frameworks/native/services/sensorservice/SensorEventConnection.cpp"
+    },
+    {
+      "id": "aosp-hidl",
+      "title": "AOSP HidlSensorHalWrapper Event FMQ and EventFlag wait",
+      "locator": "frameworks/native/services/sensorservice/HidlSensorHalWrapper.cpp"
+    },
+    {
+      "id": "multihal",
+      "title": "Android Sensors Multi-HAL 2.1 service and HalProxy FMQ writer",
+      "locator": "hardware/interfaces/sensors/common/default/2.X/multihal/HalProxy.cpp"
+    },
+    {
+      "id": "subhal",
+      "title": "InvenSense Multi-HAL 2.1 sub-HAL poll thread wrapper (vendor HAL)",
+      "locator": "vendor/<vendor>/hardware/invensense/subhalv2_1/SensorsSubHalV2_1.cpp"
+    },
+    {
+      "id": "mpl",
+      "title": "InvenSense MPLSensor IIO poll/read and sysfs rate control (vendor HAL)",
+      "locator": "vendor/<vendor>/hardware/invensense/sensors/MPLSensor.cpp"
+    },
+    {
+      "id": "drv-ring",
+      "title": "Linux IIO inv-mpu-iio trigger, kfifo ring buffer and IRQ handler",
+      "locator": "drivers/iio/imu/inv_mpu/inv_mpu_ring.c"
+    },
+    {
+      "id": "drv-spi",
+      "title": "Linux SPI transport for IAM-20680 inv-mpu-iio driver",
+      "locator": "drivers/iio/imu/inv_mpu/inv_mpu_spi.c"
+    },
+    {
+      "id": "drv-setup",
+      "title": "IAM-20680 sample rate divider, FIFO and DRDY interrupt setup",
+      "locator": "drivers/iio/imu/inv_mpu/iam20680/inv_mpu_setup_20680.c"
+    }
+  ],
+  "containers": [
+    {
+      "id": "android",
+      "kind": "domain",
+      "title": "Android 13",
+      "domainType": "os",
+      "platform": "android",
+      "x": 16,
+      "y": 16,
+      "w": 868,
+      "h": 2696
+    },
+    {
+      "id": "apps-layer",
+      "kind": "layer",
+      "title": "Applications",
+      "parent": "android",
+      "order": 0,
+      "role": "applications",
+      "x": 32,
+      "y": 112,
+      "w": 836,
+      "h": 204
+    },
+    {
+      "id": "fw-layer",
+      "kind": "layer",
+      "title": "Java API Framework",
+      "parent": "android",
+      "order": 1,
+      "role": "framework-api",
+      "x": 32,
+      "y": 388,
+      "w": 836,
+      "h": 204
+    },
+    {
+      "id": "system-server",
+      "kind": "process",
+      "title": "system_server",
+      "subtitle": "Java & native .so",
+      "parent": "android",
+      "evidence": [
+        "aosp-java-ss",
+        "aosp-ss"
+      ],
+      "x": 32,
+      "y": 664,
+      "w": 836,
+      "h": 896
+    },
+    {
+      "id": "libsensorservice-so",
+      "kind": "group",
+      "title": "libsensorservice.so",
+      "subtitle": "Native sensor service",
+      "parent": "system-server",
+      "evidence": [
+        "aosp-ss"
+      ],
+      "x": 48,
+      "y": 1108,
+      "w": 804,
+      "h": 436
+    },
+    {
+      "id": "hal-layer",
+      "kind": "layer",
+      "title": "Hardware Abstraction Layer",
+      "parent": "android",
+      "order": 2,
+      "role": "hal",
+      "x": 32,
+      "y": 1820,
+      "w": 836,
+      "h": 524
+    },
+    {
+      "id": "hal-proc",
+      "kind": "process",
+      "title": "android.hardware.sensors@2.1-service.multihal",
+      "subtitle": "Sensors Multi-HAL 2.1 daemon",
+      "parent": "hal-layer",
+      "evidence": [
+        "multihal"
+      ],
+      "x": 48,
+      "y": 1912,
+      "w": 804,
+      "h": 416
+    },
+    {
+      "id": "kernel-layer",
+      "kind": "layer",
+      "title": "Linux Kernel",
+      "parent": "android",
+      "order": 3,
+      "role": "kernel",
+      "x": 32,
+      "y": 2444,
+      "w": 836,
+      "h": 248
+    },
+    {
+      "id": "hw-region",
+      "kind": "hardware-region",
+      "title": "Hardware",
+      "x": 16,
+      "y": 2740,
+      "w": 868,
+      "h": 220
+    }
+  ],
+  "nodes": [
+    {
+      "id": "app-clients",
+      "entityType": "subsystem",
+      "canonicalName": "Client Applications",
+      "description": "Navigation, Media WebView, DVR, Diagnostics",
+      "parent": "apps-layer",
+      "layerRole": "applications",
+      "evidence": [
+        "aosp-sm"
+      ],
+      "x": 96,
+      "y": 202,
+      "w": 708,
+      "h": 98
+    },
+    {
+      "id": "sensor-mgr",
+      "entityType": "class",
+      "canonicalName": "SystemSensorManager",
+      "description": "registerListener() & batch()",
+      "parent": "fw-layer",
+      "layerRole": "framework-api",
+      "evidence": [
+        "aosp-sm"
+      ],
+      "x": 64,
+      "y": 478,
+      "w": 308,
+      "h": 98
+    },
+    {
+      "id": "event-queue",
+      "entityType": "class",
+      "canonicalName": "SensorEventQueue",
+      "description": "JNI BitTube reader on Looper",
+      "parent": "fw-layer",
+      "layerRole": "framework-api",
+      "evidence": [
+        "aosp-sm",
+        "aosp-jni"
+      ],
+      "x": 542,
+      "y": 478,
+      "w": 294,
+      "h": 98
+    },
+    {
+      "id": "java-sensor-service",
+      "entityType": "class",
+      "canonicalName": "SensorService.java",
+      "description": "Java SystemService (services.jar)",
+      "parent": "system-server",
+      "layerRole": "system-services",
+      "evidence": [
+        "aosp-java-ss"
+      ],
+      "x": 338,
+      "y": 780,
+      "w": 330,
+      "h": 94
+    },
+    {
+      "id": "android-servers-so",
+      "entityType": "library",
+      "canonicalName": "libandroid_servers.so",
+      "description": "JNI startSensorServiceNative()",
+      "parent": "system-server",
+      "layerRole": "native-libraries",
+      "evidence": [
+        "aosp-jni-ss"
+      ],
+      "x": 338,
+      "y": 944,
+      "w": 330,
+      "h": 94
+    },
+    {
+      "id": "sensor-service",
+      "entityType": "class",
+      "canonicalName": "android::SensorService",
+      "description": "ISensorServer & threadLoop()",
+      "parent": "libsensorservice-so",
+      "layerRole": "native-libraries",
+      "evidence": [
+        "aosp-ss"
+      ],
+      "x": 64,
+      "y": 1236,
+      "w": 324,
+      "h": 98
+    },
+    {
+      "id": "sensor-conn",
+      "entityType": "class",
+      "canonicalName": "SensorEventConnection",
+      "description": "BitTube fan-out (no decimation)",
+      "parent": "libsensorservice-so",
+      "layerRole": "native-libraries",
+      "evidence": [
+        "aosp-sec"
+      ],
+      "x": 542,
+      "y": 1236,
+      "w": 294,
+      "h": 98
+    },
+    {
+      "id": "sensor-device",
+      "entityType": "class",
+      "canonicalName": "SensorDevice",
+      "description": "selectBatchParams() & HIDL/FMQ",
+      "parent": "libsensorservice-so",
+      "layerRole": "native-libraries",
+      "evidence": [
+        "aosp-sd",
+        "aosp-hidl"
+      ],
+      "x": 64,
+      "y": 1428,
+      "w": 324,
+      "h": 98
+    },
+    {
+      "id": "sensor-fusion",
+      "entityType": "class",
+      "canonicalName": "SensorFusion",
+      "description": "6-axis fusion (200 Hz gyro)",
+      "parent": "libsensorservice-so",
+      "layerRole": "native-libraries",
+      "evidence": [
+        "aosp-sf"
+      ],
+      "x": 542,
+      "y": 1428,
+      "w": 294,
+      "h": 98
+    },
+    {
+      "id": "event-fmq",
+      "entityType": "memory",
+      "canonicalName": "Event FMQ",
+      "description": "Shared ring buffer & EventFlag",
+      "resourceId": "sensors-event-fmq",
+      "parent": "android",
+      "evidence": [
+        "aosp-hidl",
+        "multihal"
+      ],
+      "x": 476,
+      "y": 1644,
+      "w": 300,
+      "h": 92
+    },
+    {
+      "id": "subhal",
+      "entityType": "class",
+      "canonicalName": "SensorsSubHalV2_1",
+      "description": "pollThread() & ISensorsSubHal",
+      "parent": "hal-proc",
+      "layerRole": "hal",
+      "evidence": [
+        "subhal"
+      ],
+      "x": 64,
+      "y": 2034,
+      "w": 304,
+      "h": 98
+    },
+    {
+      "id": "hal-proxy",
+      "entityType": "class",
+      "canonicalName": "HalProxy",
+      "description": "ISensors 2.1 & FMQ writer",
+      "parent": "hal-proc",
+      "layerRole": "hal",
+      "evidence": [
+        "multihal"
+      ],
+      "x": 532,
+      "y": 2034,
+      "w": 304,
+      "h": 98
+    },
+    {
+      "id": "mpl-lib",
+      "entityType": "library",
+      "canonicalName": "sensors.invensense.so",
+      "description": "MPLSensor IIO & sysfs",
+      "parent": "hal-proc",
+      "layerRole": "hal",
+      "evidence": [
+        "mpl"
+      ],
+      "x": 64,
+      "y": 2212,
+      "w": 336,
+      "h": 98
+    },
+    {
+      "id": "iio-dev",
+      "entityType": "kernel-interface",
+      "interfacePath": "/dev/iio:device0",
+      "moduleName": "inv-mpu-iio",
+      "description": "kfifo, sysfs & consumer0 IRQ",
+      "parent": "kernel-layer",
+      "layerRole": "kernel",
+      "executionContext": "kernel",
+      "evidence": [
+        "drv-ring",
+        "drv-setup"
+      ],
+      "x": 64,
+      "y": 2548,
+      "w": 320,
+      "h": 120
+    },
+    {
+      "id": "spi-ctrl",
+      "entityType": "driver",
+      "canonicalName": "spi-geni-qcom",
+      "description": "SPI controller (spi_sync)",
+      "parent": "kernel-layer",
+      "layerRole": "kernel",
+      "executionContext": "kernel",
+      "evidence": [
+        "drv-spi"
+      ],
+      "x": 532,
+      "y": 2556,
+      "w": 304,
+      "h": 104
+    },
+    {
+      "id": "imu-hw",
+      "entityType": "hardware",
+      "canonicalName": "IAM-20680",
+      "description": "6-axis IMU (Accel + Gyro, SPI bus & DRDY IRQ)",
+      "parent": "hw-region",
+      "evidence": [
+        "drv-setup",
+        "drv-spi"
+      ],
+      "x": 96,
+      "y": 2832,
+      "w": 708,
+      "h": 98
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-app-reg",
+      "from": "app-clients",
+      "to": "sensor-mgr",
+      "relation": "call",
+      "label": "registerListener()",
+      "fromSide": "bottom",
+      "fromOffset": -110,
+      "toSide": "top",
+      "via": [
+        {
+          "y": 458
+        }
+      ],
+      "labelPosition": {
+        "x": 324,
+        "y": 352,
+        "anchor": "end"
+      },
+      "evidence": [
+        "aosp-sm"
+      ]
+    },
+    {
+      "id": "e-queue-cb",
+      "from": "event-queue",
+      "to": "app-clients",
+      "relation": "call",
+      "label": "onSensorChanged()",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "toOffset": 239,
+      "labelPosition": {
+        "x": 673,
+        "y": 352,
+        "anchor": "end"
+      },
+      "evidence": [
+        "aosp-sm",
+        "aosp-jni"
+      ]
+    },
+    {
+      "id": "e-mgr-binder",
+      "from": "sensor-mgr",
+      "to": "sensor-service",
+      "relation": "ipc",
+      "mechanism": "Binder (ISensorServer)",
+      "label": "Binder: ISensorServer",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toOffset": 90,
+      "via": [
+        {
+          "y": 628
+        }
+      ],
+      "labelPosition": {
+        "x": 300,
+        "y": 828,
+        "anchor": "end"
+      },
+      "evidence": [
+        "aosp-sm",
+        "aosp-ss"
+      ]
+    },
+    {
+      "id": "e-conn-bittube",
+      "from": "sensor-conn",
+      "to": "event-queue",
+      "relation": "transfer",
+      "mechanism": "BitTube socketpair",
+      "label": "BitTube: ASensorEvent",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelPosition": {
+        "x": 673,
+        "y": 628,
+        "anchor": "end"
+      },
+      "evidence": [
+        "aosp-sec",
+        "aosp-jni"
+      ]
+    },
+    {
+      "id": "e-java-jni",
+      "from": "java-sensor-service",
+      "to": "android-servers-so",
+      "relation": "call",
+      "label": "JNI: startNative",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelPosition": {
+        "x": 519,
+        "y": 908,
+        "anchor": "start"
+      },
+      "evidence": [
+        "aosp-java-ss",
+        "aosp-jni-ss"
+      ]
+    },
+    {
+      "id": "e-jni-native",
+      "from": "android-servers-so",
+      "to": "sensor-service",
+      "relation": "configuration",
+      "label": "new + addService",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "toOffset": 136,
+      "via": [
+        {
+          "y": 1074
+        }
+      ],
+      "labelPosition": {
+        "x": 519,
+        "y": 1074,
+        "anchor": "start"
+      },
+      "evidence": [
+        "aosp-jni-ss",
+        "aosp-ss"
+      ]
+    },
+    {
+      "id": "e-ss-send",
+      "from": "sensor-service",
+      "to": "sensor-conn",
+      "relation": "transfer",
+      "label": "sendEvents",
+      "fromSide": "right",
+      "toSide": "left",
+      "labelPosition": {
+        "x": 465,
+        "y": 1258,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "aosp-ss",
+        "aosp-sec"
+      ]
+    },
+    {
+      "id": "e-ss-dev-ctrl",
+      "from": "sensor-service",
+      "to": "sensor-device",
+      "relation": "call",
+      "label": "batch",
+      "fromSide": "bottom",
+      "fromOffset": -84,
+      "toSide": "top",
+      "toOffset": -84,
+      "labelPosition": {
+        "x": 126,
+        "y": 1380,
+        "anchor": "end"
+      },
+      "evidence": [
+        "aosp-ss",
+        "aosp-sd"
+      ]
+    },
+    {
+      "id": "e-dev-ss-data",
+      "from": "sensor-device",
+      "to": "sensor-service",
+      "relation": "transfer",
+      "label": "events[]",
+      "fromSide": "top",
+      "fromOffset": 24,
+      "toSide": "bottom",
+      "toOffset": 24,
+      "labelPosition": {
+        "x": 262,
+        "y": 1380,
+        "anchor": "start"
+      },
+      "evidence": [
+        "aosp-ss",
+        "aosp-sd"
+      ]
+    },
+    {
+      "id": "e-ss-fusion",
+      "from": "sensor-service",
+      "to": "sensor-fusion",
+      "relation": "call",
+      "label": "process()",
+      "fromSide": "bottom",
+      "fromOffset": 136,
+      "toSide": "top",
+      "via": [
+        {
+          "y": 1380
+        }
+      ],
+      "labelPosition": {
+        "x": 540,
+        "y": 1356,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "aosp-ss",
+        "aosp-sf"
+      ]
+    },
+    {
+      "id": "e-fusion-dev-cfg",
+      "from": "sensor-fusion",
+      "to": "sensor-device",
+      "relation": "configuration",
+      "label": "200 Hz gyro",
+      "fromSide": "left",
+      "toSide": "right",
+      "labelPosition": {
+        "x": 460,
+        "y": 1450,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "aosp-sf",
+        "aosp-sd"
+      ]
+    },
+    {
+      "id": "e-dev-hidl",
+      "from": "sensor-device",
+      "to": "hal-proxy",
+      "relation": "ipc",
+      "mechanism": "HIDL 2.1 (ISensors)",
+      "label": "HIDL 2.1: ISensors",
+      "fromSide": "bottom",
+      "fromOffset": 126,
+      "toSide": "top",
+      "toOffset": 126,
+      "via": [
+        {
+          "y": 1596
+        }
+      ],
+      "labelPosition": {
+        "x": 584,
+        "y": 1574,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "aosp-sd",
+        "multihal"
+      ]
+    },
+    {
+      "id": "e-hal-fmq-write",
+      "from": "hal-proxy",
+      "to": "event-fmq",
+      "relation": "write",
+      "label": "write() / wake",
+      "fromSide": "top",
+      "fromOffset": 6,
+      "toSide": "bottom",
+      "via": [
+        {
+          "y": 1780
+        }
+      ],
+      "labelPosition": {
+        "x": 604,
+        "y": 1780,
+        "anchor": "end"
+      },
+      "evidence": [
+        "multihal"
+      ]
+    },
+    {
+      "id": "e-fmq-dev-read",
+      "from": "event-fmq",
+      "to": "sensor-device",
+      "relation": "read",
+      "label": "pollFmq()",
+      "fromSide": "left",
+      "fromOffset": 20,
+      "toSide": "bottom",
+      "toOffset": -84,
+      "labelPosition": {
+        "x": 340,
+        "y": 1736,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "aosp-hidl",
+        "aosp-sd"
+      ]
+    },
+    {
+      "id": "e-fmq-dev-notif",
+      "from": "event-fmq",
+      "to": "sensor-device",
+      "relation": "notification",
+      "label": "EventFlag",
+      "fromSide": "left",
+      "fromOffset": -20,
+      "toSide": "bottom",
+      "toOffset": 24,
+      "labelPosition": {
+        "x": 364,
+        "y": 1648,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "aosp-hidl",
+        "multihal"
+      ]
+    },
+    {
+      "id": "e-proxy-subhal-ctrl",
+      "from": "hal-proxy",
+      "to": "subhal",
+      "relation": "call",
+      "label": "batch",
+      "fromSide": "left",
+      "fromOffset": -16,
+      "toSide": "right",
+      "toOffset": -16,
+      "labelPosition": {
+        "x": 450,
+        "y": 2040,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "multihal",
+        "subhal"
+      ]
+    },
+    {
+      "id": "e-subhal-proxy-data",
+      "from": "subhal",
+      "to": "hal-proxy",
+      "relation": "transfer",
+      "label": "postEvents()",
+      "fromSide": "right",
+      "fromOffset": 16,
+      "toSide": "left",
+      "toOffset": 16,
+      "labelPosition": {
+        "x": 450,
+        "y": 2126,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "subhal",
+        "multihal"
+      ]
+    },
+    {
+      "id": "e-subhal-mpl-ctrl",
+      "from": "subhal",
+      "to": "mpl-lib",
+      "relation": "call",
+      "label": "batch",
+      "fromSide": "bottom",
+      "fromOffset": -64,
+      "toSide": "top",
+      "toOffset": -80,
+      "labelPosition": {
+        "x": 136,
+        "y": 2172,
+        "anchor": "end"
+      },
+      "evidence": [
+        "subhal",
+        "mpl"
+      ]
+    },
+    {
+      "id": "e-mpl-subhal-data",
+      "from": "mpl-lib",
+      "to": "subhal",
+      "relation": "transfer",
+      "label": "poll()",
+      "fromSide": "top",
+      "fromOffset": 48,
+      "toSide": "bottom",
+      "toOffset": 64,
+      "labelPosition": {
+        "x": 296,
+        "y": 2172,
+        "anchor": "start"
+      },
+      "evidence": [
+        "subhal",
+        "mpl"
+      ]
+    },
+    {
+      "id": "e-mpl-sysfs",
+      "from": "mpl-lib",
+      "to": "iio-dev",
+      "relation": "configuration",
+      "label": "sysfs rate/en",
+      "fromSide": "bottom",
+      "fromOffset": 4,
+      "toSide": "top",
+      "toOffset": 12,
+      "labelPosition": {
+        "x": 220,
+        "y": 2394,
+        "anchor": "end"
+      },
+      "evidence": [
+        "mpl",
+        "drv-setup"
+      ]
+    },
+    {
+      "id": "e-iio-mpl-read",
+      "from": "iio-dev",
+      "to": "mpl-lib",
+      "relation": "read",
+      "label": "poll/read",
+      "fromSide": "top",
+      "fromOffset": 124,
+      "toSide": "bottom",
+      "toOffset": 116,
+      "labelPosition": {
+        "x": 364,
+        "y": 2394,
+        "anchor": "start"
+      },
+      "evidence": [
+        "mpl",
+        "drv-ring"
+      ]
+    },
+    {
+      "id": "e-iio-spi-ctrl",
+      "from": "iio-dev",
+      "to": "spi-ctrl",
+      "relation": "call",
+      "label": "spi_sync()",
+      "fromSide": "right",
+      "fromOffset": -20,
+      "toSide": "left",
+      "toOffset": -20,
+      "labelPosition": {
+        "x": 458,
+        "y": 2562,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "drv-spi"
+      ]
+    },
+    {
+      "id": "e-spi-iio-data",
+      "from": "spi-ctrl",
+      "to": "iio-dev",
+      "relation": "transfer",
+      "label": "RAW / FIFO",
+      "fromSide": "left",
+      "fromOffset": 20,
+      "toSide": "right",
+      "toOffset": 20,
+      "labelPosition": {
+        "x": 458,
+        "y": 2654,
+        "anchor": "middle"
+      },
+      "evidence": [
+        "drv-spi",
+        "drv-ring"
+      ]
+    },
+    {
+      "id": "e-spi-hw-cfg",
+      "from": "spi-ctrl",
+      "to": "imu-hw",
+      "relation": "configuration",
+      "label": "SPI write",
+      "fromSide": "bottom",
+      "fromOffset": -68,
+      "toSide": "top",
+      "toOffset": 166,
+      "labelPosition": {
+        "x": 600,
+        "y": 2726,
+        "anchor": "end"
+      },
+      "evidence": [
+        "drv-spi",
+        "drv-setup"
+      ]
+    },
+    {
+      "id": "e-hw-spi-data",
+      "from": "imu-hw",
+      "to": "spi-ctrl",
+      "relation": "transfer",
+      "label": "SPI data",
+      "fromSide": "top",
+      "fromOffset": 302,
+      "toSide": "bottom",
+      "toOffset": 68,
+      "labelPosition": {
+        "x": 768,
+        "y": 2726,
+        "anchor": "start"
+      },
+      "evidence": [
+        "drv-spi"
+      ]
+    },
+    {
+      "id": "e-hw-irq",
+      "from": "imu-hw",
+      "to": "iio-dev",
+      "relation": "notification",
+      "label": "GPIO DRDY IRQ",
+      "fromSide": "top",
+      "fromOffset": -226,
+      "toSide": "bottom",
+      "labelPosition": {
+        "x": 240,
+        "y": 2726,
+        "anchor": "start"
+      },
+      "evidence": [
+        "drv-ring",
+        "drv-setup"
+      ]
+    }
+  ]
+}
