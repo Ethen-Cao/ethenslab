@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 21 媒体共享与音区镜像"
 description: "区分乘客媒体共享到主音区与多个非主音区镜像，分析请求批准、路由迁移、焦点调整与退出恢复。"
 date: 2026-10-23T12:00:00+08:00
 weight: 21
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,6 +11,8 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/21-media-sharing-and-mirroring/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 后排乘客想把歌曲放到驾驶舱扬声器，另一种需求是让两个后排音区一起播放同一内容。用户都可能称它们为“共享音乐”，AAOS 却提供不同机制：共享到主音区带有请求和批准流程；音区镜像组织多个非主音区，并依赖专门的镜像输出资源与 HAL 配合。
@@ -26,6 +28,21 @@ series: "CarAudio"
 镜像则至少涉及两个不同的非主音区，列表不能重复且不能包含主音区。每个音区必须有活动用户，不能已经共享到主音区，也不能被另一个镜像请求占用。列表顺序有语义：服务实现保留首个音区作为来源和当前焦点管理依据。[镜像入口][mirror-request]与[校验分支][mirror-check]定义了它的实际适用范围。
 
 两者都需要系统 API 使用条件和 `CAR_CONTROL_AUDIO_SETTINGS` 权限，还要求相应路由模式可用。普通播放器应该使用正常媒体接口，由有权限的系统界面协调共享操作。不要把这一组接口作为第三方应用擅自把后排内容送到驾驶舱的机制。
+
+## 源码地图
+
+| 层 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| 共享入口 | `CarAudioService.requestMediaAudioOnPrimaryZone()` | 乘员、用户、音区与镜像冲突检查 | `packages/services/Car/service/src/com/android/car/audio/CarAudioService.java:1418` |
+| 请求管理 | `MediaRequestHandler.requestMediaAudioOnPrimaryZone()` | requestId、回调、批准者登记 | `.../MediaRequestHandler.java:125` |
+| 共享路由 | `shareAudioRoutingForUserInPrimaryAudioZoneLocked()` | 原区失焦、affinity、主区重新获焦 | `.../CarAudioService.java:3133` |
+| 停止共享 | `stopMediaAudioOnPrimaryZone()` | 撤销主区焦点、恢复原区 | `.../CarAudioService.java:3219` |
+| 镜像入口 | `enableMirrorForAudioZones()` | 权限、非 legacy、成员校验 | `.../CarAudioService.java:1598` |
+| 镜像校验 | 唯一性/主区/用户/共享冲突检查 | 拒绝不成立组合 | `.../CarAudioService.java:1731` |
+| 镜像执行 | 多音区失焦、affinity、资源分配 | 异步建立镜像 | `.../CarAudioService.java:1838` |
+| HAL 参数 | `sendMirrorInfoToAudioHal()` | `mirroring_src` / `mirroring_dst` | `.../CarAudioService.java:1873` |
+| API 契约 | `CarAudioManager` 镜像接口 | 能力查询、扩展、停止 | `packages/services/Car/car-lib/src/android/car/media/CarAudioManager.java:1630` |
+| 单元测试 | `MediaRequestHandlerTest` | 请求状态与回调边界 | `packages/services/Car/tests/CarServiceUnitTest/src/com/android/car/audio/MediaRequestHandlerTest.java:1` |
 
 ## 二、共享请求需要明确的批准者
 
@@ -73,6 +90,25 @@ sequenceDiagram
 </div>
 
 这里图示的是主要成功与路由失败路径，不把 Binder 死亡等所有失败都抽象成完全原子的回滚。源码中多个步骤通过异步回调和服务调用衔接，工程验证要分别检查路由、焦点和请求记录最终是否一致。
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Pending: 创建共享请求, 返回 requestId
+    Pending --> Rejected: 批准者拒绝
+    Pending --> Cancelled: 发起者取消/乘员变化
+    Pending --> Routing: allow 且 token 有效
+    Routing --> Active: affinity 与焦点迁移成功
+    Routing --> Rollback: 路由失败
+    Rollback --> Stopped: 恢复原音区焦点
+    Active --> Stopping: 用户停止/批准者退出
+    Stopping --> Stopped: 撤销主区焦点并恢复原区
+    Rejected --> [*]
+    Cancelled --> [*]
+    Stopped --> [*]
+```
+
+状态图中的 `Active` 只表示控制面已经建立，不保证主音区当前可闻。主音区可能被电话、导航或用户静音占用；停止也不是瞬时动作，`Stopping` 期间仍可能有残留输出。界面应以系统回调的 requestId 状态为准，而不是按钮点击后直接推断成功。
 
 ## 四、镜像需要专门的输出资源
 
@@ -141,6 +177,28 @@ sequenceDiagram
 
 最后验证切回独立播放。每个音区应重新遵循自己的用户、设备、音量组和焦点策略；用户在共享期间主动暂停的应用不应被强制启动。共享功能真正完成，不只是建立一条新的发声关系，还包括在取消、异常和退出后把所有参与者送回明确且一致的状态。
 
+### 观测与失败矩阵
+
+| 观察对象 | 命令/入口 | 看什么 |
+|---|---|---|
+| 请求状态 | `dumpsys car_service` | requestId、乘员、状态、批准者、镜像成员 |
+| 用户与 affinity | `dumpsys car_service`、`dumpsys media.audio_policy` | 用户→设备集合、当前路由 |
+| 媒体焦点 | `dumpsys audio` | 原区/主区 holders/losers、迁移结果 |
+| 实际输出 | `dumpsys media.audio_flinger` | 活动 track、输出线程、设备 |
+| 镜像 HAL 控制 | logcat `CarAudioService` | `mirroring_src`/`mirroring_dst` 参数 |
+| 异常与生命周期 | logcat `MediaRequestHandler`、`CarAudioService` | 取消、停止、Binder 死亡、路由失败 |
+
+| 症状 | 第一证据 | 更可能的层 | 下一步 |
+|---|---|---|---|
+| 批准后主区无声 | affinity、主区焦点、实际输出 | 路由/焦点 | 查迁移是否完成，不要只看 approved 回调 |
+| 停止后驾驶舱仍有声 | request 状态、旧 track、affinity | 清理/残留 | 查停止分支与实际路由是否一致 |
+| 镜像立即被拒 | `canEnableAudioMirror()` 结果 | 资源 | 查镜像设备池是否耗尽 |
+| 镜像成功但接收区无声 | HAL 参数、目标设备、增益 | 执行/HAL | 查 `setParameters` 与目标输出能力 |
+| 两个镜像请求成员重叠 | 成员校验与请求表 | 状态冲突 | 拒绝重复成员，不隐式合并 |
+| 导航/电话插入后行为异常 | 焦点管理音区、当前 holder | 已知限制 | 当前用来源音区管理焦点，需按 TODO 验证 |
+| 用户切换后请求错位 | 乘员映射与 request 所属用户 | 身份 | 重新读取映射，丢弃旧用户缓存 |
+| 页面重建后无法停止 | requestId 是否持久化/查询 | 业务状态 | 重连后查询实际状态，不信任本地缓存 |
+
 ## 九、用一次撤销操作检验状态是否一致
 
 假设后排媒体已经共享到主音区，此时批准界面退出。应先看请求状态是否转为停止，再看来源用户的设备集合是否恢复，最后看媒体焦点是否回到原音区。若请求已停止但仍能从主音区听见，说明不能只排查回调 UI，而应继续核对实际路由或播放器是否存在其他独立输出请求。
@@ -151,16 +209,16 @@ sequenceDiagram
 
 对系统界面而言，最可靠的状态模型是以系统当前结果为准，用本地请求序号关联尚未完成的操作。页面重建后重新查询，而不是从旧按钮颜色推断共享仍然存在。这能同时解决进程重建、用户切换和迟到回调带来的混乱。
 
-[share-request]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#1418
-[request-handler]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/MediaRequestHandler.java#125
-[share-execute]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3133
-[share-stop]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3219
-[mirror-request]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#1598
-[mirror-check]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#1731
-[mirror-api]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/car-lib/src/android/car/media/CarAudioManager.java#1630
-[mirror-execute]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#1838
-[mirror-hal]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#1873
-[request-test]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/MediaRequestHandlerTest.java#1
+[share-request]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#1418
+[request-handler]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/MediaRequestHandler.java#125
+[share-execute]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3133
+[share-stop]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3219
+[mirror-request]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#1598
+[mirror-check]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#1731
+[mirror-api]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/car-lib/src/android/car/media/CarAudioManager.java#1630
+[mirror-execute]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#1838
+[mirror-hal]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#1873
+[request-test]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/MediaRequestHandlerTest.java#1
 
 <!-- series-navigation -->
 ## 系列导航

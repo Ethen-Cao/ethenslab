@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 18 语音交互与唤醒音频"
 description: "拆解车载语音的热词检测、识别采集、语音播报和声学预处理，说明各自的接口与恢复边界。"
 date: 2026-10-23T12:00:00+08:00
 weight: 18
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,11 +11,27 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/18-voice-and-hotword/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 音乐播放中，驾驶员说出唤醒词，车机发出提示音，压低音乐并开始识别，随后朗读结果，最后恢复音乐。用户感知的是一次连续交互，系统实际涉及热词检测、麦克风采集、识别业务、播放焦点和音频输出等多个独立生命周期。任何一段失败，都可能被统一报成“语音没有反应”。
 
 设计这条链路的第一步是区分检测和识别：检测关注是否出现某个声学事件，识别关注用户说了什么；播报又属于播放链路。Android 提供连接这些能力的服务和接口，但不自动提供每个产品所需的唤醒模型、离线识别能力或全舱声学算法。本文结合[本系列基线]({{< relref "/domains/caraudio-guide.md" >}})，说明如何给这些职责建立清楚的边界。
+
+## 源码地图
+
+| 层 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| 识别接口 | `SpeechRecognizer` | 应用侧语音识别，非永久监听 | `frameworks/base/core/java/android/speech/SpeechRecognizer.java:58` |
+| 检测中间层 | `SoundTriggerModule.startRecognition()` | 模型句柄、session 与 HAL 调用 | `.../soundtrigger_middleware/SoundTriggerModule.java:321` |
+| 检测器 | `AlwaysOnHotwordDetector` | availability 状态与识别控制 | `frameworks/base/core/java/android/service/voice/AlwaysOnHotwordDetector.java:95` |
+| 事件载荷 | `EventPayload.captureAvailable` | 触发音频是否可继续读取 | `.../AlwaysOnHotwordDetector.java:440` |
+| DSP 会话 | `DspTrustedHotwordDetectorSession` | 硬件候选与验证路径 | `.../voiceinteraction/DspTrustedHotwordDetectorSession.java:68` |
+| 软件会话 | `SoftwareTrustedHotwordDetectorSession` | 软件检测路径 | `.../SoftwareTrustedHotwordDetectorSession.java:64` |
+| 检测服务 | `HotwordDetectionService.onDetect()` | 可信服务回调契约 | `frameworks/base/core/java/android/service/voice/HotwordDetectionService.java:320` |
+| 恢复 | `HotwordDetectionConnection.audioServerDied()` | audioserver 死亡后的重建 | `.../HotwordDetectionConnection.java:326` |
+| 输入效果 | `AcousticEchoCanceler` | AEC 能力与会话绑定 | `frameworks/base/media/java/android/media/audiofx/AcousticEchoCanceler.java:42` |
 
 ## 一、把一次对话拆成三个会话
 
@@ -24,6 +40,44 @@ series: "CarAudio"
 例如，热词模型已经加载，并不意味着当前允许采集后续语音；语音识别返回成功，也不意味着回复播放器拿到焦点；提示音已响，更不说明麦克风采集已启动。系统日志应为热词触发、识别起止、提示音和播报分别记录状态，然后用业务会话 ID 串联。这种建模能直接缩小“唤醒后无声”的定位范围。
 
 普通应用可以在用户操作后使用录音或 SpeechRecognizer，但系统默认语音助手还涉及 VoiceInteractionService 与系统授予的角色、服务声明和权限。不能将助手服务的系统能力直接复制到普通音乐应用中。`SpeechRecognizer` 本身明确说明，连续不断识别会造成显著资源消耗，其接口不用于把一次次识别请求拼成永久后台热词监听。[识别接口说明][speech]给出了这条使用边界。
+
+三条状态链分别如下，它们通过业务会话 ID 关联，而不是共享一个“语音 active”布尔值。
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Unavailable
+    Unavailable --> Listening: 模型注册且服务 ready
+    Listening --> Candidate: DSP 或软件检测事件
+    Candidate --> Validating
+    Validating --> Listening: rejected
+    Validating --> Triggered: detected 且会话有效
+    Listening --> Unavailable: HAL 或服务重启
+```
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Idle
+    Idle --> Capturing: 用户确认或热词触发
+    Capturing --> Recognizing: 获得有效 PCM
+    Recognizing --> Done: 结果或取消
+    Capturing --> Done: silenced 或输入失败
+```
+
+```mermaid
+stateDiagram-v2
+    direction TB
+    [*] --> Silent
+    Silent --> RequestingFocus: 需要提示或回复
+    RequestingFocus --> Playing: 焦点获准
+    RequestingFocus --> Silent: 拒绝或取消
+    Playing --> Silent: 完成或被抢占
+```
+
+热词会话可以在识别结束后继续监听；识别会话可能因电话或隐私静音提前结束；播报会话的焦点被抢占也不代表热词模型失效。把三条状态链分开观察，才能解释“唤醒成功但没有识别”“识别成功但没有播报”“播报结束音乐没恢复”等不同故障。
+
+三个状态机共享业务会话 ID，但不共享一个“语音 active”布尔值。热词会话可以在识别结束后继续监听；识别会话可能因电话或隐私静音提前结束；播报会话的焦点被抢占也不代表热词模型失效。把它们画成三条独立状态链，才能解释“唤醒成功但没有识别”“识别成功但没有播报”“播报结束音乐没恢复”等不同故障。
 
 ## 二、SoundTrigger 管理检测设备与模型
 
@@ -128,6 +182,28 @@ AEC 的关键不只是一个开关。参考信号必须与实际发声内容匹�
 
 系统侧可结合 `adb shell dumpsys voiceinteraction`、`adb shell dumpsys soundtrigger`、`adb shell dumpsys media.audio_policy` 和 `adb shell dumpsys media.audio_flinger` 阅读状态；服务是否存在以产品构建为准。采集原始语音需要遵循产品已有的隐私与测试数据管理方式，排查访问状态时通常先用会话元数据即可。
 
+### 观测与失败矩阵
+
+| 观察对象 | 命令/入口 | 看什么 |
+|---|---|---|
+| 热词检测 | `dumpsys soundtrigger` | 模块、模型、session、HAL 状态、可用性 |
+| 助手服务 | `dumpsys voiceinteraction` | 当前助手、检测服务、会话与角色 |
+| 输入策略 | `dumpsys media.audio_policy` | 录音客户端、silenced、输入设备 |
+| 录音线程 | `dumpsys media.audio_flinger` | RecordThread、track、实际格式 |
+| 焦点与播放 | `dumpsys audio`、logcat `CarAudioFocus` | 播报请求与音乐恢复 |
+| 复活日志 | logcat `HotwordDetectionConnection` | audioserver 死亡、服务重启、旧句柄失效 |
+
+| 症状 | 第一证据 | 更可能的层 | 下一步 |
+|---|---|---|---|
+| 说唤醒词无反应 | availability、模型、HAL 事件 | 检测 | 查模型注册、语言支持与 SoundTrigger 状态 |
+| 有候选但无最终唤醒 | 验证结果与会话有效性 | 可信检测 | 查 rejected、会话过期与服务重启 |
+| 唤醒后没有识别 | 捕获会话、silenced、焦点 | 识别输入 | 查 captureAvailable 与输入政策 |
+| 识别成功但没有播报 | 焦点结果、TTS/播放器状态 | 播放 | 查提示音属性与焦点抢占 |
+| 播报后音乐不恢复 | 用户意图与 transient loss | 应用状态机 | 区分用户暂停与系统打断 |
+| 唤醒词后第一个字丢失 | 触发音频/预卷配置 | 检测到识别的衔接 | 查 capture session 与预卷能力 |
+| 大音量音乐下误唤醒/漏唤醒 | AEC 参考与实际输出路径 | 声学 | 查参考信号覆盖，不先调门限 |
+| audioserver 重启后无法唤醒 | 服务重建、旧句柄 | 生命周期 | 查 `audioServerDied()` 与重新监听状态 |
+
 语音体验最终来自多个生命周期的准确衔接。热词可用、录音有效、识别成功和播报可闻各有独立证据，只有把它们关联到同一业务会话，才可以判断一次交互在哪一步停止，以及应该由应用、系统策略还是声学实现修复。
 
 ## 八、把声学验证和软件验证分开闭环
@@ -144,16 +220,16 @@ AEC 的关键不只是一个开关。参考信号必须与实际发声内容匹�
 
 对于多轮对话，同一热词触发可能产生多个识别与播报轮次。业务应让每轮拥有明确开始和结束条件，并限制等待用户回答的时间；新电话、用户取消或用户切换应能结束整个对话。这样系统资源变化才有稳定的落点，应用也能向用户说明当前是在等待、识别还是播报。
 
-[speech]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/core/java/android/speech/SpeechRecognizer.java#42
-[middleware]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/voiceinteraction/java/com/android/server/soundtrigger_middleware/README.md#3
-[st-module]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/voiceinteraction/java/com/android/server/soundtrigger_middleware/SoundTriggerModule.java#321
-[detector-state]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/core/java/android/service/voice/AlwaysOnHotwordDetector.java#101
-[detector-event]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/core/java/android/service/voice/AlwaysOnHotwordDetector.java#415
-[dsp-session]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/voiceinteraction/java/com/android/server/voiceinteraction/DspTrustedHotwordDetectorSession.java#107
-[software-session]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/voiceinteraction/java/com/android/server/voiceinteraction/SoftwareTrustedHotwordDetectorSession.java#84
-[hotword-service]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/core/java/android/service/voice/HotwordDetectionService.java#142
-[aec]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/audiofx/AcousticEchoCanceler.java#35
-[hotword-recovery]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordDetectionConnection.java#351
+[speech]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/core/java/android/speech/SpeechRecognizer.java#58
+[middleware]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/voiceinteraction/java/com/android/server/soundtrigger_middleware/README.md#3
+[st-module]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/voiceinteraction/java/com/android/server/soundtrigger_middleware/SoundTriggerModule.java#321
+[detector-state]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/core/java/android/service/voice/AlwaysOnHotwordDetector.java#95
+[detector-event]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/core/java/android/service/voice/AlwaysOnHotwordDetector.java#440
+[dsp-session]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/voiceinteraction/java/com/android/server/voiceinteraction/DspTrustedHotwordDetectorSession.java#68
+[software-session]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/voiceinteraction/java/com/android/server/voiceinteraction/SoftwareTrustedHotwordDetectorSession.java#64
+[hotword-service]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/core/java/android/service/voice/HotwordDetectionService.java#320
+[aec]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/audiofx/AcousticEchoCanceler.java#42
+[hotword-recovery]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/voiceinteraction/java/com/android/server/voiceinteraction/HotwordDetectionConnection.java#326
 
 <!-- series-navigation -->
 ## 系列导航

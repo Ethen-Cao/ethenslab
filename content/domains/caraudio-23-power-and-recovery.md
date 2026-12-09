@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 23 电源策略与服务恢复"
 description: "区分 AUDIO 电源限制、audioserver 重启和 AudioControl HAL 死亡，分析恢复时路由、焦点、音量与回调怎样重建。"
 date: 2026-10-23T12:00:00+08:00
 weight: 23
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,11 +11,29 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/23-power-and-recovery/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 车辆唤醒后，播放器进度继续走，扬声器却没有声音。另一辆车在 audioserver 重启后恢复了主驾媒体，后排仍然无声。两种现象都叫“恢复失败”，但前者可能是电源政策或硬件时序，后者可能涉及用户路由重新注册。若直接把所有状态重置，声音也许暂时回来，却无法知道真正原因。
 
 恢复设计要先识别谁失去了状态：电源政策变化、Android 音频服务重建、车载 AudioControl HAL 重连和应用播放器失效，各有不同边界。本文结合[系列源码基线]({{< relref "/domains/caraudio-guide.md" >}})，解释系统已有恢复机制和需要产品验证的环节，避免把“进程存在”当作“音频已恢复”。
+
+## 源码地图
+
+| 层 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| 电源监听 | `CarAudioPowerListener.onPolicyChanged()` | 读取 accumulated AUDIO 政策 | `packages/services/Car/service/src/com/android/car/audio/CarAudioPowerListener.java:45` |
+| 电源应用 | `CarAudioService.setAudioEnabled()` | 焦点限制与组静音限制 | `.../CarAudioService.java:3795` |
+| 焦点限制 | `CarAudioFocus.setRestrictFocus()` | 清理非关键 holder/loser/delayed | `.../CarAudioFocus.java:141` |
+| 关键用途 | `CarAudioContext.isCriticalAudioAudioAttribute()` | EMERGENCY/SAFETY 等判定 | `.../CarAudioContext.java:708` |
+| 组静音 | `CarVolumeGroupMuting.generateMutingInfoFromZone()` | 用户静音与限制静音组合 | `.../CarVolumeGroupMuting.java:196` |
+| 框架恢复 | `AudioService.onAudioServerDied()` | 设备、蓝牙、模式、流与政策恢复 | `frameworks/base/services/core/java/com/android/server/audio/AudioService.java:2151` |
+| 状态回调 | `CarAudioServerStateCallback` | down/up 分支 | `.../CarAudioServerStateCallback.java:36`、`42` |
+| down 清理 | `releaseAudioCallbacksLocked()` | 释放监听，暂不注销政策 | `.../CarAudioService.java:771` |
+| 控制 HAL | `CarAudioService.audioControlDied()` | 车载控制接口恢复 | `.../CarAudioService.java:4195` |
+| Wrapper | `AudioControlWrapper.binderDied()` | 清标志、取新句柄、重绑死亡监听 | `.../AudioControlWrapper.java:542` |
+| 恢复测试 | `onAudioServerUp_forUserIdAssignments` | 各音区用户分配恢复 | `packages/services/Car/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java:3063` |
 
 ## 一、AUDIO 电源政策改变的是允许状态
 
@@ -78,6 +96,29 @@ sequenceDiagram
 
 </div>
 
+```mermaid
+flowchart TD
+    A[恢复事件] --> B{audioserver 状态?}
+    B -- down --> C[onAudioServerDown]
+    C --> D[标记 down, 释放播放/焦点/音量/设备监听]
+    D --> E[onAudioServerUp]
+    E --> F[release 后重新 init]
+    F --> G[读取当前 AUDIO 政策]
+    G --> H{AUDIO 允许?}
+    H -- 否 --> I[焦点限制 + 非关键组静音]
+    H -- 是 --> J[重建音区/路由/焦点/HAL/用户映射]
+    B -- up --> K{AudioControl HAL 死亡?}
+    K -- 是 --> L[audioControlDied]
+    L --> M{audioserver 也 down?}
+    M -- 是 --> N[等待整体 init, 不竞争恢复]
+    M -- 否 --> O[reset HAL 焦点/增益, 重设回调]
+    K -- 否 --> P[电源政策变化]
+    P --> Q[setAudioEnabled]
+    Q --> H
+```
+
+三条路径的共同点是“重新读取当前事实”，而不是回放旧进程内存。区别在于恢复范围：电源政策只改变允许与限制；audioserver 恢复要重建基础框架和车载模型；AudioControl HAL 恢复只重建控制接口。流程图把优先级写清楚：audioserver down 时，控制 HAL 的独立恢复应让位于整体初始化，避免两个恢复线程同时改同一状态。
+
 ## 五、AudioControl HAL 独立死亡走另一条路径
 
 AudioControlWrapper 监听 Binder 死亡，死亡后清理已注册状态标记，重新取得 HAL 服务句柄，重新绑定死亡监听，然后通知 CarAudioService。它恢复的是车载控制接口连接，不是重建全部 PCM 播放线程。[wrapper 重连][hal-wrapper]是这层恢复的具体入口。
@@ -114,6 +155,27 @@ adb shell dumpsys media_session
 
 CarAudioService dump 包含 Audio enabled、当前配置、用户映射、功能开关和焦点信息。若电源已允许但没有 holder，检查应用是否因永久失焦没有重新请求；若 holder 有效而无活跃轨道，检查播放器恢复；若轨道活跃但输出错音区，检查 affinity 与设备；若所有软件状态合理，再对齐 HAL、DSP、时钟和功放状态。
 
+### 观测与失败矩阵
+
+| 观察对象 | 命令/入口 | 看什么 |
+|---|---|---|
+| 电源与车载状态 | `dumpsys car_service --services CarAudioService CarPowerManagementService` | AUDIO 允许、限制、用户映射、配置、HAL 回调 |
+| 框架音频 | `dumpsys audio` | audioserver 状态、焦点、模式、音量 |
+| 路由与轨道 | `dumpsys media.audio_policy`、`dumpsys media.audio_flinger` | 设备、mix、track、线程 |
+| 媒体业务 | `dumpsys media_session` | 播放意图与会话状态 |
+| 恢复日志 | logcat `AudioService`、`CarAudioService`、`AudioControlWrapper` | down/up、init、死亡重连、失败原因 |
+| 电源事件 | logcat `CarAudioPowerListener` | 政策变化与累计状态 |
+
+| 症状 | 第一证据 | 更可能的层 | 下一步 |
+|---|---|---|---|
+| 唤醒后媒体不响 | AUDIO allowed、焦点 restrict | 电源政策 | 查政策累计状态与 `setAudioEnabled` |
+| 恢复后只有主区有声 | 各音区用户映射/affinity | 车载恢复 | 查 up 后 init 与用户分配 |
+| 服务已起但路由未恢复 | policy mix、设备、affinity | 框架/车载重配 | 等待并检查恢复步骤结果 |
+| AudioControl 重启后外部源异常 | Binder、HAL 焦点/增益记录 | 控制 HAL | 查 `audioControlDied` 与 reset |
+| 恢复后音量突变 | 用户设置、组范围、HAL 限制 | 音量 | 用当前配置重算，不回放旧整数 |
+| 用户暂停后被强制播放 | 应用意图与会话版本 | 业务 | 恢复服务不等于恢复播放 |
+| 重复恢复相互覆盖 | 两条恢复路径的时序 | 生命周期 | audioserver down 时避免竞争恢复 |
+
 不能只看“最后一条成功日志”。恢复往往发生部分成功：主音区可用而后排路由未建立，媒体可用而热词会话未恢复，Android 输出正常而外部功放尚未开启。按用户、用途和设备形成矩阵，比用一句“音频恢复成功”更能描述真实覆盖范围。
 
 ## 八、故障注入要覆盖不同状态组合
@@ -145,18 +207,18 @@ CarAudioService dump 包含 Audio enabled、当前配置、用户映射、功能
 
 恢复过程中收到新的用户操作，应以新的意图为准。例如用户在等待期间选择了其他音源，旧播放器恢复后不能再自动抢回；乘员已经离开，旧音区请求不应重新建立。会话版本与当前用户检查可以阻止这些迟到恢复动作，使技术恢复始终服务于当前业务状态。
 
-[power-listener]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioPowerListener.java#42
-[audio-enabled]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3826
-[focus-restrict]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioFocus.java#141
-[critical]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioContext.java#708
-[group-muting]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarVolumeGroupMuting.java#196
-[framework-recovery]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/core/java/com/android/server/audio/AudioService.java#2267
-[server-callback]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioServerStateCallback.java#36
-[release-callbacks]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#771
-[car-init]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#598
-[hal-wrapper]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/AudioControlWrapper.java#570
-[hal-recovery]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#4226
-[recovery-test]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#3063
+[power-listener]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioPowerListener.java#45
+[audio-enabled]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3795
+[focus-restrict]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioFocus.java#141
+[critical]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioContext.java#708
+[group-muting]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarVolumeGroupMuting.java#196
+[framework-recovery]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/core/java/com/android/server/audio/AudioService.java#2151
+[server-callback]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioServerStateCallback.java#36
+[release-callbacks]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#771
+[car-init]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#598
+[hal-wrapper]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/AudioControlWrapper.java#542
+[hal-recovery]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#4195
+[recovery-test]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#3063
 
 <!-- series-navigation -->
 ## 系列导航

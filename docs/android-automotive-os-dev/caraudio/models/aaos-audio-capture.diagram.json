@@ -1,0 +1,499 @@
+{
+  "version": 2,
+  "meta": {
+    "id": "aaos-audio-capture",
+    "title": "AAOS Audio Capture and Privacy",
+    "subtitle": "Input policy, shared buffer and client silencing",
+    "description": "Application AudioRecord clients request an input through AudioFlinger and AudioPolicyService. The Audio HAL supplies PCM through RecordThread and a shared buffer, while policy permission, AppOps and sensor privacy can silence the client without destroying the recording object.",
+    "scope": "system",
+    "view": "layered",
+    "colorMode": "technical"
+  },
+  "canvas": {
+    "width": 1700,
+    "height": 1500
+  },
+  "sources": [
+    {
+      "id": "record",
+      "title": "AudioRecord",
+      "locator": "https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/AudioRecord.java#98"
+    },
+    {
+      "id": "recordbuf",
+      "title": "AudioRecord native client",
+      "locator": "https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/media/libaudioclient/AudioRecord.cpp#825"
+    },
+    {
+      "id": "af",
+      "title": "AudioFlinger createRecord",
+      "locator": "https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audioflinger/AudioFlinger.cpp#2432"
+    },
+    {
+      "id": "aps",
+      "title": "AudioPolicyService getInputForAttr",
+      "locator": "https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp#838"
+    },
+    {
+      "id": "apsstart",
+      "title": "AudioPolicyService startInput",
+      "locator": "https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp#958"
+    },
+    {
+      "id": "apssilence",
+      "title": "AudioPolicyService setRecordSilenced",
+      "locator": "https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audiopolicy/service/AudioPolicyService.cpp#1258"
+    },
+    {
+      "id": "ops",
+      "title": "AppOpsService",
+      "locator": "https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/core/java/com/android/server/appop/AppOpsService.java#227"
+    },
+    {
+      "id": "privacy",
+      "title": "SensorPrivacyService",
+      "locator": "https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/core/java/com/android/server/sensorprivacy/SensorPrivacyService.java#157"
+    },
+    {
+      "id": "rt",
+      "title": "RecordThread",
+      "locator": "https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audioflinger/Threads.h#2055"
+    },
+    {
+      "id": "input",
+      "title": "Audio HAL IStreamIn",
+      "locator": "https://android.googlesource.com/platform/hardware/interfaces/+/android-16.0.0_r4/audio/aidl/android/hardware/audio/core/IStreamIn.aidl"
+    }
+  ],
+  "deployment": {
+    "profile": "single-domain",
+    "evidence": [
+      "record",
+      "af",
+      "input"
+    ]
+  },
+  "containers": [
+    {
+      "id": "android",
+      "kind": "domain",
+      "title": "Android Automotive OS",
+      "x": 24,
+      "y": 24,
+      "w": 1652,
+      "h": 1452,
+      "domainType": "os",
+      "platform": "android"
+    },
+    {
+      "id": "apps",
+      "kind": "layer",
+      "title": "Applications",
+      "x": 54,
+      "y": 100,
+      "w": 1592,
+      "h": 280,
+      "role": "applications",
+      "order": 0,
+      "parent": "android"
+    },
+    {
+      "id": "services",
+      "kind": "layer",
+      "title": "System Services",
+      "x": 54,
+      "y": 410,
+      "w": 1592,
+      "h": 610,
+      "role": "system-services",
+      "order": 1,
+      "parent": "android"
+    },
+    {
+      "id": "hal",
+      "kind": "layer",
+      "title": "Hardware Abstraction Layer",
+      "x": 54,
+      "y": 1050,
+      "w": 1592,
+      "h": 230,
+      "role": "hal",
+      "order": 2,
+      "parent": "android"
+    },
+    {
+      "id": "hw",
+      "kind": "layer",
+      "title": "Hardware",
+      "x": 54,
+      "y": 1310,
+      "w": 1592,
+      "h": 120,
+      "role": "hardware",
+      "order": 3,
+      "parent": "android"
+    },
+    {
+      "id": "app",
+      "kind": "group",
+      "title": "Recording application process",
+      "x": 90,
+      "y": 160,
+      "w": 560,
+      "h": 200,
+      "evidence": [
+        "record"
+      ],
+      "parent": "apps"
+    },
+    {
+      "id": "ss",
+      "kind": "process",
+      "title": "system_server",
+      "subtitle": "permission and privacy state",
+      "x": 90,
+      "y": 480,
+      "w": 440,
+      "h": 520,
+      "evidence": [
+        "ops",
+        "privacy"
+      ],
+      "parent": "services"
+    },
+    {
+      "id": "aud",
+      "kind": "process",
+      "title": "audioserver",
+      "subtitle": "input policy and record thread",
+      "x": 570,
+      "y": 480,
+      "w": 640,
+      "h": 520,
+      "evidence": [
+        "af",
+        "aps",
+        "rt"
+      ],
+      "parent": "services"
+    },
+    {
+      "id": "audiohal",
+      "kind": "process",
+      "title": "vendor.audio-hal-aidl",
+      "subtitle": "input stream contract",
+      "x": 570,
+      "y": 1110,
+      "w": 640,
+      "h": 150,
+      "evidence": [
+        "input"
+      ],
+      "parent": "hal"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "audiorecord",
+      "canonicalName": "AudioRecord",
+      "entityType": "class",
+      "x": 120,
+      "y": 235,
+      "w": 240,
+      "h": 60,
+      "parent": "app",
+      "evidence": [
+        "record"
+      ],
+      "layerRole": "applications",
+      "description": "Application capture client"
+    },
+    {
+      "id": "buffer",
+      "canonicalName": "AudioRecord buffer",
+      "entityType": "memory",
+      "x": 395,
+      "y": 225,
+      "w": 250,
+      "h": 95,
+      "parent": "app",
+      "evidence": [
+        "recordbuf"
+      ],
+      "resourceId": "audio-record-shared-buffer",
+      "description": "PCM ring buffer"
+    },
+    {
+      "id": "appops",
+      "canonicalName": "AppOpsService",
+      "entityType": "class",
+      "x": 115,
+      "y": 570,
+      "w": 390,
+      "h": 60,
+      "parent": "ss",
+      "evidence": [
+        "ops"
+      ],
+      "layerRole": "system-services",
+      "description": "RECORD_AUDIO access accounting"
+    },
+    {
+      "id": "privacy",
+      "canonicalName": "SensorPrivacyService",
+      "entityType": "class",
+      "x": 115,
+      "y": 680,
+      "w": 390,
+      "h": 60,
+      "parent": "ss",
+      "evidence": [
+        "privacy"
+      ],
+      "layerRole": "system-services",
+      "description": "Microphone privacy toggle"
+    },
+    {
+      "id": "aps",
+      "canonicalName": "AudioPolicyService",
+      "entityType": "class",
+      "x": 595,
+      "y": 570,
+      "w": 590,
+      "h": 60,
+      "parent": "aud",
+      "evidence": [
+        "aps",
+        "apsstart"
+      ],
+      "layerRole": "system-services",
+      "description": "Input selection and concurrency policy"
+    },
+    {
+      "id": "af",
+      "canonicalName": "AudioFlinger",
+      "entityType": "class",
+      "x": 595,
+      "y": 680,
+      "w": 590,
+      "h": 60,
+      "parent": "aud",
+      "evidence": [
+        "af"
+      ],
+      "layerRole": "system-services",
+      "description": "Record track and thread owner"
+    },
+    {
+      "id": "recordthread",
+      "canonicalName": "RecordThread",
+      "entityType": "class",
+      "x": 595,
+      "y": 790,
+      "w": 590,
+      "h": 60,
+      "parent": "aud",
+      "evidence": [
+        "rt"
+      ],
+      "layerRole": "system-services",
+      "description": "Captures HAL frames and writes clients"
+    },
+    {
+      "id": "streamin",
+      "canonicalName": "IStreamIn",
+      "entityType": "interface",
+      "x": 595,
+      "y": 1195,
+      "w": 590,
+      "h": 60,
+      "parent": "audiohal",
+      "evidence": [
+        "input"
+      ],
+      "layerRole": "hal",
+      "description": "Input stream and device controls"
+    },
+    {
+      "id": "mic",
+      "canonicalName": "Microphone array and input DSP",
+      "entityType": "hardware",
+      "x": 595,
+      "y": 1350,
+      "w": 590,
+      "h": 50,
+      "parent": "hw",
+      "evidence": [
+        "input"
+      ],
+      "description": "Physical capture and preprocessing"
+    }
+  ],
+  "edges": [
+    {
+      "id": "record-af",
+      "from": "audiorecord",
+      "to": "af",
+      "relation": "ipc",
+      "mechanism": "Binder",
+      "evidence": [
+        "record",
+        "af"
+      ],
+      "label": "createRecord",
+      "via": [
+        {
+          "y": 395
+        },
+        {
+          "x": 890
+        }
+      ],
+      "labelPosition": {
+        "x": 950,
+        "y": 380,
+        "anchor": "middle"
+      }
+    },
+    {
+      "id": "af-aps",
+      "from": "af",
+      "to": "aps",
+      "relation": "call",
+      "evidence": [
+        "af",
+        "aps"
+      ],
+      "label": "getInput",
+      "labelPosition": {
+        "x": 890,
+        "y": 655,
+        "anchor": "middle"
+      }
+    },
+    {
+      "id": "aps-ops",
+      "from": "aps",
+      "to": "appops",
+      "relation": "ipc",
+      "mechanism": "Binder",
+      "evidence": [
+        "aps",
+        "ops"
+      ],
+      "label": "op check",
+      "labelPosition": {
+        "x": 545,
+        "y": 598,
+        "anchor": "middle"
+      }
+    },
+    {
+      "id": "privacy-aps",
+      "from": "privacy",
+      "to": "aps",
+      "relation": "notification",
+      "evidence": [
+        "privacy",
+        "apsstart"
+      ],
+      "label": "privacy",
+      "labelPosition": {
+        "x": 548,
+        "y": 650,
+        "anchor": "middle"
+      }
+    },
+    {
+      "id": "aps-af",
+      "from": "aps",
+      "to": "af",
+      "relation": "call",
+      "evidence": [
+        "apsstart",
+        "apssilence"
+      ],
+      "label": "silence",
+      "labelPosition": {
+        "x": 1050,
+        "y": 655,
+        "anchor": "middle"
+      }
+    },
+    {
+      "id": "af-rt",
+      "from": "af",
+      "to": "recordthread",
+      "relation": "call",
+      "evidence": [
+        "af",
+        "rt"
+      ],
+      "label": "start input"
+    },
+    {
+      "id": "rt-buffer",
+      "from": "recordthread",
+      "to": "buffer",
+      "relation": "write",
+      "evidence": [
+        "rt",
+        "recordbuf"
+      ],
+      "label": "PCM or silence",
+      "via": [
+        {
+          "x": 550
+        },
+        {
+          "y": 395
+        },
+        {
+          "x": 515
+        }
+      ],
+      "labelPosition": {
+        "x": 560,
+        "y": 350,
+        "anchor": "middle"
+      }
+    },
+    {
+      "id": "buffer-record",
+      "from": "buffer",
+      "to": "audiorecord",
+      "relation": "read",
+      "evidence": [
+        "recordbuf",
+        "record"
+      ],
+      "label": "read()",
+      "labelPosition": {
+        "x": 377,
+        "y": 300,
+        "anchor": "middle"
+      }
+    },
+    {
+      "id": "stream-rt",
+      "from": "streamin",
+      "to": "recordthread",
+      "relation": "read",
+      "evidence": [
+        "input",
+        "rt"
+      ],
+      "label": "PCM frames"
+    },
+    {
+      "id": "mic-stream",
+      "from": "mic",
+      "to": "streamin",
+      "relation": "read",
+      "evidence": [
+        "input"
+      ],
+      "label": "capture"
+    }
+  ]
+}

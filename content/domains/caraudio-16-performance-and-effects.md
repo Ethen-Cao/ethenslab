@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 16 音频性能路径与音效"
 description: "解释低延迟混音卸载直接输出与效果兼容条件，并建立车载音频性能的分层测量方法。"
 date: 2026-10-23T12:00:00+08:00
 weight: 16
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,6 +11,8 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/16-performance-and-effects/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 导航提示需要及时起音，媒体长时间播放关注功耗，交互声音又不能频繁爆音。同一条音频路径很难同时把延迟、功耗、处理自由度和稳定性全部推到最好。Android 提供普通混音、快速轨道、直接输出、压缩卸载、MMAP 等机制，但应用请求不等于实际采用，音效也可能改变可用路径。本篇以[播放管线]({{< relref "/domains/caraudio-15-playback-pipeline-and-audio-hal.md" >}})为基础，解释选择条件与测量边界，避免把某个 flag 当成性能保证。
@@ -23,11 +25,26 @@ series: "CarAudio"
 
 稳定性是第三个维度。小缓冲缩短等待，却更容易被调度抖动打断；大缓冲提高容错，却增加交互时延。产品应为不同用途设定目标，允许媒体与交互声音采用不同路径，而不是要求全系统无差别使用最小缓冲。
 
+## 源码地图
+
+| 层 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| 应用 API | `AudioTrack.PERFORMANCE_MODE_LOW_LATENCY` | 低延迟请求与文档约束 | `frameworks/base/media/java/android/media/AudioTrack.java:484` |
+| 应用 API | `AudioTrack.Builder.setOffloadedPlayback()` | 请求压缩卸载 | `frameworks/base/media/java/android/media/AudioTrack.java:1289` |
+| 应用 API | `AudioTrack.getUnderrunCount()` | 应用层写入缓冲欠载计数 | `frameworks/base/media/java/android/media/AudioTrack.java:2441` |
+| 应用 API | `AudioTrack.isOffloadedPlayback()` | 查询实际是否卸载 | `frameworks/base/media/java/android/media/AudioTrack.java:1584` |
+| 客户端 | `AudioTrack.cpp` FAST 偏好与客户端检查 | 传输模式、共享缓冲 | `frameworks/av/media/libaudioclient/AudioTrack.cpp:1779` |
+| 服务端 | `Threads.cpp` FAST 接受条件 | 格式、采样率、fast mixer、槽位 | `frameworks/av/services/audioflinger/Threads.cpp:2552` |
+| 服务端 | 效果兼容检查 | 会话/输出级效果移除 FAST | `frameworks/av/services/audioflinger/Threads.cpp:2570` |
+| 输出选择 | `AudioFlinger.cpp` 输出 flags 与线程 | direct/offload/mixer/spatializer | `.../AudioFlinger.cpp:583`、`2933` |
+| 音效 | `AudioEffect` | session 绑定、全局混音弃用 | `frameworks/base/media/java/android/media/audiofx/AudioEffect.java:64` |
+| 车载 | `CarAudioEffects` | fader/balance，不管理通用 EQ | `packages/services/Car/service/src/com/android/car/audio/CarAudioEffects.java:70` |
+
 ## Low latency是一项有条件的请求
 
-AudioTrack 的低延迟模式文档明确要求设备支持，并指出效果可能无法继续工作、采样率需要匹配输出端。应用还需谨慎管理缓冲，以较小块及时供数。设置 `PERFORMANCE_MODE_LOW_LATENCY` 只表达意图，不会替应用消除线程阻塞或替硬件提供不存在的低延迟端口。[低延迟与省电模式契约](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioTrack.java#464)
+AudioTrack 的低延迟模式文档明确要求设备支持，并指出效果可能无法继续工作、采样率需要匹配输出端。应用还需谨慎管理缓冲，以较小块及时供数。设置 `PERFORMANCE_MODE_LOW_LATENCY` 只表达意图，不会替应用消除线程阻塞或替硬件提供不存在的低延迟端口。[低延迟与省电模式契约](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/AudioTrack.java#484)
 
-native 客户端在创建轨道时还会检查传输模式等条件；AudioFlinger 的服务端检查更严格。快速轨道要求线性 PCM、合适声道关系、与输出一致的采样率、关联的 fast mixer 以及空闲快速槽位，还需要通过效果兼容检查。任一条件不满足都可能移除 FAST flag。[客户端偏好检查](https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/libaudioclient/AudioTrack.cpp#1826)；[服务端FAST条件](https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audioflinger/Threads.cpp#2638)
+native 客户端在创建轨道时还会检查传输模式等条件；AudioFlinger 的服务端检查更严格。快速轨道要求线性 PCM、合适声道关系、与输出一致的采样率、关联的 fast mixer 以及空闲快速槽位，还需要通过效果兼容检查。任一条件不满足都可能移除 FAST flag。[客户端偏好检查](https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/media/libaudioclient/AudioTrack.cpp#1779)；[服务端FAST条件](https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audioflinger/Threads.cpp#2552)
 
 这解释同一应用在不同设备、不同并发负载下走不同路径的情况。实验室只有一个播放器时快速槽位充足，量产场景多个声音并发时可能不同；应用采样率与当前输出匹配，切换到另一设备后也可能不再匹配。性能验证不能只覆盖首次创建的一种静态状态。
 
@@ -58,9 +75,33 @@ sequenceDiagram
 
 </div>
 
+```mermaid
+flowchart TD
+    A[应用构造 AudioTrack] --> B{请求 offload?}
+    B -- 是 --> C{格式与属性受支持?}
+    C -- 否 --> X[创建失败或明确回退]
+    C -- 是 --> D[OffloadThread]
+    B -- 否 --> E{请求 low latency?}
+    E -- 否 --> M[Normal MixerThread]
+    E -- 是 --> F{客户端传输条件满足?}
+    F -- 否 --> M
+    F -- 是 --> G{格式/声道/采样率匹配输出?}
+    G -- 否 --> M
+    G -- 是 --> H{fast mixer 且有空闲槽位?}
+    H -- 否 --> M
+    H -- 是 --> I{会话与输出级效果兼容?}
+    I -- 否 --> M
+    I -- 是 --> J[FAST track]
+    N[AAudio / MMAP 请求] --> O{平台能力、权限与路径支持?}
+    O -- 是 --> P[MMAP Thread]
+    O -- 否 --> M
+```
+
+图中把“请求类型”和“最终线程”分开。`PERFORMANCE_MODE_LOW_LATENCY` 只是应用的偏好；服务端还要检查 PCM 格式、声道关系、输出采样率、fast mixer、空闲槽位和效果兼容性。Offload 与低延迟在构建阶段还互斥，不能同时声明后期待系统自行选择。最终以 `dumpsys media.audio_flinger` 看到的实际 track/thread 为准。
+
 ## 缓冲调优必须观察Underrun
 
-AudioTrack 提供 underrun 计数，用于观察应用写入缓冲是否因供数不及时而耗尽。它的作用域是应用层写入缓冲，不是全链路所有硬件欠载的总计数。因此计数为零不能证明功放输出绝无间断，计数增加也需要结合写入节奏判断原因。[underrun计数定义](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioTrack.java#2603)
+AudioTrack 提供 underrun 计数，用于观察应用写入缓冲是否因供数不及时而耗尽。它的作用域是应用层写入缓冲，不是全链路所有硬件欠载的总计数。因此计数为零不能证明功放输出绝无间断，计数增加也需要结合写入节奏判断原因。[underrun计数定义](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/AudioTrack.java#2441)
 
 一个实用的调优过程是先建立稳定播放，再逐步减小有效缓冲，同时记录欠载与调度延迟；找到边界后留出适合目标负载的余量。源码文档建议在静音素材下进行这类边界调试，避免故意制造的断裂影响听感。不能用最低一次成功的缓冲值作为所有设备和温度状态的量产参数。
 
@@ -78,9 +119,9 @@ AudioTrack 提供 underrun 计数，用于观察应用写入缓冲是否因供�
 
 ## Direct和Offload不能与FAST混为一谈
 
-AudioFlinger 根据输出 flags 选择不同线程。Direct 表示不同于普通混音的直接输出处理，compressed offload 则把压缩音频交给支持的下层解码播放链路。它们和快速 PCM 轨道的目标、格式和处理约束不同，不能把名称中“direct”理解成所有环节更快。[输出线程分支](https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audioflinger/AudioFlinger.cpp#3049)
+AudioFlinger 根据输出 flags 选择不同线程。Direct 表示不同于普通混音的直接输出处理，compressed offload 则把压缩音频交给支持的下层解码播放链路。它们和快速 PCM 轨道的目标、格式和处理约束不同，不能把名称中“direct”理解成所有环节更快。[输出线程分支](https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audioflinger/AudioFlinger.cpp#583)
 
-AudioTrack 的 offload 构建要求检查设备是否支持对应格式与属性，且接口约束为 media usage。请求某种编码卸载成功与否，取决于设备能力和当前配置。应用必须有明确的能力检测和失败处理，不能假设 Android 版本相同就有相同编解码硬件。[offload请求约束](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioTrack.java#1350)
+AudioTrack 的 offload 构建要求检查设备是否支持对应格式与属性，且接口约束为 media usage。请求某种编码卸载成功与否，取决于设备能力和当前配置。应用必须有明确的能力检测和失败处理，不能假设 Android 版本相同就有相同编解码硬件。[offload请求约束](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/AudioTrack.java#1289)
 
 卸载的主要价值常在长期媒体播放的处理与功耗分工，而不是任意短音效的最小起音时间。短声音的准备、开流和设备唤醒成本可能改变收益。对不同内容长度、连续播放与切歌场景分别测量，才能判断产品应该在哪些情况下使用卸载。
 
@@ -88,7 +129,7 @@ MMAP 也需要平台能力、权限与音频路径支持，不能因为存在 AA
 
 ## 音效以Session和处理位置关联
 
-应用插入音效通常需要指定对应播放器的 audio session id。相同 session 可以关联相关播放器及效果链，生命周期重建时必须维护正确关系。AudioEffect 文档还明确指出，通过 session 零把均衡器等插入效果挂到全局输出混音的用法已弃用，不能把它作为现代车载音效控制的通用示例。[AudioEffect会话契约](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/audiofx/AudioEffect.java#60)
+应用插入音效通常需要指定对应播放器的 audio session id。相同 session 可以关联相关播放器及效果链，生命周期重建时必须维护正确关系。AudioEffect 文档还明确指出，通过 session 零把均衡器等插入效果挂到全局输出混音的用法已弃用，不能把它作为现代车载音效控制的通用示例。[AudioEffect会话契约](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/audiofx/AudioEffect.java#64)
 
 AudioFlinger 管理 effect chain，并通过效果 HAL 创建相应效果实现。session 效果、输出级处理、设备级处理的影响范围不同；产品 EQ 可能位于厂商 DSP，也可能通过标准效果框架实现。调试时先确认实际效果实例、会话与处理位置，再判断为什么某个 App 或某个座位没有听到效果。
 
@@ -96,19 +137,42 @@ AudioFlinger 管理 effect chain，并通过效果 HAL 创建相应效果实现�
 
 ## 效果可能改变性能路径
 
-FAST 创建过程检查设备、输出级、全局混音和当前 session 的效果链兼容性。一个新增软件效果可能移除快速标志，使音频进入不同处理路径。此时“打开均衡器后延迟增加”可能来自路径变化，而不仅是均衡器算法本身增加几帧处理。[效果兼容检查](https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audioflinger/Threads.cpp#2669)
+FAST 创建过程检查设备、输出级、全局混音和当前 session 的效果链兼容性。一个新增软件效果可能移除快速标志，使音频进入不同处理路径。此时“打开均衡器后延迟增加”可能来自路径变化，而不仅是均衡器算法本身增加几帧处理。[效果兼容检查](https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audioflinger/Threads.cpp#2570)
 
-Offload 对效果也有约束。源码允许创建不支持卸载的效果，但启用时会触发相关轨道失效处理，策略还会避免在不兼容效果存在时打开相应 direct 输出。不能仅看效果对象创建成功就认定仍保留卸载路径；启用前后都要检查实际 track 和 thread。[offload与效果的兼容分支](https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audioflinger/Threads.cpp#1614)
+Offload 对效果也有约束。源码允许创建不支持卸载的效果，但启用时会触发相关轨道失效处理，策略还会避免在不兼容效果存在时打开相应 direct 输出。不能仅看效果对象创建成功就认定仍保留卸载路径；启用前后都要检查实际 track 和 thread。[offload与效果的兼容分支](https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audioflinger/Threads.cpp#1643)
 
 Bit-perfect 目标要求避免改变样本数据，因此与会修改音频的效果存在根本冲突。产品若同时要求逐位保真与均衡、空间处理，必须明确哪种模式优先，以及切换时如何显示和执行。用两个独立开关都显示已开启，会让用户看到互相矛盾的承诺。
 
 ## 车载空间控制不是通用音效引擎
 
-CarAudioEffects 的主要职责是前后 fader 与左右 balance 的设置和用户持久化。它通过 AudioControl 控制空间分布，并不是管理全部均衡器、低音增强、回声消除和环绕算法的框架。名称相似不表示执行层相同。[CarAudioEffects的范围](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioEffects.java#35)
+CarAudioEffects 的主要职责是前后 fader 与左右 balance 的设置和用户持久化。它通过 AudioControl 控制空间分布，并不是管理全部均衡器、低音增强、回声消除和环绕算法的框架。名称相似不表示执行层相同。[CarAudioEffects的范围](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioEffects.java#70)
 
 录音侧的 AEC、NS、AGC 又有输入用途和设备条件，不能把播放侧效果测试结果直接推广过去。车辆语音交互还受到麦克风阵列、回声参考、外部功放延迟和声学空间影响，标准接口存在只说明有契约入口，不说明实际算法质量或硬件配置已经满足需求。
 
 当系统同时使用应用效果、平台效果和外部 DSP 校准时，需要列出各层处理顺序。重复均衡、重复响度增强可能引入过载或不自然听感；某层静音也可能使后续算法看不到有效参考。音效集成应与路由、增益和性能共同评审，避免各团队独立优化后叠加出意外结果。
+
+## 观测与失败矩阵
+
+| 观察对象 | 命令/入口 | 看什么 |
+|---|---|---|
+| 实际线程 | `adb shell dumpsys media.audio_flinger` | track、thread 类型、fast mixer、offload/direct 输出 |
+| 输出与设备 | `adb shell dumpsys media.audio_policy` | output flags、采样率、格式、设备 |
+| 客户端欠载 | `AudioTrack.getUnderrunCount()` | 应用写入缓冲耗尽次数 |
+| FAST 拒绝原因 | logcat 过滤 `AudioFlinger`、`AudioTrack` | sharedBuffer、帧数、采样率、槽位、效果标志 |
+| 调度与唤醒 | Perfetto/atrace `audio`、`sched` | 供数线程阻塞、fast mixer 周期、HAL 唤醒 |
+| 效果链 | `dumpsys media.audio_flinger` | session、effect chain、处理位置 |
+| 空间分布 | `dumpsys car_service` | CarAudioEffects 当前 fader/balance |
+
+| 症状 | 第一证据 | 更可能的层 | 下一步 |
+|---|---|---|---|
+| 请求低延迟但延迟仍高 | 实际 thread 是否 FAST | 请求/服务端条件 | 查采样率、槽位、效果与下游 HAL 缓冲 |
+| FAST 被拒但功能正常 | FAST denied 日志 | 条件不满足 | 按日志逐项核对，不要只改应用 flag |
+| 播放偶发爆音 | 应用 underrun 与供数周期 | 应用供数 | 查文件/网络/锁等待，再考虑增大缓冲 |
+| 加均衡器后延迟升高 | thread 是否从 FAST 变为 mixer | 效果兼容 | 查效果会话与 `checkOutputFlagCompatibility` |
+| Offload 未生效 | `isOffloadedPlayback()`、输出线程 | 设备能力/格式 | 查格式与属性支持，不要假设版本相同即支持 |
+| 启用效果后 offload 中断 | invalidation 日志 | 效果不兼容 | 查效果是否支持 offload flags |
+| 切歌后音效消失 | 新旧 audio session id | 生命周期 | 重新绑定效果或复用正确会话 |
+| fader/balance 无效 | Wrapper 参数与 HAL 执行 | 车载控制层 | 这是空间分布，不是通用 EQ/DSP |
 
 ## 用分层证据评估性能
 

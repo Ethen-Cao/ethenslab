@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 20 外部音源与 AudioPatch"
 description: "解释收音机和 DSP 音源怎样参加车载焦点与路由，区分 HwAudioSource、旧 CarAudioPatch 接口和 HAL 音频焦点。"
 date: 2026-10-23T12:00:00+08:00
 weight: 20
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,6 +11,8 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/20-external-audio-sources/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 车机收音机正在发声，AudioFlinger 中却找不到持续写入 PCM 的普通应用轨道。这未必异常：调谐器或外部 DSP 可以通过硬件音频路径直接送到输出设备。Android 仍需要知道它正在播放、声音属于哪种用途、应与哪些声音竞争，以及用户音量应该控制哪个设备。
@@ -27,7 +29,22 @@ Audio HAL 负责端口、流与连接等音频执行能力，AudioControl HAL �
 
 外部音源也不等于最高优先级音源。收音机通常属于媒体语义，外部告警则应使用相应语义；是否允许被导航压低、被电话打断，仍由车载策略决定。厂商在 DSP 内部直接发声，不能成为跳过已定义音区与音量行为的理由，否则 Android 显示的状态将无法解释用户听到的声音。
 
-## 二、Android 17 基线保留了旧接口，但已经标记弃用
+## 源码地图
+
+| 层 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| 旧接口 | `CarAudioManager.getExternalSources()` | 枚举外部输入端口，已弃用 | `packages/services/Car/car-lib/src/android/car/media/CarAudioManager.java:776` |
+| 旧接口 | `CarAudioService.createAudioPatch()` | 权限与属性检查 | `.../CarAudioService.java:2690` |
+| 旧 patch | `createAudioPatchLocked()` | 固定主音区、源增益、建立连接 | `.../CarAudioService.java:2720` |
+| 系统属性 | `ro.android.car.audio.enableaudiopatch` | 旧接口总开关，默认 false | `.../SystemPropertiesWrapper.java:29` |
+| 硬件源 | `HwAudioSource` | 注册为 `PLAYER_TYPE_HW_SOURCE` | `frameworks/base/media/java/android/media/HwAudioSource.java:56` |
+| 启动 | `HwAudioSource.start()` | 调用 `startAudioSource`，无返回码 | `.../HwAudioSource.java:139` |
+| 效果限制 | `playerSetVolume()` | 仍有 TODO/占位实现 | `.../HwAudioSource.java:74` |
+| HAL 焦点 | `HalAudioFocus.requestAudioFocus()` | metadata、zone、gain 转焦点请求 | `packages/services/Car/service/src/com/android/car/audio/HalAudioFocus.java:114` |
+| HAL 协议 | `IFocusListener` | 外部源请求/放弃焦点 | `hardware/interfaces/automotive/audiocontrol/aidl/android/hardware/automotive/audiocontrol/IFocusListener.aidl:67` |
+| patch 辅助 | `AudioManagerHelper.createAudioPatch()` | 源 gain controller 与目标端口 | `packages/services/Car/car-builtin-lib/src/android/car/builtin/media/AudioManagerHelper.java:172` |
+
+## 二、当前基线保留了旧接口，但已标记弃用
 
 本地 `CarAudioManager.getExternalSources()` 已标记 `@Deprecated`，文档建议通过 `AudioManager.getDevices(GET_DEVICES_INPUTS)` 枚举输入；`createAudioPatch` 与 `releaseAudioPatch` 同样已弃用，建议使用 `HwAudioSource`。这些都是带系统 API 条件的能力，不能当作普通第三方应用可以直接调用的公开 SDK。[旧接口契约][car-api]提供了迁移方向。
 
@@ -72,7 +89,7 @@ AudioControl 的 `IFocusListener` 允许 HAL 上报请求和放弃，新的带 m
 
 当同一音区、同一属性包装已有请求时，HalAudioFocus 会把当前状态回传，而非不断创建新请求。这个键不等于每个物理信号源都拥有独立身份。产品若存在两个相同用途的外部源，需要理解桥接层的聚合方式，避免把它误当作任意数量硬件客户端的独立播放会话管理器。
 
-请求成功时记录状态并通知 HAL；失败时回传 LOSS。本地实现明确不支持 HAL 音频焦点的 delayed 结果，遇到 delayed 会记录警告并按 LOSS 处理。不能把普通应用的延迟焦点设计原样套到外部音源上。还要区分协议与产品约定：`IAudioControl` 明确允许 HAL 不等待 GAIN 就播放，也不要求收到 LOSS 就停止；这些通知为系统协调提供状态，具体等待与停止行为由产品约定决定。[接口中的外部焦点契约](https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/automotive/audiocontrol/aidl/android/hardware/automotive/audiocontrol/IAudioControl.aidl#66) 与[第 14 篇]({{< relref "/domains/caraudio-14-audio-control-hal.md" >}})对此作了区分。
+请求成功时记录状态并通知 HAL；失败时回传 LOSS。本地实现明确不支持 HAL 音频焦点的 delayed 结果，遇到 delayed 会记录警告并按 LOSS 处理。不能把普通应用的延迟焦点设计原样套到外部音源上。还要区分协议与产品约定：`IAudioControl` 明确允许 HAL 不等待 GAIN 就播放，也不要求收到 LOSS 就停止；这些通知为系统协调提供状态，具体等待与停止行为由产品约定决定。[接口中的外部焦点契约](https://android.googlesource.com/platform/hardware/interfaces/+/android-16.0.0_r4/automotive/audiocontrol/aidl/android/hardware/automotive/audiocontrol/IAudioControl.aidl#65) 与[第 14 篇]({{< relref "/domains/caraudio-14-audio-control-hal.md" >}})对此作了区分。
 
 <div style="overflow-x:auto;margin:1.5rem 0;">
 
@@ -96,6 +113,26 @@ sequenceDiagram
 ```
 
 </div>
+
+```mermaid
+flowchart TD
+    A[外部音源] --> B{Android 是否需要统一播放器生命周期?}
+    B -- 是 --> C[HwAudioSource]
+    B -- 否 --> D{存量产品使用旧 CarAudioPatch?}
+    D -- 是 --> E{enableaudiopatch 且具备权限?}
+    E -- 是 --> F[主音区 AudioPatch + 源 gain]
+    E -- 否 --> G[接口不可用]
+    D -- 否 --> H{声音由外部系统主导?}
+    H -- 是 --> I[HAL IFocusListener 上报焦点]
+    H -- 否 --> J[重新设计集成路径]
+    C --> K{需要独立 duck/音量?}
+    F --> K
+    I --> K
+    K -- 是 --> L[确认源端口或设备级增益能力]
+    K -- 否 --> M[仅做焦点协调]
+```
+
+这张图只表达选择维度，不表示三条路径可以同时控制同一硬件源。`HwAudioSource` 提供统一播放器生命周期，但音量/效果能力仍取决于实现；旧 patch 固定主音区；HAL 焦点只解决控制协作，不搬运 PCM。产品应选一条主路径，并明确谁负责调谐、路由、焦点和停止。
 
 ## 五、旧 patch 的增益参数不能当用户音量
 
@@ -122,6 +159,17 @@ HalAudioFocus 的 `reset()` 会遍历各音区已有请求并放弃，设计用�
 第一层检查源是否真实产生信号。调谐器完成调谐、接收到节目和节目音频有效是不同事实；外部输入插入也不说明对端正在输出。第二层检查 Android 是否选择了正确源端口和目标端口，patch 或硬件源是否成功开始。第三层检查焦点、用户静音、HAL mute、duck 与源增益。最后检查功放、DSP 和物理输出。
 
 设备侧可以保存 `adb shell dumpsys car_service --services CarAudioService`、`adb shell dumpsys audio`、`adb shell dumpsys media.audio_policy` 和 `adb shell dumpsys media.audio_flinger`。旧接口还可只读检查 `adb shell getprop ro.android.car.audio.enableaudiopatch`。不要为了让调用通过，临时把只读产品属性当普通运行时开关修改；应先确认产品为何选择当前方案。
+
+### 观测与失败矩阵
+
+| 观察层 | 命令/入口 | 看什么 |
+|---|---|---|
+| 业务与焦点 | `dumpsys car_service` | HAL 焦点请求、patch 状态、zone 归属 |
+| 框架焦点 | `dumpsys audio` | holders/losers、外部策略结果 |
+| 路由 | `dumpsys media.audio_policy` | 输入端口、patch、输出设备、mix |
+| 轨道 | `dumpsys media.audio_flinger` | 是否存在软件 track、实际输出线程 |
+| 旧接口开关 | `getprop ro.android.car.audio.enableaudiopatch` | 旧 patch 路径是否允许 |
+| HAL 控制 | logcat `HalAudioFocus`、`AudioControlWrapper` | 焦点回调、duck/mute、gain |
 
 | 现象 | 更有区分力的证据 |
 | --- | --- |
@@ -151,16 +199,16 @@ HalAudioFocus 的 `reset()` 会遍历各音区已有请求并放弃，设计用�
 
 最后进行服务重启和源设备变化测试。成功恢复的标准是旧状态被清理、新设备重新枚举、焦点与路由重新一致、声音从预期位置以预期音量出现。只有这样，外部音源才能在 Android 看得到的控制世界与 DSP 实际发声世界之间保持一致。
 
-[car-api]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/car-lib/src/android/car/media/CarAudioManager.java#765
-[patch-entry]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2690
-[patch-property]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/SystemPropertiesWrapper.java#29
-[patch-create]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2720
-[hw-register]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/HwAudioSource.java#52
-[hw-start]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/HwAudioSource.java#139
-[hw-effects]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/HwAudioSource.java#65
-[focus-aidl]: https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/automotive/audiocontrol/aidl/android/hardware/automotive/audiocontrol/IFocusListener.aidl#67
-[hal-focus]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/HalAudioFocus.java#112
-[patch-helper]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/car-builtin-lib/src/android/car/builtin/media/AudioManagerHelper.java#170
+[car-api]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/car-lib/src/android/car/media/CarAudioManager.java#776
+[patch-entry]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#2690
+[patch-property]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/SystemPropertiesWrapper.java#29
+[patch-create]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#2720
+[hw-register]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/HwAudioSource.java#56
+[hw-start]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/HwAudioSource.java#139
+[hw-effects]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/HwAudioSource.java#74
+[focus-aidl]: https://android.googlesource.com/platform/hardware/interfaces/+/android-16.0.0_r4/automotive/audiocontrol/aidl/android/hardware/automotive/audiocontrol/IFocusListener.aidl#67
+[hal-focus]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/HalAudioFocus.java#112
+[patch-helper]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/car-builtin-lib/src/android/car/builtin/media/AudioManagerHelper.java#170
 
 <!-- series-navigation -->
 ## 系列导航

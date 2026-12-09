@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 22 动态设备与音区配置切换"
 description: "解释可插拔输出如何影响音区配置可用性，以及切换时路由、焦点、音量组和回退状态怎样一起变化。"
 date: 2026-10-23T12:00:00+08:00
 weight: 22
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,11 +11,31 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/22-dynamic-devices-and-zone-configs/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 后排乘客插入耳机，希望声音从座椅扬声器转到耳机；拔出后又希望恢复到原来的播放位置。这个动作看似只是更换输出设备，车载系统还要维护音区、用户、音量组、焦点和配置可用性。如果只更新播放器偏好，音量界面与车载路由可能仍保留旧状态。
 
 AAOS 用音区配置表示同一音区的不同设备与音量组织方式，并用动态设备事件更新哪些配置当前可用。本文依据[固定源码基线]({{< relref "/domains/caraudio-guide.md" >}})解释这套机制。这里的动态设备是可变化的设备状态，不应与“动态 AudioMix 路由”混为同一个概念；采用 Core Audio routing 时同样需要正确处理配置状态。
+
+## 源码地图
+
+| 阶段 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| 音区模型 | `CarAudioZone.validateZoneConfigs()` | 默认/当前/唯一 config 校验 | `packages/services/Car/service/src/com/android/car/audio/CarAudioZone.java:167` |
+| 配置状态 | `CarAudioZoneConfig.isActive()` | 所有组 active 才 active | `.../CarAudioZoneConfig.java:504` |
+| 设备回调 | `CarAudioDeviceCallback.onAudioDevicesAdded/Removed()` | 转发动态输出增删 | `.../CarAudioDeviceCallback.java:41`、`49` |
+| 设备过滤 | `CarAudioService.filterBusDevices()` | 排除输入/BUS 设备 | `.../CarAudioService.java:4459` |
+| 移除处理 | `handleDevicesRemoved()` | 更新 config 可用性/触发回退 | `.../CarAudioService.java:4397` |
+| 切换入口 | `CarAudioService.switchZoneToConfig()` | 校验并投递切换 | `.../CarAudioService.java:3464` |
+| 切换执行 | `handleSwitchZoneConfig()` | 配置/路由/焦点/音量协调 | `.../CarAudioService.java:3591` |
+| 路由更新 | `setupRoutingAudioPolicyLocked()` | 重建路由 policy | `.../CarAudioService.java:3683` |
+| 应用 API | `CarAudioManager.switchAudioZoneToConfig()` | 系统界面调用入口 | `packages/services/Car/car-lib/src/android/car/media/CarAudioManager.java:1095` |
+| 焦点隔离 | `AUDIO_FEATURE_ISOLATED_DEVICE_FOCUS` | 动态设备焦点隔离能力 | `.../CarAudioService.java:2384` |
+| 按键策略 | `mUseKeyEventsForDynamicDevices` | 音量键是否影响动态设备 | `.../CarAudioService.java:494` |
+
+表中 `.../` 指 `packages/services/Car/service/src/com/android/car/audio/`；完整路径以表格首行为准。
 
 ## 一、一个音区可以拥有多个配置
 
@@ -26,6 +46,22 @@ audio zone 表示声音服务的空间与用户边界，zone configuration 表�
 配置对象有三个应分开的状态：default 表示默认候选，active 表示当前具备所需可用条件，selected 表示当前被选中。一个耳机配置可以存在但未 active；一个扬声器配置可以 active 却未 selected。界面若只保留“启用/禁用”两个状态，就无法清楚表达“可选择”和“正在使用”。
 
 本地 `CarAudioZoneConfig.isActive()` 遍历音量组，要求所有组都 active。不能因为配置中的一个设备出现，就认为整个配置可用；配置包含的其他组仍可能缺失所需设备。[配置状态实现][config-active]是理解按钮何时应可点击的依据。
+
+## 配置状态机
+
+```mermaid
+stateDiagram-v2
+    [*] --> Available
+    Available --> Active: 所需设备全部可用
+    Active --> Inactive: 某组设备缺失
+    Active --> Selected: switchAudioZoneToConfig
+    Selected --> Active: 切回其他配置/自动回退
+    Inactive --> Active: 设备重新接入
+    Selected --> Inactive: 当前设备被拔出
+    Inactive --> [*]
+```
+
+`Available` 表示配置存在；`Active` 表示 `isActive()` 为 true（所有音量组都具备所需设备）；`Selected` 表示当前被选中。一个配置可以 active 但未 selected，也可以 selected 后在设备移除时变为 inactive 并触发默认配置回退。界面至少应区分这三态，不能只做“启用/禁用”二值。
 
 ## 二、设备通知怎样变成配置可用性
 
@@ -128,6 +164,25 @@ CarAudioService 将该开关转换为 `AUDIO_FEATURE_ISOLATED_DEVICE_FOCUS`，�
 
 注册全局配置变化回调有助于捕获设备移除触发的自动切换；仅监听自己发起的那次 switch callback，会漏掉外部状态变化。反过来，收到全局变化也不代表当前用户请求已成功，必须结合 zone、config 与 selected 状态判断。页面退出时清理回调，用户变化时重新建立对应上下文。
 
+## 运行观测与失败矩阵
+
+| 观察对象 | 命令/入口 | 看什么 | 不能证明什么 |
+|---|---|---|---|
+| 配置列表 | `adb shell dumpsys car_service` | default/active/selected、组、设备地址 | 不能证明设备回调已处理 |
+| 切换结果 | `CarAudioManager` 回调、logcat | success、最新 config、失败原因 | 不能证明物理输出已切换 |
+| 设备事件 | `dumpsys audio`、HAL/内核日志 | 设备增删、地址、类型 | 不能证明配置已回退 |
+| 焦点 | `dumpsys audio`/`car_service` | 焦点是否重新评估 | 不能证明应用已恢复播放 |
+| 音量 | `dumpsys car_service` | 新组范围/index/mute | 不能证明声学响度一致 |
+
+| 症状 | 第一证据 | 更可能的层 | 下一步 |
+|---|---|---|---|
+| 插入设备但配置不可选 | `isActive()`、组设备 | 配置可用性 | 查所有组所需设备是否齐全 |
+| 切换返回成功但声音未变 | 最新 selected、实际 output | 执行/路由 | 查 `handleSwitchZoneConfig` 与路由分支 |
+| 拔出后未回退 | 当前 config、默认 config | 回退 | 查 `handleDevicesRemoved()` 与默认配置 |
+| 切换期间用户退出 | 回调失败原因 | 用户/切换竞争 | 重新读取当前用户与 config |
+| 共享/镜像期间切换失败 | 冲突校验 | 共享状态 | 先解除共享/镜像再切换 |
+| 音量键不影响耳机 | `audioEnableVolumeKeyEventsToDynamicDevices` | 配置 | 确认产品是否允许按键控制动态设备 |
+
 ## 八、用插拔、冲突和失败构建验收矩阵
 
 从默认配置稳定播放开始，插入目标设备，确认备用配置由不可用变为可用，但不要预设插入一定自动选中。随后手动切换，记录焦点回调、当前配置、音量组和实际输出设备。成功后拔出，观察回退目标与声音恢复位置，以及用户界面是否跟随。
@@ -163,17 +218,17 @@ AudioControl HAL 的端口变化回调还可以报告设备增益信息改变。
 
 如果产品需要支持多只同类型动态设备，还应仔细核对当前设备匹配能力。源码在动态设备加入处理处保留了有关同类型多设备扩展的说明，不能据“类型可配置”推导任意数量设备均可独立分配。实际设计应验证匹配标识、冲突处理和音区排他占用，再开放相应设置入口。
 
-[zone-validation]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioZone.java#168
-[config-active]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioZoneConfig.java#496
-[device-callback]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioDeviceCallback.java#37
-[device-filter]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#4495
-[devices-removed]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#4433
-[switch-entry]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3495
-[switch-execute]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3622
-[switch-routing]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3709
-[dynamic-options]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/res/values/config.xml#111
-[focus-feature]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2380
-[key-selection]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3899
+[zone-validation]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioZone.java#167
+[config-active]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioZoneConfig.java#504
+[device-callback]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioDeviceCallback.java#41
+[device-filter]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#4459
+[devices-removed]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#4397
+[switch-entry]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3464
+[switch-execute]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3591
+[switch-routing]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3683
+[dynamic-options]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/res/values/config.xml#111
+[focus-feature]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#2384
+[key-selection]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3869
 
 <!-- series-navigation -->
 ## 系列导航

@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 19 蓝牙音乐与通话"
 description: "以 A2DP Sink 和 HFP Client 源码解释手机媒体、电话音频、车载焦点与通话结束恢复之间的协作。"
 date: 2026-10-23T12:00:00+08:00
 weight: 19
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,11 +11,13 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/19-bluetooth-and-calls/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 手机通过蓝牙在车机播放音乐，来电后音乐消失，通话结束却没有恢复。这个现象横跨手机播放器、蓝牙传输、车机媒体会话、通话服务、车载焦点和音频硬件。只看车机音量，或者只看手机显示“正在播放”，都不足以判断失败在哪一层。
 
-车载角色首先要认清：接收手机音乐的一方通常是 A2DP Sink，手机是 Source；承接手机电话的一方是 HFP Client，也就是免提角色，手机承担网关角色。这与“Android 手机向耳机播放”的常见方向不同。本文依据[系列固定基线]({{< relref "/domains/caraudio-guide.md" >}})，分析这两类角色在本地 Android 17 实现中的控制流程。
+车载角色首先要认清：接收手机音乐的一方通常是 A2DP Sink，手机是 Source；承接手机电话的一方是 HFP Client，也就是免提角色，手机承担网关角色。这与“Android 手机向耳机播放”的常见方向不同。本文依据[系列固定基线]({{< relref "/domains/caraudio-guide.md" >}})，分析这两类角色在本地 Android 16 实现中的控制流程。
 
 ## 一、连接、传输、焦点和可闻是四个状态
 
@@ -26,6 +28,21 @@ HFP 同样区分电话控制连接与音频连接。车机可以获知来电和�
 profile 是否启动取决于产品配置。本地 `A2dpSinkService.isEnabled()` 和 `HeadsetClientService.isEnabled()` 分别查询 BluetoothProperties，缺省回退为 false。源码包含实现并不等于所有 AAOS 产品都启用了这两个角色，更不代表同一设备支持任意角色组合。[Sink 开关][sink-enabled]和[Client 开关][hfp-enabled]是集成时应先确认的入口。
 
 车载媒体应用通常承担浏览、播放控制和会话展示；真正收到蓝牙流的组件可能在蓝牙进程。若只按当前前台界面包名搜索播放轨道，可能找不到实际客户端。调查时应关联媒体会话、蓝牙服务 UID 与 native 轨道，不能默认界面应用就是音频数据生产者。
+
+## 源码地图
+
+| 层 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| A2DP 开关 | `A2dpSinkService.isEnabled()` | 查询 Sink profile 是否启用 | `packages/modules/Bluetooth/android/app/src/com/android/bluetooth/a2dpsink/A2dpSinkService.java:88` |
+| A2DP 事件 | `A2dpSinkStreamHandler.handleMessage()` | 远端流、播放命令与焦点变化 | `.../A2dpSinkStreamHandler.java:130` |
+| A2DP 焦点 | `requestAudioFocus()` | MEDIA / GAIN 请求 | `.../A2dpSinkStreamHandler.java:218` |
+| 媒体键 | 静音 MediaPlayer 关联 MediaSession | 让系统把媒体键交给蓝牙 | `.../A2dpSinkStreamHandler.java:253` |
+| HFP 音频 | `AudioOn` 的 `AUDIO_STATE_CONNECTED` | 采样率、路由、焦点与音量 | `.../HeadsetClientStateMachine.java:1765` |
+| HFP 焦点 | `requestAudioFocus()` | VOICE_COMMUNICATION / GAIN_TRANSIENT | `.../HeadsetClientStateMachine.java:953` |
+| HFP 路由 | `routeHfpAudio(true)` | 启用 SCO 路由 | `.../HeadsetClientStateMachine.java:1817` |
+| HFP 断开 | `AUDIO_STATE_DISCONNECTED` 分支 | 关路由、还焦点、回 Connected | `.../HeadsetClientStateMachine.java:2034` |
+| Telecom | `HfpClientConnectionService` | 把远端电话纳入 Telecom | `.../HfpClientConnectionService.java:246` |
+| 资源 | `a2dp_sink_automatically_request_audio_focus` | 默认 false | `packages/modules/Bluetooth/android/app/res/values/config.xml:88` |
 
 ## 二、A2DP Sink 怎样申请媒体焦点
 
@@ -69,6 +86,29 @@ sequenceDiagram
 
 与[压低音量和淡入淡出]({{< relref "/domains/caraudio-09-ducking-and-fading.md" >}})结合分析时，应避免重复衰减。车载 HAL 可能对设备 duck，蓝牙本地处理器也有增益变化路径，实际哪些路径会同时生效取决于焦点回调和产品配置。若导航期间音乐过小，应分别记录框架播放器增益、蓝牙 gain 和 HAL duck 状态，不能只修改一个固定百分比。
 
+```mermaid
+flowchart TD
+    subgraph A2DP[A2DP Sink 焦点回调]
+        A[焦点变化] --> B{变化类型}
+        B -- GAIN --> C[启动 streaming, 本地 gain=1]
+        B -- CAN_DUCK --> D{配置百分比有效?}
+        D -- 是 --> E[按配置降低本地增益]
+        D -- 否 --> F[使用默认衰减]
+        B -- LOSS_TRANSIENT --> G[本地 gain=0, 保留流状态]
+        B -- LOSS --> H[abandon 并停止本地 streaming]
+    end
+    subgraph HFP[HFP Client 音频连接]
+        N[AUDIO_CONNECTED] --> O{允许语音路由?}
+        O -- 否 --> P[断开音频, 不建立车内输出]
+        O -- 是 --> Q[按协商类型设置采样率]
+        Q --> R[routeHfpAudio true]
+        R --> S[请求 TRANSIENT 焦点]
+        S --> T[设置通话音量并进入 AudioOn]
+    end
+```
+
+图中有意把“本地增益”和“远端播放状态”分开。A2DP 的 duck 只改变车机本地增益，手机播放器可能继续推进；HFP 的焦点请求也不自动等于 Telecom 通话对象的全部占用。排查时必须同时看焦点回调、蓝牙状态机和 Telecom 状态，不能把一次 gain 变化解释为整条通话链路的状态。
+
 ## 四、HFP 音频连接如何进入车内扬声器
 
 `HeadsetClientStateMachine` 接收音频连接状态，检查是否允许路由。如果当前不允许，会发送断开音频的消息而不继续建立车机输出。语音路由的允许状态与电话是否存在是两个条件；产品需要保留“电话继续、声音在手机”的合法场景。[音频连接处理][hfp-connect]是这一分支的依据。
@@ -103,6 +143,27 @@ adb shell dumpsys media.audio_flinger
 ```
 
 蓝牙状态帮助确认 profile、活动设备及音频连接；Telecom 说明电话是否仍存在；媒体会话说明播放器和媒体键控制归属；音频服务与策略说明焦点、路由、输出和音量。若没有统一时间基准，手机、蓝牙进程与音频服务的日志可能被错误排序，形成“先恢复再失焦”的假象。
+
+### 观测与失败矩阵
+
+| 观察对象 | 命令/入口 | 看什么 |
+|---|---|---|
+| 蓝牙 profile | `dumpsys bluetooth_manager` | A2DP Sink / HFP Client 状态、活动设备、音频连接 |
+| 电话 | `dumpsys telecom` | 通话对象、音频路由、是否仍在进行 |
+| 媒体会话 | `dumpsys media_session` | 活动会话、媒体键归属、播放状态 |
+| 焦点 | `dumpsys audio` | holders/losers、gain 类型、请求结果 |
+| 路由与轨道 | `dumpsys media.audio_policy`、`dumpsys media.audio_flinger` | 输出设备、track、实际采样率 |
+| 蓝牙日志 | logcat `A2dpSinkStreamHandler`、`HeadsetClientStateMachine` | 流事件、焦点回调、音频连接状态 |
+
+| 症状 | 第一证据 | 更可能的层 | 下一步 |
+|---|---|---|---|
+| 已连接但媒体不响 | Sink 启用、自动焦点资源、流事件 | 蓝牙/焦点 | 查 `isEnabled()`、config.xml 与请求结果 |
+| 手机播放但车机无请求 | 自动申请开关与远端事件 | 产品配置 | 确认是否要求自动请求焦点 |
+| 导航时音乐过低 | 蓝牙 gain、HAL duck、播放器增益 | 多重衰减 | 分别记录三层，不要只改百分比 |
+| 电话在但车内无语音 | HFP 音频连接、路由允许 | 蓝牙路由 | 查 `routeHfpAudio` 与 `isAudioRouteAllowed` |
+| 挂断后无声但手机在播 | 焦点恢复与本地 gain | 焦点/蓝牙 | 查 GAIN 回调与 streaming 恢复 |
+| 媒体键控制错播放器 | MediaSession/AVRCP 会话 | 会话归属 | 查静音 MediaPlayer 与活动会话 |
+| 多手机状态串扰 | 每条事件是否带设备身份 | 设备归属 | 按设备过滤事件，清理旧会话 |
 
 不要在调查第一步同时重连蓝牙、重启播放器和修改音量。这样即使声音恢复，也无法知道是哪一个动作使状态收敛。先固定一个失败现场，再按控制链、数据链、增益链逐层检查。尤其不要把专供系统蓝牙组件的 HFP 方法包装为普通应用修复接口，它们并非第三方媒体应用应控制的全局开关。
 
@@ -140,16 +201,16 @@ adb shell dumpsys media.audio_flinger
 
 日志也应保留状态来源。例如“媒体暂停”要说明是用户命令、焦点抑制、远端流停止还是本地增益归零；“电话结束”要说明是通话对象结束还是仅音频连接断开。命名越具体，跨团队讨论越容易复现问题。只有当控制状态、数据状态和实际声学结果互相吻合，才能认为蓝牙音乐与电话切换完成集成。
 
-[sink-enabled]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/src/com/android/bluetooth/a2dpsink/A2dpSinkService.java#74
-[hfp-enabled]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/src/com/android/bluetooth/hfpclient/HeadsetClientService.java#129
-[sink-events]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/src/com/android/bluetooth/a2dpsink/A2dpSinkStreamHandler.java#151
-[bt-res]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/res/values/config.xml#88
-[sink-focus]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/src/com/android/bluetooth/a2dpsink/A2dpSinkStreamHandler.java#239
-[sink-keys]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/src/com/android/bluetooth/a2dpsink/A2dpSinkStreamHandler.java#269
-[hfp-connect]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/src/com/android/bluetooth/hfpclient/HeadsetClientStateMachine.java#1683
-[hfp-focus]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/src/com/android/bluetooth/hfpclient/HeadsetClientStateMachine.java#933
-[hfp-telecom]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/src/com/android/bluetooth/hfpclient/HfpClientConnectionService.java#354
-[hfp-disconnect]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/src/com/android/bluetooth/hfpclient/HeadsetClientStateMachine.java#1914
+[sink-enabled]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/src/com/android/bluetooth/a2dpsink/A2dpSinkService.java#88
+[hfp-enabled]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/src/com/android/bluetooth/hfpclient/HeadsetClientService.java#129
+[sink-events]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/src/com/android/bluetooth/a2dpsink/A2dpSinkStreamHandler.java#130
+[bt-res]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/res/values/config.xml#88
+[sink-focus]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/src/com/android/bluetooth/a2dpsink/A2dpSinkStreamHandler.java#218
+[sink-keys]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/src/com/android/bluetooth/a2dpsink/A2dpSinkStreamHandler.java#253
+[hfp-connect]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/src/com/android/bluetooth/hfpclient/HeadsetClientStateMachine.java#1765
+[hfp-focus]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/src/com/android/bluetooth/hfpclient/HeadsetClientStateMachine.java#953
+[hfp-telecom]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/src/com/android/bluetooth/hfpclient/HfpClientConnectionService.java#246
+[hfp-disconnect]: https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/src/com/android/bluetooth/hfpclient/HeadsetClientStateMachine.java#2034
 
 <!-- series-navigation -->
 ## 系列导航

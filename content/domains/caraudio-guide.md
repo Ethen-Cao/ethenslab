@@ -1,9 +1,9 @@
 ---
 title: "AAOS Audio设计原理与应用"
-description: "基于 Android 17 AOSP 的 24 篇车载音频系列，从架构、路由和焦点到 HAL、录音、多音区与故障定位。"
+description: "基于 Android 16.0.0_r4 AOSP 的 24 篇车载音频系列，从架构、路由和焦点到 HAL、录音、多音区与故障定位。"
 date: 2026-10-23T12:00:00+08:00
 weight: -1
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,11 +11,13 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 驾驶员听音乐，导航开始播报，后排乘客仍在看视频；随后手机来电，通话结束后音乐又恢复。这些体验依赖的不是一个“车载音频开关”，而是声音语义、焦点仲裁、音区路由、音量状态、音频数据传输与设备控制的协作。
 
-本系列面向系统与座舱开发者，以 Android 17 AOSP 的具体实现解释这些机制。阅读目标是能够沿着“场景意图 → 策略决定 → 数据通路 → 设备状态”追踪一次声音变化，知道应修改哪一层、通过什么证据验证，而不是仅记住几个类名或配置字段。
+本系列面向系统与座舱开发者，以 Android 16.0.0_r4（`25Q4-release`）AOSP 的具体实现解释这些机制。阅读目标是能够沿着“场景意图 → 策略决定 → 数据通路 → 设备状态”追踪一次声音变化，知道应修改哪一层、通过什么证据验证，而不是仅记住几个类名或配置字段。
 
 ## 阅读路线
 
@@ -90,20 +92,39 @@ series: "CarAudio"
 
 ## 源码基线
 
-系列使用的 manifest 默认 revision 是 `android17-release`。AOSP 是多个 Git 项目组成的源码树，下表分别固定主要项目的提交；正文引用采用对应提交下的文件与行号。将本系列用于另一款产品时，应同时比较源码提交、资源覆盖、aconfig 状态和 HAL 能力，不能只比较 Android 大版本名称。
+系列以本地 `/home/voyah/workspace/aosp_code` 的 `android-16.0.0_r4`（`25Q4-release`）为基线。AOSP 是多个 Git 项目组成的源码树，下表固定本项目各仓库 HEAD；正文引用采用本地路径、符号和行号。将本系列用于另一款产品时，应同时比较源码提交、资源覆盖、aconfig 状态和 HAL 能力，不能只比较 Android 大版本名称。
 
-| 项目 | 固定提交 |
-|---|---|
-| `frameworks/base` | [`94b4c163b7dfe5ce3607f7bb8456f9573f7de57d`](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d) |
-| `frameworks/av` | [`475269ec44acec82792be6b01fb8e16357d4d2c8`](https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8) |
-| `packages/services/Car` | [`9f04df65daa8b9a65ee05fd4039fe95446874d76`](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76) |
-| `hardware/interfaces` | [`0162af698935100a590b7359581ac8b1b80693e5`](https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5) |
-| `packages/modules/Bluetooth` | [`c77db469de80f86660bc053bec4dee0c5d4b947c`](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c) |
-| `device/generic/car` | [`f7883270a86b40fb7c3f11f2f755af4a43d0beef`](https://android.googlesource.com/platform/device/generic/car/+/f7883270a86b40fb7c3f11f2f755af4a43d0beef) |
-| `build/release` | [`c85f4aebe46714235599a9bd6430a0fe30c6e8d5`](https://android.googlesource.com/platform/build/release/+/c85f4aebe46714235599a9bd6430a0fe30c6e8d5) |
-| manifest | [`ad156f32caaa06dae91c02d443f6a8fe210eaa54`](https://android.googlesource.com/platform/manifest/+/ad156f32caaa06dae91c02d443f6a8fe210eaa54) |
+| 项目 | 标签 | 本地 HEAD |
+|---|---|---|
+| `frameworks/base` | [`android-16.0.0_r4`](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4) | `45034f0663f960d9ee5fb0a101a4732b71f6e2f4` |
+| `frameworks/av` | [`android-16.0.0_r4`](https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4) | `22fd1c5d895e45a49df5582a4b345d8e3b75e46b` |
+| `packages/services/Car` | [`android-16.0.0_r4`](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4) | `b8fe0e1e8ffd792d9601d53d70ccf47d6edf4906` |
+| `hardware/interfaces` | [`android-16.0.0_r4`](https://android.googlesource.com/platform/hardware/interfaces/+/android-16.0.0_r4) | `aa229558cbf04bc997ed27465c5e7ad497123d1b` |
+| `packages/modules/Bluetooth` | [`android-16.0.0_r4`](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4) | `5323f31677c7dfa04de2e6e9fce1012ef4edaff2` |
+| `device/generic/car` | [`android-16.0.0_r4`](https://android.googlesource.com/platform/device/generic/car/+/android-16.0.0_r4) | `586533a2e8b95824b2b50055d895dbb4e384832a` |
+| `build/release` | [`android-16.0.0_r4`](https://android.googlesource.com/platform/build/release/+/android-16.0.0_r4) | `0998133091794b56253fd6bd5c33ed0e0e5bd9de` |
 
-正文的“默认值”总是限定在相应实现或配置中。基础资源、模拟器 overlay、厂商产品配置和运行时状态并非同一层。例如，基础资源关闭某项能力，不妨碍模拟器或产品通过覆盖启用。源码存在某个分支，也不能独立证明它是 Android 17 首次引入的功能。
+本地树未提供 `.repo/manifest.xml`，因此上表以各项目 HEAD 为准；不引用无法核对的 manifest 提交。
+
+正文的“默认值”总是限定在相应实现或配置中。基础资源、模拟器 overlay、厂商产品配置和运行时状态并非同一层。例如，基础资源关闭某项能力，不妨碍模拟器或产品通过覆盖启用。源码存在某个分支，也不能独立证明它是 Android 16 首次引入的功能。
+
+## 源码目录索引
+
+| 目录/模块 | 主要内容 | 主要文章 |
+|---|---|---|
+| `packages/services/Car/service/src/com/android/car/audio/` | `CarAudioService`、zone/config、焦点、ducking、音量、OEM 适配 | 01–13、22–24 |
+| `packages/services/Car/car-lib/src/android/car/media/` | `CarAudioManager`、zone config、volume event、镜像 API | 03、05、11、22 |
+| `packages/services/Car/service/src/com/android/car/oem/` | OEM 焦点/音量/ducking 代理 | 13 |
+| `frameworks/base/services/core/java/com/android/server/audio/` | `AudioService`、`MediaFocusControl`、fade、播放/录音监控 | 03、08–10、17、19、23 |
+| `frameworks/av/services/audioflinger/` | `AudioFlinger`、`PlaybackThread`、`PatchPanel`、效果 | 15、16 |
+| `frameworks/av/services/audiopolicy/` | `AudioPolicyService`、`AudioPolicyManager`、mix 选择 | 06、07、15 |
+| `hardware/interfaces/automotive/audiocontrol/` | `IAudioControl`、duck/mute/focus/gain/fade/配置接口 | 14 |
+| `hardware/interfaces/audio/` | Audio HAL `IModule`、流、端口、patch | 15、17 |
+| `device/generic/car/emulator/audio/` | 模拟器音频配置、AudioControl HAL 样例 | 02、14 |
+| `packages/modules/Bluetooth/` | A2DP Sink、HFP、LE Audio | 19 |
+| `frameworks/base/services/voiceinteraction/` | SoundTrigger、语音交互中间件 | 18 |
+
+表中的文章编号是入口，不是完整映射；同一目录会被多篇引用。
 
 ## 图与源码的阅读方法
 
@@ -113,12 +134,12 @@ series: "CarAudio"
 
 | 视图 | 独立图页 | 源模型 |
 |---|---|---|
-| 总体架构 | [打开 HTML](../../diagrams/aaos17-audio-overview.html) | [下载模型](models/aaos17-audio-overview.diagram.json) |
-| 动态路由 | [打开 HTML](../../diagrams/aaos17-audio-routing.html) | [下载模型](models/aaos17-audio-routing.diagram.json) |
-| 音量路径 | [打开 HTML](../../diagrams/aaos17-audio-volume.html) | [下载模型](models/aaos17-audio-volume.diagram.json) |
-| 两类 HAL 契约 | [打开 HTML](../../diagrams/aaos17-audio-hal-contracts.html) | [下载模型](models/aaos17-audio-hal-contracts.diagram.json) |
-| 播放数据路径 | [打开 HTML](../../diagrams/aaos17-audio-playback.html) | [下载模型](models/aaos17-audio-playback.diagram.json) |
-| 录音与静音控制 | [打开 HTML](../../diagrams/aaos17-audio-capture.html) | [下载模型](models/aaos17-audio-capture.diagram.json) |
+| 总体架构 | [打开 HTML](../../diagrams/aaos-audio-overview.html) | [下载模型](models/aaos-audio-overview.diagram.json) |
+| 动态路由 | [打开 HTML](../../diagrams/aaos-audio-routing.html) | [下载模型](models/aaos-audio-routing.diagram.json) |
+| 音量路径 | [打开 HTML](../../diagrams/aaos-audio-volume.html) | [下载模型](models/aaos-audio-volume.diagram.json) |
+| 两类 HAL 契约 | [打开 HTML](../../diagrams/aaos-audio-hal-contracts.html) | [下载模型](models/aaos-audio-hal-contracts.diagram.json) |
+| 播放数据路径 | [打开 HTML](../../diagrams/aaos-audio-playback.html) | [下载模型](models/aaos-audio-playback.diagram.json) |
+| 录音与静音控制 | [打开 HTML](../../diagrams/aaos-audio-capture.html) | [下载模型](models/aaos-audio-capture.diagram.json) |
 
 时序图使用 Mermaid，表达选定场景的先后关系。为了让主线可读，图中会省略部分封装、线程投递或辅助调用；图旁说明其范围，正文和固定源码链接用于展开具体实现。不能从简化时序推断每个箭头都跨进程，也不能从调用关系推断 PCM 一定沿相同路径流动。
 
@@ -136,19 +157,19 @@ series: "CarAudio"
 
 | 文章 | 现有测试文件与入口 | 适合核对的条件 |
 |---|---|---|
-| 01–02 总体架构、启动与配置 | [CarAudioServiceUnitTest.java:986](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#986)（`init_withVolumeControlPolicyRegistrationError_fails_asyncInit`）<br>[CarAudioZonesHelperImplUnitTest.java:294](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioZonesHelperImplUnitTest.java#294)（`loadAudioZones_parsesAllZones`） | 音量策略注册失败时，异步初始化等待返回 false；给定 XML 样例解析出的 zone 数量符合预期。用于连接初始化与配置模型，不代表整套架构已被单测验证。 |
-| 03–04 应用契约、属性与 Context | [CarAudioContextTest.java:185](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioContextTest.java#185)（`getContextForAudioAttributes_forAttributeWithValidUsage_returnsContext`）<br>[CarAudioFocusUnitTest.java:325](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusUnitTest.java#325)（`onAudioFocusRequest_withSameClientIdDifferentUsage_requestFailed`） | MEDIA 属性映射到测试媒体 context；已有媒体请求复用同一 client id 改申请导航用途时返回 FAILED。 |
-| 05–06 音区用户、动态路由 | [CarAudioServiceUnitTest.java:2516](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#2516)（`onOccupantZoneConfigChanged_userAssignedToPrimaryZone`）<br>[CarAudioDynamicRoutingTest.java:80](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioDynamicRoutingTest.java#80)（`setupAudioDynamicRouting`） | occupant 用户变更后更新音区用户映射；生成的媒体 AudioMix 指向预期 bus，并匹配 MEDIA/GAME/UNKNOWN，而不匹配导航、通话等其他用途。 |
-| 07 核心音频路由与音量 | [CoreAudioHelperTest.java:114](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CoreAudioHelperTest.java#114)（`getStrategyForAudioAttributes_withInvalidAttributes_returnsInvalidStrategy`）<br>[CoreAudioHelperTest.java:135](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CoreAudioHelperTest.java#135)（`getStrategyForAudioAttributesOrDefault_withInvalidAttributes_fallbacksOnDefault`） | 不支持的属性在严格查询中返回 INVALID_STRATEGY，在允许默认策略的查询中回退到样例默认策略；两种入口不可混为一谈。 |
-| 08 音频焦点 | [CarAudioFocusUnitTest.java:470](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusUnitTest.java#470)（`onAudioFocusRequest_exclusiveRequest_holderLosesFocus`）<br>[CarAudioFocusUnitTest.java:917](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusUnitTest.java#917)（`onAudioFocus_forRequestDelayed_delayedFocusGained`） | 独占永久请求使原持有者收到 LOSS；可延迟请求先得到 DELAYED，通话放弃焦点后收到 GAIN。断言针对回调结果，不测声学切换时长。 |
-| 09 Ducking 与淡入淡出 | [FadeOutManagerTest.java:135](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/tests/audio/src/com/android/server/audio/FadeOutManagerTest.java#135)（`testCanBeFadedOut_forUnFadableConfig_returnsFalse`）<br>[FadeOutManagerTest.java:164](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/tests/audio/src/com/android/server/audio/FadeOutManagerTest.java#164)（`testUnfadeOutUid_getsUnfaded_isFadedReturnsFalse`） | 测试配置中的 speech 播放和 AAudio 类型不满足淡出资格；恢复一个 UID 后，该 UID 的淡出状态清除，另一 UID 保持。这里没有证明新赢家自动淡入或两路严格串行。 |
-| 10 焦点强制执行 | [CarAudioFocusEnforcementUnitTest.java:428](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusEnforcementUnitTest.java#428)（`onAudioPlaybackChange_withFocusHolderAndMismatchedTags_silences`）<br>[CarAudioFocusEnforcementUnitTest.java:714](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusEnforcementUnitTest.java#714)（`onAudioPlaybackChange_forNonPrimaryZone_doesNotSilence`） | UID 与媒体用途相同但 tags 不匹配时，代理音量被置为 0；非主区播放回调不触发该执行器的音量设置。 |
-| 11–12 音量组、静音与激活 | [CarAudioVolumeGroupTest.java:203](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioVolumeGroupTest.java#203)（`setCurrentGainIndex_updatesCurrentGainIndex`）<br>[CarVolumeGroupUnitTest.java:227](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarVolumeGroupUnitTest.java#227)（`setMuted_whenHalMuted_onDeactivation_returnsFalse`）<br>[CarVolumeGroupUnitTest.java:523](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarVolumeGroupUnitTest.java#523)（`handleActivationVolume_withVolumeBelowMinActivationVolume`） | 设置索引写入带用户、zone、配置与组身份的设置项；HAL 静音时取消静音返回 false；允许的激活触发把低于最小激活值的索引调整到下界。相邻测试覆盖高于上界及范围内不变。 |
-| 13–14 OEM 策略、AudioControl HAL | [CarOemAudioVolumeProxyServiceTest.java:77](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/oem/CarOemAudioVolumeProxyServiceTest.java#77)（`getSuggestedGroupForVolumeChange`）<br>[HalAudioFocusTest.java:116](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/HalAudioFocusTest.java#116)（`registerFocusListener_succeeds`） | OEM 音量代理返回样例服务给出的组变化对象；HAL 焦点监听注册交给 AudioControlWrapper。前者是正常返回路径，不能据此宣称已验证超时故障恢复。 |
-| 15–16 播放管线、性能路径与音效 | [audiotrack_tests.cpp:320](https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/libaudioclient/tests/audiotrack_tests.cpp#320)（`AudioTrackCreateTest.TestCreateTrack`） | 参数化轨道创建核对格式、声道数、采样率及适用的 session，并检查 start 与数据处理返回值；参数包含 FAST、DEEP_BUFFER 等请求，不等于断言最终接受 FAST，也不是延迟或音效质量测量。 |
-| 17–18 录音与语音唤醒 | [SoundTriggerHalConcurrentCaptureHandlerTest.java:60](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/tests/voiceinteractiontests/src/com/android/server/soundtrigger_middleware/SoundTriggerHalConcurrentCaptureHandlerTest.java#60)（`testBasic`） | 已有 recognition 遇到并发采集 active 后调用 stopRecognition，回报 ABORTED 且 recognitionStillActive=false；采集结束后通知资源可用。该入口聚焦并发采集与 SoundTrigger 协调。 |
-| 19–20 蓝牙与外部音源 | [A2dpSinkStreamHandlerTest.java:269](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/c77db469de80f86660bc053bec4dee0c5d4b947c/android/app/tests/unit/src/com/android/bluetooth/a2dpsink/A2dpSinkStreamHandlerTest.java#269)（`testFocusLostTransient`）<br>[HalAudioFocusTest.java:188](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/HalAudioFocusTest.java#188)（`requestAudioFocus_withFocusRequestDelayed`） | A2DP Sink 临时失焦时将 native gain 置 0，并不调用 abandon；外部 HAL 焦点请求得到 DELAYED 时，桥接层向 HAL 回报 LOSS。这里只核对控制状态，不验证车辆实际发声。 |
-| 21–22 镜像、共享与动态设备 | [CarAudioMirrorRequestHandlerTest.java:102](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioMirrorRequestHandlerTest.java#102)（`getUniqueRequestIdAndAssignMirrorDevice_forOutOfAvailableDevices`）<br>[CarAudioDeviceCallbackTest.java:65](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioDeviceCallbackTest.java#65)（`onAudioDevicesRemoved`） | 样例镜像设备池耗尽后继续申请返回 INVALID_REQUEST_ID；设备移除回调向 CarAudioService 转交预期设备集合。转发断言本身不证明自动配置回退或完整媒体共享流程。 |
-| 23–24 电源恢复与集成排障 | [CarAudioServiceUnitTest.java:2955](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#2955)（`onAudioServerUp_forCarAudioServiceCallback`）<br>[CarAudioServiceUnitTest.java:3063](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#3063)（`onAudioServerUp_forUserIdAssignments`） | audioserver down/up 后重新注册策略及相关回调，并恢复样例中的五个音区与用户映射；适合作为恢复状态检查入口，不等同于车辆休眠唤醒及全链路声学验收。 |
+| 01–02 总体架构、启动与配置 | [CarAudioServiceUnitTest.java:983](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#983)（`init_withVolumeControlPolicyRegistrationError_fails_asyncInit`）<br>[CarAudioZonesHelperImplUnitTest.java:294](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioZonesHelperImplUnitTest.java#294)（`loadAudioZones_parsesAllZones`） | 音量策略注册失败时，异步初始化等待返回 false；给定 XML 样例解析出的 zone 数量符合预期。用于连接初始化与配置模型，不代表整套架构已被单测验证。 |
+| 03–04 应用契约、属性与 Context | [CarAudioContextTest.java:185](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioContextTest.java#185)（`getContextForAudioAttributes_forAttributeWithValidUsage_returnsContext`）<br>[CarAudioFocusUnitTest.java:325](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusUnitTest.java#325)（`onAudioFocusRequest_withSameClientIdDifferentUsage_requestFailed`） | MEDIA 属性映射到测试媒体 context；已有媒体请求复用同一 client id 改申请导航用途时返回 FAILED。 |
+| 05–06 音区用户、动态路由 | [CarAudioServiceUnitTest.java:2516](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#2516)（`onOccupantZoneConfigChanged_userAssignedToPrimaryZone`）<br>[CarAudioDynamicRoutingTest.java:80](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioDynamicRoutingTest.java#80)（`setupAudioDynamicRouting`） | occupant 用户变更后更新音区用户映射；生成的媒体 AudioMix 指向预期 bus，并匹配 MEDIA/GAME/UNKNOWN，而不匹配导航、通话等其他用途。 |
+| 07 核心音频路由与音量 | [CoreAudioHelperTest.java:114](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CoreAudioHelperTest.java#114)（`getStrategyForAudioAttributes_withInvalidAttributes_returnsInvalidStrategy`）<br>[CoreAudioHelperTest.java:135](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CoreAudioHelperTest.java#135)（`getStrategyForAudioAttributesOrDefault_withInvalidAttributes_fallbacksOnDefault`） | 不支持的属性在严格查询中返回 INVALID_STRATEGY，在允许默认策略的查询中回退到样例默认策略；两种入口不可混为一谈。 |
+| 08 音频焦点 | [CarAudioFocusUnitTest.java:470](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusUnitTest.java#470)（`onAudioFocusRequest_exclusiveRequest_holderLosesFocus`）<br>[CarAudioFocusUnitTest.java:917](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusUnitTest.java#917)（`onAudioFocus_forRequestDelayed_delayedFocusGained`） | 独占永久请求使原持有者收到 LOSS；可延迟请求先得到 DELAYED，通话放弃焦点后收到 GAIN。断言针对回调结果，不测声学切换时长。 |
+| 09 Ducking 与淡入淡出 | [FadeOutManagerTest.java:135](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/tests/servicestests/src/com/android/server/audio/FadeOutManagerTest.java#135)（`testCanBeFadedOut_forUnFadableConfig_returnsFalse`）<br>[FadeOutManagerTest.java:164](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/tests/servicestests/src/com/android/server/audio/FadeOutManagerTest.java#164)（`testUnfadeOutUid_getsUnfaded_isFadedReturnsFalse`） | 测试配置中的 speech 播放和 AAudio 类型不满足淡出资格；恢复一个 UID 后，该 UID 的淡出状态清除，另一 UID 保持。这里没有证明新赢家自动淡入或两路严格串行。 |
+| 10 焦点强制执行 | [CarAudioFocusEnforcementUnitTest.java:428](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusEnforcementUnitTest.java#428)（`onAudioPlaybackChange_withFocusHolderAndMismatchedTags_silences`）<br>[CarAudioFocusEnforcementUnitTest.java:714](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioFocusEnforcementUnitTest.java#714)（`onAudioPlaybackChange_forNonPrimaryZone_doesNotSilence`） | UID 与媒体用途相同但 tags 不匹配时，代理音量被置为 0；非主区播放回调不触发该执行器的音量设置。 |
+| 11–12 音量组、静音与激活 | [CarAudioVolumeGroupTest.java:203](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioVolumeGroupTest.java#203)（`setCurrentGainIndex_updatesCurrentGainIndex`）<br>[CarVolumeGroupUnitTest.java:227](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarVolumeGroupUnitTest.java#227)（`setMuted_whenHalMuted_onDeactivation_returnsFalse`）<br>[CarVolumeGroupUnitTest.java:523](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarVolumeGroupUnitTest.java#523)（`handleActivationVolume_withVolumeBelowMinActivationVolume`） | 设置索引写入带用户、zone、配置与组身份的设置项；HAL 静音时取消静音返回 false；允许的激活触发把低于最小激活值的索引调整到下界。相邻测试覆盖高于上界及范围内不变。 |
+| 13–14 OEM 策略、AudioControl HAL | [CarOemAudioVolumeProxyServiceTest.java:77](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/oem/CarOemAudioVolumeProxyServiceTest.java#77)（`getSuggestedGroupForVolumeChange`）<br>[HalAudioFocusTest.java:116](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/HalAudioFocusTest.java#116)（`registerFocusListener_succeeds`） | OEM 音量代理返回样例服务给出的组变化对象；HAL 焦点监听注册交给 AudioControlWrapper。前者是正常返回路径，不能据此宣称已验证超时故障恢复。 |
+| 15–16 播放管线、性能路径与音效 | [audiotrack_tests.cpp:320](https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/media/libaudioclient/tests/audiotrack_tests.cpp#320)（`AudioTrackCreateTest.TestCreateTrack`） | 参数化轨道创建核对格式、声道数、采样率及适用的 session，并检查 start 与数据处理返回值；参数包含 FAST、DEEP_BUFFER 等请求，不等于断言最终接受 FAST，也不是延迟或音效质量测量。 |
+| 17–18 录音与语音唤醒 | [SoundTriggerHalConcurrentCaptureHandlerTest.java:60](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/tests/voiceinteractiontests/src/com/android/server/soundtrigger_middleware/SoundTriggerHalConcurrentCaptureHandlerTest.java#60)（`testBasic`） | 已有 recognition 遇到并发采集 active 后调用 stopRecognition，回报 ABORTED 且 recognitionStillActive=false；采集结束后通知资源可用。该入口聚焦并发采集与 SoundTrigger 协调。 |
+| 19–20 蓝牙与外部音源 | [A2dpSinkStreamHandlerTest.java:269](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/android-16.0.0_r4/android/app/tests/unit/src/com/android/bluetooth/a2dpsink/A2dpSinkStreamHandlerTest.java#269)（`testFocusLostTransient`）<br>[HalAudioFocusTest.java:188](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/HalAudioFocusTest.java#188)（`requestAudioFocus_withFocusRequestDelayed`） | A2DP Sink 临时失焦时将 native gain 置 0，并不调用 abandon；外部 HAL 焦点请求得到 DELAYED 时，桥接层向 HAL 回报 LOSS。这里只核对控制状态，不验证车辆实际发声。 |
+| 21–22 镜像、共享与动态设备 | [CarAudioMirrorRequestHandlerTest.java:102](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioMirrorRequestHandlerTest.java#102)（`getUniqueRequestIdAndAssignMirrorDevice_forOutOfAvailableDevices`）<br>[CarAudioDeviceCallbackTest.java:65](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioDeviceCallbackTest.java#65)（`onAudioDevicesRemoved`） | 样例镜像设备池耗尽后继续申请返回 INVALID_REQUEST_ID；设备移除回调向 CarAudioService 转交预期设备集合。转发断言本身不证明自动配置回退或完整媒体共享流程。 |
+| 23–24 电源恢复与集成排障 | [CarAudioServiceUnitTest.java:2955](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#2955)（`onAudioServerUp_forCarAudioServiceCallback`）<br>[CarAudioServiceUnitTest.java:3063](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#3063)（`onAudioServerUp_forUserIdAssignments`） | audioserver down/up 后重新注册策略及相关回调，并恢复样例中的五个音区与用户映射；适合作为恢复状态检查入口，不等同于车辆休眠唤醒及全链路声学验收。 |
 
 这些入口适合用于阅读源码、选择回归用例和设计产品验收。依赖真实音频服务、素材或设备的 native 测试，还需要按对应测试模块准备运行环境；通过 mock 的状态断言不能替代扬声器输出、衰减曲线或整车时延测量。

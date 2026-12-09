@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 06 动态路由与音频策略注册"
 description: "从 Car 配置生成 AudioMix，理解用途规则、设备 affinity 和原生输出选择之间的衔接。"
 date: 2026-10-23T12:00:00+08:00
 weight: 6
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,25 +11,44 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/06-dynamic-routing/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 产品配置把媒体放到一条 bus、导航放到另一条 bus，并不意味着播放器会直接打开这些名字。配置需要先转换成 Android 音频系统能执行的路由规则，播放轨道创建时再根据属性与身份匹配规则。AAOS 的动态路由正是完成这一步转换的机制。
 
 这里的“动态”指运行时注册 AudioPolicy 和 AudioMix，不等于只服务 USB 或蓝牙等可插拔设备。固定车载 bus 也可以通过动态策略路由；动态设备本身则还涉及连接状态和 zone config 切换。把两个概念区分开，有助于理解为什么开机时固定扬声器也需要策略注册。
 
+## 源码地图
+
+| 阶段 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| 构建 | `CarAudioDynamicRouting.setupAudioDynamicRouting()` | 遍历 zone/config/group 生成规则 | `packages/services/Car/service/src/com/android/car/audio/CarAudioDynamicRouting.java:55` |
+| 构建 | `setupAudioDynamicRoutingForGroup()` | 把 context/属性展开为匹配规则 | `.../CarAudioDynamicRouting.java:113` |
+| 构建 | `addMix()` | 创建 `AudioMix` 并加入 policy | `.../CarAudioDynamicRouting.java:184` |
+| 构建 | `createMixFormatFromDevice()` | 从设备信息生成 mix 格式 | `.../CarAudioDynamicRouting.java:175` |
+| 设备 | `CarAudioDeviceInfo` | 地址、类型、能力与 gain 信息 | `.../CarAudioDeviceInfo.java:54` |
+| 校验 | `CarAudioZoneConfig.validateCanUseDynamicMixRouting()` | 判断设备能否走普通动态 mix | `.../CarAudioZoneConfig.java:193` |
+| 校验 | `CarAudioZonesValidator` | 地址/组/zone 关系校验 | `.../CarAudioZonesValidator.java:97` |
+| 注册 | `CarAudioService.setupRoutingAudioPolicyLocked()` | 构建并注册 routing policy | `.../CarAudioService.java:2270` |
+| 系统 | `AudioService.registerAudioPolicy()` | 接收策略并下发 mixes | `frameworks/base/services/core/java/com/android/server/audio/AudioService.java:14116` |
+| 选择 | `AudioPolicyManager.getOutputForAttrInt()` | 属性/规则/设备匹配 | `frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:1301` |
+
 <!-- aaos-architecture -->
+表中 `.../` 指 `packages/services/Car/service/src/com/android/car/audio/`；完整路径以表格首行为准。
+
 ## 路由策略如何跨越服务边界
 
 CarAudioContext 提供语义，CarAudioDynamicRouting 构造规则，CarAudioService 注册策略。图中的 Binder 线是策略注册与控制关系，不传输媒体样本；最终输出选择发生在 native 音频策略侧。
 
 <figure style="width:min(1560px, calc(100vw - 48px));position:relative;left:50%;transform:translateX(-50%);margin:1.5rem 0;">
-  <iframe src="../../../diagrams/aaos17-audio-routing.html" title="AAOS Audio Routing" width="100%" height="960" loading="lazy" style="display:block;border:1px solid #cbd5e1;border-radius:8px;background:#fff;"></iframe>
-  <figcaption style="font-size:0.9rem;margin-top:0.6rem;">可在图内滚动查看完整架构，或<a href="../../../diagrams/aaos17-audio-routing.html" target="_blank" rel="noopener">单独打开架构图</a>。</figcaption>
+  <iframe src="../../../diagrams/aaos-audio-routing.html" title="AAOS Audio Routing" width="100%" height="1180" loading="lazy" style="display:block;border:1px solid #cbd5e1;border-radius:8px;background:#fff;"></iframe>
+  <figcaption style="font-size:0.9rem;margin-top:0.6rem;">可在图内滚动查看完整架构，或<a href="../../../diagrams/aaos-audio-routing.html" target="_blank" rel="noopener">单独打开架构图</a>。</figcaption>
 </figure>
 
 ## 路由模型如何变成 AudioMix
 
-CarAudioDynamicRouting 从所有音区开始，遍历音区配置、音量组和组内设备地址。它为适合使用动态 policy mix 的设备收集 context，再将 context 展开为 AudioAttributes，建立用途匹配规则。最终，一个 mix 关联规则、格式和目标设备，见 [setupAudioDynamicRoutingForGroup](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioDynamicRouting.java#113)。
+CarAudioDynamicRouting 从所有音区开始，遍历音区配置、音量组和组内设备地址。它为适合使用动态 policy mix 的设备收集 context，再将 context 展开为 AudioAttributes，建立用途匹配规则。最终，一个 mix 关联规则、格式和目标设备，见 [setupAudioDynamicRoutingForGroup](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioDynamicRouting.java#113)。
 
 这个转换过程说明，XML 中的 context 名称不会原样成为 AudioPolicyManager 的万能匹配条件。传统 Car 路径实际添加的是 `RULE_MATCH_ATTRIBUTE_USAGE`。因此，评审路由能力应以生成的规则为准：如果业务想在相同 usage 内按标签区分输出，不能只在 Car 配置中增加一个 context 名字就认为已经实现。
 
@@ -37,7 +56,7 @@ CarAudioDynamicRouting 从所有音区开始，遍历音区配置、音量组和
 
 ## render mix 与音频数据通路
 
-创建 mix 时，代码设置采样格式、目标设备，并使用 `AudioMix.ROUTE_FLAG_RENDER`。这种规则用于把匹配播放渲染到设备，不能与用于回环捕获的 loopback mix 混为一谈。实现入口见 [addMix](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioDynamicRouting.java#184)。
+创建 mix 时，代码设置采样格式、目标设备，并使用 `AudioMix.ROUTE_FLAG_RENDER`。这种规则用于把匹配播放渲染到设备，不能与用于回环捕获的 loopback mix 混为一谈。实现入口见 [addMix](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioDynamicRouting.java#184)。
 
 CarAudioDynamicRouting 不读取应用的 PCM 缓冲区，也不执行重采样或混音算法。它把路由选择规则交给通用音频栈；随后由对应 AudioFlinger 输出路径和 Audio HAL 处理数据。若声音失真、丢帧或写入阻塞，确认规则后还需要进入数据路径分析，单纯修改 Car 的 usage 映射通常无法解决这些问题。
 
@@ -45,7 +64,7 @@ mix 格式取自设备描述，包括采样率、编码和声道相关参数，�
 
 ## 默认配置为何最后添加
 
-每个音区可能有默认配置和已选择的非默认配置。构建过程先处理已选择且当前可用的非默认配置，再把默认配置放在最后，作为动态设备断开后的备用路径。若没有任何选中的配置可用，会抛出异常；默认配置仍需始终具备可用基础，见 [setupAudioDynamicRouting](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioDynamicRouting.java#55)。
+每个音区可能有默认配置和已选择的非默认配置。构建过程先处理已选择且当前可用的非默认配置，再把默认配置放在最后，作为动态设备断开后的备用路径。若没有任何选中的配置可用，会抛出异常；默认配置仍需始终具备可用基础，见 [setupAudioDynamicRouting](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioDynamicRouting.java#55)。
 
 这一顺序体现了产品必须拥有可解释回退的要求。后排耳机断开后，系统需要知道恢复到哪套设备，而不是留下指向消失设备的规则。默认配置不能仅作为 XML 的必填装饰；它应有真实可用的设备映射和符合体验要求的声音去向。
 
@@ -53,11 +72,11 @@ mix 格式取自设备描述，包括采样率、编码和声道相关参数，�
 
 ## 注册链路与播放选择是两个阶段
 
-CarAudioService 先创建 AudioPolicy.Builder，添加镜像相关策略，再添加一般音区路由，构建 policy 后调用 AudioManagerWrapper 注册。注册失败会抛出初始化错误，见 [setupRoutingAudioPolicyLocked](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2270)。内存中有 mix 对象不代表原生系统已经接受它。
+CarAudioService 先创建 AudioPolicy.Builder，添加镜像相关策略，再添加一般音区路由，构建 policy 后调用 AudioManagerWrapper 注册。注册失败会抛出初始化错误，见 [setupRoutingAudioPolicyLocked](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#2270)。内存中有 mix 对象不代表原生系统已经接受它。
 
-AudioService 接收注册请求并管理策略生命周期，之后通过 AudioSystem 把 mixes 注册到原生音频策略层。Java 注册入口与 mix 下发分别见 [registerAudioPolicy](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/core/java/com/android/server/audio/AudioService.java#15182)和 [registerPolicyMixes 调用](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/core/java/com/android/server/audio/AudioService.java#16440)。这条链也会受到权限、回调对象和服务状态影响。
+AudioService 接收注册请求并管理策略生命周期，之后通过 AudioSystem 把 mixes 注册到原生音频策略层。Java 注册入口与 mix 下发分别见 [registerAudioPolicy](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/core/java/com/android/server/audio/AudioService.java#14116)和 [registerPolicyMixes 调用](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/core/java/com/android/server/audio/AudioService.java#15312)。这条链也会受到权限、回调对象和服务状态影响。
 
-播放发生时才进入另一阶段：AudioFlinger 创建轨道过程中请求输出选择，AudioPolicyManager 根据属性、身份、设备和已注册的 policy mixes 进行处理。对应原生入口为 [getOutputForAttrInt](https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audiopolicy/managerdefault/AudioPolicyManager.cpp#1392)。因此排查时应区分“规则没有注册”与“规则已注册但本次请求没有按预期匹配”。
+播放发生时才进入另一阶段：AudioFlinger 创建轨道过程中请求输出选择，AudioPolicyManager 根据属性、身份、设备和已注册的 policy mixes 进行处理。对应原生入口为 [getOutputForAttrInt](https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audiopolicy/managerdefault/AudioPolicyManager.cpp#1301)。因此排查时应区分“规则没有注册”与“规则已注册但本次请求没有按预期匹配”。
 
 <div style="overflow-x:auto;margin:1.5rem 0;">
 
@@ -89,15 +108,15 @@ sequenceDiagram
 
 两个音区都可能有 MEDIA 规则，仅凭用途不能区分驾驶员和乘客的媒体。用户 device affinity 进一步限制身份可以使用的设备集合，与用途规则共同表达“谁的什么声音去哪里”。这部分由 CarAudioService 在用户映射变化时维护，详见[音区与多用户映射]({{< relref "/domains/caraudio-05-zones-users-and-occupants.md" >}})。
 
-AudioPolicy 提供 UID 和 user ID 两类 affinity 接口。它们要求 policy 已注册，并把设备类型和地址传给服务，见 [setUserIdDeviceAffinity](https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/audiopolicy/AudioPolicy.java#590)。它们不是给普通播放器公开的任意选区开关，而是系统策略管理的一部分。
+AudioPolicy 提供 UID 和 user ID 两类 affinity 接口。它们要求 policy 已注册，并把设备类型和地址传给服务，见 [setUserIdDeviceAffinity](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/audiopolicy/AudioPolicy.java#586)。它们不是给普通播放器公开的任意选区开关，而是系统策略管理的一部分。
 
 一个常见误区是认为“usage 已匹配后排 bus，所以用户不重要”。如果规则空间内有多组同用途设备，没有正确身份约束，实际输出可能不符合乘员归属。另一个误区是只设置用户 affinity，却遗漏某用途的 mix；身份限制只能约束已有路由选择，不能代替用途映射本身。
 
 ## 配置验证保护哪些不变量
 
-传统动态路由要求同一音区配置内的 usage 不应指向多个不同地址，否则同一个请求缺乏明确的用途路由。验证器检查重复地址、usage 对应设备以及 core routing 分支，见 [validateCanUseDynamicMixRouting](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioZoneConfig.java#193)。发生歧义时应修正模型或采用适合的核心策略机制，而不是依赖注册顺序偶然选择一个输出。
+传统动态路由要求同一音区配置内的 usage 不应指向多个不同地址，否则同一个请求缺乏明确的用途路由。验证器检查重复地址、usage 对应设备以及 core routing 分支，见 [validateCanUseDynamicMixRouting](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioZoneConfig.java#193)。发生歧义时应修正模型或采用适合的核心策略机制，而不是依赖注册顺序偶然选择一个输出。
 
-地址共享也有范围限制。在非 core routing 条件下，验证器不允许设备地址跨音区共享，也不允许同一配置的不同组重复使用同一地址；同一音区的不同配置之间则允许复用。相关校验见 [CarAudioZonesValidator](https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioZonesValidator.java#97)。动态设备的身份处理有额外分支，不能把空地址简单等同于固定 bus 地址重复。
+地址共享也有范围限制。在非 core routing 条件下，验证器不允许设备地址跨音区共享，也不允许同一配置的不同组重复使用同一地址；同一音区的不同配置之间则允许复用。相关校验见 [CarAudioZonesValidator](https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioZonesValidator.java#97)。动态设备的身份处理有额外分支，不能把空地址简单等同于固定 bus 地址重复。
 
 这些限制服务于可判定性。若一个物理地址同时属于两个独立音量组，组 A 调音量时应采用哪一份增益？若它又属于两个音区，用户隔离如何成立？系统在配置阶段拒绝某些关系，是为了避免运行时出现无法清楚定义的控制结果。
 
@@ -142,6 +161,24 @@ AudioPolicy 提供 UID 和 user ID 两类 affinity 接口。它们要求 policy 
 当问题只能通过重启修复时，应把重启理解为清空和重建状态的干预，而不是结论。比较重启前后的 policy mixes、affinity 和当前配置，可以找出哪项状态发生了修正。若只记录“重启后好了”，就无法区分注册遗漏、清理失败和设备重新枚举等不同原因，也难以证明代码修复有效。
 
 最终的路由验收应同时具有正向和反向证据：预期设备收到声音，非预期区域没有收到同一份声音。尤其在多音区和公共扬声器共存时，仅在目标位置听到内容可能不足以发现泄漏。通过逐区监听或设备侧观测确认输出范围，才能把逻辑路由正确转化为完整体验正确。
+
+## 运行观测与失败矩阵
+
+| 观察对象 | 命令/入口 | 看什么 | 不能证明什么 |
+|---|---|---|---|
+| 已注册 mix | `adb shell dumpsys media.audio_policy` | policy mixes、output、device、mix 规则 | 不能证明本次播放一定匹配 |
+| 轨道/输出 | `adb shell dumpsys media.audio_flinger` | track、thread、patch、实际输出 | 不能证明策略为什么选它 |
+| 车载模型 | `adb shell dumpsys car_service` | zone、config、volume group、地址 | 不能证明 native 已接受规则 |
+| 注册日志 | logcat `CarAudioService`/`CarAudioDynamicRouting` | 注册结果、异常、配置来源 | 不能证明应用属性正确 |
+| 设备事件 | `dumpsys audio`、HAL 日志 | 设备增删、可用性、地址 | 不能证明配置已切换 |
+
+| 症状 | 第一证据 | 更可能的层 | 下一步 |
+|---|---|---|---|
+| 导航无声，媒体正常 | 导航属性、context、mix 规则 | 用途/context | 查 `RULE_MATCH_ATTRIBUTE_USAGE` 是否覆盖该 usage |
+| 所有用途都走同一扬声器 | 多轨道的 selected device | 注册/设备映射 | 查 routing policy 是否注册、地址是否都指向同一输出 |
+| 拔掉设备后仍指向旧输出 | 当前 config、默认 config、设备可用性 | 配置/回退 | 查 config active/selected 与默认回退 |
+| 规则已注册但输出不符 | 本次播放的属性/UID/设备快照 | 选择阶段 | 查 affinity、设备连接和 `getOutputForAttrInt` |
+| 注册失败 | `registerAudioPolicy` 返回值/异常 | 启动阶段 | 查权限、policy 构建、AudioService 状态 |
 
 ## 设计有效的动态路由实验
 

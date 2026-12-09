@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 17 录音链路与麦克风隐私"
 description: "从 AudioRecord、输入策略和并发裁决解释车载录音为什么可能成功启动却只能读到静音。"
 date: 2026-10-23T12:00:00+08:00
 weight: 17
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,6 +11,8 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/17-capture-and-privacy/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 后排乘客开始录制语音，驾驶员同时唤醒助手。两个应用都持有麦克风权限，两个 `AudioRecord` 也可能都处于录音状态，却只有一方收到有效声音。这不是播放焦点失效：录音具有自己的权限、输入路由、并发规则和隐私机制。判断问题时必须分别回答“是否创建成功”“是否启动成功”“实际连接哪只麦克风”和“样本是否被系统置为静音”。
@@ -23,9 +25,26 @@ series: "CarAudio"
 绿色路径从输入流经过 RecordThread 和共享缓冲到达 AudioRecord；蓝色路径表示策略侧传递客户端静音状态。输入仍活动与客户端获得真实样本是两个问题，图中刻意把数据方向和控制方向分开。
 
 <figure style="width:min(1560px, calc(100vw - 48px));position:relative;left:50%;transform:translateX(-50%);margin:1.5rem 0;">
-  <iframe src="../../../diagrams/aaos17-audio-capture.html" title="AAOS Audio Capture" width="100%" height="960" loading="lazy" style="display:block;border:1px solid #cbd5e1;border-radius:8px;background:#fff;"></iframe>
-  <figcaption style="font-size:0.9rem;margin-top:0.6rem;">可在图内滚动查看完整架构，或<a href="../../../diagrams/aaos17-audio-capture.html" target="_blank" rel="noopener">单独打开架构图</a>。</figcaption>
+  <iframe src="../../../diagrams/aaos-audio-capture.html" title="AAOS Audio Capture" width="100%" height="1180" loading="lazy" style="display:block;border:1px solid #cbd5e1;border-radius:8px;background:#fff;"></iframe>
+  <figcaption style="font-size:0.9rem;margin-top:0.6rem;">可在图内滚动查看完整架构，或<a href="../../../diagrams/aaos-audio-capture.html" target="_blank" rel="noopener">单独打开架构图</a>。</figcaption>
 </figure>
+
+## 源码地图
+
+| 层 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| 应用 API | `AudioRecord` | 录音客户端与生命周期 | `frameworks/base/media/java/android/media/AudioRecord.java:98` |
+| 隐私请求 | `Builder.setPrivacySensitive()` | 声明隐私敏感采集 | `.../AudioRecord.java:759` |
+| 回调 | `registerAudioRecordingCallback()` | 观察配置与静音状态 | `.../AudioRecord.java:2275` |
+| 静音字段 | `AudioRecordingConfiguration.isClientSilenced()` | 客户端政策静音 | `.../AudioRecordingConfiguration.java:292` |
+| 设备偏好 | `setPreferredDevice()` | 请求输入设备，不保证最终路由 | `.../AudioRecord.java:2191` |
+| audio server | `AudioFlinger.createRecord()` | 创建录音轨道 | `frameworks/av/services/audioflinger/AudioFlinger.cpp:2232` |
+| 输入策略 | `AudioPolicyService.getInputForAttr()` | 选择输入与 port | `.../AudioPolicyInterfaceImpl.cpp:836` |
+| 启动 | `AudioPolicyService.startInput()` | 权限、AppOps、并发裁决 | `.../AudioPolicyInterfaceImpl.cpp:958` |
+| 并发 | `updateUidStates_l()` | 前台、敏感、助手与通话条件 | `.../AudioPolicyService.cpp:878` |
+| 静音下发 | `setRecordSilenced()` | 将客户端静音状态交给 AudioFlinger | `.../AudioPolicyService.cpp:1270` |
+| 隐私状态 | `SensorPrivacyService` | 麦克风隐私开关 | `frameworks/base/services/core/java/com/android/server/sensorprivacy/SensorPrivacyService.java:157` |
+| 访问统计 | `AppOpsService` | `RECORD_AUDIO` 访问记录 | `.../AppOpsService.java:227` |
 
 ## 一、输入链路有独立的资源与身份
 
@@ -152,6 +171,28 @@ recorder.startRecording();
 
 在设备上可读取 `adb shell dumpsys audio`、`adb shell dumpsys media.audio_policy` 和 `adb shell dumpsys media.audio_flinger`，再按 UID、session、port 关联。第一份帮助观察框架状态，第二份观察输入策略和客户端，第三份观察录音线程与轨道。具体字段随构建配置而异，应保存完整原始输出后再过滤，不把不同时间的片段拼成一个瞬时状态。
 
+### 观测与失败矩阵
+
+| 观察对象 | 命令/入口 | 看什么 |
+|---|---|---|
+| 录音客户端 | `dumpsys media.audio_policy` | UID、source、session、port、silenced、输入设备 |
+| 录音线程 | `dumpsys media.audio_flinger` | RecordThread、track、活动状态、实际格式 |
+| 框架录音状态 | `dumpsys audio` | 活动录音配置、静音状态、用户 |
+| 隐私状态 | `dumpsys sensor_privacy` | 麦克风隐私是否开启 |
+| 权限/访问 | logcat `AppOps`、`AudioPolicyService` | 硬拒绝、软静音、访问开始/结束 |
+| 路由 | `dumpsys media.audio_policy` | 实际输入设备与 port 选择 |
+
+| 症状 | 第一证据 | 更可能的层 | 下一步 |
+|---|---|---|---|
+| 启动成功但读全零 | `isClientSilenced()`、隐私状态 | 策略静音 | 查并发裁决与传感器隐私，不要重建对象 |
+| 启动直接权限失败 | 返回码、AppOps | 权限/准入 | 区分无权限、前台状态与设备占用 |
+| 两个应用都不能录 | 活动客户端与 privacy | 系统隐私 | 查麦克风隐私开关，而非单个应用 |
+| 只有一个应用能录 | 前台/助手/通话状态 | 并发政策 | 查 `updateUidStates_l` 条件 |
+| 声音来自错误麦克风 | 实际 routed device、port | 路由/拓扑 | 查输入设备选择与 HAL 通道 |
+| preferred device 不生效 | 实际路由 | 预期边界 | `setPreferredDevice` 只是偏好 |
+| 多麦克风信息缺失 | `getActiveMicrophones()` | HAL 元数据 | 核对 HAL 是否提供通道/位置信息 |
+| audioserver 重启后录音失效 | `ERROR_DEAD_OBJECT` | 生命周期 | 重建 AudioRecord 并重新注册回调 |
+
 排查顺序从访问资格开始，再看并发静音，之后是实际路由、输入线程、HAL 与物理信号。这能避免在系统明确禁止真实采集时反复调整 DSP，也能避免在系统已允许采集时仅凭权限弹窗排除硬件问题。后续[语音与热词章节]({{< relref "/domains/caraudio-18-voice-and-hotword.md" >}})将在这一基础上解释低功耗检测、识别录音和语音播报之间的协作。
 
 ## 八、用一次前后排竞争复盘设计边界
@@ -168,15 +209,15 @@ recorder.startRecording();
 
 这些步骤把验收从“录得到声音”推进为“正确的人、在正确的状态、通过正确的设备获得声音”。后续即使更换麦克风数量或语音供应商，仍可沿用同一组证据判断边界是否保持一致。
 
-[af-record]: https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audioflinger/AudioFlinger.cpp#2432
-[aps-input]: https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp#838
-[aps-start]: https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp#960
-[aps-silence]: https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audiopolicy/service/AudioPolicyService.cpp#1258
-[aps-concurrency]: https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audiopolicy/service/AudioPolicyService.cpp#951
-[record-private]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioRecord.java#739
-[record-callback]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioRecord.java#2277
-[record-config]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioRecordingConfiguration.java#292
-[record-device]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioRecord.java#2193
+[af-record]: https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audioflinger/AudioFlinger.cpp#2232
+[aps-input]: https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp#836
+[aps-start]: https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp#958
+[aps-silence]: https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audiopolicy/service/AudioPolicyService.cpp#1270
+[aps-concurrency]: https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audiopolicy/service/AudioPolicyService.cpp#951
+[record-private]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/AudioRecord.java#759
+[record-callback]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/AudioRecord.java#2275
+[record-config]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/AudioRecordingConfiguration.java#292
+[record-device]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/media/java/android/media/AudioRecord.java#2191
 
 <!-- series-navigation -->
 ## 系列导航

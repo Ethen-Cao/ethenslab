@@ -3,7 +3,7 @@ title: "AAOS Audio设计原理与应用 24 系统集成与故障定位实战"
 description: "用配置、身份、焦点、路由、增益和数据六条证据链定位无声、错音区、音量异常及唤醒恢复问题。"
 date: 2026-10-23T12:00:00+08:00
 weight: 24
-tags: ["Android", "AAOS", "Audio", "Android 17"]
+tags: ["Android", "AAOS", "Audio", "Android 16"]
 ShowToc: true
 TocOpen: true
 draft: false
@@ -11,11 +11,29 @@ isCJKLanguage: true
 url: "/android-automotive-os-dev/caraudio/24-debugging-and-integration/"
 categories: ["音频与语音"]
 series: "CarAudio"
+source_baseline: "android-16.0.0_r4"
+source_verified: "2026-12-09"
 ---
 
 “应用有进度但没有声音”“导航时音乐太小”“后排声音跑到主驾”“唤醒后第一次播放失败”，是不同团队最常见的音频问题描述。它们都不足以直接定位代码：同一个现象可能来自播放状态、权限与焦点、用户路由、静音限制、服务恢复或硬件信号。
 
 本篇把前面章节组合成一套可执行的集成与排查方法。基本原则是先记录真实状态，再找最早不符合预期的边界；每次只改变一个有依据的变量。依据仍是[系列固定源码提交]({{< relref "/domains/caraudio-guide.md" >}})，设备操作示例用于说明验证方法，实际输出应来自被测产品。
+
+## 源码地图
+
+| 层 | 类/方法 | 作用 | 源码锚点 |
+|---|---|---|---|
+| 配置加载 | `loadAndInitCarAudioZonesLocked()` | HAL/XML 来源选择与验证 | `packages/services/Car/service/src/com/android/car/audio/CarAudioService.java:2152` |
+| HAL 配置 | `loadAudioZonesUsingAudioControlLocked()` | flag、能力、版本、返回配置 | `.../CarAudioService.java:2180` |
+| dump 入口 | `ICarImpl.dumpIndenting()` | `--services` 参数解析 | `packages/services/Car/service/src/com/android/car/ICarImpl.java:811` |
+| 车载 dump | `CarAudioService.dump()` | 功能开关、用户、音量、焦点、共享 | `.../CarAudioService.java:917` |
+| 失焦分支 | `CarAudioFocus.sendFocusLossLocked()` | 普通失焦或带 fade | `.../CarAudioFocus.java:196` |
+| 淡入恢复 | `FadeOutManager.unfadeOutUid()` | 只恢复既有淡出记录 | `frameworks/base/services/core/java/com/android/server/audio/FadeOutManager.java:214` |
+| 焦点音区 | `CarZonesAudioFocus.getAudioZoneIdForAudioFocusInfo()` | 请求归属音区 | `.../CarZonesAudioFocus.java:276` |
+| 建轨 | `AudioFlinger.createTrack()` | `getOutputForAttr` 与轨道创建 | `frameworks/av/services/audioflinger/AudioFlinger.cpp:1038` |
+| 音量诊断 | `CarVolumeGroup.dump()` | min/max/current/mute/limit/reason | `.../CarVolumeGroup.java:622` |
+| 恢复 | `CarAudioServerStateCallback.onAudioServerUp()` | release/init 与电源重读 | `.../CarAudioServerStateCallback.java:42` |
+| 测试模块 | `CarServiceAudioUnitTest` | 焦点/配置/音量/恢复测试入口 | `packages/services/Car/tests/CarServiceUnitTest/Android.bp:469` |
 
 ## 一、用六条证据链描述一次播放
 
@@ -75,6 +93,46 @@ sequenceDiagram
 ```
 
 </div>
+
+```mermaid
+flowchart TD
+    A[报告无声或异常] --> B{AUDIO 政策允许?}
+    B -- 否 --> C[查电源政策、焦点限制、非关键静音]
+    B -- 是 --> D{存在匹配焦点 holder?}
+    D -- 否 --> E[查应用请求、永久 LOSS、准入拒绝]
+    D -- 是 --> F{存在活动播放轨道?}
+    F -- 否 --> G[查播放器/解码/服务恢复]
+    F -- 是 --> H{路由到预期设备?}
+    H -- 否 --> I[查 UID/用户/affinity/共享/镜像]
+    H -- 是 --> J{组或设备增益受限?}
+    J -- 是 --> K[查 mute/limit/duck/HAL reason]
+    J -- 否 --> L[查 HAL/DSP/功放/声学输出]
+```
+
+这个决策树不是唯一入口，但它强制按“允许 → 资格 → 数据 → 路由 → 增益 → 硬件”的顺序排除，避免一上来就重建播放器或重连蓝牙。每一步都应保存对应证据；如果某一步无法取得证据，说明观测覆盖不足，而不是直接跳到下一层猜测。
+
+### 观测与失败矩阵
+
+| 证据链 | 命令/入口 | 关键字段 |
+|---|---|---|
+| 配置 | `dumpsys car_service --services CarAudioService` | 配置来源、legacy、core routing/volume、实际路径 |
+| 身份 | `dumpsys car_service`、`dumpsys package` | user、UID、occupant、zone、当前 config |
+| 焦点 | `dumpsys audio` | holders/losers、usage、gain 类型、结果 |
+| 路由 | `dumpsys media.audio_policy` | mix、output、device、affinity |
+| 增益 | `dumpsys car_service`、`dumpsys audio` | group index、mute、blocked/limited、HAL reason |
+| 数据 | `dumpsys media.audio_flinger`、`dumpsys media_session` | track、thread、播放器状态、session |
+| 时间线 | `logcat -b all -d -v threadtime` | 焦点、路由、播放器、HAL 事件顺序 |
+
+| 症状 | 第一证据 | 更可能的层 | 下一步 |
+|---|---|---|---|
+| 应用有进度但无声 | AUDIO 政策、焦点 holder、轨道 | 策略/播放 | 按决策树逐层确认，不先重建应用 |
+| 后排声音到主驾 | UID 用户、occupant 映射、affinity | 身份/路由 | 查 `getZoneIdForUidLocked` 与共享状态 |
+| 音量键变了但声音不变 | 目标组、mute/limit/reason | 增益 | 查 `CarVolumeGroup.dump()` 与设备汇合点 |
+| 切换没有交叉淡化 | fade 配置、失焦分发、旧 player 记录 | 焦点/fade | 查 `dispatchAudioFocusChangeWithFade` 与 `unfadeOutUid` |
+| 录音启动但识别为空 | `isClientSilenced`、输入设备 | 输入政策 | 查隐私/并发，不要重建录音器 |
+| 唤醒后第一次播放无声 | 服务恢复、AUDIO 政策、focus | 恢复 | 查 down/up 与当前政策 |
+| 改了 XML 不生效 | 实际配置来源、HAL 配置 | 配置 | 查 dump 与 `loadAudioZonesUsingAudioControlLocked` |
+| 只有部分声音异常 | 用途/context/zone | 分类/路由 | 对比同场景的属性与设备路径 |
 
 ## 四、案例一：两个音乐应用切换没有交叉淡化
 
@@ -142,17 +200,17 @@ AAOS 音频集成的难点在于多方状态协同。配置声明意图，策略
 
 对于偶发问题，优先扩大观测覆盖，再扩大操作次数。自动化脚本应记录每轮用户、音区、配置、请求结果与失败时间，并在首次失败时冻结相关现场。仅报告连续循环次数和总失败率，很难区分一个根因还是多个独立故障；能关联到具体状态转移的失败样本通常更有工程价值。
 
-[config-load]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2152
-[config-hal]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2180
-[dump-entry]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/ICarImpl.java#811
-[car-dump]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#936
-[focus-fade]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioFocus.java#194
-[fade-restore]: https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/services/core/java/com/android/server/audio/FadeOutManager.java#214
-[focus-zone]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarZonesAudioFocus.java#276
-[create-track]: https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audioflinger/AudioFlinger.cpp#1048
-[volume-dump]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarVolumeGroup.java#622
-[server-recovery]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioServerStateCallback.java#42
-[test-module]: https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/Android.bp#484
+[config-load]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#2152
+[config-hal]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#2180
+[dump-entry]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/ICarImpl.java#811
+[car-dump]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#917
+[focus-fade]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioFocus.java#194
+[fade-restore]: https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r4/services/core/java/com/android/server/audio/FadeOutManager.java#214
+[focus-zone]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarZonesAudioFocus.java#276
+[create-track]: https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audioflinger/AudioFlinger.cpp#1038
+[volume-dump]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarVolumeGroup.java#622
+[server-recovery]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioServerStateCallback.java#42
+[test-module]: https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/tests/CarServiceUnitTest/Android.bp#469
 
 <!-- series-navigation -->
 ## 系列导航
