@@ -3,7 +3,7 @@ date = '2025-09-29T10:22:54+08:00'
 draft = false
 title = 'SplitScreenController flow'
 url = "/android-dev/windowmanager/splitscreen-wmshell/"
-categories = ["显示与交互"]
+categories = ["Android 系统框架"]
 +++
 
 ## 时序图

@@ -5,7 +5,7 @@ draft = false
 description = '沿 AOSP 源码追踪播放 PCM 如何变成 8 位波形、FFT 在哪里计算，以及应用怎样用这些数据做音乐律动。'
 ShowToc = true
 url = "/android-dev/media/android-audio-visualizer/"
-categories = ["音频与语音"]
+categories = ["音视频系统"]
 +++
 
 `android.media.audiofx.Visualizer` 让应用从正在播放的音频中取一小段数据，用来画波形或频谱。以播放器的音乐律动为例，Android 提供波形采集和快速傅里叶变换（FFT），应用决定哪一刻算一次鼓点，以及如何用它驱动动画。下面沿 AOSP `android17-release` 的 AIDL 软件效果实现追踪一次采集。[Android API 文档](https://developer.android.com/reference/android/media/audiofx/Visualizer)

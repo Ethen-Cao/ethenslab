@@ -1,7 +1,7 @@
 +++
 title = "VisualQueryDetector"
 url = "/android-dev/visualquerydetector/visualquerydetector/"
-categories = ["音频与语音"]
+categories = ["Android 系统框架"]
 +++
 
 ## Hotword Detection的流程

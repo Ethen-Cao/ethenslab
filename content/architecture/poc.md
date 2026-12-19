@@ -3,7 +3,7 @@ date = '2025-08-03T17:17:50+08:00'
 draft = true
 title = '智能座舱软件开发 CI/CD 流程技术说明文档'
 url = "/others/poc/"
-categories = ["研发工具与实践"]
+categories = ["平台演进"]
 +++
 
 

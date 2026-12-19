@@ -3,7 +3,7 @@ date = '2025-09-29T10:22:54+08:00'
 draft = false
 title = 'Activity 跨屏幕迁移'
 url = "/android-dev/windowmanager/activity-reparent/"
-categories = ["显示与交互"]
+categories = ["Android 系统框架"]
 +++
 
 
