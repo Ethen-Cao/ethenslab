@@ -1,1 +1,0 @@
-../../tools/logcat/logcatv2.bash

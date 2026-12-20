@@ -1,0 +1,19 @@
+flowchart TD
+    A[init 根据 lmkd.rc 启动服务] --> B[update_props 读取配置]
+    B --> C[初始化 epoll 与控制 Socket]
+    C --> D{存在可写的内核 LMK 接口?}
+    D -- 是 --> E[使用内核 LMK 接口]
+    D -- 否 --> F{PSI 已启用且初始化成功?}
+    F -- 新 PSI 策略 --> G[mp_event_psi → __mp_event_psi]
+    F -- PSI 旧策略 --> H[mp_event_common]
+    F -- 否，回退 vmpressure --> H
+    G --> I[每次评估至多选择一个受害者]
+    H --> I
+    I --> J[注册 pidfd 死亡等待并调用 reaper.kill]
+    J --> K[主线程记录结果并通知订阅客户端]
+    J -. 线程池可用 .-> L[Reaper: SIGKILL → process_mrelease]
+    J -. 线程池忙或不支持异步 .-> M[主线程同步发送 SIGKILL]
+    L --> N[pidfd 事件或 /proc 轮询确认进程死亡]
+    M --> N
+    K --> O[继续 epoll 或 PSI 窗口轮询]
+    N --> O

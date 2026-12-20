@@ -1,0 +1,33 @@
+sequenceDiagram
+    autonumber
+    participant App as 显示应用
+    participant Evs as CarService / EVS
+    participant Fe as GVM V4L2 / Proxy
+    participant Be as PVM V4Q 后端
+    participant Src as RTSP 视频源
+    participant Dec as VIDC 解码器
+
+    App->>Evs: 请求后视镜业务类型并注册回调
+    Evs->>Evs: 解析业务类型到 Camera 节点的映射
+    Evs->>Fe: open 虚拟节点并配置图像参数
+    Fe->>Be: 建立 HAB 命令通道并打开逻辑设备
+    Be-->>Fe: 设备与参数准备完成
+
+    Evs->>Fe: 申请 capture 缓冲区
+    Fe->>Fe: 分配图像内存并执行 HAB export
+    Fe->>Be: 注册 exportId、尺寸及缓冲区索引
+    Be->>Be: HAB import，建立输出池映射
+    Be-->>Fe: 缓冲区注册完成
+
+    Evs->>Fe: STREAMON / 启动视频流
+    Fe->>Be: START，准备工作通道
+    Be->>Src: 建立媒体会话并开始接收
+    Src-->>Be: 媒体描述、参数集与压缩数据
+    Be->>Dec: 配置编码类型、注册缓冲区并启动
+    Note over Be,Dec: 媒体建链和缓冲区准备可以并行<br/>提交压缩数据前必须满足解码条件
+    Be->>Dec: 提交可解码的压缩访问单元
+    Dec-->>Be: 首个输出完成事件
+    Be->>Be: 将图像准备到共享输出缓冲区
+    Be-->>Fe: 帧就绪通知，携带 index 与 timestamp
+    Fe-->>Evs: V4L2 可取帧，EVS 组织输出
+    Evs-->>App: onNewFrame，交付 HardwareBuffer

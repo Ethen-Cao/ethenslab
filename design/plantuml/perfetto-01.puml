@@ -1,0 +1,87 @@
+@startuml
+!theme plain
+
+autonumber "[00]"
+
+title Android Perfetto 飞行记录仪 (Flight Recorder) 精确时序图
+
+box "Android System"
+    participant "Init 进程" as Init
+    participant "Trigger 触发器\n(exec_background)" as TriggerProc
+end box
+
+box "Polaris Service"
+    participant "Shell 脚本\n(polaris_runner.sh)" as Script
+    participant "Perfetto 进程\n(Daemon)" as Perfetto
+end box
+
+participant "Disk Storage\n(/data/misc/...)" as Disk
+
+== 阶段 1: 启动与循环录制 ==
+
+Init -> Script: start polaris_logger\n(Service Start)
+activate Script
+
+note right of Script: 脚本定义 TEMP_FILE\n(e.g., trace_buffer.tmp)
+
+Script -> Perfetto: exec perfetto\n-c config.pbtxt --txt -o TEMP_FILE
+activate Perfetto
+
+note left of Perfetto
+    阻塞模式
+    脚本在此暂停执行
+    等待 Perfetto 退出
+end note
+
+Perfetto -> Perfetto: Ring Buffer 录制\n(仅在 RAM 中循环覆盖)
+
+... 系统正常运行 (无 IO 操作) ...
+
+== 阶段 2: 事件触发与落盘 ==
+
+[-> Init: setprop sys.polaris.dump 1\n(外部事件触发)
+
+Init -> TriggerProc: 监听属性 -> 启动命令\nperfetto --trigger polaris_event
+activate TriggerProc
+
+TriggerProc -> Perfetto: IPC: 发送 Trigger 信号
+deactivate TriggerProc
+
+note right of Perfetto
+    收到 Trigger!
+    开始 Drain Buffer
+end note
+
+Perfetto -> Disk: 写入临时文件\n(trace_buffer.tmp)
+Perfetto -> Perfetto: 写入完成，清理资源
+Perfetto --> Script: 进程退出 (Exit 0)
+deactivate Perfetto
+
+== 阶段 3: 重命名与归档 ==
+
+note right of Script
+    脚本恢复执行
+    (子进程已结束)
+end note
+
+Script -> Script: 获取当前时间戳\n(TIMESTAMP = date)
+Script -> Disk: mv trace_buffer.tmp -> crash_dump_$TIMESTAMP.trace
+note right of Disk: 文件名时间 = 落盘时间\n便于事后排查
+
+Script --> Init: 脚本执行完毕 (Service Stopped)
+deactivate Script
+
+== 阶段 4: 自动复位 (Loop) ==
+
+Init -> Init: 检测服务退出
+note left of Init
+    非 oneshot 服务
+    等待 restart_period
+end note
+
+Init -> Script: 重启服务 (Restart)
+activate Script
+Script -> Perfetto: 再次启动 Perfetto
+activate Perfetto
+note right of Perfetto: 开始新一轮\n黑匣子录制
+@enduml

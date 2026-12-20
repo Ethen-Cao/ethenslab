@@ -1,0 +1,1207 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制 · 智能座舱工程知识库</title>
+<meta name="description" content="通过槽位状态和同步栅栏判断缓冲区何时可用，结合 FrameTimeline 与 Perfetto 识别积压和恢复过程。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details" open>
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/" aria-current="page">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/hdcp-level-and-display-interfaces/">Android HDCP 级别查询与 DSI、DP 显示接口</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/pvm-graphics-stack/">PVM 图形栈架构（SA8797 / Gunyah）</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/qnx-screen-graphics-subsystem/">QNX Screen 图形子系统：对象模型、缓冲区生命周期与显示流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/qualcomm-hdr-pipeline/">高通座舱平台 HDR 链路</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/renderengine/">RenderEngine：SurfaceFlinger 的 GPU 合成流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/surfaceflinger-composition/">Android SurfaceFlinger 图层管理与显示合成</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/vsync/">Android 16 VSync 信号与显示调度</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-先确定-bufferqueue-在哪里">1. 先确定 BufferQueue 在哪里</a>
+  <ul><li>
+  <a href="#11-通用模型与-blast-路径">1.1 通用模型与 BLAST 路径</a>
+</li>
+<li>
+  <a href="#12-四个不能混用的对象">1.2 四个不能混用的对象</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#2-slot-状态当前由谁使用">2. Slot 状态：当前由谁使用</a>
+  <ul><li>
+  <a href="#21-普通模式下的四种状态">2.1 普通模式下的四种状态</a>
+</li>
+<li>
+  <a href="#22-attachdetach-与-shared-buffer">2.2 attach、detach 与 shared-buffer</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-fence什么时候可以安全访问">3. Fence：什么时候可以安全访问</a>
+</li>
+<li>
+  <a href="#4-三缓冲背压与-buffer-stuffing">4. 三缓冲、背压与 Buffer Stuffing</a>
+  <ul><li>
+  <a href="#41-三个-buffer-不等于三个固定角色">4.1 三个 buffer 不等于三个固定角色</a>
+</li>
+<li>
+  <a href="#42-dequeue-为什么等待">4.2 dequeue 为什么等待</a>
+</li>
+<li>
+  <a href="#43-积压如何形成">4.3 积压如何形成</a>
+</li>
+<li>
+  <a href="#44-三种容易混淆的现象">4.4 三种容易混淆的现象</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-检测与恢复是两条路径">5. 检测与恢复是两条路径</a>
+  <ul><li>
+  <a href="#51-frametimeline-如何分类">5.1 FrameTimeline 如何分类</a>
+</li>
+<li>
+  <a href="#52-blast-用什么信号触发恢复">5.2 BLAST 用什么信号触发恢复</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-choreographer-如何恢复">6. Choreographer 如何恢复</a>
+  <ul><li>
+  <a href="#61-delay_frameoffset-与-none">6.1 DELAY_FRAME、OFFSET 与 NONE</a>
+</li>
+<li>
+  <a href="#62-为什么要偏移时间">6.2 为什么要偏移时间</a>
+</li>
+<li>
+  <a href="#63-恢复何时结束">6.3 恢复何时结束</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-layer-flag-与功能开关分别控制什么">7. layer flag 与功能开关分别控制什么</a>
+</li>
+<li>
+  <a href="#8-用-perfetto-建立证据链">8. 用 Perfetto 建立证据链</a>
+  <ul><li>
+  <a href="#81-采集时保留哪些信息">8.1 采集时保留哪些信息</a>
+</li>
+<li>
+  <a href="#82-按三个问题阅读-trace">8.2 按三个问题阅读 Trace</a>
+</li>
+<li>
+  <a href="#83-如何记录一个可复核案例">8.3 如何记录一个可复核案例</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#9-常见误判速查">9. 常见误判速查</a>
+</li>
+<li>
+  <a href="#10-源码基线与索引">10. 源码基线与索引</a>
+  <ul><li>
+  <a href="#101-本文核对的版本">10.1 本文核对的版本</a>
+</li>
+<li>
+  <a href="#102-按问题定位源码">10.2 按问题定位源码</a>
+</li>
+<li>
+  <a href="#103-官方资料">10.3 官方资料</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/graphics/">图形与显示</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+      </nav>
+
+      <h1 id="android-bufferqueue-与-buffer-stuffing状态同步和恢复机制" class="doc-title">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</h1>
+        <p class="doc-lead">通过槽位状态和同步栅栏判断缓冲区何时可用，结合 FrameTimeline 与 Perfetto 识别积压和恢复过程。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-10-12</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>Android 图形管线需要持续回答两个问题：<strong>下一帧可以写入哪块缓冲区，以及这块缓冲区何时可以被安全地读写。</strong> BufferQueue 用 Slot 状态管理使用权，Fence 描述异步工作的完成依赖。生产和消费的节奏失配时，有限的缓冲区会形成背压，应用可能在申请下一块 buffer 时等待。</p>
+<p>Buffer Stuffing 讨论的是这条管线中的积压及其时序后果：旧帧占据了后续帧原本期望的呈现机会，画面可能仍然连续更新，但呈现延迟升高。理解它需要把 BufferQueue 状态、SurfaceFlinger 的时间线分类和应用侧的恢复策略联系起来。</p>
+<p>本文面向 Android 图形系统开发与性能分析人员。先解释通用 BufferQueue，再讨论 <strong>ViewRootImpl 根窗口使用 BLAST 的路径</strong>。摄像头、视频解码器、游戏自建 Surface 的生产节奏和恢复策略需要分别分析。</p>
+<blockquote>
+<p><strong>阅读与验证范围</strong>：图表在窄屏上可横向滚动。状态图默认采用非 shared-buffer 模式；三缓冲和固定刷新周期仅用于教学。恢复实现按 2026-10-12 核对的项目源码说明，精确提交见<a href="#10-%E6%BA%90%E7%A0%81%E5%9F%BA%E7%BA%BF%E4%B8%8E%E7%B4%A2%E5%BC%95">源码基线与索引</a>。文中的数值时序是教学模型，Perfetto 章节提供采集与判读方法，不代表已经取得台架实测结果。</p>
+</blockquote>
+<h2 id="1-先确定-bufferqueue-在哪里">1. 先确定 BufferQueue 在哪里</h2>
+<h3 id="11-通用模型与-blast-路径">1.1 通用模型与 BLAST 路径</h3>
+<p>BufferQueue 连接 Producer 与 Consumer。Producer 通过 <code>dequeueBuffer()</code> 申请 buffer，提交绘制工作后用 <code>queueBuffer()</code> 入队；Consumer 通过 <code>acquireBuffer()</code> 取走，使用结束后用 <code>releaseBuffer()</code> 归还。BufferQueue 传递的是 buffer 引用、句柄和同步信息，本身不复制整幅像素数据。<a href="https://source.android.com/docs/core/graphics/arch-bq-gralloc">BufferQueue 官方说明</a></p>
+<p>Producer 和 Consumer 的进程位置由具体用途决定。对于本文的 ViewRootImpl / BLAST 路径，BufferQueue 与 native BLAST 都在应用进程内：<strong>本地 Consumer 是 BLAST 使用的 BufferItemConsumer，SurfaceFlinger 接收的是提交到 SurfaceControl 的 buffer transaction。</strong></p>
+<figure><img src="/ethenslab/platform/graphics/images/bufferqueue-buffer-stuffing-m01.svg" alt="1.1 通用模型与 BLAST 路径" /><figcaption>图 1　1.1 通用模型与 BLAST 路径</figcaption></figure>
+<p><em>图 1：ViewRootImpl / BLAST 的进程边界。实线表示生产、消费及跨进程提交 / 释放，虚线表示等待时长反馈；跨进程双向箭头中的 buffer 提交与 release 返回均携带相应 fence。图中未展开 GPU、Binder 线程和 release channel 的线程细节。</em></p>
+<p>对应实现分为三步：</p>
+<ol>
+<li><code>ViewRootImpl.updateBlastSurfaceIfNeeded()</code> 创建 BLAST，并把等待回调连接到 <code>Choreographer.onWaitForBufferRelease()</code>。</li>
+<li><code>BLASTBufferQueue.acquireNextBufferLocked()</code> 从本地 BufferQueue 获取 buffer，调用 Transaction 的 <code>setBuffer()</code> 提交给 SF。</li>
+<li>SF 返回的 release 信息进入 BLAST 的释放处理，最终推进本地 Slot 的回收。</li>
+</ol>
+<p>因此，分析现代窗口时不能直接套用“SF 在自己的进程里调用该 BufferQueue 的 <code>acquireBuffer()</code>”这一旧式简图。也不能用 Java / native 的语言边界代替应用 / SF 的进程边界。</p>
+<h3 id="12-四个不能混用的对象">1.2 四个不能混用的对象</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>对象</th>
+<th>含义</th>
+<th>分析时的注意点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GraphicBuffer</td>
+<td>保存图像数据的缓冲区对象及其底层分配</td>
+<td>引用仍存在，不等于任意一方都能修改内容</td>
+</tr>
+<tr>
+<td>Buffer Slot</td>
+<td>BufferQueue 管理的槽位，记录状态、关联 buffer 和 fence 等</td>
+<td>Slot 可以处于 FREE，但尚未分配 GraphicBuffer</td>
+</tr>
+<tr>
+<td>Frame</td>
+<td>一次生产并提交的图像及其时序身份</td>
+<td>同一块 GraphicBuffer 可以先后承载多帧</td>
+</tr>
+<tr>
+<td>SurfaceControl / Layer</td>
+<td>SF 管理的图层及其属性</td>
+<td>图层标记不等于 BufferQueue 状态或硬件刷新率</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="2-slot-状态当前由谁使用">2. Slot 状态：当前由谁使用</h2>
+<h3 id="21-普通模式下的四种状态">2.1 普通模式下的四种状态</h3>
+<p><code>BufferState</code> 使用 <code>(mDequeueCount, mQueueCount, mAcquireCount)</code> 和 <code>mShared</code> 记录状态。下面列出非 shared-buffer 模式的常见组合。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>状态</th>
+<th>计数 <code>(D, Q, A)</code></th>
+<th>所处阶段</th>
+<th>是否能直接读写像素</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FREE</code></td>
+<td><code>(0, 0, 0)</code></td>
+<td>可供队列再次分配</td>
+<td>仍需成功 dequeue，并满足返回 fence 的依赖</td>
+</tr>
+<tr>
+<td><code>DEQUEUED</code></td>
+<td><code>(1, 0, 0)</code></td>
+<td>Producer 已申请，尚未 queue / cancel</td>
+<td>Producer 等待上次使用完成后才能写</td>
+</tr>
+<tr>
+<td><code>QUEUED</code></td>
+<td><code>(0, 1, 0)</code></td>
+<td>Producer 已提交，等待 Consumer 获取</td>
+<td>GPU 绘制可能仍在执行；入队不证明像素完成</td>
+</tr>
+<tr>
+<td><code>ACQUIRED</code></td>
+<td><code>(0, 0, 1)</code></td>
+<td>Consumer 已获取，尚未 release</td>
+<td>Consumer 必须满足 acquire fence 的依赖后才能读</td>
+</tr>
+</tbody>
+</table></div>
+<p>“持有”描述的是队列协议中的使用权，不表示 CPU、GPU 或显示硬件的工作已经结束。状态和 Fence 必须一起看。</p>
+<figure><img src="/ethenslab/platform/graphics/images/bufferqueue-buffer-stuffing-m02.svg" alt="2.1 普通模式下的四种状态" /><figcaption>图 2　2.1 普通模式下的四种状态</figcaption></figure>
+<p><em>图 2：普通模式的核心 Slot 状态机。这里只画常用流转；丢帧、数量限制和 shared-buffer 分支有各自的前置条件。</em></p>
+<h3 id="22-attachdetach-与-shared-buffer">2.2 attach、detach 与 shared-buffer</h3>
+<p><code>detachBuffer()</code> 将关联 buffer 从队列管理中移出，普通模式下相应 Slot 回到 FREE；它不等于销毁 Slot，也不保证底层 GraphicBuffer 立即销毁。Producer 的 <code>attachBuffer()</code> 把外部 buffer 放入选定 Slot，并使其进入 DEQUEUED；Consumer 的对应操作使其进入 ACQUIRED。操作仍受数量与状态检查约束。</p>
+<p>shared-buffer 模式下，<code>mShared=true</code>，dequeue、queue、acquire 计数可以同时存在，也可以大于 1。此时不能把图 2 当成严格互斥的四状态模型。共享也不意味着可以无视同步依赖而并发读写同一份像素。</p>
+<h2 id="3-fence什么时候可以安全访问">3. Fence：什么时候可以安全访问</h2>
+<p>Fence 是异步工作之间的完成依赖。通常把 Producer 提交给 Consumer 的完成 fence 称为 <strong>acquire fence</strong>，把 Consumer 返回给后续 Producer 的完成 fence 称为 <strong>release fence</strong>。名称体现的是使用方向，不是两种互不相关的同步技术。</p>
+<figure><img src="/ethenslab/platform/graphics/images/bufferqueue-buffer-stuffing-m03.svg" alt="3. Fence：什么时候可以安全访问" /><figcaption>图 3　3. Fence：什么时候可以安全访问</figcaption></figure>
+<p><em>图 3：逻辑状态可以先移交，实际内存访问由 Fence 约束。该图描述通用 Producer / Consumer 协议，不把 Consumer 固定为 SF。</em></p>
+<p>实际等待可以由 GPU 命令队列完成，也可能发生在 CPU 或驱动路径。分析卡顿时，需要区分 <strong>等待可用 Slot</strong> 与 <strong>等待拿到的 buffer 可安全使用</strong>：两者都可能出现在渲染路径上，但等待对象和处理方法不同。<a href="https://source.android.com/docs/core/graphics/sync">Android 同步框架</a></p>
+<p>如果没有新帧，系统可以继续呈现旧内容，但不能据此推导“每个 VSync 都先释放旧 buffer，再继续读它”。继续显示输入 buffer、保留已合成输出，以及以 fence 延迟复用，是不同的生命周期安排。</p>
+<h2 id="4-三缓冲背压与-buffer-stuffing">4. 三缓冲、背压与 Buffer Stuffing</h2>
+<h3 id="41-三个-buffer-不等于三个固定角色">4.1 三个 buffer 不等于三个固定角色</h3>
+<p>三缓冲允许生产、等待和消费在一定程度上重叠。某一时刻出现 <code>ACQUIRED × 1 + QUEUED × 1 + DEQUEUED × 1</code> 可以是合理状态，但它不能单独证明吞吐量最高，也不能单独证明发生 Stuffing。</p>
+<p>在 BLAST 路径中，本地 buffer 一旦被 BLAST acquire 并提交给 SF，仍可能处于 ACQUIRED，而 SF 尚未呈现它。因此：</p>
+<blockquote>
+<p><strong>本地 <code>mQueue.size()</code> 不等于整条显示管线中尚未呈现的帧数，ACQUIRED 也不等于正在被屏幕扫描。</strong></p>
+</blockquote>
+<p>实际可用 buffer 数由最大 dequeued / acquired 数、额外缓冲策略、连接状态等共同决定。“屏幕固定持有一个、队列固定一个、应用固定一个”只是某种快照，不是系统契约。</p>
+<h3 id="42-dequeue-为什么等待">4.2 dequeue 为什么等待</h3>
+<p>在 <code>BufferQueueProducer.waitForFreeSlotThenRelock()</code> 中，以下两类情况分别参与等待判断：</p>
+<pre><code class="language-cpp">// 等价伪代码；省略 shared-buffer、分配及错误返回分支。
+const bool tooManyBuffers = mCore-&gt;mQueue.size() &gt; maxBufferCount;
+const bool needWait = (found == INVALID_BUFFER_SLOT) || tooManyBuffers;
+</code></pre>
+<p><code>tooManyBuffers</code> 的含义是 <strong>QUEUED 队列长度超过当前允许的最大 buffer 数</strong>；源码注释特别提到快速断开、重连后的状态。它是局部布尔条件，不是“所有 buffer 都被占用”的统称，也不是返回给应用的错误码。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>情况</th>
+<th>可能结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>有可用 buffer / Slot，且其他限制允许</td>
+<td>dequeue 成功；必要时分配 GraphicBuffer</td>
+</tr>
+<tr>
+<td>没有可用 Slot，或上述 <code>tooManyBuffers</code> 成立</td>
+<td>进入等待判断，等待释放或队列条件变化</td>
+</tr>
+<tr>
+<td>命中非阻塞 / async 返回分支</td>
+<td>返回 <code>WOULD_BLOCK</code></td>
+</tr>
+<tr>
+<td>超过允许的最大 dequeued 数等协议限制</td>
+<td>返回 <code>INVALID_OPERATION</code> 等错误</td>
+</tr>
+<tr>
+<td>等待超过配置的超时时间</td>
+<td>返回 <code>TIMED_OUT</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>所以，“看到 FREE=0 就必然报 <code>tooManyBuffers</code>”是错误推断。排障应先确认进入了哪个分支，再分析为什么没有 buffer 可用。</p>
+<h3 id="43-积压如何形成">4.3 积压如何形成</h3>
+<p>当下游一次消费或释放晚于预期，而应用仍按原来的节奏生产，尚未完成消费的帧就可能增加。有限的 buffer 最终把压力传回 Producer，表现为 dequeue 等待。这种由下游进度约束上游生产的行为称为<strong>背压</strong>。</p>
+<p>下面只演示“帧呈现落后一拍”的时序关系。假设刷新周期 <code>T=16.67 ms</code>，每个显示机会最多呈现一帧；A 原计划在 V1 呈现，但实际在 V2 呈现；后续 B、C 暂时没有丢弃或重排。表中的 expected 是本例固定的参考计划，不代表调度器永远不会更新预测。</p>
+<figure><img src="/ethenslab/platform/graphics/images/bufferqueue-buffer-stuffing-m04.svg" alt="4.3 积压如何形成" /><figcaption>图 4　4.3 积压如何形成</figcaption></figure>
+<p><em>图 4：积压与背压的形成。箭头表达因果关系，不表示这些步骤必然各占一个 VSync。</em></p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>呈现机会</th>
+<th>参考计划</th>
+<th>本例实际呈现</th>
+<th>相对参考计划的延迟</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>V1：16.67 ms</td>
+<td>A</td>
+<td>旧内容</td>
+<td>A 未按计划呈现</td>
+</tr>
+<tr>
+<td>V2：33.34 ms</td>
+<td>B</td>
+<td>A</td>
+<td>A 晚 <code>1T</code></td>
+</tr>
+<tr>
+<td>V3：50.01 ms</td>
+<td>C</td>
+<td>B</td>
+<td>B 晚 <code>1T</code></td>
+</tr>
+<tr>
+<td>V4：66.68 ms</td>
+<td>D</td>
+<td>C</td>
+<td>C 晚 <code>1T</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>此时相邻新帧仍可能每隔 <code>T</code> 呈现一次，但相对原计划均晚了 <code>T</code>。这是<strong>帧率与延迟不同</strong>的例子：画面连续不意味着输入到呈现的延迟足够低；图中也没有“每帧再多晚一个周期”的累积关系。</p>
+<p>可用一个守恒关系理解暂缓生产的目的：</p>
+<pre><code class="language-text">下一周期的积压 = 当前积压 + 新增提交 − 下游完成或丢弃的帧
+</code></pre>
+<p>这里的“积压”是教学模型中选定管线范围内的未完成帧数，不是某个 BufferQueue 字段。如果生产与消费长期等速，既有积压可能保持；若某周期少生产一帧，而下游仍有进展，积压才有机会减少。丢帧、空闲、节奏调整也会改变结果。一次慢帧不必然导致永久的一帧延迟，积压也可能超过一帧。</p>
+<h3 id="44-三种容易混淆的现象">4.4 三种容易混淆的现象</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>主要含义</th>
+<th>不能据此直接认定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BufferStuffing</code></td>
+<td>应用帧的期望呈现机会被前一帧占据，后续帧被推迟</td>
+<td>应用 GPU 一定很慢，或者队列一定恰好有三个 buffer</td>
+</tr>
+<tr>
+<td><code>SurfaceFlingerStuffing</code></td>
+<td>SF 前一显示帧运行过长，将后一显示帧推迟</td>
+<td>与应用侧每次 dequeue 等待一一对应</td>
+</tr>
+<tr>
+<td>长时间 dequeue 等待</td>
+<td>Producer 缺少可用资源或受队列条件约束</td>
+<td>一定发生死锁，或一定符合 FrameTimeline 的 Stuffing 分类</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="5-检测与恢复是两条路径">5. 检测与恢复是两条路径</h2>
+<p>FrameTimeline 回答“这帧为什么没有按期呈现”，Choreographer 的恢复回答“应用接下来如何安排生产”。二者使用不同的信息和触发点，不能串成“SF 先分类，再把分类结果发送给应用恢复”的调用链。</p>
+<figure><img src="/ethenslab/platform/graphics/images/bufferqueue-buffer-stuffing-m05.svg" alt="5. 检测与恢复是两条路径" /><figcaption>图 5　5. 检测与恢复是两条路径</figcaption></figure>
+<p><em>图 5：事后分类和生产节奏反馈相互关联，但不存在图中两条路径之间的直接分类结果调用。</em></p>
+<h3 id="51-frametimeline-如何分类">5.1 FrameTimeline 如何分类</h3>
+<p>当前基线的 <code>SurfaceFrame::classifyJankLocked()</code> 在实际呈现偏晚的分支中，使用前一帧的 latch / expected-present 信息识别 Buffer Stuffing。理解这段代码前，先区分三个时间：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mPredictions.endTime</code></td>
+<td>当前帧预测的结束时间，即期望完成期限</td>
+</tr>
+<tr>
+<td><code>mActuals.endTime</code></td>
+<td>当前帧实际完成相关工作后记录的结束时间</td>
+</tr>
+<tr>
+<td><code>mLastFrameTimestamps.latchTime</code></td>
+<td>保存的前一帧 latch 时间</td>
+</tr>
+</tbody>
+</table></div>
+<p>关键逻辑如下，省略了周边分类分支：</p>
+<pre><code class="language-cpp">const bool readyBeforePreviousLatch =
+        mLastFrameTimestamps.latchTime != 0 &amp;&amp;
+        mPredictions.endTime &lt;= mLastFrameTimestamps.latchTime;
+
+const bool dueLastFrame =
+        !FlagManager::getInstance().buffer_stuffing_fix() ||
+        (mLastFrameTimestamps.expectedPresentTime != 0 &amp;&amp;
+         mPredictions.presentTime - presentThreshold &lt;
+                 mLastFrameTimestamps.expectedPresentTime);
+
+if (readyBeforePreviousLatch &amp;&amp; dueLastFrame) {
+    mJankType |= JankType::BufferStuffing;
+}
+</code></pre>
+<p>尽管变量名是 <code>readyBeforePreviousLatch</code>，第一项比较的仍是<strong>预测期限</strong>，不能解释成“GPU 已经在前帧 latch 之前完成”。第二项还受到 <code>buffer_stuffing_fix</code> 和时间容差 <code>presentThreshold</code> 的影响，也不能简写成不带条件的两帧 expected-present 大小比较。</p>
+<p>随后实现使用 <code>前一帧 latchTime + displayFrameRenderRate.period</code> 作为调整后的 deadline，与 <code>mActuals.endTime</code> 比较，重新判断应用是否完成过晚。源码明确考虑了积压超过一个 buffer 的情况；同一帧也可能具有多个 jank 标记。因此，Buffer Stuffing 分类既不等同于 GPU 慢，也不排除应用同时存在 deadline miss。</p>
+<h3 id="52-blast-用什么信号触发恢复">5.2 BLAST 用什么信号触发恢复</h3>
+<p>当前基线在 <code>BBQBufferQueueProducer</code> 中覆写 <code>waitForBufferRelease()</code>：等待 <code>BufferReleaseReader.readBlocking()</code> 返回 release 信息，处理释放，然后计算这次处理路径的耗时，调用注册的等待回调。</p>
+<p>这不是“先执行普通 BufferQueue 的条件变量等待，再额外执行一次 BLAST 等待”，而是<strong>派生类替换了该等待实现</strong>。超时、中断、错误等提前返回分支也不等于一次成功上报的恢复信号。</p>
+<p>ViewRootImpl 将回调连接到 <code>Choreographer.onWaitForBufferRelease()</code>，其阈值判断是：</p>
+<pre><code class="language-java">if (durationNanos &gt; mLastFrameIntervalNanos / 2) {
+    mBufferStuffingState.isStuffed.set(true);
+}
+</code></pre>
+<p>例如最近记录的帧间隔为 16.67 ms 时，阈值约为 8.33 ms。这里使用的是 Choreographer 最近记录的间隔，并非固定的“60 Hz 常量”。该判断是生产端背压的启发式信号，不等价于 FrameTimeline 的分类公式。</p>
+<h2 id="6-choreographer-如何恢复">6. Choreographer 如何恢复</h2>
+<h3 id="61-delay_frameoffset-与-none">6.1 DELAY_FRAME、OFFSET 与 NONE</h3>
+<p>当 <code>buffer_stuffing_recovery</code> 开启时，<code>doFrame()</code> 先调用 <code>updateBufferStuffingState()</code>，然后执行以下动作。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>动作</th>
+<th><code>doFrame()</code> 中的行为</th>
+<th>目的</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>DELAY_FRAME</code></td>
+<td>记录一次额外等待，安排下一次 VSync，然后提前返回</td>
+<td>本次不进入后续帧回调流程，给下游推进的时间</td>
+</tr>
+<tr>
+<td><code>OFFSET</code></td>
+<td>将本次用于帧时间处理的时间减去一个 <code>frameInterval</code></td>
+<td>调整恢复期间的动画时间线</td>
+</tr>
+<tr>
+<td><code>NONE</code></td>
+<td>不施加上述恢复动作</td>
+<td>正常处理，或结束一次恢复</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>DELAY_FRAME</code> 不直接调用 <code>releaseBuffer()</code>，也不会撤销已经提交的 GPU 工作。它减少本轮新增生产；只有下游继续消费、丢弃或释放，实际占用才会下降。</p>
+<figure><img src="/ethenslab/platform/graphics/images/bufferqueue-buffer-stuffing-m06.svg" alt="6.1 DELAY_FRAME、OFFSET 与 NONE" /><figcaption>图 6　6.1 DELAY_FRAME、OFFSET 与 NONE</figcaption></figure>
+<p><em>图 6：恢复状态与动作。只有 multi-recovery 开启时，持续恢复期间的新信号才可再次触发 DELAY_FRAME；没有新的延迟动作时，先检查空闲退出条件，再决定是否 OFFSET。</em></p>
+<h3 id="62-为什么要偏移时间">6.2 为什么要偏移时间</h3>
+<p>假设连续动画上次使用的帧时间为 <code>t</code>，下一次回调因恢复被推迟一个显示周期。若随后直接使用 <code>t + 2T</code> 计算动画，动画位置可能出现一次较大的时间步进。应用一个周期的负偏移后，这次用于动画的时间可变为 <code>t + T</code>，使恢复期间的时间进度更连续。</p>
+<p>这是动画时间的调整，不会把已经错过的画面补回过去，也不是降低显示器刷新率。实际 <code>doFrame()</code> 还会处理调度抖动、时间倒退和 <code>mFPSDivisor</code>；不能把这段教学算式当成所有帧最终时间戳的完整算法。</p>
+<h3 id="63-恢复何时结束">6.3 恢复何时结束</h3>
+<p>当前实现维护 <code>mLastNoOffsetFrameTimeNanos</code>，避免用已经偏移的动画时间判断空闲，并比较：</p>
+<pre><code class="language-text">vsyncsSinceLastCallback =
+    (当前 frameTime − 上次记录的未偏移 frameTime) / 最近帧间隔
+
+totalFrameDelays = numberWaitsForNextVsync + 1
+
+若 vsyncsSinceLastCallback &gt; totalFrameDelays：reset，返回 NONE
+否则：返回 OFFSET
+</code></pre>
+<p>上述除法按实现进行整数计算；帧间隔无效时还有保护分支。<code>numberWaitsForNextVsync</code> 不仅记录最初的 DELAY_FRAME，还会累计恢复期间时间倒退、FPSDivisor 等原因导致的额外等待。实现用它排除“主动等待”造成的间隔，避免立即误判为空闲。</p>
+<p><code>buffer_stuffing_multi_recovery</code> 关闭时，一段持续恢复过程通常只在开始时执行一次 DELAY_FRAME；开启后，新的等待信号可以再次触发 DELAY_FRAME。<strong>恢复状态退出依赖空闲判断，并不是每执行一次 OFFSET 就立即结束。</strong></p>
+<h2 id="7-layer-flag-与功能开关分别控制什么">7. layer flag 与功能开关分别控制什么</h2>
+<p><code>RECOVERABLE_FROM_BUFFER_STUFFING</code> 是 SurfaceControl / Layer 的属性标记，值为 <code>0x2000</code>。ViewRootImpl 会通过 Transaction 设置它，表明该层对应可参与此类恢复的窗口路径。</p>
+<p>在本文核对的基线中，ViewRootImpl 的<strong>设置 layer flag</strong>和<strong>注册等待回调</strong>是两段不同的代码；Choreographer 的上述恢复判断没有直接读取该 layer flag。不能仅凭发现这个标记，就认定运行时已开启恢复或恢复一定成功。其在其他分支中的读取者和用途，应继续沿该版本的 SF 消费端代码核对。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>名称</th>
+<th>所属位置</th>
+<th>当前基线中的作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RECOVERABLE_FROM_BUFFER_STUFFING</code></td>
+<td>SurfaceControl / Layer</td>
+<td>表达层的相关属性，不是恢复总开关</td>
+</tr>
+<tr>
+<td><code>buffer_stuffing_recovery</code></td>
+<td>framework View flags</td>
+<td>控制 Choreographer 是否执行恢复决策</td>
+</tr>
+<tr>
+<td><code>buffer_stuffing_multi_recovery</code></td>
+<td>framework View flags</td>
+<td>控制持续恢复期间能否处理新的 Stuffing 信号并再次延迟一帧</td>
+</tr>
+<tr>
+<td><code>buffer_stuffing_fix</code></td>
+<td>SF FlagManager</td>
+<td>控制 FrameTimeline 分类中的附加时间条件</td>
+</tr>
+</tbody>
+</table></div>
+<p>在当前源码里，<code>buffer_stuffing_recovery</code> 被声明为 fixed read-only flag。<code>.aconfig</code> 中存在定义，不等于设备当前取值为 true，也不意味着可以通过任意 <code>settings</code> 或 <code>device_config</code> 命令动态切换。验证时应记录对应产品的构建配置与运行时可观测证据。</p>
+<p>这一机制也不是通用 GPU 降载开关。它可以暂缓部分生产，但不会自动减少单帧绘制复杂度、降低硬件刷新率，或修复持续的 GPU / HWC 性能瓶颈。</p>
+<h2 id="8-用-perfetto-建立证据链">8. 用 Perfetto 建立证据链</h2>
+<h3 id="81-采集时保留哪些信息">8.1 采集时保留哪些信息</h3>
+<p>先选定一个可重复的界面操作，例如相同页面的一次转场或固定时长滚动，并记录镜像版本、应用版本、显示模式和相关 flag 配置。多设备环境应指定 Android 设备的序列号；H47A 上需要选择 Android GVM，而不是 Linux PVM。</p>
+<p>下面是一个 15 秒采集起点。将序列号和 <code>atrace_apps</code> 中的包名替换成目标值，在采集期间执行测试操作。</p>
+<pre><code class="language-bash">serial='替换为 Android GVM 的序列号'
+
+adb -s &quot;$serial&quot; shell perfetto --txt -c - \
+  -o /data/misc/perfetto-traces/buffer-stuffing.perfetto-trace &lt;&lt;'EOF'
+buffers {
+  size_kb: 16384
+  fill_policy: RING_BUFFER
+}
+duration_ms: 15000
+data_sources {
+  config {
+    name: &quot;linux.ftrace&quot;
+    ftrace_config {
+      ftrace_events: &quot;sched/sched_switch&quot;
+      ftrace_events: &quot;sched/sched_waking&quot;
+      atrace_categories: &quot;gfx&quot;
+      atrace_categories: &quot;view&quot;
+      atrace_categories: &quot;wm&quot;
+      atrace_apps: &quot;com.example.app&quot;
+    }
+  }
+}
+data_sources {
+  config {
+    name: &quot;linux.process_stats&quot;
+    process_stats_config { scan_all_processes_on_start: true }
+  }
+}
+data_sources {
+  config { name: &quot;android.surfaceflinger.frametimeline&quot; }
+}
+EOF
+
+adb -s &quot;$serial&quot; pull \
+  /data/misc/perfetto-traces/buffer-stuffing.perfetto-trace .
+</code></pre>
+<p>设备必须提供相应数据源并允许采集。该配置覆盖基本调度、View / gfx 和 FrameTimeline 信息；GPU fence、厂商 HWC 与内核显示事件是否可见取决于平台，缺失时需要补采。本文没有在目标台架上执行这份采集命令。</p>
+<h3 id="82-按三个问题阅读-trace">8.2 按三个问题阅读 Trace</h3>
+<p><strong>第一，帧是否呈现偏晚，以及被如何分类？</strong> 在应用的 Expected / Actual FrameTimeline 中定位目标帧，核对 <code>Present Type</code>、<code>Jank Type</code>、Layer 和 frame token，并沿关联关系找到 SF DisplayFrame。不要用一条普通切片的右边界代替所有意义上的“实际呈现时间”。<a href="https://perfetto.dev/docs/data-sources/frametimeline">Perfetto FrameTimeline 文档</a></p>
+<p>可以在 Perfetto SQL 中筛选 Stuffing 帧：</p>
+<pre><code class="language-sql">SELECT
+  a.ts / 1e6 AS start_ms,
+  a.dur / 1e6 AS duration_ms,
+  p.name AS process_name,
+  a.layer_name,
+  a.surface_frame_token,
+  a.display_frame_token,
+  a.present_type,
+  a.on_time_finish,
+  a.jank_type
+FROM actual_frame_timeline_slice AS a
+LEFT JOIN process AS p USING (upid)
+WHERE a.jank_type LIKE '%Buffer Stuffing%'
+ORDER BY a.ts;
+</code></pre>
+<p>这里的 <code>duration_ms</code> 是该表切片的持续时间，不是直接计算出的输入延迟。列含义和可用性应以使用的 Trace Processor 版本为准。</p>
+<p><strong>第二，生产端是否受到了背压？</strong> 对齐应用 RenderThread 的 dequeue / <code>waitForBufferRelease</code>、buffer release 相关事件与 CPU 调度状态。若只有长等待，应继续判断是没有可用 Slot、等待 release 信息、GPU fence 未完成，还是线程没有及时获得 CPU；不能直接给所有等待贴上同一个根因。</p>
+<p><strong>第三，恢复是否执行并有效？</strong> 检查源码对应的 <code>Buffer stuffing recovery</code> 轨道及 <code>Negative offset of … ns added to animation</code> 事件。<code>buffer stuffed</code> 瞬时事件在当前基线位于 multi-recovery 分支，缺少它不能单独证明恢复未执行。随后比较 dequeue 等待、呈现偏差和连续更新情况，不能只比较平均 FPS。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>观察到的证据</th>
+<th>可以支持的结论</th>
+<th>仍需补充的证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FrameTimeline 标记 Buffer Stuffing</td>
+<td>该帧符合此版本的时间线分类</td>
+<td>应用是否收到等待回调、恢复是否开启</td>
+</tr>
+<tr>
+<td>dequeue 等待时间明显增加</td>
+<td>生产端出现背压或相关等待</td>
+<td>具体等待分支、release / fence / 调度原因</td>
+</tr>
+<tr>
+<td>出现恢复轨道和 OFFSET 事件</td>
+<td>Choreographer 进入了恢复路径</td>
+<td>后续延迟或等待是否改善</td>
+</tr>
+<tr>
+<td>恢复后相同场景等待和呈现偏差下降</td>
+<td>该案例中恢复与改善相符</td>
+<td>重复测试及其他性能因素控制</td>
+</tr>
+</tbody>
+</table></div>
+<p>SF 的 <code>JankType::BufferStuffing</code> 值为 <code>0x40</code>，映射到 Perfetto proto 的 <code>JANK_BUFFER_STUFFING</code> 为 <code>128</code>。两者属于不同枚举，分析导出数据时不要按数值直接互换。</p>
+<h3 id="83-如何记录一个可复核案例">8.3 如何记录一个可复核案例</h3>
+<p>一条完整记录至少包含：镜像及源码版本、窗口 / Layer、操作步骤、显示周期、flag 状态、Trace 文件与时间范围、关联的帧 token、等待分支、恢复事件，以及恢复前后的相同指标。若要进行开关对照，需要确认该 flag 在产品上的可控方式，并保持负载与测试操作一致。</p>
+<p>文中的图 4 解释“如何形成积压”，本节解释“需要什么证据确认”。只有补齐实际 Trace，才能对具体台架给出“发生了哪类 Stuffing、恢复是否生效”的结论。</p>
+<h2 id="9-常见误判速查">9. 常见误判速查</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>说法</th>
+<th>更准确的理解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>QUEUED 说明 GPU 已画完</td>
+<td>说明 Producer 已提交；像素完成依赖 acquire fence</td>
+</tr>
+<tr>
+<td>ACQUIRED 就是在屏幕上显示</td>
+<td>说明本地 Consumer 已获取；BLAST 可能已提交给 SF 但尚未呈现</td>
+</tr>
+<tr>
+<td>FREE=0 就报 tooManyBuffers</td>
+<td>无可用 Slot 与队列长度超限是分别判断的条件</td>
+</tr>
+<tr>
+<td>三个 buffer 全占用就证明 Stuffing</td>
+<td>单次状态快照不足以证明，需要结合期望与实际时序</td>
+</tr>
+<tr>
+<td>native BLAST 在 SF 进程</td>
+<td>本文的 ViewRootImpl 路径中，它位于应用进程</td>
+</tr>
+<tr>
+<td>SF 分类后通知 Choreographer 跳帧</td>
+<td>本文基线中，分类与应用等待回调是不同路径</td>
+</tr>
+<tr>
+<td>跳过 doFrame 就释放一个 buffer</td>
+<td>它暂缓生产，实际回收仍依赖下游推进</td>
+</tr>
+<tr>
+<td>设置 layer flag 就开启恢复</td>
+<td>还需核对回调连接、功能开关与运行时事件</td>
+</tr>
+<tr>
+<td>恢复会把延迟永久变成零</td>
+<td>它调整生产节奏，效果取决于负载和消费进度</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="10-源码基线与索引">10. 源码基线与索引</h2>
+<h3 id="101-本文核对的版本">10.1 本文核对的版本</h3>
+<p>以下是项目 QSSI 代码树的两个独立 Git 仓库提交，路径均相对 QSSI 根目录。它们用于复现本文中的具体分支判断，不代表所有 Android 版本都具有相同实现。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>仓库</th>
+<th>核对提交</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>frameworks/native</code></td>
+<td><code>2e1246c43c3bb1c54ded8262cb6e7f753e435046</code></td>
+</tr>
+<tr>
+<td><code>frameworks/base</code></td>
+<td><code>7e02e30ae717b63eee8f959868524f1af8ab45ec</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>例如，可在拥有该项目历史的代码树中精确读取本次引用版本：</p>
+<pre><code class="language-bash">git -C frameworks/native show \
+  2e1246c43c3bb1c54ded8262cb6e7f753e435046:libs/gui/BufferQueueProducer.cpp
+
+git -C frameworks/base show \
+  7e02e30ae717b63eee8f959868524f1af8ab45ec:core/java/android/view/Choreographer.java
+</code></pre>
+<h3 id="102-按问题定位源码">10.2 按问题定位源码</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>问题</th>
+<th>仓库内路径</th>
+<th>搜索入口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Slot 状态及 shared 模式</td>
+<td>native：<code>libs/gui/include/gui/BufferSlot.h</code></td>
+<td><code>BufferState</code></td>
+</tr>
+<tr>
+<td>dequeue 限制与等待条件</td>
+<td>native：<code>libs/gui/BufferQueueProducer.cpp</code></td>
+<td><code>waitForFreeSlotThenRelock</code></td>
+</tr>
+<tr>
+<td>BLAST 创建本地队列</td>
+<td>native：<code>libs/gui/BLASTBufferQueue.cpp</code></td>
+<td><code>createBufferQueue</code></td>
+</tr>
+<tr>
+<td>BLAST acquire 与提交</td>
+<td>同上</td>
+<td><code>acquireNextBufferLocked</code>、<code>setBuffer</code></td>
+</tr>
+<tr>
+<td>等待 release 与回调耗时</td>
+<td>同上</td>
+<td><code>BBQBufferQueueProducer::waitForBufferRelease</code></td>
+</tr>
+<tr>
+<td>根窗口连接恢复回调</td>
+<td>base：<code>core/java/android/view/ViewRootImpl.java</code></td>
+<td><code>updateBlastSurfaceIfNeeded</code></td>
+</tr>
+<tr>
+<td>恢复状态与动作</td>
+<td>base：<code>core/java/android/view/Choreographer.java</code></td>
+<td><code>onWaitForBufferRelease</code>、<code>updateBufferStuffingState</code>、<code>doFrame</code></td>
+</tr>
+<tr>
+<td>SF 分类及 deadline 调整</td>
+<td>native：<code>services/surfaceflinger/Scheduler/FrameTimeline.cpp</code></td>
+<td><code>classifyJankLocked</code></td>
+</tr>
+<tr>
+<td>jank 类型定义</td>
+<td>native：<code>libs/gui/include/gui/JankInfo.h</code></td>
+<td><code>BufferStuffing</code>、<code>SurfaceFlingerStuffing</code></td>
+</tr>
+<tr>
+<td>layer flag 定义</td>
+<td>base：<code>core/java/android/view/SurfaceControl.java</code>；native：<code>libs/gui/include/gui/LayerState.h</code></td>
+<td><code>RECOVERABLE_FROM_BUFFER_STUFFING</code>、<code>eRecoverableFromBufferStuffing</code></td>
+</tr>
+<tr>
+<td>framework 功能开关</td>
+<td>base：<code>core/java/android/view/flags/view_flags.aconfig</code></td>
+<td><code>buffer_stuffing_recovery</code>、<code>buffer_stuffing_multi_recovery</code></td>
+</tr>
+<tr>
+<td>SF 分类修正开关</td>
+<td>native：<code>services/surfaceflinger/surfaceflinger_flags_new.aconfig</code>、<code>services/surfaceflinger/common/FlagManager.cpp</code></td>
+<td><code>buffer_stuffing_fix</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>索引使用符号名而非易变的行号。升级代码基线时，应重新核对等待实现、阈值、功能开关、空闲判断与 Trace 事件；原有示意图不能替代对新实现的验证。</p>
+<h3 id="103-官方资料">10.3 官方资料</h3>
+<ul>
+<li><a href="https://source.android.com/docs/core/graphics/arch-bq-gralloc">AOSP：BufferQueue and Gralloc</a>：通用生产 / 消费与缓冲分配模型。</li>
+<li><a href="https://source.android.com/docs/core/graphics/sync">AOSP：Synchronization framework</a>：显式同步与 Fence 依赖。</li>
+<li><a href="https://android.googlesource.com/platform/frameworks/native/+/refs/heads/main/libs/gui/BufferStuffing.md">AOSP：Buffer Stuffing and Recovery</a>：恢复策略的设计背景。此链接跟随上游分支，细节与本文项目基线可能不同。</li>
+<li><a href="https://perfetto.dev/docs/data-sources/frametimeline">Perfetto：Android Jank detection with FrameTimeline</a>：时间线、帧关联、jank 属性与 SQL 表。</li>
+</ul>
+<p>本文由 BufferQueue 状态机与 Buffer Stuffing 恢复两篇笔记整合而成，统一了对象、进程边界和时序术语；两个旧页面地址保留为本文的跳转入口。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

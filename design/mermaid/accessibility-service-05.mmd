@@ -1,0 +1,51 @@
+sequenceDiagram
+    autonumber
+    box LightCyan System Lifecycle
+    participant Lifecycle as SystemServer / ActivityManager
+    end
+
+    box LightYellow System Server (Accessibility)
+    participant AMS as AccessibilityManagerService
+    participant OldState as OldUserState
+    participant NewState as NewUserState
+    participant Handler as AMS.mMainHandler
+    end
+
+    box LightPink App Process (Accessibility Service)
+    participant OldSvc as 旧用户 AccessibilityService
+    participant NewSvc as 新用户 AccessibilityService
+    end
+
+    box LightGreen System Server (Window & Input)
+    participant WMS as WindowManagerInternal (WMS)
+    participant IMS as InputManagerService
+    end
+
+    Lifecycle->>AMS: switchUser(newUserId) / unlockUser(userId)
+
+    rect rgb(255, 240, 240)
+    Note right of AMS: 1. 破：剥离旧用户状态与强制解绑 (仅 switchUser)
+    AMS->>OldState: onSwitchToAnotherUserLocked()
+    OldState->>OldState: unbindAllServicesLocked()
+    OldState-->>OldSvc: Context.unbindService()
+    Note right of OldSvc: 旧用户的无障碍服务断开 IPC 并销毁
+    end
+
+    rect rgb(240, 240, 255)
+    Note right of AMS: 2. 立：读取新用户配置与按需拉起服务
+    AMS->>AMS: parseAccessibilityServiceInfos() &<br/>readConfigurationForUserStateLocked(NewUserState)
+    AMS->>AMS: onUserStateChangedLocked(NewUserState)
+    AMS-->>NewSvc: Context.bindServiceAsUser()
+    Note right of NewSvc: 跨进程拉起新用户启用的无障碍服务
+    end
+
+    rect rgb(230, 255, 230)
+    Note right of AMS: 3. 融：异步重算特征掩码并刷新底层挂载
+    AMS->>Handler: scheduleUpdateInputFilter(NewUserState)
+    Handler-->>AMS: updateInputFilter(NewUserState)
+    Note right of AMS: 依据新用户活跃服务的 Feature Flags<br/>更新或置空 AccessibilityInputFilter
+    end
+
+    AMS->>WMS: setInputFilter(AccessibilityInputFilter / null)
+    WMS->>IMS: setInputFilter(IInputFilter)
+    Note right of IMS: Native 层卸载旧状态，应用新用户拦截规则

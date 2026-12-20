@@ -1,0 +1,842 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>8397 双音区 A2DP 输出架构与实现 · 智能座舱工程知识库</title>
+<meta name="description" content="以副驾与后排双耳机配置为例，追踪输出端口发现、播放中路由切换、PCM 编码和 HCI UART 传输。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/8397-a2dp-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details" open>
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+  <details class="nav-details">
+    <summary aria-label="AAOS 车载音频机制与集成导读子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/caraudio-01-architecture/">AAOS 车载音频 01 · 总体架构与音频职责边界</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/caraudio-02-startup-and-configuration/">AAOS 车载音频 02 · 启动流程与配置生效机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/caraudio-03-application-contracts/">AAOS 车载音频 03 · 应用播放契约与焦点状态管理</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/aaos/#kb-hub-children"
+       aria-label="查看AAOS 车载音频机制与集成导读全部 24 项">查看全部 24 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/" aria-current="page">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-audio-visualizer/">Android Visualizer：从播放 PCM 到波形和频谱</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/audioflinger-playback-capture/">Android 13 播放音频捕获机制与应用接入</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#进程与组件">进程与组件</a>
+</li>
+<li>
+  <a href="#a2dp-输出端口如何配置和发现">A2DP 输出端口如何配置和发现</a>
+  <ul><li>
+  <a href="#配置声明与音区映射">配置声明与音区映射</a>
+</li>
+<li>
+  <a href="#从-hal-端口发现到打开输出流">从 HAL 端口发现到打开输出流</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#扬声器正在播放时如何切换到-a2dp">扬声器正在播放时如何切换到 A2DP</a>
+  <ul><li>
+  <a href="#连接事件与播放器绑定">连接事件与播放器绑定</a>
+</li>
+<li>
+  <a href="#旧-track-失效新输出接续-pcm">旧 Track 失效，新输出接续 PCM</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#a2dp-软件编码会话">A2DP 软件编码会话</a>
+</li>
+<li>
+  <a href="#pcm-写入与软件编码">PCM 写入与软件编码</a>
+  <ul><li>
+  <a href="#audioflinger-到-audio-hal">AudioFlinger 到 Audio HAL</a>
+</li>
+<li>
+  <a href="#audio-hal-到蓝牙会话">Audio HAL 到蓝牙会话</a>
+</li>
+<li>
+  <a href="#bluetooth-host-取数与封包">Bluetooth Host 取数与封包</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#hci-与物理接口">HCI 与物理接口</a>
+</li>
+<li>
+  <a href="#运行时核验">运行时核验</a>
+</li>
+<li>
+  <a href="#源码索引">源码索引</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/audio/">音频系统</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+      </nav>
+
+      <h1 id="8397-双音区-a2dp-输出架构与实现" class="doc-title">8397 双音区 A2DP 输出架构与实现</h1>
+        <p class="doc-lead">以副驾与后排双耳机配置为例，追踪输出端口发现、播放中路由切换、PCM 编码和 HCI UART 传输。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台实现</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-11-30</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>8397 Android 16 双耳机配置中，车机以经典蓝牙 A2DP Source 向耳机发送媒体音频。副驾和后排的 <code>USAGE_MEDIA</code> 混音输出分别使用 BUS18 和 BUS19。两路均采用 A2DP 软件编码，各自使用独立的 Host、UART 和控制器。</p>
+<h2 id="进程与组件">进程与组件</h2>
+<p><img src="/ethenslab/assets/legacy/8397-a2dp-architecture.png" alt="8397 双路 A2DP 输出。左侧为副驾，右侧为后排，两条路径分别经过 PCM 队列、软件编码、蓝牙 Host 和控制器。" /></p>
+<p>8397 双路 A2DP 输出。左侧为副驾，右侧为后排，两条路径分别经过 PCM 队列、软件编码、蓝牙 Host 和控制器。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>技术分区</th>
+<th>进程</th>
+<th>组件与动态库</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>播放客户端</td>
+<td>播放器应用进程</td>
+<td>Java <code>AudioTrack</code>、<code>libandroid_runtime.so</code>（JNI）、<code>libaudioclient.so</code></td>
+</tr>
+<tr>
+<td>车载服务</td>
+<td><code>com.android.car</code></td>
+<td><code>CarAudioService</code>、<code>CarAudioDynamicRouting</code></td>
+</tr>
+<tr>
+<td>Java 框架服务</td>
+<td><code>system_server</code></td>
+<td><code>AudioService</code>、<code>AudioPolicyProxy</code></td>
+</tr>
+<tr>
+<td>Native 音频服务</td>
+<td><code>audioserver</code></td>
+<td>静态链接 <code>libaudioflinger</code>、<code>libaudiopolicyservice</code>。策略管理器位于 <code>libaudiopolicymanagerdefault.so</code>，AIDL HAL 适配层位于 <code>libaudiohal@aidl.so</code>。</td>
+</tr>
+<tr>
+<td>Vendor 音频 HAL</td>
+<td><code>audiohalservice.qti</code></td>
+<td><code>libaudiocorehal.default.so</code> 注册 <code>IModule/bluetooth</code>，<code>libaudioserviceexampleimpl.so</code> 实现输出流和端口代理。蓝牙 provider 和会话分别位于 <code>android.hardware.bluetooth.audio-impl.so</code>、<code>libbluetooth_audio_session_aidl.so</code>。</td>
+</tr>
+<tr>
+<td>副驾蓝牙协议栈</td>
+<td><code>com.android.bluetooth</code></td>
+<td><code>A2dpService</code>、<code>libbluetooth_jni_quec.so</code>、<code>libbluetooth_quec.so</code>、<code>libQuecBT.so</code>（HCI H4）、<code>libbt-vendor-quec.so</code>（串口初始化）</td>
+</tr>
+<tr>
+<td>后排蓝牙协议栈</td>
+<td><code>com.android.bluetooth_second</code></td>
+<td><code>A2dpService</code>、<code>libbluetooth_jni_quec_second.so</code>、<code>libbluetooth_quec_second.so</code>、<code>libQuecBT_second.so</code>（HCI H4）、<code>libbt-vendor-quec-second.so</code>（串口初始化）</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="a2dp-输出端口如何配置和发现">A2DP 输出端口如何配置和发现</h2>
+<h3 id="配置声明与音区映射">配置声明与音区映射</h3>
+<p>8397 的 AWE 配置由 <code>audio_vendor.mk</code> 打包到 <code>/vendor/etc/audio_awe/</code>。<code>ro.boot.audio=awe</code> 将该目录加入查找路径，ODM、SKU 配置和特定的 offload 配置可能优先命中。AWE 的主 <code>audio_policy_configuration.xml</code> 通过 XInclude 加载 <code>bluetooth_audio_policy_configuration.xml</code>，由后者声明 <code>bluetooth</code> 模块。该配置中的独立 <code>a2dp_audio_policy_configuration.xml</code> 和吸顶屏蓝牙模块的 include 都处于注释状态。下文对应这套 AWE 配置，其他镜像需按实际加载的 XML 核对。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>用途</th>
+<th>Mix port（输出流能力）</th>
+<th>Device port（输出目标）</th>
+<th>设备类型与地址</th>
+<th>双路软件编码会话索引</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标准 A2DP</td>
+<td><code>a2dp output</code></td>
+<td><code>BT A2DP Out</code>、<code>BT A2DP Headphones</code>、<code>BT A2DP Speaker</code></td>
+<td><code>AUDIO_DEVICE_OUT_BLUETOOTH_A2DP</code> 及耳机、扬声器变体</td>
+<td>—</td>
+</tr>
+<tr>
+<td>副驾，zone 1</td>
+<td><code>bt_headset_1</code></td>
+<td><code>Front Passenger A2DP Headphones</code></td>
+<td><code>AUDIO_DEVICE_OUT_BUS</code> · <code>BUS18_BT_HEADPHONE_1</code></td>
+<td>0</td>
+</tr>
+<tr>
+<td>后排，zone 2</td>
+<td><code>bt_headset_2</code></td>
+<td><code>Rear A2DP Headphones</code></td>
+<td><code>AUDIO_DEVICE_OUT_BUS</code> · <code>BUS19_BT_HEADPHONE_2</code></td>
+<td>1</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>route type=&quot;mix&quot;</code> 把每个 <code>bt_headset_*</code> 源端口接到对应的 BUS 设备端口。BUS18 和 BUS19 的 mix port 与 device port 均声明 48 kHz、立体声、16 bit PCM，两者也列入 <code>attachedDevices</code>。这些声明给出了模块支持的路径。蓝牙耳机的 MAC 由蓝牙栈管理，AudioPolicy 用设备类型和 BUS 地址区分副驾与后排。XML 还声明了 BUS17，本文仅追踪 <code>DevicePortProxy.cpp</code> 中明确映射到会话 0、1 的 BUS18 和 BUS19。</p>
+<p>选用 XML 音区配置时，<code>car_audio_configuration.xml</code> 把 zone 1 和 zone 2 的 <code>music</code> context 分别映射到 BUS18 和 BUS19，主音区的 <code>music</code> 则配置在 <code>BUS00_MEDIA</code>。<code>CarAudioService</code> 可先从 AudioControl HAL 取得音区配置，取不到时用配置文件。启用动态路由时，<code>CarAudioDynamicRouting</code> 按设备地址和 context 的 usages 建立 <code>ROUTE_FLAG_RENDER</code> 的 <code>AudioMix</code>。这里的 <code>AudioMix</code> 是给播放器匹配设备的策略，HAL 的 mix port 是实际打开输出流时所用的端口，两者通过设备地址关联。</p>
+<h3 id="从-hal-端口发现到打开输出流">从 HAL 端口发现到打开输出流</h3>
+<ol>
+<li><strong>Vendor HAL 发布端口。</strong> <code>audiohalservice.qti</code> 的 <code>DefaultServices.cpp</code> 使用 <code>audio_get_audio_policy_config_file()</code> 解析所选 XML。<code>AudioPolicyConfigXmlConverter</code> 将 mix port、device port 和 route 转成带 port ID 的 AIDL 对象，<code>registerServices()</code> 据此注册 <code>android.hardware.audio.core.IModule/bluetooth</code>。Bluetooth Audio 的 <code>IBluetoothAudioProviderFactory</code> 负责后续软件编码会话。</li>
+<li><strong>AudioPolicy 建立输出能力。</strong> <code>AudioPolicyService</code> 初始化时优先向 AudioFlinger 请求 <code>getAudioPolicyConfig()</code>。AudioFlinger 通过 <code>DevicesFactoryHalAidl</code> 枚举已声明的 <code>IModule</code> 实例，从 <code>bluetooth</code> 取得 <code>getAudioPorts()</code> 和 <code>getAudioRoutes()</code>。<code>AudioPolicyConfig::loadFromAidl()</code> 将 mix port 转为 <code>IOProfile</code>，将 device port 转为 <code>DeviceDescriptor</code>，<code>HwModule</code> 再按 route 建立支持的设备列表。HAL 配置查询失败时，AudioPolicyService 走框架 XML 配置分支。</li>
+<li><strong>AudioPolicy 打开或复用可用输出。</strong> <code>onNewAudioModulesAvailableInt()</code> 会尝试打开能到达附接设备的 profile。成功后将相应设备加入可用列表，并保留普通混音输出。CarAudioService 通过 <code>AudioManager.getDevices(GET_DEVICES_OUTPUTS)</code> 获取可用的输出设备，再按 BUS 地址关联音区。<code>registerPolicyMixes()</code> 为 <code>RENDER</code> mix 优先关联已经打开且支持目标设备的输出。因此接耳机前就可能看到 <code>bt_headset_1</code> 或 <code>bt_headset_2</code>，具体取决于端口配置和开流结果。出现输出描述符仍需另查对应蓝牙会话是否就绪。</li>
+<li><strong>实际开流建立运行时连接。</strong> <code>SwAudioOutputDescriptor::open()</code> 把设备类型、BUS 地址和 <code>mixPortHalId</code> 传给 AudioFlinger。<code>DeviceHalAidl::openOutputStream()</code> 通过 <code>Hal2AidlMapper::prepareToOpenStream()</code> 获取或创建两侧 <code>AudioPortConfig</code>，建立或复用 mix 到 device 的 <code>AudioPatch</code>，然后用 mix port 的 <strong>配置 ID</strong> 调 <code>IModule::openOutputStream()</code>。AudioFlinger 为打开的输出分配 <strong>I/O handle</strong>，普通 PCM 输出由该 handle 对应的 <code>MixerThread</code> 承载。端口 ID、端口配置 ID、I/O handle 和蓝牙会话索引各有独立用途。</li>
+</ol>
+<p>HAL 配置 BUS 设备端口时，<code>ModuleBluetooth::setAudioPortConfig()</code> 会查找或创建 <code>BluetoothAudioPortAidlOut</code> 代理。创建 patch 时，模块记录 mix handle 和 device port ID 的对应关系，创建 <code>StreamOutBluetooth</code> 时据此取得代理。<code>BluetoothAudioSession::GetAudioConfig(true)</code> 为双 A2DP 提供固定的 48 kHz、立体声、16 bit 配置，让 AudioPolicy 能在耳机尚未连接时尝试开流。开始向耳机传输时，代理仍会检查对应会话是否就绪。</p>
+<h2 id="扬声器正在播放时如何切换到-a2dp">扬声器正在播放时如何切换到 A2DP</h2>
+<p>以普通 <code>USAGE_MEDIA</code> PCM 播放为例：连接耳机后，播放器 UID 成功绑定到耳机音区，AudioPolicy 才能为这个播放器选择耳机 BUS。若原来在扬声器输出上播放，旧 Track 会失效，客户端在新的输出线程上恢复 Track，后续 PCM 从新的 Track 缓冲区进入 A2DP 输出链。</p>
+<h3 id="连接事件与播放器绑定">连接事件与播放器绑定</h3>
+<ul>
+<li><code>CarAudioService.mBluetoothReceiver</code> 将主栈、第二栈的 A2DP 连接广播分别映射到副驾、后排蓝牙音区。<code>setCarAudioZonesChange()</code> 更新音区可用性和区域首选音区，通知监听者。这一步没有给正在播放的 UID 设置 affinity。产品配置启用 <code>ro.vendor.audio.dual_a2dp</code> 时，<code>AudioService.handleBluetoothActiveDeviceChanged()</code> 对标准 A2DP active-device 通知提前返回，双耳机使用车载 BUS 路由。</li>
+<li><code>A2dpService.setMediaPlayer(device, packageName)</code> 根据蓝牙设备取得对应的 zone index，并把绑定请求投递给 <code>A2dpStateMachine</code> 的 <code>Connected</code> 状态处理。<code>A2dpAudioZone</code> 先通过 <code>getOutputDeviceForUsage(zoneId, USAGE_MEDIA)</code> 识别地址包含 <code>BT_HEADPHONE</code> 的音区，再把播放器包名解析为 UID，调用 <code>CarAudioManager.setZoneIdForUid(zoneId, uid)</code>。第二栈可从蓝牙详情页手动选择播放器，也支持在设备激活或 AVRCP 播放器更新时自动发起绑定。自动分支取决于 <code>QuecConfig.isAutoBindMediaPlayerEnabled()</code> 和是否找到有效播放器。<code>setMediaPlayer()</code> 返回成功可能只表示请求已投递，绑定结果以 UID 映射为准。</li>
+<li><code>CarAudioService.setZoneIdForUid()</code> 校验音区状态和 UID，临时移走该 UID 在旧区的音频焦点并移除旧映射。接着 <code>AudioPolicy.setUidDeviceAffinity()</code> 经 <code>AudioService</code> 和 native <code>AudioPolicyService</code> 到达 <code>AudioPolicyManager::setUidDeviceAffinities()</code>。<code>AudioPolicyMixCollection</code> 按设备类型和地址，把该 UID 从不匹配目标设备的兼容 mix 中排除，使其 <code>USAGE_MEDIA</code> 按规则匹配 BUS18 或 BUS19。绑定成功后，CarAudioService 将之前移走的焦点恢复到新音区。</li>
+</ul>
+<h3 id="旧-track-失效新输出接续-pcm">旧 Track 失效，新输出接续 PCM</h3>
+<figure><img src="/ethenslab/platform/audio/images/8397-a2dp-architecture-m01.svg" alt="旧 Track 失效，新输出接续 PCM" /><figcaption>图 1　旧 Track 失效，新输出接续 PCM</figcaption></figure>
+<ol>
+<li><strong>检测路由差异。</strong> 设置 affinity 后，<code>checkForDeviceAndOutputChanges()</code> 调用 <code>checkOutputForAttributes()</code>。如果重新匹配得到的主 <code>AudioMix</code> 与旧 Track 不同，或者旧输出已无法到达新设备，AudioPolicy 会使对应策略的流失效。<code>invalidateStreams()</code> 按流类型收集客户端的 Track port ID，并经 <code>AudioFlinger::invalidateTracks()</code> 找到旧 Track。<code>Track::invalidate()</code> 在共享控制块设置 <code>CBLK_INVALID</code> 并唤醒客户端。</li>
+<li><strong>重建 Track 并选择新 handle。</strong> 普通 PCM <code>AudioTrack</code> 下次取写入缓冲区时，代理发现失效并返回 <code>DEAD_OBJECT</code>，客户端在 <code>restoreTrack_l()</code> 中重新调用 <code>createTrack_l()</code>。回调播放线程也会检查失效标志。AudioFlinger 在创建时重新调用 <code>AudioSystem::getOutputForAttr()</code>。当策略按 UID affinity 和 usage 选中耳机 BUS 的 <code>RENDER</code> mix 时，AudioPolicy 返回兼容输出的 <code>mIoHandle</code>。AudioFlinger 在该 handle 对应的线程创建服务端 Track。客户端若仍为 <code>STATE_ACTIVE</code>，则启动新 Track。</li>
+<li><strong>从新 Track 继续写入。</strong> 新 Track 使用新的共享缓冲区，后续 PCM 由 A2DP 对应输出的 <code>MixerThread</code> 混音，写进 <code>bt_headset_1</code> 或 <code>bt_headset_2</code> 对应的 HAL 输出流。其 <code>StreamBluetooth</code> 按设备 BUS 地址使用会话 0 或 1，把样本写进该会话的 FMQ。旧扬声器输出中已排队的 PCM 不会搬到耳机流，重建期间旧 Track 中未消费的帧可能丢失。</li>
+</ol>
+<p>如果新旧路由可以共用同一 output handle，策略可通过 <code>setOutputDevices()</code> 更新该输出的 mix 到 device 的 patch。扬声器与耳机分别落在不同输出线程的场景则使用上述 Track 失效与恢复机制。直通、压缩 offload 或禁止重连的 Track 可能走 <code>DEAD_OBJECT</code> 返回分支，不能套用普通 PCM 的自动恢复过程。</p>
+<p>副驾选用主栈、provider factory <code>/default</code> 和 <code>/dev/ttyHS0</code>，对应 QUPv3 SE17。后排选用第二套栈、<code>/new</code> 和 <code>/dev/ttyHS1</code>，对应 QUPv3 SE16。手机向车机播放时，手机是 Source，车机以 A2DP Sink 接收并解码，PCM 进入车机本地播放链。</p>
+<h2 id="a2dp-软件编码会话">A2DP 软件编码会话</h2>
+<p>两路端口均选择 <code>A2DP_SOFTWARE_ENCODING_DATAPATH</code>。AudioFlinger 输出的混音 PCM 经 Audio HAL 进入对应会话的 FMQ，Bluetooth Host 读取后按已协商的 codec 编码。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>接口</th>
+<th>提供方</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Audio Core <code>AudioPort</code></td>
+<td><code>IModule/bluetooth</code></td>
+<td>描述 mix port、device port 及其音频能力。</td>
+</tr>
+<tr>
+<td>Bluetooth Audio <code>IBluetoothAudioPort</code></td>
+<td>蓝牙栈</td>
+<td>供 provider 通过 <code>startStream()</code>、<code>suspendStream()</code> 和 <code>stopStream()</code> 控制蓝牙流。</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>ModuleBluetooth</code> 在 <code>audiohalservice.qti</code> 内注册两套 <code>IBluetoothAudioProviderFactory</code> 实例，<code>/default</code> 对应索引 0，<code>/new</code> 对应索引 1。软件编码 provider 在构造时分配 PCM 队列，在 <code>startSession(hostIf, …)</code> 中接收蓝牙回调。会话就绪时，<code>onSessionReady()</code> 通过 <code>dupeDesc()</code> 把同一队列的描述符分别登记到本地会话并返回给 Bluetooth Host。</p>
+<figure><img src="/ethenslab/platform/audio/images/8397-a2dp-architecture-m02.svg" alt="A2DP 软件编码会话" /><figcaption>图 2　A2DP 软件编码会话</figcaption></figure>
+<p><code>DevicePortProxy.cpp</code> 按输出设备类型和地址选择会话。BUS18 映射到索引 0，BUS19 映射到索引 1。会话由 <code>(sessionType, index)</code> 定位。Binder 承载会话控制与队列描述符，连续 PCM 数据通过对应 FMQ 传输。蓝牙栈维护蓝牙地址与会话索引的关联，Java 接口 <code>getAudioHalIndexNative()</code> 按地址查询索引。</p>
+<h2 id="pcm-写入与软件编码">PCM 写入与软件编码</h2>
+<figure><img src="/ethenslab/platform/audio/images/8397-a2dp-architecture-m03.svg" alt="PCM 写入与软件编码" /><figcaption>图 3　PCM 写入与软件编码</figcaption></figure>
+<h3 id="audioflinger-到-audio-hal">AudioFlinger 到 Audio HAL</h3>
+<p>应用的 native <code>AudioTrack</code> 通过 <code>obtainBuffer()</code>、<code>memcpy()</code>、<code>releaseBuffer()</code> 向服务端 Track 的共享环形缓冲区提交帧。AudioFlinger 的 <code>MixerThread</code> 通过 Track 的 buffer provider 取帧，混音后经 <code>AudioStreamOutSink::write()</code> 进入选定输出的 <code>StreamOutHalAidl::write()</code>。已打开的副驾、后排输出流各使用自己的 DataMQ。</p>
+<p><code>StreamHalAidl::transfer()</code> 按 DataMQ 的可写量写入这一批 PCM，经独立的 CommandMQ 发送 <code>burst(bytes)</code>，再从 ReplyMQ 读取实际处理字节数。Vendor HAL 的 <code>StreamOutWorkerLogic::write()</code> 从 DataMQ 取样本，以完整 PCM 帧调用 <code>mDriver-&gt;transfer()</code>。<code>burst</code> 是传输指令，样本位于 DataMQ。</p>
+<h3 id="audio-hal-到蓝牙会话">Audio HAL 到蓝牙会话</h3>
+<p><code>StreamBluetooth::transfer()</code> 在代理启动后调用 <code>BluetoothAudioPortAidlOut::writeData()</code>。后者通过 <code>BluetoothAudioSessionControl::OutWritePcmData(type, buffer, bytes, index)</code> 找到当前会话，由 <code>BluetoothAudioSession::OutWritePcmData()</code> 按剩余空间分次写入会话的 <code>data_mq_</code>。队列持续满、会话失效或写入失败时，函数可返回短写。蓝牙输出禁用或端口代理启动失败时，<code>StreamBluetooth::transfer()</code> 可按帧时长等待并报告已消费，实际 FMQ 写入字节数用于区分这一分支。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>PCM 缓冲区</th>
+<th>写端 → 读端</th>
+<th>所属范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Track 环形缓冲区</td>
+<td>应用 <code>AudioTrack</code> → AudioFlinger</td>
+<td>每条 Track</td>
+</tr>
+<tr>
+<td>Audio Core DataMQ</td>
+<td><code>StreamHalAidl</code> → <code>StreamOutWorkerLogic</code></td>
+<td>每个打开的 HAL 输出流</td>
+</tr>
+<tr>
+<td>A2DP 会话 FMQ</td>
+<td><code>BluetoothAudioSession</code> → 对应的 Bluetooth Host</td>
+<td>每个软件编码会话，副驾索引 0、后排索引 1</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="bluetooth-host-取数与封包">Bluetooth Host 取数与封包</h3>
+<p>两个产品蓝牙库均通过 <code>btif_a2dp_source_read_callback()</code> 和 AIDL 客户端 <code>ReadAudioData()</code> 从会话 FMQ 读取 PCM。后排预编译库中的 <code>init_src</code> 通过 <code>quec_bt_a2dp_source_data_register()</code> 注册取数回调。媒体定时器投递待发事件，AV 数据路径调用媒体回调拉取 PCM。以 SBC 分支为例，编码循环检查回调返回的 PCM 字节数，再调用 <code>quec_a2d_sbc_encode_frames()</code> 并添加 SBC 媒体负载头。实际 codec 由当次 A2DP 连接协商。<a href="https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/a2dp_v1-4-1_1752513648/A2DP_v1.4.1/out/en/index-en.html">Bluetooth SIG · A2DP</a></p>
+<p>后排库中的编码包经 <code>quec_avdt_write_req_opt()</code> 送入 AVDTP。媒体封包分支写入 RTP 序号和时间戳，再经 <code>avdt_ad_write_req()</code> 进入 L2CAP。链路层构造 HCI ACL 包并交给 HCI 传输。两个产品栈的 <code>hci_hal_get_interface()</code> 均选择 H4 实现。H4 在每个 ACL 包前加上类型字节 <code>0x02</code>，后排路径可追到 <code>osi_serial_write()</code> 写串口。<a href="https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-60/out/en/host-controller-interface/uart-transport-layer.html">Bluetooth Core Specification · HCI UART</a></p>
+<h2 id="hci-与物理接口">HCI 与物理接口</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>路径</th>
+<th>串口配置</th>
+<th>SoC UART</th>
+<th>板载控制器固件标识</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>副驾</td>
+<td><code>QUEC_BT_UART_PORT=/dev/ttyHS0</code></td>
+<td><code>hsuart0</code> → QUPv3 SE17</td>
+<td>Qualcomm QCA6490</td>
+</tr>
+<tr>
+<td>后排</td>
+<td><code>QUEC_BT_UART_PORT2=/dev/ttyHS1</code></td>
+<td><code>hsuart1</code> → QUPv3 SE16</td>
+<td>移远 AH20C 模组，英飞凌 CYW89072A1</td>
+</tr>
+</tbody>
+</table></div>
+<p>两条设备节点由 Android guest 的 Linux <code>qcom_geni_serial_msm</code> 驱动提供。各自的 <code>libbt-vendor-quec*.so</code> 初始化对应串口，Bluetooth Host 通过 H4 层发送 HCI ACL 数据。两颗板载控制器分别通过 BR/EDR 空口向耳机发送。</p>
+<p>控制器型号来自所打包固件。主蓝牙 <code>hpbtfw21.tlv</code> 在偏移 <code>0x28978</code> 标识 <code>PF=QCA6490</code>，副蓝牙 HCD 在偏移 <code>0x98</code> 标识 <code>Quectel AH20C CYW89072A1</code>。实车芯片 ID 未读取。<a href="https://www.quectel.com.cn/product/ah20c">移远 AH20C</a> · <a href="https://www.infineon.com/part/CYW89072">英飞凌 CYW89072</a></p>
+<h2 id="运行时核验">运行时核验</h2>
+<p>在同一播放器连续播放普通 PCM 时，分别在扬声器播放中、耳机连接后、播放器绑定后取样。若镜像启用了自动绑定，用日志时间戳区分「连接」「UID 映射变更」和「Track 恢复」，它们可能发生得很接近。以下是源码推导出的核验方法，尚未在实车上采集这组切换记录。</p>
+<pre><code class="language-shell">adb shell getprop ro.boot.audio
+adb shell getprop ro.vendor.audio.dual_a2dp
+adb shell dumpsys car_service --services CarAudioService
+adb shell dumpsys media.audio_policy
+adb shell dumpsys media.audio_flinger
+adb logcat -d -v threadtime | grep -E 'BluetoothReceiver zoneId|setZoneIdForUid|setUidDeviceAffinities|getOutputForAttr\(\) returns output|restoreTrack_l'
+</code></pre>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>服务</th>
+<th>检查字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CarAudioService</td>
+<td>用 <code>Car audio configuration path</code> 核对音区配置。用连接日志核对 zone 1 或 2 的连接事件，再查 <code>UID to Zone Mapping</code> 中该播放器的 UID 是否已映射到该音区。</td>
+</tr>
+<tr>
+<td>AudioPolicy</td>
+<td>在 <code>Outputs</code> 中分别记录原扬声器和耳机输出的 I/O handle，核对耳机的 <code>IOProfile</code> 为 <code>bt_headset_1</code> 或 <code>bt_headset_2</code>，设备地址为 BUS18 或 BUS19。然后比较切换前后该 UID 的活跃 client 所在的 handle。</td>
+</tr>
+<tr>
+<td>AudioFlinger</td>
+<td>在切换后的 I/O handle 对应线程核对 <code>Output devices address</code>，通过 <code>Client(pid/uid)</code> 和 <code>Session</code> 对齐播放器，并与 AudioPolicy 的客户端 <code>Port ID</code> 交叉核对活跃 Track。恢复 Track 后客户端 <code>Port ID</code> 可能发生变化。</td>
+</tr>
+</tbody>
+</table></div>
+<p>播放轨 <code>Session ID</code>、设备 port ID、输出 I/O handle 和蓝牙会话索引属于不同命名空间。已匹配耳机输出的无声问题可进一步检查 <code>IsSessionReady()</code> 对应的会话索引、<code>OutWritePcmData()</code> 写入字节数和蓝牙侧读取字节数。</p>
+<h2 id="源码索引">源码索引</h2>
+<p>以下 <code>qssi/</code> 和 <code>vendor/</code> 相对于 8397 的 <code>code/</code> 目录。两份源码树中部分路径同名，前缀用于区分核对位置。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>范围</th>
+<th>实现位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AWE 部署与拓扑</td>
+<td><code>vendor/device/voyah/himalayas/himalayas.mk:881</code>；<code>vendor/vendor/voyah/prebuilts/audio/audio_vendor.mk:3</code> 和 <code>:30</code>、同目录的 <code>audio_policy_configuration.xml:57</code>、<code>bluetooth_audio_policy_configuration.xml:3</code>、<code>car_audio_configuration.xml:151</code>；<code>vendor/system/media/audio/include/system/audio_config.h:65</code></td>
+</tr>
+<tr>
+<td>HAL 发布与查询</td>
+<td><code>vendor/vendor/qcom/opensource/audio-hal-ar/primary-hal/hal/default/DefaultServices.cpp:23</code> 和 <code>:64</code>；<code>vendor/hardware/interfaces/audio/aidl/default/AudioPolicyConfigXmlConverter.cpp:179</code>；<code>qssi/frameworks/av/services/audioflinger/AudioFlinger.cpp:2546</code></td>
+</tr>
+<tr>
+<td>APM 端口与开流</td>
+<td><code>qssi/frameworks/av/services/audiopolicy/common/managerdefinitions/src/AudioPolicyConfig.cpp:84</code>；<code>qssi/frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:7472</code>；<code>qssi/frameworks/av/media/libaudiohal/impl/DeviceHalAidl.cpp:533</code>、同目录的 <code>Hal2AidlMapper.cpp:879</code></td>
+</tr>
+<tr>
+<td>蓝牙输出代理</td>
+<td><code>vendor/hardware/interfaces/audio/aidl/default/bluetooth/ModuleBluetooth.cpp:140</code>、<code>:175</code>、<code>:211</code>，同目录的 <code>DevicePortProxy.cpp:134</code> 和 <code>:441</code>；<code>vendor/hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothAudioSession.cpp:296</code></td>
+</tr>
+<tr>
+<td>连接、应用与音区绑定</td>
+<td><code>qssi/packages/services/Car/service/src/com/android/car/audio/CarAudioService.java:3362</code>、<code>:5342</code>、<code>:5704</code>，同目录的 <code>CarAudioDynamicRouting.java:117</code>；主栈 <code>qssi/packages/modules/Bluetooth/android/app/src/com/android/bluetooth/a2dp/A2dpAudioZone.java:125</code>；第二栈 <code>qssi/vendor/quectel/framework/packages/apps/BluetoothSecond/src/com/android/bluetooth_second/a2dp/A2dpService.java:720</code></td>
+</tr>
+<tr>
+<td>选路、失效与恢复</td>
+<td><code>qssi/frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:1509</code>、<code>:4901</code>、<code>:8228</code>；<code>qssi/frameworks/av/services/audiopolicy/common/managerdefinitions/src/AudioPolicyMix.cpp:563</code>；<code>qssi/frameworks/av/services/audioflinger/Tracks.cpp:2124</code>；<code>qssi/frameworks/av/media/libaudioclient/AudioTrack.cpp:2186</code> 和 <code>:2877</code></td>
+</tr>
+<tr>
+<td>播放轨及混音</td>
+<td><code>AudioTrack.cpp</code> 中的 <code>write()</code>，<code>AudioFlinger.cpp</code> 中的 <code>createTrack()</code>、<code>openOutput_l()</code>，<code>Threads.cpp</code> 中的 <code>MixerThread::threadLoop_mix()</code></td>
+</tr>
+<tr>
+<td>HAL 流传输</td>
+<td><code>StreamHalAidl.cpp</code> 中的 <code>transfer()</code>，<code>Stream.cpp</code> 中的 <code>StreamOutWorkerLogic::write()</code>，<code>StreamBluetooth.cpp</code> 中的 <code>transfer()</code></td>
+</tr>
+<tr>
+<td>蓝牙会话与数据队列</td>
+<td><code>A2dpSoftwareAudioProvider.cpp</code> 中的 <code>onSessionReady()</code>，<code>DevicePortProxy.cpp</code> 中的 <code>initSessionType()</code> 与 <code>writeData()</code>，<code>BluetoothAudioSession.cpp</code> 中的 <code>OutWritePcmData()</code></td>
+</tr>
+<tr>
+<td>Host 取数与编码</td>
+<td><code>libbluetooth_quec*.so</code> 的 <code>btif_a2dp_source_read_callback()</code>、<code>ReadAudioData()</code>。后排 <code>libQuecBT_second.so</code> 的 <code>quec_bt_a2dp_source_data_register()</code>、<code>quec_a2d_sbc_encode_frames()</code></td>
+</tr>
+<tr>
+<td>HCI 与 UART</td>
+<td><code>libQuecBT*.so</code> 的 <code>hci_hal_get_interface()</code>、<code>bt_entry_main_hci_send()</code>，<code>quec_bt.conf</code> 的 <code>QUEC_BT_UART_PORT</code> 与 <code>QUEC_BT_UART_PORT2</code>，Android guest 设备树 <code>hsuart0</code>、<code>hsuart1</code> 与 <code>qcom_geni_serial_msm.c</code></td>
+</tr>
+</tbody>
+</table></div>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

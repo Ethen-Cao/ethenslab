@@ -1,0 +1,28 @@
+sequenceDiagram
+    autonumber
+    participant Rx as PVM RTSP 接收
+    participant Dec as VIDC
+    participant Be as PVM V4Q / 图像适配
+    participant Fe as GVM Proxy / V4L2
+    participant Evs as EVS / CarService
+    participant App as 应用渲染
+
+    Rx->>Dec: 提交压缩输入缓冲区
+    Dec-->>Rx: INPUT_DONE，输入缓冲区可复用
+    Dec-->>Be: OUTPUT_DONE，解码图像可消费
+    Be->>Be: 取得共享池空闲 index，完成图像写入
+    Be-->>Dec: 消费结束，重新提供解码输出缓冲区
+    Be-->>Fe: 帧就绪事件：index、timestamp
+    Fe->>Fe: 在 producer 端提交已完成缓冲区
+    Evs->>Fe: poll / DQBUF 取得 capture 帧
+    Fe-->>Evs: 共享图像及其元数据
+    Evs->>Evs: 按客户端布局转换或复制，等待使用完成
+
+    Evs->>Fe: QBUF 归还底层 capture 缓冲区
+    Fe-->>Be: RELEASE_FRAME，归还共享池 index
+    Note over Be,Fe: 此时跨 VM 缓冲区可以用于下一帧
+
+    Evs-->>App: BufferDesc / CarEvsBufferDescriptor
+    App->>App: 导入图像，执行布局和渲染
+    App-->>Evs: returnFrameBuffer，归还客户端帧
+    Evs->>Evs: doneWithFrame，回收 EVS 输出缓冲区

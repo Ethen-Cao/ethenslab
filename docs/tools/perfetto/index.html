@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android Perfetto 循环追踪与异常现场保存 · 智能座舱工程知识库</title>
+<meta name="description" content="给出开机自动启动、内存循环记录和异常触发保存的配置与验证步骤，用于保留故障前的系统活动。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/tools/perfetto/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">工具与自动化</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/" aria-current="true">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details" open>
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/" aria-current="page">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/repo-basics/">使用 Repo 管理多仓库代码树</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/trace-cmd/">Linux trace-cmd 原理与分析技巧</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/vscode-aosp/">使用 VS Code 搭建 AOSP 源码阅读环境</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/winscope/">Android Winscope：工作原理、编译、运行与部署</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-需求概述">1. 需求概述</a>
+</li>
+<li>
+  <a href="#2-核心架构与流程">2. 核心架构与流程</a>
+  <ul><li>
+  <a href="#工作流程图">工作流程图</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-详细实施步骤">3. 详细实施步骤</a>
+  <ul><li>
+  <a href="#步骤-1perfetto-配置文件-pbtxt">步骤 1：Perfetto 配置文件 (.pbtxt)</a>
+</li>
+<li>
+  <a href="#步骤-2启动脚本-sh">步骤 2：启动脚本 (.sh)</a>
+</li>
+<li>
+  <a href="#步骤-3init-服务配置-rc">步骤 3：Init 服务配置 (.rc)</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-验证与测试">4. 验证与测试</a>
+</li>
+<li>
+  <a href="#5-关键注意事项-caveats">5. 关键注意事项 (Caveats)</a>
+  <ul><li>
+  <a href="#1-缓冲区大小-size-vs-time">1. 缓冲区大小 (Size vs Time)</a>
+</li>
+<li>
+  <a href="#2-selinux-权限">2. SELinux 权限</a>
+</li>
+<li>
+  <a href="#3-文件写入策略">3. 文件写入策略</a>
+</li>
+<li>
+  <a href="#4-触发时的系统负载">4. 触发时的系统负载</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/tools/">工具与自动化</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+      </nav>
+
+      <h1 id="android-perfetto-循环追踪与异常现场保存" class="doc-title">Android Perfetto 循环追踪与异常现场保存</h1>
+        <p class="doc-lead">给出开机自动启动、内存循环记录和异常触发保存的配置与验证步骤，用于保留故障前的系统活动。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">工具指南</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-09-29</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<h2 id="1-需求概述">1. 需求概述</h2>
+<p>本方案旨在实现一套基于 Android Perfetto 的系统级自动追踪机制，模拟飞机的“黑匣子”功能：</p>
+<ol>
+<li><strong>开机自启</strong>：系统启动后，自动启动 Perfetto 追踪服务。</li>
+<li><strong>内存循环录制</strong>：采用 Ring Buffer（环形缓冲区）模式在内存中循环录制，始终保留<strong>最近 15 秒</strong>的数据，不占用磁盘 I/O。</li>
+<li><strong>事件触发落盘</strong>：当特定事件发生时（通过 Property 信号触发），立即停止录制并将内存中的数据写入磁盘文件。</li>
+<li><strong>自动复位</strong>：数据落盘完成后，自动重新开始新一轮的内存循环录制，等待下一次触发。</li>
+</ol>
+<h2 id="2-核心架构与流程">2. 核心架构与流程</h2>
+<p>本方案利用 Android <code>init</code> 进程的服务管理机制来实现“自动复位”，利用 Perfetto 的 <code>trigger</code> 机制来实现“按需落盘”。</p>
+<h3 id="工作流程图">工作流程图</h3>
+<figure><img src="/ethenslab/tools/images/perfetto-p01.svg" alt="Perfetto 飞行记录仪的录制与重启时序" /><figcaption>图 1　Perfetto 飞行记录仪的录制与重启时序</figcaption></figure>
+<h2 id="3-详细实施步骤">3. 详细实施步骤</h2>
+<h3 id="步骤-1perfetto-配置文件-pbtxt">步骤 1：Perfetto 配置文件 (<code>.pbtxt</code>)</h3>
+<p>此配置定义了“怎么录”。核心是使用 <code>RING_BUFFER</code> 模式和 <code>trigger_config</code>。</p>
+<ul>
+<li><strong>文件路径示例</strong>：<code>/data/local/tmp/polaris_ring.pbtxt</code><pre><code class="language-protobuf"># 1. 缓冲区设置 (核心)
+# size_kb 决定了能回溯多久的时间。
+# 估算公式：Size = 数据吞吐率(MB/s) * 目标时长(s) * 1024
+# 假设吞吐率为 2MB/s，要保留 15s，则需要 30MB。建议预留 40-60MB。
+buffers: {
+    size_kb: 40960              # 40MB
+    fill_policy: RING_BUFFER    # 环形缓冲，满后覆盖旧数据
+}
+
+# 2. 数据源 (根据实际调试需求修改)
+data_sources: {
+    config {
+        name: &quot;linux.ftrace&quot;
+        ftrace_config {
+            ftrace_events: &quot;sched/sched_switch&quot;
+            ftrace_events: &quot;power/cpu_frequency&quot;
+            ftrace_events: &quot;power/cpu_idle&quot;
+            buffer_size_kb: 2048
+            drain_period_ms: 1000
+        }
+    }
+}
+
+# 3. 触发器配置 (核心)
+trigger_config {
+    trigger_mode: STOP_TRACING  # 触发后停止
+    triggers {
+        name: &quot;polaris_event&quot;   # 触发器暗号
+        stop_delay_ms: 0        # 收到信号后立即停止（0延迟）
+                                # 若设为 1000，则会多录 1秒 &quot;事后&quot; 数据
+    }
+}
+
+# 4. 录制控制
+duration_ms: 0                  # 0 = 无限时长，直到被触发
+write_into_file: true           # 允许写文件
+file_write_period_ms: 604800000 # 设置极大值(7天)，禁止中途自动刷盘
+                                # 确保数据只在内存中，直到 Trigger 发生
+
+</code></pre>
+</li>
+</ul>
+<h3 id="步骤-2启动脚本-sh">步骤 2：启动脚本 (<code>.sh</code>)</h3>
+<p>此脚本负责为每次 Trace 生成独立的文件名，并阻塞执行。</p>
+<ul>
+<li><strong>文件路径示例</strong>：<code>/system/bin/polaris_runner.sh</code> (需 <code>chmod +x</code>)<pre><code class="language-bash">#!/system/bin/sh
+
+OUT_DIR=&quot;/data/misc/perfetto-traces&quot;
+# 定义一个临时文件路径（内存缓冲的暂存目标）
+TEMP_FILE=&quot;${OUT_DIR}/trace_buffer_running.tmp&quot;
+
+# 确保目录存在
+if [ ! -d &quot;$OUT_DIR&quot; ]; then
+    mkdir -p &quot;$OUT_DIR&quot;
+fi
+
+# 启动 Perfetto (阻塞模式)
+# 【修正点】：加上了 --txt 参数
+/system/bin/perfetto \
+-c /data/local/tmp/polaris_ring.pbtxt \
+--txt \
+-o &quot;$TEMP_FILE&quot;
+
+# =======================================================
+# 代码执行到这里，说明 Trigger 已经被触发，且文件写入完毕
+# =======================================================
+
+# 获取 Trigger 发生时的时间戳
+TRIGGER_TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+FINAL_FILE=&quot;${OUT_DIR}/crash_dump_${TRIGGER_TIMESTAMP}.perfetto-trace&quot;
+
+# 重命名文件，固化证据
+if [ -f &quot;$TEMP_FILE&quot; ]; then
+    mv &quot;$TEMP_FILE&quot; &quot;$FINAL_FILE&quot;
+    # 可选：打印日志到 logcat
+    echo &quot;Polaris: Trace saved and renamed to $FINAL_FILE&quot;
+else
+    echo &quot;Polaris: Error - Trace file not found.&quot;
+fi
+
+</code></pre>
+</li>
+</ul>
+<h3 id="步骤-3init-服务配置-rc">步骤 3：Init 服务配置 (<code>.rc</code>)</h3>
+<p>此配置负责服务的生命周期管理和信号监听。</p>
+<ul>
+<li><strong>文件路径示例</strong>：<code>/system/etc/init/polaris_monitor.rc</code><pre><code class="language-rc"># 定义主服务
+service polaris_logger /system/bin/sh /system/bin/polaris_runner.sh
+    class core
+    user shell
+    group shell
+    # 关键：如果有 SELinux 限制，需确保 shell 域有权写目标文件
+    seclabel u:r:shell:s0
+    
+    # 【核心逻辑】
+    # 不要加 'oneshot'！
+    # 当 perfetto 因 trigger 退出导致脚本结束时，init 会自动重启此服务，
+    # 从而开始下一次录制。
+    
+    # 限制重启频率，防止出错时死循环 (5秒内重启不超1次)
+    restart_period 5
+    
+    # 默认不启动，等待 boot_completed
+    disabled
+
+# 开机且 Traced 服务就绪后，启动服务
+on property:sys.boot_completed=1 &amp;&amp; property:persist.traced.enable=1
+    # 确保输出目录存在且可写
+    mkdir /data/misc/perfetto-traces 0777 shell shell
+    start polaris_logger
+
+# 【触发逻辑】
+# 外部设置属性 sys.polaris.dump=1 时触发
+on property:sys.polaris.dump=1
+    # 发送 trigger 信号给正在运行的 perfetto 实例
+    # 这里的暗号 &quot;polaris_event&quot; 必须与 pbtxt 中的 triggers.name 一致
+    exec_background - shell shell -- /system/bin/perfetto --trigger polaris_event
+    
+    # 立即重置属性，以便下次还能触发
+    setprop sys.polaris.dump 0
+
+</code></pre>
+</li>
+</ul>
+<h2 id="4-验证与测试">4. 验证与测试</h2>
+<ol>
+<li>
+<p><strong>部署文件</strong>：将上述三个文件推送到设备对应目录，并赋予执行权限。</p>
+</li>
+<li>
+<p><strong>重启设备</strong>：<code>adb reboot</code>。</p>
+</li>
+<li>
+<p><strong>确认运行</strong>：</p>
+<pre><code class="language-bash">adb shell ps -A | grep perfetto
+# 应该能看到一个 perfetto 进程正在运行
+
+</code></pre>
+</li>
+<li>
+<p><strong>手动触发</strong>：</p>
+<pre><code class="language-bash">adb shell setprop sys.polaris.dump 1
+
+</code></pre>
+</li>
+<li>
+<p><strong>验证结果</strong>：</p>
+<ul>
+<li>查看 <code>/data/misc/perfetto-traces/</code>，应该生成了一个新文件。</li>
+<li>再次执行 <code>ps -A | grep perfetto</code>，进程号（PID）应该变了（说明旧的退出了，新的自动启动了）。</li>
+</ul>
+</li>
+</ol>
+<h2 id="5-关键注意事项-caveats">5. 关键注意事项 (Caveats)</h2>
+<h3 id="1-缓冲区大小-size-vs-time">1. 缓冲区大小 (Size vs Time)</h3>
+<ul>
+<li><strong>误区</strong>：Perfetto 没有直接配置 &quot;只录 15秒&quot; 的参数。</li>
+<li><strong>正解</strong>：<code>duration_ms</code> 控制的是<strong>总运行时长</strong>（设为 0 表示无限）。&quot;15秒&quot; 是由 <code>buffers.size_kb</code> 决定的物理容量限制。</li>
+<li><strong>计算</strong>：你需要实测你的 Trace 配置产生数据的速度。如果每秒产生 2MB 数据，要保留 15 秒，Buffer 至少设为 30MB (30720kb)。如果 Buffer 设小了，可能只能回溯 5 秒；设太大了浪费内存。</li>
+</ul>
+<h3 id="2-selinux-权限">2. SELinux 权限</h3>
+<ul>
+<li>在 <code>userdebug</code> 版本中，使用 <code>u:r:shell:s0</code> 通常可行。</li>
+<li>在 <code>user</code> 版本（正式版）中，<code>shell</code> 域的权限被严格限制，可能无法写入 <code>/data/misc</code> 或执行 <code>perfetto</code>。</li>
+<li><strong>生产环境建议</strong>：如果你是 ROM 开发者，建议定义专门的 <code>sepolicy</code> 域（例如 <code>perfetto_logger</code>），并授予其 <code>file_type</code> 的读写权限。</li>
+</ul>
+<h3 id="3-文件写入策略">3. 文件写入策略</h3>
+<ul>
+<li>配置中必须设置 <code>file_write_period_ms</code> 为极大值（如 7天）。</li>
+<li>如果不设置或设置很短，Perfetto 会定期把 Buffer 里的数据搬运到磁盘文件中。这样不仅失去了“黑匣子”只在出事时记录的意义，还会迅速填满存储空间并损耗 Flash 寿命。</li>
+</ul>
+<h3 id="4-触发时的系统负载">4. 触发时的系统负载</h3>
+<ul>
+<li>当 <code>Trigger</code> 发生时，Perfetto 会进行一次密集的磁盘写入操作（例如瞬间写入 50MB）。这可能会对系统性能产生短暂影响。建议在 <code>stop_delay_ms</code> 中根据业务场景权衡，或者确保写入路径所在的分区 I/O 性能足够。</li>
+</ul>
+
+    </article>
+
+    <footer class="kb-footer">
+      <section class="backlinks-box" aria-label="反向引用">
+        <h2 class="backlinks-title">
+          <span>引用本文的文档（2）</span>
+        </h2>
+        <div class="backlinks-grid">
+          <a class="backlink-card" href="/ethenslab/">
+            <div class="backlink-card-type">专题导读 · 未审阅</div>
+            <div class="backlink-card-name">智能座舱工程知识库</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/performance-stability/performance/">
+            <div class="backlink-card-type">专题导读 · 未审阅</div>
+            <div class="backlink-card-name">性能分析</div>
+          </a>
+        </div>
+      </section>
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

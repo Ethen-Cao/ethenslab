@@ -1,0 +1,39 @@
+sequenceDiagram
+    actor User
+    participant WMS as WindowManagerService
+    participant VRI as ViewRootImpl
+    participant IFC as ImeFocusController
+    participant IMM as InputMethodManager
+    participant View as EditText
+    participant RIC as RemoteInputConnectionImpl
+    participant IMMS as InputMethodManagerService
+    participant IMS as InputMethodService
+    participant IC as InputConnection
+
+    WMS->>VRI: windowFocusChanged(true)
+    VRI->>IFC: onPostWindowFocus(...)
+    IFC->>IMM: startInputAsyncOnWindowFocusGain(...)
+    IMM->>View: onCreateInputConnection(EditorInfo)
+    View-->>IMM: InputConnection
+    IMM->>RIC: wrap as IInputContext
+    IMM->>IMMS: startInputOrWindowGainedFocus(...)
+    Note over IMMS: if client changed<br>unbind old client first
+    IMMS-->>IMM: InputBindResult<br>IInputMethodSession + InputChannel
+    IMMS->>IMS: bindInput(InputBinding)
+    IMMS->>IMS: startInput(...) or restartInput(...)
+    Note over IMS: onBindInput<br>onStartInput
+
+    User->>View: tap editor
+    View->>IMM: showSoftInput(view)
+    IMM->>IMMS: showSoftInput(...)
+    IMMS->>IMS: showSoftInput(flags)
+    IMS->>IMS: onShowInputRequested(...)
+    alt request accepted
+        IMS->>IMS: showWindow(true)
+    else request rejected
+        IMS->>IMS: keep window hidden
+    end
+
+    IMS->>RIC: commitText(...)
+    RIC->>IC: dispatch on IC looper
+    IC->>View: update editor state

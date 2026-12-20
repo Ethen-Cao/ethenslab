@@ -1,0 +1,43 @@
+@startuml
+!theme plain
+
+autonumber "[0]"
+
+participant "Camera HAL" as HAL
+participant "Camera3StreamSplitter\n(libcameraservice)" as Splitter
+participant "IGraphicBufferProducer\n(App端Surface的生产端)" as BQ_Producer
+participant "IGraphicBufferConsumer\n(App端Surface的消费端)" as BQ_Consumer
+participant "ImageReader (Java API)\n(算法与数据提取)" as App
+
+HAL -> Splitter : onFrameAvailable(推送 GraphicBuffer)
+Splitter -> Splitter : mBufferItemConsumer->acquireBuffer(&bufferItem)
+Splitter -> Splitter : mBufferItemConsumer->detachBuffer(bufferItem.mSlot)
+
+note right of Splitter: 开始向各个 App 的 Surface 分发句柄
+
+Splitter -> BQ_Producer : attachBuffer(bufferItem.mGraphicBuffer.get())
+Splitter -> BQ_Producer : queueBuffer(bufferItem.mGraphicBuffer.get(), ...)
+
+BQ_Producer -> BQ_Consumer : onFrameAvailable()\n通知消费端队列有新数据
+
+BQ_Consumer -> App : 触发 OnImageAvailableListener.onImageAvailable()
+
+App -> App : imageReader.acquireNextImage()\n或 acquireLatestImage()
+note right of App
+  此时 JNI 层调用底层 acquireBuffer
+  获取到对 GraphicBuffer 的操作权限
+end note
+
+App -> App : image.getPlanes()[0].getBuffer()\n提取 YUV/RGB 像素数据供给算法
+
+App -> App : 算法处理完成，调用 image.close()
+
+App -> BQ_Consumer : 底层触发 releaseBuffer()
+BQ_Consumer -> Splitter : 触发 OutputListener::onBufferReleased()
+
+Splitter -> Splitter : 内部引用计数 (mOutputsCountingCurrentBuffer) 递减
+
+alt 引用计数归零 (所有共享 App 都已释放该 Buffer)
+    Splitter -> HAL : mBufferItemConsumer->releaseBuffer()\n将 Buffer 彻底归还给 HAL 的内存池
+end
+@enduml

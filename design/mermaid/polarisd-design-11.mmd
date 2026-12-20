@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant EP as EventProcessor
+    participant ES as EventStore
+    participant CR as ContentResolver
+    participant CO as ContentObserver
+    participant CU as CloudUploader
+
+    EP->>ES: insert(event)
+    ES->>CR: notifyChange(CONTENT_URI)
+    CR->>CO: onChange()
+    CO->>CU: triggerUpload()
+    CU->>ES: queryPending(BATCH_SIZE)
+    ES-->>CU: List<EventRecord>
+    CU->>CU: upload to cloud
+    CU->>ES: markSent(id)
+
+    Note over CU: 云端断链时
+    CU->>CU: reconnect (backoff)
+    Note over CO: onChange() 仍会被触发
+    Note over CU: 重连成功后自动消费积压记录

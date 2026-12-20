@@ -1,0 +1,48 @@
+@startuml
+!theme plain
+
+frame "App Layer (Application Process)" {
+    rectangle "ActivityThread"  as AT
+    rectangle "Activity" as Activity
+    rectangle "Dialog" as Dialog
+}
+
+frame "App Framework API Layer (Application Process)" {
+    rectangle "WindowManagerImpl" as WMImpl
+    rectangle "WindowManagerGlobal" as WMGlobal
+    rectangle "ViewRootImpl" as VRI
+
+    rectangle "InputMethodManager\n" as IMM
+
+    rectangle "IInputMethodClient\n(Stub / mClient)" as IIMC
+
+    rectangle "IInputMethodManagerGlobalInvoker" as Invoker
+
+}
+
+frame "System_Server Layer" {
+    rectangle "InputMethodManagerService(IMMS)" as IMMS
+}
+
+AT --> Activity : 1. handleResumeActivity\n/ handleStartActivity
+Activity -down-> WMImpl : 2. makeVisible() -> addView()
+
+Dialog -down-> WMImpl : 2. show() -> addView()
+
+WMImpl -down-> WMGlobal : 3. addView()
+WMGlobal -down-> VRI : 4. new ViewRootImpl()
+
+VRI -left-> WMGlobal : 5. getWindowSession()\n(in Constructor)
+
+WMGlobal -down-> IMM : 6. ensureDefaultInstanceForDefaultDisplayIfNecessary()
+IMM -down-> IMM : 7. createRealInstance()\n(Initialize mClient)
+IMM -down-> IIMC : (Hold reference to)
+
+IMM -down-> Invoker : 8. addClient(mClient, ...)
+
+Invoker -down-> IMMS : 9. IPC: addClient\n(传递 mClient 代理)
+
+IMMS .up.> IIMC : [反向链路] IPC Callback\n(onBindMethod, setActive 等)
+
+IIMC --> IMM : sendMessage(MSG_BIND, ...)\n(切换到主线程处理)
+@enduml

@@ -1,0 +1,52 @@
+@startuml
+!theme plain
+
+scale 1024 width
+title IME Insets 控制权与默认动画
+
+participant "WMS\n(InsetsStateController)" as ISC
+participant "WMS\n(InsetsSourceProvider)" as ISP
+participant "WMS\n(WindowState)" as WS
+participant "App\n(ViewRootImpl)" as VRI
+participant "App\n(InsetsController)" as IC
+participant "WMS\n(Session)" as Session
+participant "App\n(InternalAnimationControlListener)" as Listener
+participant "App\n(InsetsAnimationControlImpl)" as Control
+participant "App\n(View Tree)" as View
+
+autonumber
+
+== 控制权移交 ==
+ISC -> ISP: updateControlForTarget(target)
+ISP -> ISP: WindowContainer.startAnimation(...)\nANIMATION_TYPE_INSETS_CONTROL
+ISP -> ISP: 创建 InsetsSourceControl
+WS -> VRI: IWindow.insetsControlChanged(state, controls)
+VRI -> IC: onStateChanged(state)\nonControlsChanged(controls)
+
+== IME 请求显示 ==
+... IMMS / WMS ...
+ISP -> WS: target.showInsets(Type.ime(), true)
+WS -> VRI: showInsets(Type.ime(), true)
+VRI -> IC: InsetsController.show(..., fromIme=true)
+IC -> IC: applyAnimation()\ncontrolAnimationUnchecked(...)
+IC -> Control: new InsetsAnimationControlImpl(...)
+IC -> Listener: onReady(controller)
+Listener -> Listener: ValueAnimator.start()
+
+== 每一帧 ==
+loop onAnimationUpdate
+    Listener -> Control: setInsetsAndAlpha(...)
+    Control -> Control: applyChangeInsets()
+    Control -> IC: applySurfaceParams(leash matrix/alpha/visibility)
+    IC -> View: dispatchWindowInsetsAnimationProgress(...)
+end
+
+== 结束 ==
+Control -> IC: notifyFinished(shown)
+IC -> IC: showDirectly()/hideDirectly()
+IC -> VRI: updateRequestedVisibilities(...)
+VRI -> Session: IWindowSession.updateRequestedVisibilities(...)
+... 当 control target 变化或被置空 ...
+ISP -> ISP: cancelAnimation()
+ISP -> ISP: onAnimationCancelled()\n清理 mControl / mControlTarget
+@enduml

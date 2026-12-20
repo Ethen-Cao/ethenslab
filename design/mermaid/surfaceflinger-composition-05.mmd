@@ -1,0 +1,106 @@
+classDiagram
+    direction TD
+
+    %% ==========================================
+    %% 1. Top Level: HWComposer
+    %% ==========================================
+    class HWComposer {
+        - mDisplayData : map~HalDisplayId, DisplayData~
+        + getDeviceCompositionChanges() : void
+    }
+
+    class DisplayData {
+        - port : int
+        - hwcDisplay : unique_ptr~HWC2::Display~
+    }
+
+    %% ==========================================
+    %% 2. Abstraction Layer (HWC2)
+    %% ==========================================
+    %% 使用 ID["Label"] 语法处理特殊字符
+    class HWC2_Display["HWC2::Display"] {
+        <<Interface>>
+    }
+
+    class HWC2_impl_Display["HWC2::impl::Display"] {
+        - mComposer : Hwc2::Composer&
+        + presentOrValidate() : void
+    }
+
+    class Hwc2_Composer["Hwc2::Composer"] {
+        <<Interface>>
+    }
+
+    %% ==========================================
+    %% 3. Implementation Layer (AIDL)
+    %% ==========================================
+    class AidlComposer["Hwc2::AidlComposer"] {
+        - mAidlComposer
+        - mAidlComposerClient
+        - mAidlComposerCallback
+        + executeCommands() : void
+        + presentOrValidateDisplay() : void
+    }
+
+    %% ==========================================
+    %% 4. Command Processing (Writer/Reader)
+    %% ==========================================
+    class ComposerClientWriter {
+        - mDisplayCommand : optional~DisplayCommand~
+        - mLayerCommand : optional~LayerCommand~
+        - mCommands : vector~DisplayCommand~
+        - mDisplay : int
+        + presentOrValidateDisplay() : void
+        + setDisplayBrightness() : void
+    }
+
+    class ComposerClientReader {
+        - mErrors : vector~CommandError~
+        - mReturnData : map~int64_t, ReturnData~
+        + parse(results) : void
+    }
+
+    %% ==========================================
+    %% 5. AIDL Interfaces (Bottom Leaves)
+    %% ==========================================
+    class AidlComposerInterface {
+        <<AidlInterface>>
+    }
+    
+    class AidlComposerClient {
+        <<AidlInterface>>
+        + executeCommands() : void
+    }
+
+    class AidlComposerCallbackWrapper {
+        <<Callback>>
+    }
+
+    %% ==========================================
+    %% Relationships
+    %% ==========================================
+
+    %% 1. HWComposer holds DisplayData
+    HWComposer *-- DisplayData
+
+    %% 2. DisplayData holds HWC2::Display
+    DisplayData *-- HWC2_Display
+
+    %% 3. HWC2::impl::Display implements HWC2::Display
+    HWC2_Display <|-- HWC2_impl_Display
+
+    %% 4. impl::Display uses Composer
+    HWC2_impl_Display --> Hwc2_Composer
+
+    %% 5. AidlComposer implements Composer
+    Hwc2_Composer <|-- AidlComposer
+
+    %% 6. AidlComposer Aggregates Writer & Reader (Key to command buffer)
+    AidlComposer o-- ComposerClientWriter : Map<DisplayId>
+    AidlComposer o-- ComposerClientReader : Map<DisplayId>
+
+    %% 7. AidlComposer holds AIDL Proxies
+    AidlComposer --> AidlComposerInterface : - mAidlComposer
+    AidlComposer --> AidlComposerClient : - mAidlComposerClient
+    AidlComposer --> AidlComposerCallbackWrapper : - mAidlComposerCallback
+

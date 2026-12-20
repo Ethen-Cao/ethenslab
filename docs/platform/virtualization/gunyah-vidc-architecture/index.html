@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SA8397 Gunyah 的 VIDC 编解码架构 · 智能座舱工程知识库</title>
+<meta name="description" content="以 SA8397 为例，说明 Android Codec2 与 Linux 主机如何协作创建编解码会话、交换缓冲区并处理异步完成。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/virtualization/gunyah-vidc-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details" open>
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+  <details class="nav-details">
+    <summary aria-label="Gunyah VMM 服务子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-boot-lifecycle/">VMM 虚拟机启动与生命周期管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-service-architecture/">VMM Service 架构总览</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-service-configuration/">VMM Service 配置机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/vmm/#kb-hub-children"
+       aria-label="查看Gunyah VMM 服务全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-vidc-architecture/" aria-current="page">SA8397 Gunyah 的 VIDC 编解码架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-virtio-blk/">Gunyah Virtio-blk 虚拟块设备机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/hab-communication-mechanism/">HAB 通信机制与原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/qnx-hypervisor-net/">QNX-Android IVI 架构中的 virtio-net 通信</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/sa8397-hab-service-development/">SA8397 HAB 通信机制与服务开发</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#架构总览">架构总览</a>
+</li>
+<li>
+  <a href="#android-编解码调用链">Android 编解码调用链</a>
+  <ul><li>
+  <a href="#应用入口与进程边界">应用入口与进程边界</a>
+</li>
+<li>
+  <a href="#codec2-与-v4l2-的任务转换">Codec2 与 V4L2 的任务转换</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#pvm-服务与用户态驱动">PVM 服务与用户态驱动</a>
+  <ul><li>
+  <a href="#客户端与服务端">客户端与服务端</a>
+</li>
+<li>
+  <a href="#用户态硬件访问">用户态硬件访问</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#跨-vm-会话管理与-hfi-通路">跨 VM 会话管理与 HFI 通路</a>
+  <ul><li>
+  <a href="#会话管理">会话管理</a>
+</li>
+<li>
+  <a href="#每-vm-的固件队列">每 VM 的固件队列</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#缓冲区与异步完成">缓冲区与异步完成</a>
+</li>
+<li>
+  <a href="#故障通知与恢复">故障通知与恢复</a>
+</li>
+<li>
+  <a href="#关键实现位置">关键实现位置</a>
+  <ul><li>
+  <a href="#android-框架与-hal">Android 框架与 HAL</a>
+</li>
+<li>
+  <a href="#gvm-内核">GVM 内核</a>
+</li>
+<li>
+  <a href="#pvm-服务">PVM 服务</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/virtualization/gunyah-vidc-architecture/">SA8397 Gunyah 的 VIDC 编解码架构</a>
+      </nav>
+
+      <h1 id="sa8397-gunyah-的-vidc-编解码架构" class="doc-title">SA8397 Gunyah 的 VIDC 编解码架构</h1>
+        <p class="doc-lead">以 SA8397 为例，说明 Android Codec2 与 Linux 主机如何协作创建编解码会话、交换缓冲区并处理异步完成。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台实现</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-10-13</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>Qualcomm SA8397 平台的 VIDC 子系统采用硬件虚拟化编解码架构：Linux PVM 管理物理 VPU 的公共资源、固件和跨 VM 会话，Android GVM 通过 Codec2 与本地 VIDC 内核驱动使用编解码能力。Guest 注册与会话创建经过跨 VM 后端，正常运行期间的 HFI 命令和响应由各 VM 的队列直接与固件交互，码流与图像数据由 VPU 通过 DMA 访问。</p>
+<p>以下内容对应 BSP 标识为 <code>sa8797</code> 的 Android GVM 与 Linux PVM 实现，主要说明非安全视频通路。安全解码的内存授权、固件认证和显示保护不在本节范围内。</p>
+<h2 id="架构总览">架构总览</h2>
+<p><img src="/ethenslab/assets/diagrams/gunyah-vidc-architecture.png" alt="VIDC 跨虚拟机编解码架构" /></p>
+<p>组件填色表示代码来源：绿色为 Android 原生与 AOSP 实现，黄色为 Qualcomm 平台实现；第三方应用与库、通用 Linux 接口、硬件及内存资源保持中性色。进程和层级容器表示部署归属，连线颜色表示调用、数据和事件等关系。</p>
+<p>图中 Application、Java API Framework 和 Native 表示 Android 逻辑分层；其中的客户端库均可运行在同一个应用进程内。<code>media.hwcodec</code>、<code>media.swcodec</code>、PVM <code>videoCore</code> 和 <code>hyp_video_be</code> 分别具有独立的进程边界。<code>MediaCode App</code> 是应用的匿名示例，<code>libpag.so</code> 表示其 Native 解码入口。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>部署位置</th>
+<th>主要组件</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android 应用进程</td>
+<td>Java MediaCodec、JNI、NDK、MediaCodec、CCodec、Codec2Client</td>
+<td>管理 API 状态、选择编解码组件、提交任务并接收回调</td>
+</tr>
+<tr>
+<td>Android 硬件编解码服务</td>
+<td><code>media.hwcodec</code>、QTI Codec2 库</td>
+<td>实现硬件 Codec2 组件，将请求转换为 V4L2 操作</td>
+</tr>
+<tr>
+<td>Android 内核</td>
+<td><code>msm_vidc</code>、<code>msm_virtio_video</code>、<code>venus_hfi</code></td>
+<td>管理 Guest 会话、缓冲区、HFI 队列及中断</td>
+</tr>
+<tr>
+<td>PVM 本地客户端</td>
+<td><code>v4q_be_server</code>、<code>libvidc_client.so</code></td>
+<td>使用 PVM 原生编解码接口</td>
+</tr>
+<tr>
+<td>PVM 跨 VM 后端</td>
+<td><code>hyp_video_be</code></td>
+<td>将 Guest 会话管理请求接入 PVM VIDC 服务，并转发事件</td>
+</tr>
+<tr>
+<td>PVM 编解码服务</td>
+<td><code>videoCore</code>、VIDC Client Server、<code>libvidc.so</code></td>
+<td>管理本地与 Guest 会话、固件、设备状态及公共硬件资源</td>
+</tr>
+<tr>
+<td>PVM 内核接口</td>
+<td>VFIO、KIUMD</td>
+<td>为用户态驱动提供设备访问、中断及内存映射能力</td>
+</tr>
+<tr>
+<td>共享硬件</td>
+<td>Iris36 VPU、视频固件、DMA 缓冲区</td>
+<td>执行编解码任务，访问码流和图像内存</td>
+</tr>
+</tbody>
+</table></div>
+<p>Gunyah 提供 VM 隔离及资源授权基础。图中的编解码协议、会话状态机与 HFI 处理由 Qualcomm 平台软件和视频固件实现；<code>qcrosvm</code> 是 PVM 中承载 Guest 的用户态 VMM，不属于逐帧编解码处理链。</p>
+<h2 id="android-编解码调用链">Android 编解码调用链</h2>
+<h3 id="应用入口与进程边界">应用入口与进程边界</h3>
+<p>应用可通过 Java API 或 NDK API 创建 MediaCodec，两种入口汇合至应用进程内的 Native MediaCodec：</p>
+<pre><code class="language-text">Java android.media.MediaCodec
+  → libmedia_jni.so / JMediaCodec
+  → Native MediaCodec
+
+libpag.so
+  → libmediandk.so / AMediaCodec
+  → Native MediaCodec
+</code></pre>
+<p>NDK MediaCodec 是 <code>libmediandk.so</code> 提供的 API 封装，不是独立服务。Native MediaCodec 根据组件名称选择实现；当前 <code>c2.*</code> 路径使用 <code>CCodec</code>，后者通过 <code>Codec2Client</code> 获取组件存储服务并创建组件。</p>
+<pre><code class="language-text">应用进程
+  MediaCodec → CCodec → Codec2Client
+                         │ AIDL Binder
+                         ▼
+media.hwcodec
+  libcodec2_aidl.so → libqcodec2_core.so → libqcodec2_v4l2codec.so
+                                                   │ open / ioctl / poll
+                                                   ▼
+GVM 内核
+  /dev/video32 或 /dev/video33 → msm_vidc / msm_video.ko
+</code></pre>
+<p>QTI 硬件服务运行名为 <code>media.hwcodec</code>，启动文件为 <code>vendor.qti.media.c2@1.0-service</code>，VINTF 声明的 AIDL 实例为 <code>android.hardware.media.c2.IComponentStore/default</code>。</p>
+<p>硬件组件与软件组件分别由不同服务承载：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>服务进程</th>
+<th>AIDL 实例</th>
+<th>执行方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>media.hwcodec</code></td>
+<td><code>IComponentStore/default</code></td>
+<td>QTI 硬件组件，经 V4L2 使用 VIDC/VPU</td>
+</tr>
+<tr>
+<td><code>media.swcodec</code></td>
+<td><code>IComponentStore/software</code></td>
+<td>AOSP 软件组件，在 CPU 上执行相应编解码算法</td>
+</tr>
+</tbody>
+</table></div>
+<p>服务选择取决于组件选择和服务发现。软件组件的存在不表示硬件故障后必然自动切换至软件解码。</p>
+<h3 id="codec2-与-v4l2-的任务转换">Codec2 与 V4L2 的任务转换</h3>
+<p><code>CCodec</code> 将 MediaCodec 操作适配为 Codec2 的组件生命周期、参数配置和工作任务。<code>Codec2Client</code> 跨 Binder 提交任务；服务端 AIDL 适配器将请求交给内部 <code>C2Component</code>，任务完成后再通过工作完成回调返回客户端。</p>
+<p>QTI Codec2 实现进一步管理输入输出缓冲区、驱动参数以及 V4L2 队列。当前驱动注册 <code>/dev/video32</code> 为解码入口、<code>/dev/video33</code> 为编码入口；<code>msm_vidc</code> 和 <code>venus_hfi</code> 编入 <code>msm_video.ko</code>，两者不是按图中 Block 数量划分的独立内核模块。</p>
+<p>在解码场景中，V4L2 <code>OUTPUT</code> 队列接收压缩码流，<code>CAPTURE</code> 队列承载解码图像；编码场景则由 <code>OUTPUT</code> 接收原始图像、<code>CAPTURE</code> 返回压缩码流。<code>QBUF</code> 提交缓冲区，<code>DQBUF</code> 返回已完成缓冲区，<code>poll</code> 用于等待可用数据或事件。</p>
+<h2 id="pvm-服务与用户态驱动">PVM 服务与用户态驱动</h2>
+<h3 id="客户端与服务端">客户端与服务端</h3>
+<p><code>video-driver.service</code> 在 PVM 启动 <code>/usr/bin/videoCore</code>。该进程包含 VIDC Client Server 和 <code>libvidc.so</code>：前者处理客户端连接及请求，后者实现设备、会话、固件协议和平台适配。</p>
+<p>PVM 本地客户端在自身进程中加载 <code>libvidc_client.so</code>，调用 <code>device_open()</code>、<code>device_ioctl()</code> 和 <code>device_close()</code>。这些函数通过 POSIX 消息队列与 <code>videoCore</code> 通信；服务端按客户端建立处理上下文，调用内部 VIDC API，并分别返回操作结果和异步事件。命令应答与编解码完成回调具有不同语义，接口返回成功不等于对应帧已完成。</p>
+<p><code>v4q_be_server</code> 是本地客户端示例，可使用 VIDC 解码压缩视频源。<code>hyp_video_be</code> 则是 Guest 会话管理的独立后端进程，同样通过客户端接口接入 <code>videoCore</code>。因此，本地业务客户端与跨 VM 后端共享底层 VIDC 设备服务，但不属于同一进程。</p>
+<h3 id="用户态硬件访问">用户态硬件访问</h3>
+<p><code>libvidc.so</code> 中的会话管理层维护客户端和 VM 归属，Venus HFI 层组织固件命令与响应，Iris36 平台层处理硬件寄存器、电源及 Linux 适配。PVM 编解码驱动的主要逻辑位于用户态服务内，内核提供其所需的访问机制。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>接口</th>
+<th>在 VIDC 中的作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>VFIO</td>
+<td>设备与 MMIO 访问、中断接入及关联的 IOMMU 管理</td>
+</tr>
+<tr>
+<td>KIUMD</td>
+<td>DMA-BUF 的设备映射、映射解除及相关内存操作</td>
+</tr>
+<tr>
+<td>DMA-BUF</td>
+<td>以文件描述符标识可共享的缓冲区</td>
+</tr>
+<tr>
+<td>SMMU</td>
+<td>将设备可见的 IOVA 映射至实际内存，并按上下文限制访问</td>
+</tr>
+</tbody>
+</table></div>
+<p>这些机制服务于寄存器、通知和内存访问，视频内容仍由 VPU 的 DMA 数据通路读取或写入。</p>
+<h2 id="跨-vm-会话管理与-hfi-通路">跨 VM 会话管理与 HFI 通路</h2>
+<h3 id="会话管理">会话管理</h3>
+<p>GVM <code>msm_vidc</code> 保留 V4L2 驱动接口，并通过 <code>msm_virtio_video</code> 发起需要 PVM 协调的操作。<code>virtio-video</code> 在此表示管理协议，跨域消息通过 HAB 传输，由 PVM <code>hyp_video_be</code> 接收并接入 <code>videoCore</code>。</p>
+<p>跨 VM 管理包括 Guest 设备与 VM 上下文的打开和关闭、会话创建、暂停与恢复以及错误通知。正常的单个 Guest 会话关闭通过 <code>HFI_CMD_CLOSE</code> 交给固件，PVM 根据固件通知清理其会话上下文；该过程与管理协议中的 <code>CLOSE_GVM</code> 不同。</p>
+<p>PVM 负责公共硬件状态，Guest 则维护本地 V4L2 实例和运行状态。硬件虚拟化模式下，GVM 初始化自身 HFI 队列，但跳过本地固件加载和启动，由 PVM 负责公共固件生命周期。</p>
+<h3 id="每-vm-的固件队列">每 VM 的固件队列</h3>
+<p>HFI（Host Firmware Interface）定义主机侧驱动与视频固件的通信格式。当前配置为 PVM 和 Android GVM 分别设置 VM0、VM1 队列；队列按 VM 组织，队列中的会话标识进一步区分具体编解码实例。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>队列</th>
+<th>写入方</th>
+<th>读取方</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CMDQ</td>
+<td>对应 VM 的驱动</td>
+<td>视频固件</td>
+<td>会话命令、参数及缓冲区描述</td>
+</tr>
+<tr>
+<td>MSGQ</td>
+<td>视频固件</td>
+<td>对应 VM 的驱动</td>
+<td>命令响应、缓冲区完成与错误事件</td>
+</tr>
+<tr>
+<td>DBGQ</td>
+<td>视频固件</td>
+<td>主机侧驱动，取决于平台实现</td>
+<td>调试消息</td>
+</tr>
+</tbody>
+</table></div>
+<p>GVM 分配并映射自己的 HFI 队列内存；PVM 在启动固件前，依据平台配置设置各 VM 的固件可见队列地址及大小。队列地址属于设备地址域，不能直接等同于 CPU 物理地址。Guest 实际映射与 PVM 登记的队列窗口必须一致，该配置并非通过 HAB 动态传递队列地址。</p>
+<p>正常运行时，GVM <code>venus_hfi</code> 将命令写入 Guest CMDQ，更新队列索引，并在需要时通过 MMIO 通知固件。固件处理命令后写入 Guest MSGQ，驱动在中断处理路径读取响应，完成缓冲区或会话事件。PVM 本地任务通过自己的 HFI 队列执行相同类型的交互。</p>
+<p>当前 GVM 硬件虚拟化实现的中断处理跳过本地 DBGQ 清理，稳态响应主要通过 MSGQ 返回。DBGQ 的处理方式不能直接从非虚拟化驱动推及当前 Guest。</p>
+<p>HFI 队列保存命令和描述信息，码流及像素数据位于独立缓冲区中。因而，Guest 逐帧任务不需要经 <code>hyp_video_be</code> 和 <code>videoCore</code> 用户态逐项转发，HAB 消息也不代表完整图像在该通道中复制。固件依据各 VM 的队列和会话状态使用同一物理 VPU；具体调度策略属于固件实现。</p>
+<h2 id="缓冲区与异步完成">缓冲区与异步完成</h2>
+<p>DMA-BUF 文件描述符标识共享内存对象；CPU 虚拟地址用于软件访问，IOVA 则是 VPU 使用的设备地址。CPU 虚拟地址与 IOVA 属于不同地址域，缓冲区所有权和映射生命周期也需分别管理。GVM 驱动将 DMA-BUF 映射至适用的 SMMU 上下文后，HFI 命令以设备地址及长度等字段描述缓冲区。</p>
+<p>PVM 原生客户端使用的图像和码流同样存放在 DMA-BUF 中。<code>videoCore</code> 按客户端的 PID 和文件描述符导入缓冲区，并建立 VPU 所需的设备映射；POSIX 消息队列传递控制信息和缓冲区元数据。PVM 与 GVM 分别管理各自的缓冲区集合，图中的缓冲区区域不表示两侧业务共用同一个池。</p>
+<p>V4L2 的 DMA-BUF 模式通过文件描述符导入缓冲区，并使用 <code>QBUF</code>、<code>DQBUF</code> 和流控制接口管理使用过程。这一机制定义了驱动与缓冲区之间的接口，不保证应用的整个视频链路没有复制。<a href="https://docs.kernel.org/userspace-api/media/v4l/dmabuf.html">Linux V4L2 DMA-BUF 文档</a></p>
+<p>一次硬件解码任务的主要过程如下：</p>
+<ol>
+<li>应用提交压缩码流；Codec2 组件准备码流缓冲区和可用的输出图像缓冲区。</li>
+<li>GVM 驱动映射缓冲区，并向 CMDQ 提交包含会话标识和设备地址的 HFI 命令。</li>
+<li>固件控制 VPU 读取码流、执行解码并写入输出图像。</li>
+<li>固件写入完成响应；GVM 驱动读取 MSGQ，更新缓冲区状态并唤醒等待方。</li>
+<li>QTI Codec2 接收 V4L2 完成结果，经工作完成回调交还应用；硬件及后续消费者结束使用并满足同步条件后，缓冲区才能复用。</li>
+</ol>
+<p>MediaCodec 的创建、配置和启动属于生命周期操作，输出缓冲区返回才表示相应处理结果可用。使用 Surface 输出时，图像通过原生缓冲区交付消费者；ByteBuffer 模式、码流准备和后处理仍可能引入 CPU 复制。<a href="https://developer.android.google.cn/reference/android/media/MediaCodec">Android MediaCodec 文档</a></p>
+<p>调用成功、命令提交、固件应答和业务帧消费是不同阶段。缓冲区仍由硬件或消费者持有时，提前复用、解除映射或释放可能破坏后续处理；超时处理也必须同步收敛任务、回调和缓冲区的生命周期。</p>
+<h2 id="故障通知与恢复">故障通知与恢复</h2>
+<p>PVM 将公共 VIDC 设备判定为 fatal 时，错误处理路径先记录状态并通知 Guest 和本地客户端，再启动异步设备清理与复位。设备错误、固件响应超时等均可能进入该路径。</p>
+<p><code>GVM_SSR</code> 载荷区分设备不可用与驱动不可用：设备状态位按设备编号组织，driver-down 使用独立标志；HAB 断连也可在 Guest 侧合成 driver-down 事件。GVM 收到 SSR 后强制反初始化设备并将实例置为错误状态，driver-down 还会关闭 Guest 管理通道。因此，SSR 事件不能直接等同于物理硬件故障，也不能按载荷位值识别某个应用或会话。</p>
+<p><code>GVM_SSR</code> 表示故障状态传播，不表示固件已重载，也不表示应用会话已经恢复。恢复需要依次满足公共设备和固件可用、VM 队列重新就绪、会话及缓冲区状态重建、业务重新提交并获得有效输出等条件。PVM 和 GVM 共享物理 VPU，因此公共设备故障可以同时影响两侧业务，而各客户端的重建进度可能不同。</p>
+<p>故障定位应覆盖三个边界：应用到 Codec2 服务的 Binder 调用、Guest 到 PVM 的会话管理，以及驱动到固件的 HFI 交互。Binder 未返回只能确定客户端等待服务响应；HFI 超时只能确定相应固件响应未及时完成。进一步归因需要结合服务端线程栈、两侧驱动状态、HAB 事件和固件记录。</p>
+<h2 id="关键实现位置">关键实现位置</h2>
+<p>下列路径均相对于工程代码根目录，标识当前实现中的入口和边界。QTI Codec2 核心、<code>hyp_video_be</code> 和视频固件的部分实现以预编译形式交付，其内部线程、锁和调度策略应以对应版本的源码或符号为准。</p>
+<h3 id="android-框架与-hal">Android 框架与 HAL</h3>
+<ul>
+<li><code>qssi/frameworks/base/media/jni/android_media_MediaCodec.cpp</code>：<code>JMediaCodec</code> 和 Java 到 Native 的调用入口。</li>
+<li><code>qssi/frameworks/av/media/ndk/NdkMediaCodec.cpp</code>：<code>AMediaCodec</code> 的 Native 封装。</li>
+<li><code>qssi/frameworks/av/media/libstagefright/MediaCodec.cpp</code>：Native 生命周期和 CodecBase 选择。</li>
+<li><code>qssi/frameworks/av/media/codec2/sfplugin/CCodec.cpp</code>：Codec2 组件创建及 MediaCodec 适配。</li>
+<li><code>qssi/frameworks/av/media/codec2/hal/client/client.cpp</code>：组件存储服务发现、组件调用和完成回调。</li>
+<li><code>qssi/frameworks/av/media/codec2/hal/aidl/Component.cpp</code>：AIDL 请求到内部 <code>C2Component</code> 的服务端适配。</li>
+<li><code>vendor/vendor/qcom/proprietary/prebuilt_HY11/target/product/gen5_gvm/vendor/etc/vintf/manifest/c2_manifest_vendor_aidl.xml</code>：QTI Codec2 AIDL 服务实例声明。</li>
+</ul>
+<h3 id="gvm-内核">GVM 内核</h3>
+<p>源码根目录为 <code>vendor/vendor/qcom/opensource/video-driver/</code>：</p>
+<ul>
+<li><code>driver/vidc/src/msm_vidc_probe.c</code>、<code>msm_vidc_v4l2.c</code>：设备注册与 V4L2 接口。</li>
+<li><code>driver/vidc/src/msm_vidc_driver.c</code>：Guest 会话与设备错误处理。</li>
+<li><code>driver/vidc/src/venus_hfi.c</code>、<code>venus_hfi_queue.c</code>：HFI 队列初始化、命令提交和固件交互。</li>
+<li><code>driver/vidc/src/msm_vidc_memory.c</code>：DMA-BUF 导入和设备地址映射。</li>
+</ul>
+<p>跨 VM 前端位于 <code>vendor/vendor/qcom/opensource/virtio-video/driver/</code>，其中 <code>virtio_video_msm_hab.c</code> 实现 HAB 命令和事件通道，<code>virtio_video_msm_hw_virt.c</code> 实现硬件虚拟化管理操作。</p>
+<h3 id="pvm-服务">PVM 服务</h3>
+<p>源码根目录为 <code>linux/apps/apps_proc/vendor/qcom/proprietary/video-driver/</code>：</p>
+<ul>
+<li><code>video-driver.service</code>：<code>videoCore</code> 的 PVM 服务启动定义。</li>
+<li><code>client-server/client/vidc_client.c</code>：客户端请求、应答及异步事件接口。</li>
+<li><code>client-server/server/vidc_server.c</code>：客户端上下文、消息处理与服务端分派。</li>
+<li><code>drivers/codec/vidc/src/vidc_api.c</code>、<code>vidc_session.c</code>、<code>vidc_vm.c</code>：设备、会话和 VM 管理。</li>
+<li><code>drivers/codec/vidc/src/vidc_hfi.c</code>、<code>vidc_hfi_interrupt_handler.c</code>：HFI 命令和响应处理。</li>
+<li><code>drivers/codec/platform/iris36/</code>：Iris36 硬件平台实现。</li>
+<li><code>drivers/codec/os/lv/vidc_os_buffer_lv.c</code>、<code>vidc_os_smmu_lv.c</code>：PVM 缓冲区导入和 SMMU 适配。</li>
+</ul>
+<p>跨 VM 后端的构建入口为 <code>linux/apps/apps_proc/layers/meta-qti-automotive-prop/recipes-multimedia/hyp-video/hyp-video-be_git.bb</code>；同级 <code>video-driver/video-driver_git.bb</code> 负责 PVM VIDC 服务及平台配置的安装。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

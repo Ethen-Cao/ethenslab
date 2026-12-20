@@ -1,1 +1,0 @@
-../../tools/logcat/logcat.bash

@@ -1,0 +1,82 @@
+@startuml
+!theme plain
+
+participant "App Process\n(JVM)" as App
+participant "RuntimeInit" as RI
+participant "ActivityManagerService\n(AMS)" as AMS
+participant "AppErrors" as AE
+participant "DropBoxManagerService" as DBMS
+participant "Statsd\n(Native Daemon)" as Statsd
+
+== 阶段 1: 异常捕获与堆栈提取 (App 进程) ==
+
+App -> App : 抛出 Exception
+note right: JVM 自动填充 Throwable 对象的 backtrace (Native 栈帧)
+
+App -> RI : dispatchUncaughtException(e)
+activate RI
+
+RI -> RI : LoggingHandler.uncaughtException(e)
+RI -> RI : logUncaught(..., e)
+note right: 首次提取堆栈：调用 e.printStackTrace() \n将内存堆栈转换为 String 输出至 Logcat
+
+RI -> RI : new ParcelableCrashInfo(e)
+note right: 堆栈封装：将 Throwable 序列化为 \nCrashInfo 字符串，准备跨进程传输
+
+RI -> AMS : handleApplicationCrash(token, crashInfo)
+activate AMS
+
+== 阶段 2: 系统级状态记录与统计 (system_server) ==
+
+AMS -> AMS : handleApplicationCrashInner()
+
+group 增量统计 (Incremental Metrics)
+    AMS -> AMS : 检查是否为 Incremental package
+end
+
+group 与 Statsd 交互 (FrameworkStatsLog)
+    AMS -> Statsd : FrameworkStatsLog.write(APP_CRASH_OCCURRED, ...)
+    note right: 包含 crashInfo 中的 Exception Name
+end
+
+group 持久化记录 (DropBox)
+    AMS -> DBMS : addErrorToDropBox(..., crashInfo)
+    activate DBMS
+    DBMS -> DBMS : 异步启动 Worker Thread
+    DBMS -> DBMS : 堆栈落盘：将 crashInfo.stackTrace \n与其他 Header 信息拼接并写入 \n/data/system/dropbox/ 压缩文件
+    DBMS --> AMS : 返回
+    deactivate DBMS
+end
+
+== 阶段 3: 策略决策与 UI 处理 (AppErrors) ==
+
+AMS -> AE : crashApplication(r, crashInfo)
+activate AE
+
+AE -> AE : noteAppKill()
+note right: 将堆栈摘要存入 AppExitInfoManager
+
+AE -> AE : handleAppCrashLSPB()
+
+alt 达到崩溃上限 (Bad Process)
+    AE -> AE : markBadProcess(..., stackTrace)
+    note right: 持久化 Bad 状态：将堆栈存入 mBadProcesses 内存映射
+    AE -> AMS : removeProcessLocked()
+else 允许显示 UI
+    AE -> AMS : 发送 SHOW_ERROR_UI_MSG
+    AMS -> AE : AppErrorDialog.show(data)
+    note right: 对话框中的“显示详情”即展示 crashInfo.stackTrace
+end
+
+AE --> AMS : 返回结果
+deactivate AE
+
+== 阶段 4: 最终清理与自杀 (App 进程) ==
+
+AMS --> RI : 处理完毕 (Binder 返回)
+deactivate AMS
+
+RI -> RI : Process.killProcess(myPid)
+RI -> RI : System.exit(10)
+deactivate RI
+@enduml

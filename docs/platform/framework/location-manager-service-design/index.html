@@ -1,0 +1,1173 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android LocationManagerService 分层设计与数据流 · 智能座舱工程知识库</title>
+<meta name="description" content="根据 AOSP 源码追踪定位请求、权限校验、Provider 选择和结果分发，区分定位服务与 GNSS 组件的职责。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/framework/location-manager-service-design/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details" open>
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+  <details class="nav-details">
+    <summary aria-label="输入与输入法子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/android-window-focus-and-ime-disconnect/">Android 悬浮窗抢占焦点与输入法连接断开</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/input/input-channel/">Android InputChannel 原理与生命周期详解</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/input/input-method-manager-service/">Android 输入法管理服务与多屏输入</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/input/#kb-hub-children"
+       aria-label="查看输入与输入法全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+  <details class="nav-details">
+    <summary aria-label="窗口与任务子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/window/activity-pip/">Android Activity 启动时进入画中画的流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/activity-reparent/">Android Activity 跨屏迁移与生命周期</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/insets-animation-flow/">Android WindowInsets 动画与输入法联动</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/window/#kb-hub-children"
+       aria-label="查看窗口与任务全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/android-sensor-service/">Android 13 SensorService 控制与采样数据路径</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/android-theme/">Android 主题加载与属性查找</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/location-manager-service-design/" aria-current="page">Android LocationManagerService 分层设计与数据流</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/packagemanagerservice-quickstart/">PackageManagerService 快速上手：从源码结构到客制化调试</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/visualquerydetector/">VisualQueryDetector 与注视唤醒</a>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/wmshell/">WMShell 架构与源码导读</a>
+  <details class="nav-details">
+    <summary aria-label="WMShell 架构与源码导读子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/wmshell/splitscreen-wmshell/">WMShell 分屏控制器时序与调试</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/wmshell/taskview/">Android 13 TaskView 实现机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/wmshell/wmshell-architecture/">WMShell 在 Android 窗口架构中的职责</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#一总体架构">一、总体架构</a>
+  <ul><li>
+  <a href="#已读取的关键源文件">已读取的关键源文件</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#二分层设计">二、分层设计</a>
+  <ul><li>
+  <a href="#21-locationmanager--公开-api-层">2.1 LocationManager — 公开 API 层</a>
+</li>
+<li>
+  <a href="#22-locationmanagerservice--门面层-binder-入口">2.2 LocationManagerService — 门面层 (Binder 入口)</a>
+</li>
+<li>
+  <a href="#23-locationprovidermanager--多路复用层">2.3 LocationProviderManager — 多路复用层</a>
+</li>
+<li>
+  <a href="#24-listenermultiplexer--通用多路复用器">2.4 ListenerMultiplexer — 通用多路复用器</a>
+</li>
+<li>
+  <a href="#25-abstractlocationprovider--provider-抽象基类">2.5 AbstractLocationProvider — Provider 抽象基类</a>
+</li>
+<li>
+  <a href="#26-gnssmanagerservice--gnss-子组件管理">2.6 GnssManagerService — GNSS 子组件管理</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#三核心设计模式总结">三、核心设计模式总结</a>
+</li>
+<li>
+  <a href="#四关键数据流">四、关键数据流</a>
+  <ul><li>
+  <a href="#41-位置数据投递">4.1 位置数据投递</a>
+</li>
+<li>
+  <a href="#42-provider-请求变更">4.2 Provider 请求变更</a>
+</li>
+<li>
+  <a href="#43-aaos-gnss-suspend">4.3 AAOS GNSS Suspend</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#五provider-类型">五、Provider 类型</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/framework/location-manager-service-design/">Android LocationManagerService 分层设计与数据流</a>
+      </nav>
+
+      <h1 id="android-locationmanagerservice-分层设计与数据流" class="doc-title">Android LocationManagerService 分层设计与数据流</h1>
+        <p class="doc-lead">根据 AOSP 源码追踪定位请求、权限校验、Provider 选择和结果分发，区分定位服务与 GNSS 组件的职责。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-12-19</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<blockquote>
+<p>基于 AOSP 源码分析，文件路径相对于 <code>frameworks/base/</code>。</p>
+</blockquote>
+<hr />
+<h2 id="一总体架构">一、总体架构</h2>
+<figure><img src="/ethenslab/platform/framework/images/location-manager-service-design-m01.svg" alt="Android 定位服务从应用接口到 HAL 的分层架构" /><figcaption>图 1　Android 定位服务从应用接口到 HAL 的分层架构</figcaption></figure>
+<h3 id="已读取的关键源文件">已读取的关键源文件</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>文件</th>
+<th>关键类</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>location/java/android/location/LocationManager.java</code></td>
+<td><code>LocationManager</code></td>
+<td>公开 API</td>
+</tr>
+<tr>
+<td><code>services/.../location/LocationManagerService.java</code></td>
+<td><code>LocationManagerService</code></td>
+<td>门面层，Binder 入口</td>
+</tr>
+<tr>
+<td><code>services/.../location/provider/LocationProviderManager.java</code></td>
+<td><code>LocationProviderManager</code></td>
+<td>多路复用器，管理单个 Provider</td>
+</tr>
+<tr>
+<td><code>services/.../location/provider/AbstractLocationProvider.java</code></td>
+<td><code>AbstractLocationProvider</code></td>
+<td>Provider 抽象基类</td>
+</tr>
+<tr>
+<td><code>services/.../location/provider/MockableLocationProvider.java</code></td>
+<td><code>MockableLocationProvider</code></td>
+<td>Mock/Real 代理</td>
+</tr>
+<tr>
+<td><code>services/.../location/gnss/GnssManagerService.java</code></td>
+<td><code>GnssManagerService</code></td>
+<td>GNSS 组件管理</td>
+</tr>
+<tr>
+<td><code>services/.../location/gnss/GnssLocationProvider.java</code></td>
+<td><code>GnssLocationProvider</code></td>
+<td>GPS Provider 实现</td>
+</tr>
+<tr>
+<td><code>services/.../location/listeners/ListenerMultiplexer.java</code></td>
+<td><code>ListenerMultiplexer</code></td>
+<td>通用多路复用器基类</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="二分层设计">二、分层设计</h2>
+<p>系统分为四层，从上到下依次为:</p>
+<pre><code>┌──────────────────────────────────────────────┐
+│  LocationManager (公开 API)                    │  ← App 调用入口
+├──────────────────────────────────────────────┤
+│  LocationManagerService (门面层)               │  ← Binder Stub, 权限 + 路由
+├──────────────────────────────────────────────┤
+│  LocationProviderManager (多路复用层)          │  ← ListenerMultiplexer 子类
+├──────────────────────────────────────────────┤
+│  AbstractLocationProvider (Provider 抽象基类)   │  ← Controller/Provider 模式
+│    └── GnssLocationProvider (GPS 实现)         │
+└──────────────────────────────────────────────┘
+</code></pre>
+<h3 id="21-locationmanager--公开-api-层">2.1 LocationManager — 公开 API 层</h3>
+<p>文件: <code>location/java/android/location/LocationManager.java</code></p>
+<p>对外暴露的核心 API:</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>API</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>requestLocationUpdates(provider, request, executor, listener)</code></td>
+<td>注册位置监听</td>
+</tr>
+<tr>
+<td><code>removeUpdates(listener)</code></td>
+<td>取消监听</td>
+</tr>
+<tr>
+<td><code>getCurrentLocation(provider, ...)</code></td>
+<td>单次位置查询</td>
+</tr>
+<tr>
+<td><code>setAutomotiveGnssSuspended(boolean)</code></td>
+<td>AAOS 专用: 挂起/恢复 GNSS</td>
+</tr>
+<tr>
+<td><code>isLocationEnabled()</code></td>
+<td>检查位置开关状态</td>
+</tr>
+</tbody>
+</table></div>
+<p>每条 API 调用通过 AIDL 跨进程传递到 <code>LocationManagerService</code>。<code>LocationManager</code> 不包含任何业务逻辑，只是薄代理。</p>
+<h3 id="22-locationmanagerservice--门面层-binder-入口">2.2 LocationManagerService — 门面层 (Binder 入口)</h3>
+<p>文件: <code>services/.../location/LocationManagerService.java</code></p>
+<pre><code>class LocationManagerService extends ILocationManager.Stub
+    implements LocationProviderManager.StateChangedListener
+</code></pre>
+<p><strong>职责:</strong></p>
+<ul>
+<li>Binder 入口: 实现 <code>ILocationManager.aidl</code> 定义的所有方法</li>
+<li>权限校验: <code>checkLocationPermission()</code>, <code>checkCallerIsProvider()</code></li>
+<li>Provider 路由: 根据 provider name 找到对应的 <code>LocationProviderManager</code></li>
+<li>生命周期管理: 通过内部 <code>Lifecycle extends SystemService</code> 控制</li>
+</ul>
+<p><strong>核心字段:</strong></p>
+<pre><code class="language-java">// 所有 Provider Manager 的集合
+CopyOnWriteArrayList&lt;LocationProviderManager&gt; mProviderManagers;
+
+// 被动 Provider (接收所有 provider 的位置)
+PassiveLocationProviderManager mPassiveManager;
+
+// GNSS 管理器 (管理 GnssLocationProvider 等子组件)
+GnssManagerService mGnssManagerService;
+</code></pre>
+<p><strong><code>setAutomotiveGnssSuspended()</code> 调用链：</strong></p>
+<pre><code>LocationManager.setAutomotiveGnssSuspended(suspended)
+  → ILocationManager.setAutomotiveGnssSuspended(suspended)  // Binder
+    → LocationManagerService.setAutomotiveGnssSuspended(suspended)
+      → 检查 CONTROL_AUTOMOTIVE_GNSS 权限
+      → 检查 FEATURE_AUTOMOTIVE
+      → mGnssManagerService.setAutomotiveGnssSuspended(suspended)
+        → mGnssLocationProvider.setAutomotiveGnssSuspended(suspended)
+</code></pre>
+<p><strong><code>requestLocationUpdates()</code> 调用链：</strong></p>
+<pre><code>LocationManager.requestLocationUpdates(provider, request, executor, listener)
+  → 创建 LocationListenerTransport(listener, executor)
+  → ILocationManager.registerLocationListener(request, identity, listener)
+    → LocationManagerService.registerLocationListener(...)
+      → 权限校验 + provider 解析
+      → manager.registerLocationRequest(request, identity, permissionLevel, transport)
+</code></pre>
+<h3 id="23-locationprovidermanager--多路复用层">2.3 LocationProviderManager — 多路复用层</h3>
+<p>文件: <code>services/.../location/provider/LocationProviderManager.java</code></p>
+<pre><code>class LocationProviderManager
+    extends ListenerMultiplexer&lt;IBinder, LocationTransport, Registration, ProviderRequest&gt;
+    implements AbstractLocationProvider.Listener
+</code></pre>
+<p><strong>泛型参数:</strong></p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>具体类型</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TKey</code></td>
+<td><code>IBinder</code></td>
+<td>用 Binder 对象唯一标识每个 listener</td>
+</tr>
+<tr>
+<td><code>TListener</code></td>
+<td><code>LocationTransport</code></td>
+<td>向 client 投递位置数据的接口</td>
+</tr>
+<tr>
+<td><code>TRegistration</code></td>
+<td><code>Registration</code></td>
+<td>单个 client 的注册信息</td>
+</tr>
+<tr>
+<td><code>TMergedRegistration</code></td>
+<td><code>ProviderRequest</code></td>
+<td>合并后发给 Provider 的请求</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Registration 子类型：</strong></p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LocationListenerRegistration</code></td>
+<td><code>ILocationListener</code> 回调</td>
+</tr>
+<tr>
+<td><code>LocationPendingIntentRegistration</code></td>
+<td>PendingIntent 回调</td>
+</tr>
+<tr>
+<td><code>GetCurrentLocationRegistration</code></td>
+<td>单次 <code>getCurrentLocation()</code> 请求</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>核心字段:</strong></p>
+<pre><code class="language-java">MockableLocationProvider mProvider;  // 真实或 Mock Provider
+SparseBooleanArray mEnabled;         // 每个 user 的 enable 状态
+SparseArray&lt;Location&gt; mLastLocations; // 每个 user 的最后已知位置
+</code></pre>
+<p><strong>注册流程 (<code>registerLocationRequest</code> → <code>putRegistration</code>):</strong></p>
+<pre><code>registerLocationRequest(request, identity, permissionLevel, listener)
+  ↓
+registerAndHandleIdentity(key, registration)
+  ↓
+putRegistration(key, registration)          // 继承自 ListenerMultiplexer
+  ↓
+  ├── isActive(registration) 检查:         // LocationProviderManager 实现
+  │     - 是否有足够权限
+  │     - 是否在省电模式下
+  │     - 是否为前台/后台
+  │     - 屏幕状态
+  │
+  ├── activeCount: 0→1 → onActive()
+  │   activeCount: 1→0 → onInactive()
+  │
+  └── updateService()
+        ↓
+      mergeRegistrations(activeRegistrations)  // 合并为单个 ProviderRequest
+        ↓
+        - minInterval: 所有 active 请求的最小间隔
+        - quality: 最严格的精度要求
+        - maxUpdateDelay: 最大可接受延迟（用于批量）
+        - lowPower: 是否有 low power 请求
+        - workSource: 所有 client UID
+        ↓
+      setProviderRequest(mergedRequest)         // 发给 Provider
+        ↓
+      mProvider.getController().setRequest(request)  // 进入 AbstractLocationProvider
+</code></pre>
+<h3 id="24-listenermultiplexer--通用多路复用器">2.4 ListenerMultiplexer — 通用多路复用器</h3>
+<p>文件: <code>services/.../location/listeners/ListenerMultiplexer.java</code></p>
+<pre><code>abstract class ListenerMultiplexer&lt;TKey, TListener, TRegistration, TMergedRegistration&gt;
+</code></pre>
+<p><strong>设计意图:</strong> 多个 client 的注册请求合并为单个对底层服务的请求。当 client 集合变化时，自动重新计算合并结果并更新底层服务。</p>
+<p><strong>核心算法 (<code>updateService()</code>):</strong></p>
+<pre><code>updateService():
+  1. 遍历所有 registration，收集 isActive() == true 的
+  2. 如果没有 active:
+       → wasActive → onInactive()
+       → 如果之前有注册 → unregisterWithService()
+  3. 如果有 active:
+       wasInactive → onActive()
+       newMerged = mergeRegistrations(activeRegistrations)
+       if newMerged != oldMerged:
+         if oldMerged == null:
+           registerWithService(newMerged)
+         else:
+           reregisterWithService(oldMerged, newMerged)
+</code></pre>
+<p><strong>子类必须实现的抽象方法:</strong></p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>方法</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>isActive(TRegistration)</code></td>
+<td>判断注册是否应当视为 active</td>
+</tr>
+<tr>
+<td><code>mergeRegistrations(Collection&lt;TRegistration&gt;)</code></td>
+<td>合并所有 active 注册为单个请求</td>
+</tr>
+<tr>
+<td><code>registerWithService(TMergedRegistration)</code></td>
+<td>向底层服务注册</td>
+</tr>
+<tr>
+<td><code>reregisterWithService(old, new)</code></td>
+<td>更新已有注册</td>
+</tr>
+<tr>
+<td><code>unregisterWithService()</code></td>
+<td>取消注册</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Lifecycle 回调顺序:</strong></p>
+<pre><code>onRegister() → registration.onRegister() → onRegistrationAdded()
+  → onActive() → registration.onActive()
+  ...
+  → registration.onInactive() → onInactive()
+  → onRegistrationRemoved() → registration.onUnregister() → onUnregister()
+</code></pre>
+<h3 id="25-abstractlocationprovider--provider-抽象基类">2.5 AbstractLocationProvider — Provider 抽象基类</h3>
+<p>文件: <code>services/.../location/provider/AbstractLocationProvider.java</code></p>
+<pre><code>abstract class AbstractLocationProvider
+</code></pre>
+<h4 id="251-controller--provider-模式">2.5.1 Controller / Provider 模式</h4>
+<p><code>AbstractLocationProvider</code> 使用 Controller/Provider 分离模式:</p>
+<pre><code class="language-java">// 内部 Controller 类 (对外暴露)
+private class Controller implements LocationProviderController {
+    void start()    { mExecutor.execute(() -&gt; onStart()); }
+    void stop()     { mExecutor.execute(() -&gt; onStop()); }
+    void setRequest(ProviderRequest request) {
+        mExecutor.execute(() -&gt; onSetRequest(request));
+    }
+    void flush(Runnable listener) {
+        mExecutor.execute(() -&gt; onFlush(listener));
+    }
+}
+
+// 子类实现的抽象方法 (Provider 行为)
+protected void onStart() {}                        // Provider 启动
+protected void onStop() {}                         // Provider 停止
+protected abstract void onSetRequest(ProviderRequest request);  // 收到新请求
+protected abstract void onFlush(Runnable listener);             // 刷新批量数据
+</code></pre>
+<p>对外部 (LocationProviderManager) 只暴露 <code>Controller</code> 接口 (<code>getController()</code>):</p>
+<ul>
+<li><code>start()</code> — 启动 provider</li>
+<li><code>stop()</code> — 停止 provider</li>
+<li><code>setRequest(ProviderRequest)</code> — 发送合并后的请求</li>
+<li><code>flush(Runnable)</code> — 刷新</li>
+</ul>
+<p>内部 (<code>Provider</code>) 实现抽象方法响应控制指令。</p>
+<h4 id="252-不可变状态管理">2.5.2 不可变状态管理</h4>
+<pre><code class="language-java">// 不可变状态对象
+static final class State {
+    final boolean allowed;                     // 是否允许
+    final ProviderProperties properties;       // Provider 属性
+    final CallerIdentity identity;             // 身份
+    final Set&lt;String&gt; extraAttributionTags;    // 额外属性标签
+}
+
+// 线程安全的内部状态 (AtomicReference)
+private static class InternalState {
+    final Listener listener;
+    final State state;
+}
+
+// Provider 通过 setState() 上报状态变更
+protected void setState(UnaryOperator&lt;State&gt; operator) {
+    // 原子更新 state，变化时回调 listener.onStateChanged()
+}
+</code></pre>
+<h4 id="253-listener-接口">2.5.3 Listener 接口</h4>
+<pre><code class="language-java">interface Listener {
+    void onStateChanged(State oldState, State newState);
+    void onReportLocation(LocationResult locationResult);
+}
+</code></pre>
+<p><code>LocationProviderManager</code> 实现此接口，接收 Provider 的状态变化和位置数据上报。</p>
+<h4 id="254-gnsslocationprovider-实现">2.5.4 GnssLocationProvider 实现</h4>
+<pre><code>class GnssLocationProvider extends AbstractLocationProvider
+    implements GnssNative.BaseCallbacks,
+               GnssNative.LocationCallbacks,
+               GnssNative.SvStatusCallbacks,
+               ...
+</code></pre>
+<p>实现了 <code>GnssNative</code> 定义的近 10 个回调接口，是 GNSS HAL 到 Framework 的主要桥梁。</p>
+<p><strong>关键状态字段:</strong></p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mGpsEnabled</code></td>
+<td>GPS 是否被启用（受 Location Setting + Bypass + AutomotiveSuspend + Shutdown 控制）</td>
+</tr>
+<tr>
+<td><code>mAutomotiveSuspend</code></td>
+<td>AAOS 挂起标记</td>
+</tr>
+<tr>
+<td><code>mStarted</code></td>
+<td>GNSS 引擎是否正在运行（<code>startNavigating()</code> 置 true，<code>stopNavigating()</code> 置 false）</td>
+</tr>
+<tr>
+<td><code>mFixInterval</code></td>
+<td>当前定位间隔 (ms)</td>
+</tr>
+<tr>
+<td><code>mProviderRequest</code></td>
+<td>最新的合并 ProviderRequest</td>
+</tr>
+<tr>
+<td><code>mBatchingEnabled</code></td>
+<td>是否启用批量定位</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong><code>onSetRequest(ProviderRequest)</code> 实现:</strong></p>
+<pre><code class="language-java">public void onSetRequest(ProviderRequest request) {
+    mProviderRequest = request;
+    updateEnabled();      // 第一步：更新 mGpsEnabled
+    updateRequirements(); // 第二步：更新定位参数，必要时调用 startNavigating()
+}
+</code></pre>
+<p><strong><code>updateEnabled()</code> — GPS 启停决策:</strong></p>
+<pre><code>enabled = false
+for each visibleUser:
+    enabled |= isLocationEnabledForUser(user)
+enabled |= (mProviderRequest != null
+         &amp;&amp; mProviderRequest.isActive()
+         &amp;&amp; mProviderRequest.isBypass())   // Bypass (如 ELS/ADAS)
+enabled &amp;= !mAutomotiveSuspend             // AAOS 电源管理挂起
+enabled &amp;= !mShutdown                      // 设备关机
+
+if (enabled == isGpsEnabled()) return;     // 无变化，不操作
+if (enabled) handleEnable(); else handleDisable();
+</code></pre>
+<p><strong><code>updateRequirements()</code> — 定位模式决策:</strong></p>
+<pre><code>if (mProviderRequest.isActive() &amp;&amp; isGpsEnabled()):
+    计算 mFixInterval = mProviderRequest.getIntervalMillis()
+    if (mBatchingEnabled &amp;&amp; batchLength/2 &gt;= batchInterval):
+        stopNavigating(); startBatching(batchLength)
+    else:
+        stopBatching()
+        if (mStarted &amp;&amp; hasScheduling()):
+            setPositionMode(新参数)          // 仅更新参数
+        else if (!mStarted):
+            startNavigating()               // 启动 GNSS 引擎！
+        else:
+            startTimeoutAlarm()             // 启动超时闹钟
+else:
+    stopNavigating(); stopBatching()        // 无 active 请求，停止
+</code></pre>
+<h3 id="26-gnssmanagerservice--gnss-子组件管理">2.6 GnssManagerService — GNSS 子组件管理</h3>
+<p>文件: <code>services/.../location/gnss/GnssManagerService.java</code></p>
+<p>不继承任何特定基类，通过<strong>组合</strong>管理多个 GNSS 子组件:</p>
+<pre><code>GnssManagerService
+  ├── GnssLocationProvider          (GPS 定位引擎)
+  ├── GnssStatusProvider            (GNSS 状态)
+  ├── GnssNmeaProvider              (NMEA 原始数据)
+  ├── GnssMeasurementsProvider      (原始测量值)
+  ├── GnssNavigationMessageProvider (导航电文)
+  ├── GnssAntennaInfoProvider       (天线信息)
+  └── GnssGeofenceProxy             (地理围栏)
+</code></pre>
+<hr />
+<h2 id="三核心设计模式总结">三、核心设计模式总结</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>应用位置</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>门面 (Facade)</strong></td>
+<td><code>LocationManagerService</code></td>
+<td>对外隐藏内部 ProviderManager 复杂度</td>
+</tr>
+<tr>
+<td><strong>多路复用器 (Multiplexer)</strong></td>
+<td><code>LocationProviderManager extends ListenerMultiplexer</code></td>
+<td>多 client → 单 Provider 请求合并</td>
+</tr>
+<tr>
+<td><strong>Controller/Provider</strong></td>
+<td><code>AbstractLocationProvider.Controller</code></td>
+<td>分离控制面和数据面</td>
+</tr>
+<tr>
+<td><strong>不可变状态 (Immutable State)</strong></td>
+<td><code>AbstractLocationProvider.State</code> + <code>AtomicReference</code></td>
+<td>无锁线程安全状态管理</td>
+</tr>
+<tr>
+<td><strong>组合 (Composition)</strong></td>
+<td><code>GnssManagerService</code></td>
+<td>组合多个独立子组件</td>
+</tr>
+<tr>
+<td><strong>代理 (Proxy)</strong></td>
+<td><code>MockableLocationProvider</code></td>
+<td>Mock/Real Provider 切换</td>
+</tr>
+<tr>
+<td><strong>依赖注入 (DI)</strong></td>
+<td><code>Injector</code> 接口</td>
+<td>解耦系统依赖，便于测试</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="四关键数据流">四、关键数据流</h2>
+<h3 id="41-位置数据投递">4.1 位置数据投递</h3>
+<pre><code>GNSS HAL 产生 fix
+  → GnssNative.reportLocation()           // JNI 回调
+    → GnssLocationProvider.handleReportLocation()
+      → AbstractLocationProvider.reportLocation(LocationResult)
+        → Listener.onReportLocation()
+          → LocationProviderManager.onReportLocation()
+            → ListenerMultiplexer.deliverToListeners()
+              → for each active Registration:
+                  Registration.getListener().onLocationChanged(location)
+</code></pre>
+<h3 id="42-provider-请求变更">4.2 Provider 请求变更</h3>
+<pre><code>App: requestLocationUpdates(...)
+  → LocationManagerService.registerLocationListener(...)
+    → LocationProviderManager.registerLocationRequest(...)
+      → putRegistration(key, registration)
+        → updateService()
+          → mergeRegistrations() → ProviderRequest
+          → mProvider.getController().setRequest(merged)
+            → AbstractLocationProvider.onSetRequest(request)
+              → GnssLocationProvider.updateEnabled()
+              → GnssLocationProvider.updateRequirements()
+</code></pre>
+<h3 id="43-aaos-gnss-suspend">4.3 AAOS GNSS Suspend</h3>
+<pre><code>CarLocationService (PowerPolicy 回调)
+  → LocationManager.setAutomotiveGnssSuspended(true/false)
+    → ILocationManager.setAutomotiveGnssSuspended()        // Binder
+      → LocationManagerService.setAutomotiveGnssSuspended()
+        → 权限检查 (CONTROL_AUTOMOTIVE_GNSS + FEATURE_AUTOMOTIVE)
+        → mGnssManagerService.setAutomotiveGnssSuspended()
+          → mGnssLocationProvider.setAutomotiveGnssSuspended()
+            → mAutomotiveSuspend = suspended
+            → mHandler.post(this::updateEnabled)
+              → updateEnabled() 计算 enabled 状态
+              → handleEnable()  / handleDisable()
+</code></pre>
+<hr />
+<h2 id="五provider-类型">五、Provider 类型</h2>
+<p>系统中有五种 Provider Manager，每种管理对应的 Provider:</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>Provider Name</th>
+<th>Manager 类型</th>
+<th>Provider 实现</th>
+<th>数据来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>gps</code></td>
+<td><code>LocationProviderManager</code></td>
+<td><code>GnssLocationProvider</code></td>
+<td>GNSS HAL</td>
+</tr>
+<tr>
+<td><code>network</code></td>
+<td><code>LocationProviderManager</code></td>
+<td>代理 (系统 APK)</td>
+<td>WiFi/基站</td>
+</tr>
+<tr>
+<td><code>fused</code></td>
+<td><code>LocationProviderManager</code></td>
+<td>代理 (系统 APK)</td>
+<td>多源融合</td>
+</tr>
+<tr>
+<td><code>passive</code></td>
+<td><code>PassiveLocationProviderManager</code></td>
+<td><code>PassiveLocationProvider</code></td>
+<td>其他 Provider 透传</td>
+</tr>
+<tr>
+<td><code>gps_hardware</code></td>
+<td><code>LocationProviderManager</code></td>
+<td><code>GnssLocationProvider</code></td>
+<td>GNSS HAL (需 <code>LOCATION_HARDWARE</code> 权限)</td>
+</tr>
+</tbody>
+</table></div>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

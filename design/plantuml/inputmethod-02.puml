@@ -1,0 +1,42 @@
+@startuml
+!theme plain
+
+scale 1024 width
+title 自动显示路径：含 EditableText 的 Activity 出现
+
+participant "WindowManagerService" as WMS
+participant "ViewRootImpl" as VRI
+participant "ImeFocusController" as IFC
+participant "InputMethodManager" as IMM
+participant "Editor View" as View
+participant "InputMethodManagerService" as IMMS
+participant "InputMethodService" as IMS
+participant "App InsetsController" as Insets
+
+autonumber "[0]"
+
+WMS->>VRI: windowFocusChanged(true)
+VRI->>IFC: onPostWindowFocus(...)
+IFC->>IMM: startInputAsyncOnWindowFocusGain(...)
+IMM->>IMM: startInputInner(...)
+IMM->>View: onCreateInputConnection(EditorInfo)
+View-->>IMM: InputConnection
+IMM->>IMMS: startInputOrWindowGainedFocus(...)\nWINDOW_GAINED_FOCUS + IS_TEXT_EDITOR
+
+Note over IMMS: 校验 softInputMode 及可见性恢复逻辑
+IMMS->>IMS: bindInput(...) / startInput(...)
+IMMS->>IMMS: showCurrentInputLocked(...)
+IMMS->>IMS: showSoftInput(showInputToken, flags)
+
+IMS->>IMS: onShowInputRequested(...)
+alt IME 接受显示请求
+    IMS->>IMS: showWindow(true)
+    IMS->>IMMS: applyImeVisibility(showInputToken, true)
+    IMMS->>WMS: showImePostLayout(requestWindow)
+    WMS->>WMS: scheduleShowImePostLayout() 等待绘制
+    WMS->>Insets: showInsets(Type.ime(), true)
+    Insets->>Insets: 执行 IME 动画并应用 WindowInsets
+else IME 拒绝显示请求
+    IMS->>IMS: 保持隐藏状态
+end
+@enduml

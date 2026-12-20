@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SA8797 Gunyah PVM 高温自动关机原理与实现 · 智能座舱工程知识库</title>
+<meta name="description" content="沿温度采样与阈值触发流程，区分用户态性能限制和 Linux 内核紧急关机各自的触发条件。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/monitoring/gunyah-pvm-thermal-emergency-shutdown/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details">
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/diagnostics/#kb-hub-children"
+       aria-label="查看故障诊断全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details" open>
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/cluster-display-detection/">仪表黑屏、花屏诊断：故障分析与检测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/gunyah-pvm-thermal-emergency-shutdown/" aria-current="page">SA8797 Gunyah PVM 高温自动关机原理与实现</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/gvm-watchdog-implementation/">Android GVM 看门狗与 QNX 故障恢复</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/spamming-oneway/">Binder 单向调用过载检测与日志分析</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details">
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/performance/#kb-hub-children"
+       aria-label="查看性能分析全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details">
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-热保护层次">1. 热保护层次</a>
+</li>
+<li>
+  <a href="#2-组件关系">2. 组件关系</a>
+</li>
+<li>
+  <a href="#3-trip-point-配置">3. trip point 配置</a>
+  <ul><li>
+  <a href="#31-基础-passive-trip">3.1 基础 passive trip</a>
+</li>
+<li>
+  <a href="#32-114强热缓解与-115-critical">3.2 114℃强热缓解与 115℃ critical</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-thermal-engine-的105策略">4. thermal-engine 的105℃策略</a>
+</li>
+<li>
+  <a href="#5-critical-trip-的内核处理">5. critical trip 的内核处理</a>
+</li>
+<li>
+  <a href="#6-hw_protection_shutdown-的实现">6. hw_protection_shutdown 的实现</a>
+  <ul><li>
+  <a href="#61-单次触发">6.1 单次触发</a>
+</li>
+<li>
+  <a href="#62-用户态有序关机">6.2 用户态有序关机</a>
+</li>
+<li>
+  <a href="#63-用户态命令启动失败">6.3 用户态命令启动失败</a>
+</li>
+<li>
+  <a href="#64-10秒强制关机">6.4 10秒强制关机</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-执行时序">7. 执行时序</a>
+</li>
+<li>
+  <a href="#8-内核最终掉电路径">8. 内核最终掉电路径</a>
+</li>
+<li>
+  <a href="#9-gunyah-虚拟化边界">9. Gunyah 虚拟化边界</a>
+</li>
+<li>
+  <a href="#10-关键日志">10. 关键日志</a>
+</li>
+<li>
+  <a href="#11-运行时配置确认">11. 运行时配置确认</a>
+</li>
+<li>
+  <a href="#12-源码索引">12. 源码索引</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/monitoring/gunyah-pvm-thermal-emergency-shutdown/">SA8797 Gunyah PVM 高温自动关机原理与实现</a>
+      </nav>
+
+      <h1 id="sa8797-gunyah-pvm-高温自动关机原理与实现" class="doc-title">SA8797 Gunyah PVM 高温自动关机原理与实现</h1>
+        <p class="doc-lead">沿温度采样与阈值触发流程，区分用户态性能限制和 Linux 内核紧急关机各自的触发条件。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">诊断方法</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-09-23</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>SA8797 的高温保护由 PVM 中的 Linux thermal framework 和 <code>thermal-engine</code> 共同完成。<code>thermal-engine</code> 负责分级上报及部分性能限制，Linux thermal core 负责 passive cooling 和不依赖用户态的 critical 关机。</p>
+<h2 id="1-热保护层次">1. 热保护层次</h2>
+<p>当前配置采用分级热保护：105℃执行热缓解，115℃执行保护关机。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>温度阶段</th>
+<th>主要执行者</th>
+<th>动作</th>
+<th>是否关机</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>105℃</td>
+<td>Linux thermal governor、<code>thermal-engine</code></td>
+<td>进入 passive 热缓解；FUSA 规则发送 <code>safecom</code> 和 <code>report</code>，GPU SS 算法开始限性能</td>
+<td>否</td>
+</tr>
+<tr>
+<td>114℃</td>
+<td>部分 CPU hotspot 的 cooling map</td>
+<td>将对应 CPU idle cooling device 提升到配置状态</td>
+<td>否</td>
+</tr>
+<tr>
+<td>115℃</td>
+<td>Linux thermal core</td>
+<td>触发 <code>critical</code> trip，进入硬件保护关机</td>
+<td>是</td>
+</tr>
+<tr>
+<td>关机启动后 10 秒仍未掉电</td>
+<td>Linux reboot core</td>
+<td>跳过用户态收尾，执行强制 <code>kernel_power_off()</code></td>
+<td>是</td>
+</tr>
+<tr>
+<td>强制 power-off 异常返回</td>
+<td>Linux reboot core</td>
+<td>最后才调用 <code>emergency_restart()</code></td>
+<td>异常兜底重启</td>
+</tr>
+</tbody>
+</table></div>
+<p>应用层的温度告警、PowerMgr 水冷请求、<code>polaris-monitor</code> 和 <code>temp-monitor</code> 用于提前降温或监控。115℃ critical trip 是 PVM 内核的最终保护，不依赖这些进程存活。</p>
+<h2 id="2-组件关系">2. 组件关系</h2>
+<p>SA8797 的物理温度传感器由 PVM 管理。设备树把 TSENS 通道注册为 Linux thermal zone，并为每个 zone 配置 trip point。温度更新后，Linux thermal core 根据 trip 类型选择不同路径：</p>
+<pre><code class="language-text">TSENS
+  -&gt; thermal zone
+     -&gt; passive trip  -&gt; thermal governor -&gt; cooling device
+     -&gt; critical trip -&gt; hw_protection_shutdown()
+                            -&gt; orderly_poweroff(true)
+                            -&gt; 10 秒 delayed forced poweroff
+</code></pre>
+<p><code>thermal-engine</code> 与内核 thermal framework 并行工作：它读取同一批温度传感器，执行 FUSA 上报或用户态热缓解算法；真正不依赖用户态存活的 <code>critical</code> 关机由内核 thermal core 完成。</p>
+<p>两条路径读取相同的物理温度，但执行策略相互独立。用户态 <code>thermal-engine</code> 停止运行不会关闭内核 critical trip。</p>
+<h2 id="3-trip-point-配置">3. trip point 配置</h2>
+<h3 id="31-基础-passive-trip">3.1 基础 passive trip</h3>
+<p>基础配置位于：</p>
+<pre><code class="language-text">linux/apps/apps_proc/vendor/qcom/opensource/base-devicetree/
+  arch/arm64/boot/dts/qcom/sa8x97p.dtsi
+</code></pre>
+<p>以 <code>cpu-2-0-1</code> 为例，基础 DTS 首先定义 105℃ passive trip：</p>
+<pre><code class="language-dts">cpu-2-0-1 {
+    thermal-sensors = &lt;&amp;tsens3 1&gt;;
+
+    trips {
+        trip-point0 {
+            temperature = &lt;105000&gt;;
+            hysteresis = &lt;10000&gt;;
+            type = &quot;passive&quot;;
+        };
+    };
+};
+</code></pre>
+<p>thermal 子系统的温度单位是毫摄氏度，因此 <code>105000</code> 表示 105℃。<code>hysteresis = &lt;10000&gt;</code> 表示温度下穿 95℃后才产生该 trip 的下降事件，避免在 105℃附近频繁抖动。</p>
+<h3 id="32-114强热缓解与-115-critical">3.2 114℃强热缓解与 115℃ critical</h3>
+<p>非安全域增量配置位于：</p>
+<pre><code class="language-text">linux/apps/apps_proc/vendor/qcom/opensource/base-devicetree/
+  arch/arm64/boot/dts/qcom/sa8x97p-non-safe.dtsi
+</code></pre>
+<p>对应节点增加了 115℃ critical trip，并把 114℃ trip 绑定到 CPU idle cooling device：</p>
+<pre><code class="language-dts">cpu-2-0-1 {
+    trips {
+        trip-point2 {
+            temperature = &lt;115000&gt;;
+            hysteresis = &lt;3000&gt;;
+            type = &quot;critical&quot;;
+        };
+
+        cpu12_alert1: trip-point1 {
+            temperature = &lt;114000&gt;;
+            hysteresis = &lt;3000&gt;;
+        };
+    };
+
+    cooling-maps {
+        map0 {
+            trip = &lt;&amp;cpu12_alert1&gt;;
+            cooling-device = &lt;&amp;CPU12_idle 100 100&gt;;
+        };
+    };
+};
+</code></pre>
+<p>这形成了紧邻 critical 阈值的最后一级热缓解：先在 114℃强制对应 CPU 进入配置的 idle cooling state；如果温度仍升到 115℃，立即进入保护关机。</p>
+<p><code>cpu-2-1-1</code> 使用同样的结构，对应 <code>CPU13_idle</code>。<code>gpuss-1-1</code> 等关键 zone 也配置了 115℃ critical trip，但具体 cooling map 取决于各 zone 的设备树定义。</p>
+<h2 id="4-thermal-engine-的105策略">4. thermal-engine 的105℃策略</h2>
+<p><code>thermal-engine</code> 的内置 FUSA monitor 规则按 55、65、75、85、95、105℃逐级上报。105℃一级的动作是：</p>
+<pre><code class="language-c">.t[5] = {
+    .lvl_trig = 105000,
+    .lvl_clr = 95000,
+    .actions[0] = { .device = &quot;safecom&quot;, ... },
+    .actions[1] = { .device = &quot;report&quot;, ... },
+}
+</code></pre>
+<p>源码位置：</p>
+<pre><code class="language-text">linux/apps/apps_proc/vendor/qcom/proprietary/thermal-engine/
+  thermal_monitor-data.c
+</code></pre>
+<p>这组规则负责安全通信和事件上报，没有绑定 <code>shutdown</code> 动作。</p>
+<p>GPU 的 SS 算法也使用 105℃，但其用途是限制 GPU：</p>
+<pre><code class="language-c">.sensor = &quot;gpuss-1-1&quot;,
+.device = &quot;gpu1&quot;,
+.sampling_period_ms = 100,
+.set_point = 105000,
+.set_point_clr = 101000,
+</code></pre>
+<p>源码位置：</p>
+<pre><code class="language-text">linux/apps/apps_proc/vendor/qcom/proprietary/thermal-engine/ss-data.c
+</code></pre>
+<p>当前 105℃ FUSA 规则只绑定 <code>safecom + report</code>。通用 <code>shutdown_action()</code> 未绑定到该规则；它在 Linux 构建中的实现为 <code>reboot(RB_POWER_OFF)</code>。</p>
+<h2 id="5-critical-trip-的内核处理">5. critical trip 的内核处理</h2>
+<p>Linux thermal core 每次更新 thermal zone 温度后遍历 trip point。对于 critical trip，判定逻辑等价于：</p>
+<pre><code class="language-c">if (trip_temp &lt;= 0 || tz-&gt;temperature &lt; trip_temp)
+    return;
+
+if (trip_type == THERMAL_TRIP_CRITICAL)
+    tz-&gt;ops-&gt;critical(tz);
+</code></pre>
+<p>温度满足 <code>temperature &gt;= trip_temp</code> 时触发 critical trip。</p>
+<p>未提供平台专用 critical callback 时，thermal core 使用默认实现 <code>thermal_zone_device_critical()</code>：</p>
+<pre><code class="language-c">dev_emerg(&amp;tz-&gt;device,
+          &quot;%s: critical temperature reached, shutting down\n&quot;,
+          tz-&gt;type);
+
+hw_protection_shutdown(
+    &quot;Temperature too high&quot;,
+    CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS);
+</code></pre>
+<p>源码位置：</p>
+<pre><code class="language-text">linux/apps/apps_proc/kernel/kernel_platform/kernel/
+  drivers/thermal/thermal_core.c
+</code></pre>
+<p>该路径在内核态执行，不要求 <code>thermal-engine</code>、PowerMgr 或其他业务进程正常运行。</p>
+<h2 id="6-hw_protection_shutdown-的实现">6. hw_protection_shutdown 的实现</h2>
+<p>当前内核配置为：</p>
+<pre><code class="language-text">CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS=10000
+</code></pre>
+<p><code>hw_protection_shutdown()</code> 同时启动两条路径：</p>
+<ol>
+<li>立即调用 <code>orderly_poweroff(true)</code>，由 workqueue 拉起 <code>/sbin/poweroff</code>，让 systemd 和用户态服务执行正常关机收尾。</li>
+<li>调度 10 秒 delayed work。如果系统届时仍未掉电，直接调用 <code>kernel_power_off()</code>。</li>
+</ol>
+<p>核心实现位于：</p>
+<pre><code class="language-text">linux/apps/apps_proc/kernel/kernel_platform/kernel/kernel/reboot.c
+</code></pre>
+<h3 id="61-单次触发">6.1 单次触发</h3>
+<p>函数使用静态原子变量保证整机只接受第一次保护关机请求，多个 thermal zone 同时越过 critical 不会重复启动多套关机流程：</p>
+<pre><code class="language-c">static atomic_t allow_proceed = ATOMIC_INIT(1);
+
+if (!atomic_dec_and_test(&amp;allow_proceed))
+    return;
+</code></pre>
+<h3 id="62-用户态有序关机">6.2 用户态有序关机</h3>
+<p><code>orderly_poweroff(true)</code> 将 <code>poweroff_work</code> 放入 kernel workqueue。workqueue 执行 <code>__orderly_poweroff()</code>，再由 <code>run_cmd()</code> 启动 <code>/sbin/poweroff</code>：</p>
+<pre><code class="language-c">static char poweroff_cmd[] = &quot;/sbin/poweroff&quot;;
+
+call_usermodehelper(argv[0], argv, envp, UMH_WAIT_EXEC);
+</code></pre>
+<p>当前 PVM rootfs 的命令关系为：</p>
+<pre><code class="language-text">/sbin -&gt; /usr/sbin
+/usr/sbin/poweroff -&gt; /usr/bin/systemctl
+</code></pre>
+<p>systemd 根据 <code>poweroff</code> 调用名选择 <code>ACTION_POWEROFF</code>，启动 <code>poweroff.target</code>，完成服务停止和文件系统卸载，然后通过 <code>reboot(RB_POWER_OFF)</code> 向内核提交关机请求。</p>
+<p><code>UMH_WAIT_EXEC</code> 只等待用户态程序完成 <code>exec</code>，不等待整个关机过程结束。10秒 delayed work 从 <code>hw_protection_shutdown()</code> 调用时开始计时。</p>
+<h3 id="63-用户态命令启动失败">6.3 用户态命令启动失败</h3>
+<p><code>orderly_poweroff(true)</code> 中的 <code>true</code> 表示：如果 <code>/sbin/poweroff</code> 连启动都失败，则不等待 10 秒，先执行 <code>emergency_sync()</code>，随后立即进入 <code>kernel_power_off()</code>。</p>
+<h3 id="64-10秒强制关机">6.4 10秒强制关机</h3>
+<p><code>hw_failure_emergency_poweroff()</code> 使用 delayed work 实现超时兜底：</p>
+<pre><code class="language-c">schedule_delayed_work(&amp;hw_failure_emergency_poweroff_work,
+                      msecs_to_jiffies(poweroff_delay_ms));
+</code></pre>
+<p>10秒后系统仍在运行时，delayed work 直接调用 <code>kernel_power_off()</code>。如果 <code>kernel_power_off()</code> 异常返回，则执行 <code>emergency_restart()</code>。该重启只用于 power-off 失败兜底。</p>
+<h2 id="7-执行时序">7. 执行时序</h2>
+<p>以下以 <code>cpu-2-0-1</code> 为例。其他配置了 critical trip 的 thermal zone 走相同的关机主路径。</p>
+<figure><img src="/ethenslab/performance-stability/monitoring/images/gunyah-pvm-thermal-emergency-shutdown-m01.svg" alt="温度越限触发内核热保护关机的时序" /><figcaption>图 1　温度越限触发内核热保护关机的时序</figcaption></figure>
+<p>正常情况下，用户态关机先完成，机器掉电后 delayed work 自然不会再获得执行机会。只有用户态关机卡住或执行失败时，10 秒兜底才决定最终结果。</p>
+<h2 id="8-内核最终掉电路径">8. 内核最终掉电路径</h2>
+<p><code>kernel_power_off()</code> 依次完成：</p>
+<pre><code class="language-text">kernel_shutdown_prepare(SYSTEM_POWER_OFF)
+  -&gt; do_kernel_power_off_prepare()
+  -&gt; migrate_to_reboot_cpu()
+  -&gt; syscore_shutdown()
+  -&gt; kmsg_dump(KMSG_DUMP_SHUTDOWN)
+  -&gt; machine_power_off()
+  -&gt; do_kernel_power_off()
+  -&gt; platform power-off handler
+</code></pre>
+<p>AArch64 的 <code>machine_power_off()</code> 关闭本地中断、停止其他 CPU，然后调用 <code>do_kernel_power_off()</code>：</p>
+<pre><code class="language-c">local_irq_disable();
+smp_send_stop();
+do_kernel_power_off();
+</code></pre>
+<p><code>do_kernel_power_off()</code> 执行已注册的 power-off handler 链，并兼容旧的 <code>pm_power_off</code> 回调：</p>
+<pre><code class="language-c">if (pm_power_off)
+    sys_off = register_sys_off_handler(...);
+
+atomic_notifier_call_chain(&amp;power_off_handler_list, 0, NULL);
+</code></pre>
+<p>最终物理掉电由运行时注册的 platform power-off handler 完成。</p>
+<p>相关源码：</p>
+<pre><code class="language-text">linux/apps/apps_proc/kernel/kernel_platform/kernel/kernel/reboot.c
+linux/apps/apps_proc/kernel/kernel_platform/kernel/arch/arm64/kernel/process.c
+</code></pre>
+<h2 id="9-gunyah-虚拟化边界">9. Gunyah 虚拟化边界</h2>
+<p>高温判定和保护关机位于 PVM：</p>
+<pre><code class="language-text">PVM TSENS
+  -&gt; PVM Linux thermal framework
+  -&gt; PVM systemd
+  -&gt; PVM Linux power-off
+  -&gt; platform power-off handler
+</code></pre>
+<p>GVM 中的温度监控、告警和业务状态不能取消 PVM 已触发的 critical 关机。PVM 最终 platform power-off 会结束整个平台运行；GVM 的服务停止和数据收尾能否完成，取决于用户态有序关机阶段和虚拟机管理集成。</p>
+<h2 id="10-关键日志">10. 关键日志</h2>
+<p>critical 路径正常会依次出现下面的内核日志：</p>
+<pre><code class="language-text">&lt;zone type&gt;: critical temperature reached, shutting down
+HARDWARE PROTECTION shutdown (Temperature too high)
+Power down
+</code></pre>
+<p>若 10 秒兜底被触发，还会出现：</p>
+<pre><code class="language-text">Hardware protection timed-out. Trying forced poweroff
+</code></pre>
+<p>只有强制 power-off 异常返回，才会继续打印：</p>
+<pre><code class="language-text">Hardware protection shutdown failed. Trying emergency restart
+</code></pre>
+<p>可使用 BusyBox 兼容命令实时观察：</p>
+<pre><code class="language-bash">journalctl -k -f -n 0 -o short-iso-precise --no-pager |
+grep -E 'critical temperature reached|HARDWARE PROTECTION|forced poweroff|Power down|emergency restart'
+</code></pre>
+<h2 id="11-运行时配置确认">11. 运行时配置确认</h2>
+<p>不触发升温即可从 sysfs 确认生效配置：</p>
+<pre><code class="language-bash">for z in /sys/class/thermal/thermal_zone*; do
+    type=$(cat &quot;$z/type&quot; 2&gt;/dev/null)
+    case &quot;$type&quot; in
+        cpu-2-0-1|cpu-2-1-1|gpuss-1-1)
+            echo &quot;=== $z $type ===&quot;
+            grep -H . &quot;$z&quot;/trip_point_*_temp \
+                &quot;$z&quot;/trip_point_*_type \
+                &quot;$z&quot;/trip_point_*_hyst 2&gt;/dev/null
+            ;;
+    esac
+done
+
+zcat /proc/config.gz |
+grep 'CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS'
+</code></pre>
+<p>预期能看到代表性 hotspot 的 105℃ passive、部分 CPU zone 的 114℃ passive、115℃ critical，以及 10000 ms 强制关机延时。</p>
+<h2 id="12-源码索引">12. 源码索引</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>内容</th>
+<th>路径</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>基础 thermal zone 与 105℃ passive trip</td>
+<td><code>linux/apps/apps_proc/vendor/qcom/opensource/base-devicetree/arch/arm64/boot/dts/qcom/sa8x97p.dtsi</code></td>
+</tr>
+<tr>
+<td>114℃ cooling map 与 115℃ critical trip</td>
+<td><code>linux/apps/apps_proc/vendor/qcom/opensource/base-devicetree/arch/arm64/boot/dts/qcom/sa8x97p-non-safe.dtsi</code></td>
+</tr>
+<tr>
+<td>thermal trip 分派与默认 critical callback</td>
+<td><code>linux/apps/apps_proc/kernel/kernel_platform/kernel/drivers/thermal/thermal_core.c</code></td>
+</tr>
+<tr>
+<td>orderly poweroff、10 秒兜底和最终重启兜底</td>
+<td><code>linux/apps/apps_proc/kernel/kernel_platform/kernel/kernel/reboot.c</code></td>
+</tr>
+<tr>
+<td>AArch64 <code>machine_power_off()</code></td>
+<td><code>linux/apps/apps_proc/kernel/kernel_platform/kernel/arch/arm64/kernel/process.c</code></td>
+</tr>
+<tr>
+<td>10 秒配置</td>
+<td><code>linux/apps/apps_proc/kernel/kernel_platform/kernel/arch/arm64/configs/qcom_defconfig</code></td>
+</tr>
+<tr>
+<td>FUSA 逐级温度上报</td>
+<td><code>linux/apps/apps_proc/vendor/qcom/proprietary/thermal-engine/thermal_monitor-data.c</code></td>
+</tr>
+<tr>
+<td>GPU 105℃ SS 热缓解</td>
+<td><code>linux/apps/apps_proc/vendor/qcom/proprietary/thermal-engine/ss-data.c</code></td>
+</tr>
+<tr>
+<td>thermal-engine 通用 shutdown action</td>
+<td><code>linux/apps/apps_proc/vendor/qcom/proprietary/thermal-engine/devices/devices_actions.c</code></td>
+</tr>
+<tr>
+<td>systemd poweroff 入口</td>
+<td><code>src/systemctl/systemctl.c</code>、<code>src/systemctl/systemctl-start-unit.c</code>、<code>src/systemctl/systemctl-util.c</code></td>
+</tr>
+</tbody>
+</table></div>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,76 @@
+@startuml
+!theme plain
+
+hide empty members
+
+package "Interface Layer" {
+    abstract class RenderEngine {
+        + {static} create() : unique_ptr<RenderEngine>
+        + {abstract} drawLayers()
+        + {abstract} mapExternalTextureBuffer()
+    }
+
+    class RenderEngineThreaded {
+        - mRenderEngine : unique_ptr<RenderEngine>
+        - mThread : thread
+        + drawLayers() : "推入任务队列"
+    }
+}
+
+package "Skia Implementation Layer" {
+    abstract class "SkiaRenderEngine" as SkiaRenderEngine {
+        # mTextureCache : TextureCache
+        # mCaptureCache : CaptureCache
+        + drawLayers() : "通用 Skia 绘制逻辑"
+        # drawLayersInternal()
+    }
+}
+
+package "Backend Layer" {
+    class SkiaGLRenderEngine {
+        - mEGLDisplay : EGLDisplay
+        - mEGLContext : EGLContext
+        + create()
+        --
+        (Ganesh GL Backend)
+    }
+
+    class GaneshVkRenderEngine {
+        - mInstance : VkInstance
+        - mDevice : VkDevice
+        + create()
+        --
+        (Ganesh Vulkan Backend)
+    }
+
+    class GraphiteVkRenderEngine {
+        + create()
+        --
+        (Graphite Vulkan Backend)
+    }
+}
+
+package "Data Objects" {
+    class ExternalTexture {
+        - mBuffer : sp<GraphicBuffer>
+        + getBuffer()
+    }
+
+    struct LayerSettings {
+        + geometry
+        + source
+        + alpha
+    }
+}
+
+RenderEngine <|-- RenderEngineThreaded
+RenderEngine <|-- SkiaRenderEngine
+SkiaRenderEngine <|-- SkiaGLRenderEngine
+SkiaRenderEngine <|-- GaneshVkRenderEngine
+SkiaRenderEngine <|-- GraphiteVkRenderEngine
+
+RenderEngineThreaded o-- RenderEngine : 包装实际引擎
+
+RenderEngine ..> ExternalTexture : 管理
+RenderEngine ..> LayerSettings : 消费
+@enduml

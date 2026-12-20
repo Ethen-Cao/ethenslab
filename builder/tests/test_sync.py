@@ -1,0 +1,206 @@
+"""Validate the plain policy and the portable baseline without launching renderers."""
+
+import json
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import sync_diagrams as sync
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.enterContext(patch.object(sync, "ROOT", root))
+        self.source = root / "design/plantuml/flow.puml"
+        self.image = root / "kb-source/images/flow.svg"
+        self.lock = root / sync.BASELINE
+        self.source.parent.mkdir(parents=True)
+        self.source.write_text("@startuml\n!theme plain\nA -> B: IRQ #1\n@enduml\n")
+        row = dict(source="design/plantuml/flow.puml", image="kb-source/images/flow.svg")
+        (root / sync.MANIFEST).write_text(json.dumps([row, row]))
+        self.assertEqual(sync.load_map(), {self.image: self.source})
+
+    def test_plain_rules(self):
+        for label in ["IRQ #12", "Issue #128", "Issue #2026", "Core #0x400", "#define", "#include",
+                      "#if", "#else", "#elif", "#undef", "#error", "#warning", "C#"]:
+            item = sync.Diagram.from_fence("plantuml", f'title {label}\nparticipant "{label}" as A\nA -> B: {label}', "doc")
+            self.assertIn("!theme plain\n", sync.plantuml_source(item))
+            with self.assertRaisesRegex(ValueError, "!theme plain"):
+                sync.plantuml_source(item, require_theme=True)
+        for override in ["!theme plain", "!theme mars", "skinparam shadowing true",
+                         "A -[#red]> B", "participant A #F90", 'component "A" #FF9900',
+                         "A -> B: <color:red>label", "!include ./other.puml"]:
+            item = sync.Diagram.from_fence("puml", "!theme plain\n" + override, "doc")
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                sync.plantuml_source(item)
+        item = sync.load_source(self.source)
+        for attr in ["stop-color='red'", "flood-color='#eee'", "style='fill:rgb(0,0,255)'",
+                     "style='stroke:hsl(90,40%,40%)'"]:
+            with self.subTest(attr=attr), self.assertRaises(ValueError):
+                sync.check_palette(ET.fromstring(f"<svg><rect {attr}/></svg>"), item)
+
+    def test_block_comments(self):
+        text = ("@startuml\n/' @startuml\n!theme mars\n!include https://example.invalid\n'/\n"
+                "!theme plain /' #red '/\nA -> B: IRQ #128 /' <img:local.png> '/\n@enduml")
+        self.source.write_text(text)
+        item = sync.load_source(self.source)
+        self.assertEqual(sync.plantuml_source(item), "@startuml\n!theme plain\nA -> B: IRQ #128\n@enduml\n")
+        for invalid in ["/' unclosed", "/' ignored '/ !include local.puml", "/' note '/ !theme mars"]:
+            self.source.write_text(text.replace("@enduml", invalid + "\n@enduml"))
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                sync.load_source(self.source)
+
+    def test_plantuml_directives_and_external_inputs(self):
+        body = ("' @startuml ignored\n@startuml\n!theme plain\n"
+                "note right\n@Endpoint\n\\end_tx\nend note\n@enduml\n' @enduml")
+        self.source.write_text(body)
+        self.assertIn("@Endpoint\n\\end_tx", sync.plantuml_source(sync.load_source(self.source)))
+        for syntax in ["<img:https://example.invalid/p.png>", "<img:./p.png>", "%load_json('data.json')",
+                       '%getenv("HOME")', "%file_exists('a')", "[[./local.html]]", "@startuml\n@enduml"]:
+            text = f"@startuml\n!theme plain\nA -> B: message\n{syntax}\n@enduml"
+            with self.subTest(syntax=syntax):
+                self.source.write_text(text)
+                with self.assertRaises(ValueError):
+                    sync.load_source(self.source)
+                with self.assertRaises(ValueError):
+                    sync.plantuml_source(sync.Diagram.from_fence("plantuml", text, "doc"))
+
+    def test_daily_build_skips_unchanged_diagrams_but_restores_missing_ones(self):
+        def draw(batch, destination):
+            for item in batch:
+                path = destination / item.path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("<svg><rect/></svg>")
+
+        with patch.object(sync, "render_diagrams", side_effect=draw) as render, \
+                patch.object(sync, "environment", return_value={}):
+            sync.sync(if_needed=True)
+            sync.sync(if_needed=True)
+            self.assertEqual(render.call_count, 1)
+            self.source.write_bytes(self.source.read_bytes() + b"\n")
+            sync.sync(if_needed=True)
+            self.image.unlink()
+            sync.sync(if_needed=True)
+            self.assertEqual(render.call_count, 3)
+            sync.sync(verify_only=True)
+
+    def test_local_diagrams_have_independent_fingerprints(self):
+        manifest = sync.ROOT / sync.LOCAL_MANIFEST
+        lock = sync.ROOT / sync.LOCAL_BASELINE
+        source = self.source.with_name("private.puml")
+        image = self.image.with_name("private.svg")
+        source.write_text("@startuml\n!theme plain\nC -> D\n@enduml\n")
+        manifest.write_text(json.dumps([{"source": "design/plantuml/private.puml",
+                                         "image": "kb-source/images/private.svg"}]))
+        self.assertEqual(sync.load_map(), {self.image: self.source, image: source})
+        self.assertEqual(sync.load_map(public_only=True), {self.image: self.source})
+
+        def draw(batch, destination):
+            for item in batch:
+                path = destination / item.path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("<svg><rect/></svg>")
+
+        with patch.object(sync, "render_diagrams", side_effect=draw) as render, \
+                patch.object(sync, "environment", return_value={}) as env:
+            sync.sync()
+            public = self.lock.read_bytes()
+            self.assertNotIn(b"private", public)
+            self.assertEqual(list(json.loads(lock.read_text())["images"]), ["kb-source/images/private.svg"])
+            sync.sync(check=True)
+            source.write_text(source.read_text() + "\n")
+            with self.assertRaisesRegex(ValueError, "基准不符"):
+                sync.sync(verify_only=True)
+            with self.assertRaisesRegex(ValueError, "基准不符"):
+                sync.sync(check=True)
+            env.return_value = {"font": "changed locally"}
+            sync.sync(if_needed=True)
+            self.assertEqual(len(render.call_args.args[0]), 1)
+            self.assertEqual(public, self.lock.read_bytes())
+            sync.sync(verify_only=True)
+            lock.unlink()
+            with self.assertRaisesRegex(ValueError, "diagrams.local.lock.json"):
+                sync.sync(verify_only=True)
+            sync.sync(if_needed=True)
+            self.assertTrue(lock.exists())
+
+        # A checkout without any local inputs needs just the public lock.
+        for path in (source, image, manifest, lock):
+            path.unlink()
+        with patch.object(sync, "render_diagrams", side_effect=AssertionError("unexpected render")):
+            sync.sync(verify_only=True)
+            sync.sync(if_needed=True)
+        self.assertFalse(lock.exists())
+
+    def test_local_manifest_rejects_collisions_and_unsafe_paths(self):
+        manifest = sync.ROOT / sync.LOCAL_MANIFEST
+        lock = sync.ROOT / sync.LOCAL_BASELINE
+        for source, image in [("flow", "flow"), ("private", "flow"), ("flow", "private")]:
+            manifest.write_text(json.dumps([{"source": f"design/plantuml/{source}.puml",
+                                             "image": f"kb-source/images/{image}.svg"}]))
+            with self.subTest(source=source, image=image), self.assertRaisesRegex(ValueError, "重复登记"):
+                sync.load_map(public_only=True)
+        manifest.unlink()
+        lock.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "缺少.*diagrams.local.json"):
+            sync.load_map()
+        lock.unlink()
+        for path in (manifest, lock):
+            path.symlink_to(sync.ROOT / "missing")
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "符号链接"):
+                sync.sync(if_needed=True)
+            path.unlink()
+
+    def test_strict_record_and_portable_verification(self):
+        def render(batch, dest):
+            for item in batch:
+                path = dest / item.path
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b'<svg><rect fill="white"/></svg>')
+
+        with patch.object(sync, "render_diagrams", render), patch.object(sync, "environment", return_value={}):
+            with self.assertRaises(ValueError):
+                sync.sync(check=True, record=True)
+            self.assertFalse(self.lock.exists())
+            sync.sync()
+            self.assertTrue(self.lock.exists())
+            self.lock.unlink()
+            with self.assertRaisesRegex(ValueError, "缺少"):
+                sync.sync(check=True)
+            self.assertFalse(self.lock.exists())
+            sync.sync(check=True, record=True)
+            baseline = self.lock.read_bytes()
+            self.source.write_bytes(self.source.read_bytes() + b"\n")
+            with self.assertRaisesRegex(ValueError, "基准不符"):
+                sync.sync(check=True)
+            self.assertEqual(self.lock.read_bytes(), baseline)
+            sync.sync(check=True, record=True)
+            sync.sync(check=True)
+
+        with patch.object(sync.subprocess, "run", side_effect=AssertionError("verify launched a process")):
+            sync.sync(verify_only=True)
+            for file, edit, error in [(self.source, b"\n", "基准不符"),
+                                      (self.image, b" ", "基准不符"),
+                                      (self.image, b"<svg><script/></svg>", "script"),
+                                      (self.image, b"<svg/>", "图形"),
+                                      (self.image, b"<svg><rect fill='blue'/></svg>", "颜色")]:
+                old = file.read_bytes()
+                file.write_bytes(old + edit if not edit.strip() else edit)
+                with self.subTest(file=file, edit=edit), self.assertRaisesRegex(ValueError, error):
+                    sync.sync(verify_only=True)
+                file.write_bytes(old)
+            self.image.unlink()
+            self.image.symlink_to(self.source)
+            with self.assertRaisesRegex(ValueError, "符号链接"):
+                sync.sync(verify_only=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

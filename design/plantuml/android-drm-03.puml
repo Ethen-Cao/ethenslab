@@ -1,0 +1,46 @@
+@startuml
+!theme plain
+
+hide footbox
+autonumber "[00]"
+title Widevine L1：受保护解密、解码与显示
+
+box "普通执行环境 (Android OS)"
+participant "播放器 App" as App
+participant "MediaCodec" as Codec
+participant "Crypto HAL / CDM" as Crypto
+participant "平台传输层" as Transport
+end box
+participant "TEE / TA\n(可信解密实现)" as TEE
+collections "Secure Buffers\n(安全内存)" as Buffer
+participant "Secure VPU" as VPU
+participant "显示链路 (HWC/Display)" as Display
+
+App -> App: MediaCrypto(uuid, sessionId)
+App -> Codec: configure(..., MediaCrypto, flags)
+
+loop 加密视频样本
+  App -> Codec: queueSecureInputBuffer(密文)
+  Codec -> Crypto: decrypt(..., NATIVE_HANDLE)
+  Crypto -> Transport: 发起安全解密
+  Transport -> TEE: 进入可信环境
+  TEE -> Buffer: 写入受保护压缩码流
+  TEE --> Crypto: 成功 (仅返回状态)
+  Crypto --> Codec: 解密完成，返回句柄
+
+  Codec -> VPU: 提交安全解码任务
+  Buffer -> VPU: 读取受保护压缩码流
+  VPU -> Buffer: 写入受保护像素帧
+  VPU --> Codec: 输出完毕
+
+  Codec --> App: onOutputBufferAvailable
+  App -> Codec: releaseOutputBuffer(..., true)
+  Codec -> Display: 提交 GraphicBuffer
+  Display -> Display: 校验输出保护协议 (如 HDCP)
+  alt HDCP 要求满足
+    Buffer -> Display: 读取渲染输出
+  else 保护不足
+    Display -> Display: 阻断输出
+  end
+end
+@enduml

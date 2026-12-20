@@ -1,0 +1,30 @@
+sequenceDiagram
+    autonumber
+    participant SS as SystemServer
+    participant PMS as PackageManagerService
+    participant Set as Settings
+    participant Apex as ApexManager
+    participant Scan as ScanPackageUtils
+    participant Perm as PermissionManagerService
+    participant ADH as AppDataHelper
+    participant Insd as installd
+
+    SS->>PMS: main() / new PackageManagerService()
+    PMS->>Set: readLPw() 读 packages.xml（历史状态）
+    PMS->>Apex: scanApexPackages() 先于 /system
+    PMS->>Scan: scanDirTracedLI(/system/framework)
+    PMS->>Scan: scanDirTracedLI(/system/priv-app)
+    PMS->>Scan: scanDirTracedLI(/system/app)
+    PMS->>Scan: scanDirTracedLI(/vendor, /product, /system_ext ...)
+    PMS->>PMS: 对比 Settings，处理"消失的系统包"
+    PMS->>Scan: scanDirTracedLI(/data/app) 用户已安装
+    PMS->>Perm: updateAllPermissions() / grantOrUpgradeDefault…
+    PMS->>Set: writeLPr() 落盘 packages.xml / packages.list
+    PMS->>ADH: fixAppsDataOnBoot()
+    ADH->>Insd: createAppData / chown_app_dir / restorecon
+    PMS-->>SS: 构造完成
+
+    SS->>PMS: PHASE_SYSTEM_SERVICES_READY
+    SS->>PMS: waitForAppDataPrepared()
+    SS->>PMS: PHASE_THIRD_PARTY_APPS_CAN_START
+    Note over SS,PMS: 此后 ActivityManager 才允许启动第三方应用

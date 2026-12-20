@@ -1,0 +1,36 @@
+@startuml
+!theme plain
+
+title InputChannel 销毁流程
+
+participant "WindowState" as WS
+participant "InputManagerService" as IMS
+participant "InputDispatcher\n(C++)" as ID
+
+autonumber
+
+WS -> IMS: removeInputChannel(token)
+activate IMS
+
+IMS -> ID: removeInputChannel(token)
+activate ID
+
+ID -> ID: scoped_lock(mLock)
+ID -> ID: getConnectionLocked(token)
+ID -> ID: removeConnectionLocked(connection)\n→ mConnectionsByToken.erase + mAnrTracker.erase
+ID -> ID: mLooper->removeFd(serverFd)\n停止 epoll 监听
+ID -> ID: abortBrokenDispatchCycleLocked()\n清空 outboundQueue/waitQueue
+ID -> ID: connection->status = ZOMBIE
+
+ID --> IMS: OK
+deactivate ID
+
+note over ID: 当 Connection 的最后一个引用释放后\n其持有的 InputChannel 析构\n底层 unique_fd 自动关闭 Server 端 FD
+
+IMS --> WS
+deactivate IMS
+
+WS -> WS: mInputChannel.dispose()\n释放 SystemServer 持有的 Client 端代理
+
+note over WS: 在普通窗口路径中，App 侧 Client FD 副本通常由\nViewRootImpl 销毁时的 InputEventReceiver.dispose()\n进一步触发 InputChannel.dispose() 释放
+@enduml

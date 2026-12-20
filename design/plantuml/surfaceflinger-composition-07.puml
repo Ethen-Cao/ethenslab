@@ -1,0 +1,71 @@
+@startuml
+!theme plain
+
+hide footbox
+autonumber
+
+participant "HWComposer" as Caller
+participant "AidlComposer" as Aidl
+participant "ComposerClientWriter" as Writer
+participant "IComposerClient (Binder)" as Binder
+participant "ComposerClientReader" as Reader
+
+note over Caller, Writer: 阶段 1: 命令积攒 (Buffering)\n此处不发生 IPC，仅内存操作
+
+Caller -> Aidl: setLayerBuffer(display, layer, buffer...)
+activate Aidl
+Aidl -> Aidl: getWriter(display)
+Aidl -> Writer: setLayerBuffer(..., buffer)
+activate Writer
+Writer -> Writer: getLayerCommand()
+Writer -> Writer: 填充 Buffer 数据到 mLayerCommand
+deactivate Writer
+deactivate Aidl
+
+Caller -> Aidl: setLayerColor(display, layer, color...)
+activate Aidl
+Aidl -> Writer: setLayerColor(..., color)
+deactivate Aidl
+
+note over Caller, Reader: 阶段 2: 批量提交与解析 (Execution & Parsing)
+
+Caller -> Aidl: execute(display) / presentDisplay
+activate Aidl
+
+Aidl -> Writer: takePendingCommands()
+activate Writer
+Writer -> Writer: flushLayerCommand()
+Writer -> Writer: flushDisplayCommand()
+Writer --> Aidl: vector<DisplayCommand> cmds
+deactivate Writer
+
+note right of Writer: mCommands 被清空\ncmds 被移动到 AidlComposer
+
+Aidl -> Binder: executeCommands(cmds)
+activate Binder
+note right of Binder: 跨进程传输\nHardware Composer 处理命令
+Binder --> Aidl: vector<CommandResultPayload> results
+deactivate Binder
+
+Aidl -> Reader: parse(results)
+activate Reader
+loop 遍历 results
+    Reader -> Reader: 根据 Tag (Fence/Error/etc)\n分类存入 mReturnData
+end
+deactivate Reader
+
+Aidl -> Reader: takeErrors()
+activate Reader
+Reader --> Aidl: errors
+deactivate Reader
+
+opt 如果 Caller 需要 PresentFence
+    Aidl -> Reader: takePresentFence(display)
+    activate Reader
+    Reader --> Aidl: ScopedFileDescriptor
+    deactivate Reader
+end
+
+Aidl --> Caller: Error::NONE
+deactivate Aidl
+@enduml

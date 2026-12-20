@@ -1,0 +1,737 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android 悬浮窗抢占焦点与输入法连接断开 · 智能座舱工程知识库</title>
+<meta name="description" content="以可获取焦点的悬浮窗覆盖浏览器为例，追踪窗口焦点转移以及输入法连接失效的回调顺序。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/framework/input/android-window-focus-and-ime-disconnect/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details" open>
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+  <details class="nav-details" open>
+    <summary aria-label="输入与输入法子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/android-window-focus-and-ime-disconnect/" aria-current="page">Android 悬浮窗抢占焦点与输入法连接断开</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/input/input-channel/">Android InputChannel 原理与生命周期详解</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/input/input-method-manager-service/">Android 输入法管理服务与多屏输入</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/input/input-method-service/">Android InputMethodService 的三条交互路径</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/input/inputflinger/">Android InputFlinger 输入采集与事件分发</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+  <details class="nav-details">
+    <summary aria-label="窗口与任务子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/window/activity-pip/">Android Activity 启动时进入画中画的流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/activity-reparent/">Android Activity 跨屏迁移与生命周期</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/insets-animation-flow/">Android WindowInsets 动画与输入法联动</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/window/#kb-hub-children"
+       aria-label="查看窗口与任务全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/android-sensor-service/">Android 13 SensorService 控制与采样数据路径</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/android-theme/">Android 主题加载与属性查找</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/location-manager-service-design/">Android LocationManagerService 分层设计与数据流</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/packagemanagerservice-quickstart/">PackageManagerService 快速上手：从源码结构到客制化调试</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/visualquerydetector/">VisualQueryDetector 与注视唤醒</a>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/wmshell/">WMShell 架构与源码导读</a>
+  <details class="nav-details">
+    <summary aria-label="WMShell 架构与源码导读子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/wmshell/splitscreen-wmshell/">WMShell 分屏控制器时序与调试</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/wmshell/taskview/">Android 13 TaskView 实现机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/wmshell/wmshell-architecture/">WMShell 在 Android 窗口架构中的职责</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-概述">1. 概述</a>
+</li>
+<li>
+  <a href="#2-详细流程阶段解析">2. 详细流程阶段解析</a>
+  <ul><li>
+  <a href="#第一阶段wms-焦点仲裁focus-arbitration">第一阶段：WMS 焦点仲裁（Focus Arbitration）</a>
+</li>
+<li>
+  <a href="#第二阶段overlay-建立连接active-connection-establishment">第二阶段：Overlay 建立连接（Active Connection Establishment）</a>
+</li>
+<li>
+  <a href="#第三阶段imms-服务端会话切换session-switch">第三阶段：IMMS 服务端会话切换（Session Switch）</a>
+</li>
+<li>
+  <a href="#第四阶段触摸事件与输入焦点的逻辑分离touch-vs-focus-discrepancy">第四阶段：触摸事件与输入焦点的逻辑分离（Touch vs Focus Discrepancy）</a>
+</li>
+<li>
+  <a href="#第五阶段请求被拒request-rejection">第五阶段：请求被拒（Request Rejection）</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-根本原因总结">3. 根本原因总结</a>
+</li>
+<li>
+  <a href="#4-解决方案技术原理">4. 解决方案技术原理</a>
+</li>
+<li>
+  <a href="#5-架构分析">5. 架构分析</a>
+  <ul><li>
+  <a href="#51-概述">5.1 概述</a>
+</li>
+<li>
+  <a href="#52-详细工作流程解析">5.2 详细工作流程解析</a>
+</li>
+<li>
+  <a href="#53-iinputmethodclient-的核心作用与反向链路">5.3 IInputMethodClient 的核心作用与反向链路</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/framework/input/android-window-focus-and-ime-disconnect/">Android 悬浮窗抢占焦点与输入法连接断开</a>
+      </nav>
+
+      <h1 id="android-悬浮窗抢占焦点与输入法连接断开" class="doc-title">Android 悬浮窗抢占焦点与输入法连接断开</h1>
+        <p class="doc-lead">以可获取焦点的悬浮窗覆盖浏览器为例，追踪窗口焦点转移以及输入法连接失效的回调顺序。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-09-29</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<h2 id="1-概述">1. 概述</h2>
+<figure><img src="/ethenslab/platform/framework/input/images/android-window-focus-and-ime-disconnect-p01.svg" alt="悬浮窗持有焦点时浏览器请求输入法被拒绝的时序" /><figcaption>图 1　悬浮窗持有焦点时浏览器请求输入法被拒绝的时序</figcaption></figure>
+<p>本时序图展示了一个配置为 <code>TYPE_APPLICATION_OVERLAY</code> 但缺失 <code>FLAG_NOT_FOCUSABLE</code> 属性的悬浮窗口（Overlay），如何在系统层（WMS）和输入法服务层（IMMS）通过标准生命周期回调，强制剥夺底层应用（Browser）的输入法连接权（Input Connection），导致底层应用虽然能响应点击但无法弹出软键盘的异常流程。</p>
+<h2 id="2-详细流程阶段解析">2. 详细流程阶段解析</h2>
+<h3 id="第一阶段wms-焦点仲裁focus-arbitration">第一阶段：WMS 焦点仲裁（Focus Arbitration）</h3>
+<p>此阶段发生在 Overlay 窗口被添加到系统窗口管理器（WMS）的时刻。</p>
+<ul>
+<li><strong>触发动作</strong>：Overlay 应用调用 <code>WindowManager.addView</code>，参数中未包含 <code>FLAG_NOT_FOCUSABLE</code>。</li>
+<li><strong>WMS 内部逻辑</strong>：
+<ul>
+<li><code>addWindowInner</code> 触发层级更新，Overlay 被置于 Z-Order 顶层。</li>
+<li>随后调用 <code>updateFocusedWindowLocked</code> -&gt; <code>findFocusedWindowIfNeeded</code> 重新计算全局焦点。</li>
+<li><strong>关键判定</strong>：<code>DisplayContent</code> 从顶层向下遍历窗口。对于 Overlay 窗口，系统调用 <code>mayUseInputMethod(flags)</code> 进行判定。由于 <strong>Missing Flag</strong>，该方法返回 <code>true</code>。</li>
+</ul>
+</li>
+<li><strong>结果</strong>：WMS 将全局焦点变量 <code>mCurrentFocus</code> 锁定为 Overlay，并向各应用进程分发 <code>windowFocusChanged</code> 回调（Overlay 为 true，Browser 为 false）。</li>
+</ul>
+<h3 id="第二阶段overlay-建立连接active-connection-establishment">第二阶段：Overlay 建立连接（Active Connection Establishment）</h3>
+<p>此阶段发生在 Overlay 应用的主线程（UI Thread）中。</p>
+<ul>
+<li>
+<p><strong>触发动作</strong>：Overlay 的 <code>ViewRootImpl</code> 收到获焦通知或执行布局遍历（<code>performTraversals</code>）。</p>
+</li>
+<li>
+<p><strong>客户端自检</strong>：</p>
+<ul>
+<li><code>ImeFocusController</code> 执行 <code>onTraversal</code> 或 <code>onPostWindowFocus</code>。</li>
+<li>再次执行本地检查 <code>WindowManager.LayoutParams.mayUseInputMethod</code>，结果为 <code>true</code>。</li>
+</ul>
+</li>
+<li>
+<p><strong>发起请求</strong>：Overlay 进程通过 <code>InputMethodManager</code> 向系统服务发起 IPC 调用 <code>startInputOrWindowGainedFocus</code>，理由为 <code>WINDOW_FOCUS_GAIN</code>。<strong>此时 Overlay 已向系统请求建立输入连接。</strong></p>
+</li>
+</ul>
+<h3 id="第三阶段imms-服务端会话切换session-switch">第三阶段：IMMS 服务端会话切换（Session Switch）</h3>
+<p>此阶段发生在系统服务进程（System_Server）的 <code>InputMethodManagerService</code> 中。</p>
+<ul>
+<li><strong>状态校验</strong>：IMMS 接收到 Overlay 的请求，对比当前绑定的客户端 <code>mCurClient</code>（此时仍指向 Browser）与请求者（Overlay）。</li>
+<li><strong>强制解绑（Critical Step）</strong>：
+<ul>
+<li>发现客户端不一致，IMMS 调用 <code>prepareClientSwitchLocked</code>。</li>
+<li>执行 <code>unbindCurrentClientLocked(SWITCH_CLIENT)</code>。</li>
+</ul>
+</li>
+<li><strong>后果</strong>：系统销毁了 Browser 的 <code>InputMethodSession</code>，并将 Browser 对应的 <code>ClientState</code> 标记为非激活。</li>
+<li><strong>新绑定</strong>：<code>mCurClient</code> 更新为 Overlay。至此，输入法的数据通道已物理切换至 Overlay，Browser 与输入法的连接被彻底切断。</li>
+</ul>
+<h3 id="第四阶段触摸事件与输入焦点的逻辑分离touch-vs-focus-discrepancy">第四阶段：触摸事件与输入焦点的逻辑分离（Touch vs Focus Discrepancy）</h3>
+<p>此阶段揭示了问题的隐蔽性：用户感知与系统状态的割裂。</p>
+<ul>
+<li><strong>触摸派发（Touch Dispatch）</strong>：用户点击屏幕。<code>InputDispatcher</code> 进行命中测试。由于 Overlay 设置了 <code>FLAG_NOT_TOUCH_MODAL</code>（或点击区域位于 Overlay 之外），点击事件（ACTION_DOWN/UP）穿透 Overlay，正常派发给了底层的 Browser。</li>
+<li><strong>逻辑冲突</strong>：Browser 能够响应 <code>onClick</code>，产生一种“我还在前台”的错觉。但根据 WMS 的状态（第一阶段），它实际上处于“可见但无焦点”的状态。</li>
+</ul>
+<h3 id="第五阶段请求被拒request-rejection">第五阶段：请求被拒（Request Rejection）</h3>
+<p>此阶段是用户看到的最终故障现象。</p>
+<ul>
+<li><strong>Browser 发起请求</strong>：Browser 的 EditText 响应点击，调用 <code>showSoftInput</code>。</li>
+<li><strong>拦截点 A（客户端本地拦截）</strong>：<code>InputMethodManager</code> 检查本地状态 <code>checkFocus()</code>。由于之前收到了 <code>windowFocusChanged(false)</code>，<code>hasServedByInputMethodLocked()</code> 返回 <code>false</code>，请求可能直接在应用进程内被丢弃。</li>
+<li><strong>拦截点 B（服务端拦截）</strong>：即使请求通过某种方式发出，到达 IMMS 后，服务端的鉴权逻辑会发现 <code>mCurClient</code> (Overlay) 与请求者 (Browser) 不匹配，直接返回 <code>false</code>。</li>
+</ul>
+<h2 id="3-根本原因总结">3. 根本原因总结</h2>
+<p>问题的根源在于 Android 窗口系统中 <strong>Z-Order（显示层级）</strong> 与 <strong>Input Focus（输入焦点）</strong> 的默认关联机制。</p>
+<ul>
+<li><strong>机制</strong>：默认情况下，可获焦（Focusable）的最高层级窗口自动获得输入焦点。</li>
+<li><strong>缺陷</strong>：Overlay 窗口作为高层级窗口，若不显式声明放弃焦点（<code>FLAG_NOT_FOCUSABLE</code>），系统会依据标准流程将其认定为输入法目标，从而切断其他应用的输入连接。</li>
+</ul>
+<h2 id="4-解决方案技术原理">4. 解决方案技术原理</h2>
+<p>在 Overlay 窗口的 LayoutParams 中添加 <code>FLAG_NOT_FOCUSABLE</code>：</p>
+<ol>
+<li><strong>阻断第一阶段</strong>：WMS 的 <code>mayUseInputMethod</code> 返回 <code>false</code>，焦点计算跳过 Overlay，保留在 Browser。</li>
+<li><strong>阻断第二阶段</strong>：Overlay 应用内的 <code>ImeFocusController</code> 判定不需要输入法，不再发送 <code>startInputOrWindowGainedFocus</code> IPC 请求。</li>
+<li><strong>保护第三阶段</strong>：IMMS 不会收到切换请求，Browser 的 Session 保持活跃。</li>
+</ol>
+<hr />
+<h2 id="5-架构分析">5. 架构分析</h2>
+<figure><img src="/ethenslab/platform/framework/input/images/android-window-focus-and-ime-disconnect-p02.svg" alt="窗口添加与输入法控制通道的建立过程" /><figcaption>图 2　窗口添加与输入法控制通道的建立过程</figcaption></figure>
+<h3 id="51-概述">5.1 概述</h3>
+<p>本架构图展示了从应用主线程启动 Activity 或显示 Dialog 开始，到系统底层完成窗口添加，并最终建立应用进程（Client）与系统服务进程（System Server）之间输入法控制通道的完整控制流。</p>
+<p>核心逻辑分为两个方向：</p>
+<ol>
+<li><strong>前向初始化链路（步骤 1–9）</strong>：应用主动向系统注册，申请窗口令牌与输入法客户端身份。</li>
+<li><strong>反向控制链路（IMMS 回调）</strong>：系统服务（IMMS）通过 Binder 回调应用，实现对输入连接生命周期的管理。</li>
+</ol>
+<h3 id="52-详细工作流程解析">5.2 详细工作流程解析</h3>
+<h4 id="第一阶段ui-呈现的触发-ui-presentation-trigger">第一阶段：UI 呈现的触发 (UI Presentation Trigger)</h4>
+<p>此阶段发生在应用的主线程中，由生命周期事件驱动。</p>
+<ul>
+<li><strong>步骤 1 (Activity 启动)</strong>：<code>ActivityThread</code> 作为应用进程的入口，在处理 <code>handleResumeActivity</code> 或 <code>handleStartActivity</code> 时，驱动 Activity 生命周期流转。</li>
+<li><strong>步骤 2 (视图添加)</strong>：</li>
+<li>对于 <strong>Activity</strong>：调用 <code>makeVisible()</code>，进而调用 <code>WindowManager.addView()</code>。</li>
+<li>对于 <strong>Dialog</strong>：调用 <code>show()</code>，内部同样调用 <code>WindowManager.addView()</code>。</li>
+<li><strong>本质</strong>：无论是 Activity 还是 Dialog，最终都汇聚于 <code>WindowManagerImpl</code> 这一接口实现层。</li>
+</ul>
+<h4 id="第二阶段窗口管理与核心组件实例化-window--component-instantiation">第二阶段：窗口管理与核心组件实例化 (Window &amp; Component Instantiation)</h4>
+<p>此阶段完成应用侧核心管理对象的创建。</p>
+<ul>
+<li><strong>步骤 3 (全局代理)</strong>：<code>WindowManagerImpl</code> 将请求转发给单例对象 <code>WindowManagerGlobal</code>。这是应用进程内所有窗口的统一管理者。</li>
+<li><strong>步骤 4 (ViewRootImpl 创建)</strong>：<code>WindowManagerGlobal</code> 实例化 <code>ViewRootImpl</code>。<code>ViewRootImpl</code> 是连接 <code>WindowManagerService</code> (WMS) 和应用 View 层次结构的桥梁。</li>
+<li><strong>步骤 5 (会话建立与副作用)</strong>：在 <code>ViewRootImpl</code> 构造过程中（或获取 <code>WindowSession</code> 时），为了兼容性与初始化需求，会触发 <code>getWindowSession()</code>。</li>
+<li><strong>步骤 6 (IMM 懒加载)</strong>：<code>getWindowSession()</code> 方法内部包含防御性逻辑，调用 <code>InputMethodManager.ensureDefaultInstanceForDefaultDisplayIfNecessary()</code>，确保输入法管理器（IMM）在窗口会话建立前已准备就绪。</li>
+</ul>
+<h4 id="第三阶段输入法客户端构建与注册-imm-client-construction--registration">第三阶段：输入法客户端构建与注册 (IMM Client Construction &amp; Registration)</h4>
+<p>此阶段是建立跨进程通信的关键。</p>
+<ul>
+<li>
+<p><strong>步骤 7 (实例创建)</strong>：<code>InputMethodManager</code> 执行 <code>createRealInstance()</code>。</p>
+</li>
+<li>
+<p><strong>关键动作</strong>：在此过程中，实例化了 <strong><code>IInputMethodClient.Stub</code></strong>（即图中的 <code>mClient</code>）。这是一个 Binder 服务端对象，它将在后续作为应用进程的“代理人”被传递给系统。</p>
+</li>
+<li>
+<p><strong>步骤 8 (IPC 准备)</strong>：IMM 通过 <code>IInputMethodManagerGlobalInvoker</code> 封装调用请求。</p>
+</li>
+<li>
+<p><strong>步骤 9 (IPC 调用)</strong>：通过 <code>addClient(mClient, ...)</code> 方法，应用进程发起 Binder 跨进程调用，将自身的 <code>mClient</code> 存根（Stub）传递给运行在 System Server 中的 <code>InputMethodManagerService</code> (IMMS)。</p>
+</li>
+</ul>
+<p><strong>至此，IMMS 持有了应用的 IInputMethodClient 代理，建立了逻辑上的“握手”。</strong></p>
+<hr />
+<h3 id="53-iinputmethodclient-的核心作用与反向链路">5.3 IInputMethodClient 的核心作用与反向链路</h3>
+<p>图中的 <strong><code>IInputMethodClient (Stub / mClient)</code></strong> 让系统服务可以回调应用，是输入法控制反转的关键接口。</p>
+<h4 id="a-角色定义">A. 角色定义</h4>
+<p>它是定义在应用进程（App Process）中的 Binder 服务端（Stub）。尽管它由 Framework 代码实现，但它运行在应用的 Binder 线程池中。它充当了系统服务（IMMS）对应用进行远程控制的<strong>回调接口（Callback Interface）</strong>。</p>
+<h4 id="b-工作机制反向通信链路">B. 工作机制（反向通信链路）</h4>
+<p>当系统侧的状态发生变化（例如：WMS 判定窗口焦点变更、屏幕息屏、用户切换输入法），IMMS 需要通知应用进行相应的状态同步或资源释放。</p>
+<ol>
+<li><strong>系统发起调用</strong>：IMMS 通过持有的 <code>IInputMethodClient</code> 代理发起调用（如 <code>onBindMethod</code>、<code>onUnbindMethod</code>、<code>setActive</code>）。</li>
+<li><strong>跨进程传输</strong>：Binder 驱动将请求传输至应用进程。</li>
+<li><strong>Binder 线程响应</strong>：应用进程的 Binder 线程池接收请求，执行 <code>IInputMethodClient.Stub</code> 中的方法。</li>
+<li><strong>线程切换</strong>：</li>
+</ol>
+<ul>
+<li>由于 Android UI 工具包不是线程安全的，Binder 线程不能直接操作 View 或 IMM 的内部状态。</li>
+<li>因此，Stub 方法（见图中 IMMS 回调）通常通过 <code>sendMessage(MSG_BIND, ...)</code> 将操作封装为消息，发送给主线程的 <code>Handler</code>。</li>
+</ul>
+<ol start="5">
+<li><strong>主线程执行</strong>：主线程处理消息，完成最终的逻辑（如建立 <code>InputConnection</code>、销毁资源、重置状态）。</li>
+</ol>
+<h4 id="c-核心价值">C. 核心价值</h4>
+<p><code>IInputMethodClient</code> 的存在使得系统服务能够：</p>
+<ul>
+<li><strong>异步管理生命周期</strong>：在不阻塞系统服务的前提下，通知应用建立或断开输入连接。</li>
+<li><strong>强制状态同步</strong>：当系统判定应用失去焦点时（如 Overlay 案例），可以通过此接口强制应用断开连接，确保系统状态的一致性。</li>
+</ul>
+<p>总结而言，<code>IInputMethodClient</code> 是应用主动暴露给系统的“控制句柄”，它是输入法服务能够通过标准 IPC 机制调度应用行为的基础。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

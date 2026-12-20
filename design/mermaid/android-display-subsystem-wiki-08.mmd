@@ -1,0 +1,81 @@
+sequenceDiagram
+    autonumber
+    box Service Process Entry
+    participant Main as Main (service.cpp)
+    participant AC as AidlComposer (BnComposer)
+    end
+    box SDM Client Layer
+    participant Factory as SDMInterfaceFactory
+    participant CM as ConcurrencyMgr
+    participant Builder as SDMDisplayBuilder
+    end
+    box SDM Core Layer
+    participant CoreStatic as CoreInterface
+    participant Core as CoreImpl
+    participant DBI as DisplayBuiltIn
+    participant Mux as DPUMultiCore (Mux)
+    end
+    box Device Abstraction Layer (DAL)
+    participant HWInfo as HWInfoInterface
+    participant HWFactory as HWInterface
+    participant HW as HWPeripheralDRM
+    end
+
+    Note over Main,AC: 阶段 1：进程启动与单例接口获取
+    Main->>Main: setpriority / sched_setscheduler
+    Main->>AC: new AidlComposer()
+    activate AC
+    AC->>Factory: CreateLifeCycleIntf() / CreateSettingsIntf()
+    Factory->>CM: ConcurrencyMgr::GetInstance()
+    CM-->>Factory: singleton instance
+    Factory-->>AC: shared_ptr<ConcurrencyMgr>
+    AC->>CM: Init(buffer_allocator, ...)
+    activate CM
+
+    Note over CM,Builder: 阶段 2：SDM Core 初始化与 DRM 能力探测
+    CM->>CM: InitSubModules()
+    CM->>CoreStatic: CreateCore(...)
+    CoreStatic->>Core: new CoreImpl(...) & Init()
+    activate Core
+    Core->>HWInfo: Create(&hw_info_intf)
+    activate HWInfo
+    HWInfo->>HWInfo: 打开 /dev/dri/card0 读取 DRM 资源与能力
+    HWInfo-->>Core: Success
+    deactivate HWInfo
+    Core-->>CM: core_intf_
+    deactivate Core
+    CM->>Builder: new SDMDisplayBuilder(core_intf_, ...) & Init()
+    activate Builder
+
+    Note over CM,HW: 阶段 3：扫描连接状态并组装主屏实例
+    CM->>Builder: CreatePrimaryDisplay()
+    Builder->>Core: GetDisplaysStatus()
+    Core->>HWInfo: GetDisplaysStatus()
+    HWInfo-->>Builder: HWDisplaysInfo (is_connected=true, type=BuiltIn)
+    Builder->>DBI: DisplayBuiltIn::Create(...) & Init()
+    activate DBI
+    DBI->>Mux: DPUCoreFactory::Create(...) & Init()
+    activate Mux
+    loop 遍历每个 DPU Core
+        Mux->>HWFactory: HWInterface::Create(type=kBuiltIn)
+        HWFactory->>HW: new HWPeripheralDRM(...) & Init()
+        activate HW
+        HW->>HW: HWDeviceDRM::Init() 注册 DRM Display
+        HW->>HW: PopulateHWPanelInfo() 读取面板参数与最大亮度
+        HW-->>Mux: HWInterface*
+        deactivate HW
+    end
+    Mux-->>DBI: Success
+    deactivate Mux
+    DBI-->>Builder: Display*
+    deactivate DBI
+    Builder->>CM: SetDisplayByClientId(Primary, DBI*)
+    Note right of CM: 存入 sdm_display_[0] = DBI
+    deactivate Builder
+    CM-->>AC: Success
+    deactivate CM
+    AC-->>Main: Created
+    deactivate AC
+
+    Note over Main: 阶段 4：发布 HAL 服务等待 SurfaceFlinger 连接
+    Main->>Main: AServiceManager_addService(AidlComposer)

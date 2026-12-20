@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    participant HW as IAM-20680
+    participant IRQ as 硬中断 inv_mpu & iam20680_consumer0
+    participant HAL as Multi-HAL pollThread & HalProxy
+    participant FMQ as Event FMQ
+    participant SS as SensorService::threadLoop
+    participant APP as BitTube & App Looper
+
+    HW-->>IRQ: GPIO DRDY 上升沿硬中断 (inv_mpu)
+    Note over IRQ: Top Half 唤醒线程化中断<br/>irq/N-iam20680_consumer0
+    IRQ->>HW: Bottom Half: inv_read_fifo() -> spi_sync()
+    HW-->>IRQ: 返回 RAW / FIFO 大端原始字节
+    IRQ->>IRQ: inv_get_dmp_ts() 校准 + counter>=div 软抽稀<br/>写 24B 数据包入 /dev/iio:device0 kfifo
+    IRQ-->>HAL: poll() 返回 POLLIN -> read() 读出 24B 包
+    HAL->>HAL: readMpuEvents() 解包、矩阵旋转、LSB 换算
+    HAL->>FMQ: write() + wake(READ_AND_PROCESS)<br/>（队列满时退化为后台线程 writeBlocking()）
+    FMQ-->>SS: pollFmq() 唤醒 -> read() + wake(EVENTS_READ)
+    SS->>SS: SensorFusion::process() + 虚拟合成 + 排序
+    loop 遍历所有活跃 SensorEventConnection
+        SS->>APP: sendEvents() 按 handle 过滤（无降频抽稀）<br/>写入 BitTube socketpair
+    end
+    APP->>APP: Looper epoll 唤醒 -> JNI Receiver::handleEvent()<br/>-> listener.onSensorChanged()

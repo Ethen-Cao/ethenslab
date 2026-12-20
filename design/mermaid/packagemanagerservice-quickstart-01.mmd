@@ -1,0 +1,46 @@
+flowchart TB
+    subgraph SS["SystemServer 进程"]
+        PMS["PackageManagerService<br/>（门面/binder入口）"]
+
+        subgraph Helpers["业务 Helper（PMS 注入）"]
+            IPH["InstallPackageHelper<br/>安装/升级"]
+            DPH["DeletePackageHelper<br/>卸载"]
+            RPH["RemovePackageHelper"]
+            ADH["AppDataHelper<br/>/data 目录准备"]
+            DOH["DexOptHelper<br/>AOT/ODEX"]
+            SPU["ScanPackageUtils<br/>APK 扫描静态工具"]
+        end
+
+        subgraph State["状态仓库（写操作需加锁）"]
+            Settings["Settings<br/>mPackages / mSharedUsers / ..."]
+            PS["PackageSetting"]
+            SUS["SharedUserSetting"]
+            Computer["Computer (snapshot)<br/>读优化只读快照"]
+        end
+
+        subgraph Sibling["强耦合兄弟服务"]
+            PermMS["PermissionManagerService"]
+            UMS["UserManagerService"]
+            ApexM["ApexManager"]
+            SysCfg["SystemConfig<br/>（/system/etc 解析）"]
+        end
+
+        Installer["Installer<br/>binder → installd"]
+    end
+
+    Installd["installd<br/>(native daemon)"]
+    Disk[("/data/system/ 可变数据<br/>/system/etc 只读配置")]
+
+    PMS --> Helpers
+    PMS --> State
+    PMS --> Sibling
+    IPH --> SPU
+    IPH --> Settings
+    IPH --> PermMS
+    ADH --> Installer
+    DPH --> Installer
+    DOH --> Installer
+    Installer -- binder --> Installd
+    Installd --> Disk
+    Settings --> Disk
+    SysCfg --> Disk

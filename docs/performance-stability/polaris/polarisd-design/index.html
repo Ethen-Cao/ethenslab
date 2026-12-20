@@ -1,0 +1,4293 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>polarisd 守护进程架构设计（v1.0） · 智能座舱工程知识库</title>
+<meta name="description" content="说明统一事件模型下守护进程的模块边界、线程协作、策略执行与跨系统事件流转。正文版本标为 v1.0 草案。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/polaris/polarisd-design/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details">
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/diagnostics/#kb-hub-children"
+       aria-label="查看故障诊断全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details">
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/monitoring/#kb-hub-children"
+       aria-label="查看运行监控全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details">
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/performance/#kb-hub-children"
+       aria-label="查看性能分析全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/" aria-current="page">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-设计原则-design-principles">1. 设计原则 (Design Principles)</a>
+</li>
+<li>
+  <a href="#2-全局数据结构">2. 全局数据结构</a>
+  <ul><li>
+  <a href="#21-polarisevent-标准数据契约">2.1 PolarisEvent (标准数据契约)</a>
+</li>
+<li>
+  <a href="#22-commandrequest-控制指令">2.2 CommandRequest (控制指令)</a>
+</li>
+<li>
+  <a href="#23-commandresult-数据格式定义">2.3 CommandResult 数据格式定义</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-软件架构设计-architecture">3. 软件架构设计 (Architecture)</a>
+  <ul><li>
+  <a href="#31-核心架构视图">3.1 核心架构视图</a>
+</li>
+<li>
+  <a href="#32-核心组件职责矩阵">3.2 核心组件职责矩阵</a>
+</li>
+<li>
+  <a href="#33-通信通道概览">3.3 通信通道概览</a>
+</li>
+<li>
+  <a href="#34-通信层通道角色说明">3.4 通信层通道角色说明</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-协议定义-protocols">4. 协议定义 (Protocols)</a>
+  <ul><li>
+  <a href="#41-lsp-v1-local-socket-protocol">4.1 LSP v1 (Local Socket Protocol)</a>
+</li>
+<li>
+  <a href="#42-plp-v1-polaris-link-protocol">4.2 PLP v1 (Polaris Link Protocol)</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-关键业务流程">5. 关键业务流程</a>
+  <ul><li>
+  <a href="#51-事件透传-native--app无联动">5.1 事件透传 (Native → App，无联动)</a>
+</li>
+<li>
+  <a href="#52-事件联动-native--联动执行--增强后转发-app">5.2 事件联动 (Native → 联动执行 → 增强后转发 App)</a>
+</li>
+<li>
+  <a href="#53-命令执行闭环-app--polarisd--app">5.3 命令执行闭环 (App → polarisd → App)</a>
+</li>
+<li>
+  <a href="#54-host-命令转发闭环-app--polarisd--host--polarisd--app">5.4 Host 命令转发闭环 (App → polarisd → Host → polarisd → App)</a>
+</li>
+<li>
+  <a href="#55-host-事件转发-host--polarisd--app">5.5 Host 事件转发 (Host → polarisd → App)</a>
+</li>
+<li>
+  <a href="#56-app-离线事件持久化-polarisd--落盘--app-恢复后拉取">5.6 App 离线事件持久化 (polarisd → 落盘 → App 恢复后拉取)</a>
+</li>
+<li>
+  <a href="#57-host-断连期间命令排队">5.7 Host 断连期间命令排队</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-内部关键类和数据结构定义">6. 内部关键类和数据结构定义</a>
+  <ul><li>
+  <a href="#61-internalevent-内部总线对象">6.1 InternalEvent (内部总线对象)</a>
+</li>
+<li>
+  <a href="#62-iresponder-命令结果回送接口">6.2 IResponder (命令结果回送接口)</a>
+</li>
+<li>
+  <a href="#63-ieventsink-事件下发接口">6.3 IEventSink (事件下发接口)</a>
+</li>
+<li>
+  <a href="#64-ieventpolicy-事件策略接口">6.4 IEventPolicy (事件策略接口)</a>
+</li>
+<li>
+  <a href="#65-ihostforwarder-host-命令转发接口">6.5 IHostForwarder (Host 命令转发接口)</a>
+</li>
+<li>
+  <a href="#66-dispatcher-内部状态">6.6 Dispatcher 内部状态</a>
+</li>
+<li>
+  <a href="#67-session-接口实现关系">6.7 Session 接口实现关系</a>
+</li>
+<li>
+  <a href="#68-dispatcher-事件路由规则">6.8 Dispatcher 事件路由规则</a>
+</li>
+<li>
+  <a href="#69-dispatcher-核心处理伪代码">6.9 Dispatcher 核心处理伪代码</a>
+</li>
+<li>
+  <a href="#610-已实现的-action">6.10 已实现的 Action</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-java-层-polarisagent-apk--polaris-sdk">7. Java 层 (PolarisAgent APK &amp; polaris-sdk)</a>
+  <ul><li>
+  <a href="#71-polaris-sdk-java-客户端-sdk">7.1 polaris-sdk (Java 客户端 SDK)</a>
+</li>
+<li>
+  <a href="#72-polarisagent-apk-系统特权应用">7.2 PolarisAgent APK (系统特权应用)</a>
+</li>
+<li>
+  <a href="#73-daemontransport">7.3 DaemonTransport</a>
+</li>
+<li>
+  <a href="#74-eventprocessor-策略联动处理器">7.4 EventProcessor (策略联动处理器)</a>
+</li>
+<li>
+  <a href="#75-eventstore-sqlite-持久化">7.5 EventStore (SQLite 持久化)</a>
+</li>
+<li>
+  <a href="#76-clouduploader-云端上传">7.6 CloudUploader (云端上传)</a>
+</li>
+<li>
+  <a href="#77-lanserver-局域网服务端预留">7.7 LanServer (局域网服务端，预留)</a>
+</li>
+<li>
+  <a href="#78-polarisagent-与-polarisd-的架构对称性">7.8 PolarisAgent 与 polarisd 的架构对称性</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#8-native-客户端-sdk-libpolaris_client">8. Native 客户端 SDK (libpolaris_client)</a>
+  <ul><li>
+  <a href="#81-设计目标">8.1 设计目标</a>
+</li>
+<li>
+  <a href="#82-c-api-polaris_apih">8.2 C API (polaris_api.h)</a>
+</li>
+<li>
+  <a href="#83-内部架构">8.3 内部架构</a>
+</li>
+<li>
+  <a href="#84-流量控制">8.4 流量控制</a>
+</li>
+<li>
+  <a href="#85-可观测性">8.5 可观测性</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#9-可配置参数">9. 可配置参数</a>
+  <ul><li>
+  <a href="#91-polarisd-配置项">9.1 polarisd 配置项</a>
+</li>
+<li>
+  <a href="#92-polarisagent-配置项">9.2 PolarisAgent 配置项</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#10-进程启动与关闭">10. 进程启动与关闭</a>
+  <ul><li>
+  <a href="#101-启动流程-maincpp">10.1 启动流程 (main.cpp)</a>
+</li>
+<li>
+  <a href="#102-关闭流程">10.2 关闭流程</a>
+</li>
+<li>
+  <a href="#103-initrc-配置">10.3 init.rc 配置</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#11-部署目录结构">11. 部署目录结构</a>
+</li>
+<li>
+  <a href="#12-构建系统-androidbp">12. 构建系统 (Android.bp)</a>
+</li>
+<li>
+  <a href="#13-线程模型总览">13. 线程模型总览</a>
+  <ul><li>
+  <a href="#131-polarisd-c">13.1 polarisd (C++)</a>
+</li>
+<li>
+  <a href="#132-polarisagent-java">13.2 PolarisAgent (Java)</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#14-内存保护策略">14. 内存保护策略</a>
+  <ul><li>
+  <a href="#141-polarisd-c">14.1 polarisd (C++)</a>
+</li>
+<li>
+  <a href="#142-polarisagent-java">14.2 PolarisAgent (Java)</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#15-可观测性">15. 可观测性</a>
+  <ul><li>
+  <a href="#151-polarisd-statsreporter">15.1 polarisd StatsReporter</a>
+</li>
+<li>
+  <a href="#152-eventqueue-丢弃计数">15.2 EventQueue 丢弃计数</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#附录-a-polarisd-头文件定义">附录 A: polarisd 头文件定义</a>
+  <ul><li>
+  <a href="#a1-公共契约-common">A.1 公共契约 (common/)</a>
+</li>
+<li>
+  <a href="#a2-事件中枢-core">A.2 事件中枢 (core/)</a>
+</li>
+<li>
+  <a href="#a3-协议编解码-codec">A.3 协议编解码 (codec/)</a>
+</li>
+<li>
+  <a href="#a4-通信层-comm">A.4 通信层 (comm/)</a>
+</li>
+<li>
+  <a href="#a5-策略实现-policy">A.5 策略实现 (policy/)</a>
+</li>
+<li>
+  <a href="#a6-命令执行-execution">A.6 命令执行 (execution/)</a>
+</li>
+<li>
+  <a href="#a7-基础设施-infra">A.7 基础设施 (infra/)</a>
+</li>
+<li>
+  <a href="#a8-工具-util">A.8 工具 (util/)</a>
+</li>
+<li>
+  <a href="#a9-头文件依赖关系总览">A.9 头文件依赖关系总览</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+      </nav>
+
+      <h1 id="polarisd-守护进程架构设计v10" class="doc-title">polarisd 守护进程架构设计（v1.0）</h1>
+        <p class="doc-lead">说明统一事件模型下守护进程的模块边界、线程协作、策略执行与跨系统事件流转。正文版本标为 v1.0 草案。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">参考设计</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-12-19</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p><strong>版本</strong>: v1.0
+<strong>日期</strong>: 2026-03-03
+<strong>状态</strong>: <strong>Draft</strong></p>
+<h2 id="1-设计原则-design-principles">1. 设计原则 (Design Principles)</h2>
+<ol>
+<li><strong>全域统一 (Universal Consistency)</strong>: Linux Host, Android Native, Java Framework 共享同一套事件数据模型。</li>
+<li><strong>单一大脑 (Single Brain)</strong>: <code>Dispatcher</code> 是系统中唯一的决策中心。</li>
+<li><strong>一切皆事件 (Everything is an Event)</strong>: 外部的上报、App 的命令、以及命令执行的结果，在内部都被视为 Event 统一排队处理。</li>
+<li><strong>分层解耦 (Layered Decoupling)</strong>: I/O、协议、核心策略、命令执行、基础设施严格分层，单向依赖。</li>
+<li><strong>数据不丢失 (No Data Loss)</strong>: 事件数据在内存队列、本地磁盘、云端之间逐级持久化，确保端到端可靠投递。</li>
+</ol>
+<hr />
+<h2 id="2-全局数据结构">2. 全局数据结构</h2>
+<h3 id="21-polarisevent-标准数据契约">2.1 PolarisEvent (标准数据契约)</h3>
+<p>这是全系统通用的&quot;感知信息&quot;载体。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字段名</th>
+<th>类型</th>
+<th>语义说明</th>
+<th>必填</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>eventId</strong></td>
+<td>uint64</td>
+<td>事件唯一标识符 (全系统唯一 ID 表)</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>timestamp</strong></td>
+<td>uint64</td>
+<td>事件发生的物理时间 (ms)</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>pid</strong></td>
+<td>int32</td>
+<td>产生事件的进程 ID</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>processName</strong></td>
+<td>string</td>
+<td>产生事件的进程名/模块名</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>processVer</strong></td>
+<td>string</td>
+<td>产生事件的进程版本号</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>params</strong></td>
+<td>JSON string</td>
+<td>具体业务参数 (Key-Value)</td>
+<td>No</td>
+</tr>
+<tr>
+<td><strong>logf</strong></td>
+<td>string</td>
+<td>关联文件路径 (如 Trace, Log, Dump)</td>
+<td>No</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="22-commandrequest-控制指令">2.2 CommandRequest (控制指令)</h3>
+<p>用于 App 或 Host 下发控制命令。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字段名</th>
+<th>类型</th>
+<th>语义说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>reqId</strong></td>
+<td>uint32</td>
+<td>请求序列号 (用于异步匹配 Response)</td>
+</tr>
+<tr>
+<td><strong>target</strong></td>
+<td>enum</td>
+<td>执行目标 (<code>LOCAL</code> / <code>HOST</code>)</td>
+</tr>
+<tr>
+<td><strong>action</strong></td>
+<td>string</td>
+<td>动作指令 (如 <code>ping</code>)</td>
+</tr>
+<tr>
+<td><strong>args</strong></td>
+<td>JSON string</td>
+<td>动作参数</td>
+</tr>
+<tr>
+<td><strong>timeout</strong></td>
+<td>uint32</td>
+<td>超时时间 (ms)</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="23-commandresult-数据格式定义">2.3 CommandResult 数据格式定义</h3>
+<p>用于描述命令执行的最终状态和产物，与 <code>CommandRequest</code> 构成闭环。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字段名</th>
+<th>类型</th>
+<th>语义说明</th>
+<th>必填</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>reqId</strong></td>
+<td>uint32</td>
+<td><strong>请求序列号</strong>。必须与 <code>CommandRequest.reqId</code> 严格一致，用于回调溯源。</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>code</strong></td>
+<td>int32</td>
+<td><strong>状态码</strong>。<code>0</code> 表示成功，非 <code>0</code> 表示错误码 (如 System Exit Code)。</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>msg</strong></td>
+<td>string</td>
+<td><strong>可读消息</strong>。简短描述 (e.g., &quot;success&quot;, &quot;Timeout&quot;, &quot;Fork Failed&quot;)。</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>data</strong></td>
+<td>JSON string</td>
+<td><strong>执行产物</strong>。具体的返回数据 (e.g., <code>{&quot;status&quot;: &quot;pong&quot;}</code>)。</td>
+<td>No</td>
+</tr>
+</tbody>
+</table></div>
+<p>辅助工厂方法:</p>
+<pre><code class="language-cpp">CommandResult::makeSuccess(uint32_t id, const std::string&amp; data = &quot;{}&quot;);
+CommandResult::makeError(uint32_t id, int32_t code, const std::string&amp; msg);
+</code></pre>
+<hr />
+<h2 id="3-软件架构设计-architecture">3. 软件架构设计 (Architecture)</h2>
+<h3 id="31-核心架构视图">3.1 核心架构视图</h3>
+<p>本架构采用 <strong>Pipeline 处理模式</strong> 和 <strong>单线程事件循环</strong> 模型，配合命令执行层的异步线程池。</p>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m01.svg" alt="polarisd 服务的分层架构与事件分发路径" /><figcaption>图 1　polarisd 服务的分层架构与事件分发路径</figcaption></figure>
+<h3 id="32-核心组件职责矩阵">3.2 核心组件职责矩阵</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>分层</th>
+<th>组件名称</th>
+<th>核心职责</th>
+<th>线程模型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Communication</strong></td>
+<td><strong>AppServer</strong></td>
+<td>Unix SEQPACKET 服务端，监听 <code>polaris_bridge</code>，管理 AppSession</td>
+<td>Accept Thread (poll, 2s timeout)</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>AppSession</strong></td>
+<td>单个 App 连接的读写管理，实现 <code>IResponder</code> + <code>IEventSink</code> 接口</td>
+<td>双线程 (Read + Write)</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>NativeServer</strong></td>
+<td>Unix SEQPACKET 服务端，监听 <code>polaris_report</code>，管理多 NativeSession</td>
+<td>Accept Thread (poll, 2s timeout)</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>NativeSession</strong></td>
+<td>单个 Native 客户端连接的读管理 (仅接收事件上报，不回写)</td>
+<td>单 Read Thread</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>HostConnector</strong></td>
+<td>VSOCK 客户端 (CID=2, Port=9001)，主动连接，自动重连，重连期间请求排队</td>
+<td>Connect Thread (1s 轮询)</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>HostSession</strong></td>
+<td>单条 Host 连接的读写管理，实现 <code>IResponder</code> + <code>IHostForwarder</code> 接口</td>
+<td>双线程 (Read + Write)</td>
+</tr>
+<tr>
+<td><strong>Protocol</strong></td>
+<td><strong>LspCodec</strong></td>
+<td>LSP 协议编解码 (Header 12B + JSON)。纯逻辑工具类。</td>
+<td>N/A</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>PlpCodec</strong></td>
+<td>PLP 协议编解码 (Header 24B + Payload + CRC32)。纯逻辑工具类。</td>
+<td>N/A</td>
+</tr>
+<tr>
+<td><strong>Core</strong></td>
+<td><strong>EventQueue</strong></td>
+<td>线程安全的阻塞队列 (预分配环形缓冲区，容量 2000)。事件满时 Drop Oldest，<strong>CMD 请求不丢弃</strong>，丢弃事件打点计数。</td>
+<td>Thread Safe</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>Dispatcher</strong></td>
+<td><strong>系统大脑</strong>。从队列取事件，通过 <code>IEventPolicy</code> 决策后执行策略 (透传、联动、回调)。唯一调用 <code>IResponder::sendResult()</code> 和 <code>IEventSink::sendEvent()</code> 的组件。</td>
+<td>单独 Main Thread</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>IEventPolicy</strong></td>
+<td>事件策略接口。根据事件内容决定透传或联动。</td>
+<td>被 Dispatcher 同步调用</td>
+</tr>
+<tr>
+<td><strong>Execution</strong></td>
+<td><strong>Executor</strong></td>
+<td><strong>有界线程池</strong>执行器。线程数可配置 (默认 4)，任务队列有界。命令和联动 Action 提交到线程池执行，结果推回 EventQueue。</td>
+<td>固定线程池</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>ActionRegistry</strong></td>
+<td>根据 action 名称查找并创建具体的 Action 实例</td>
+<td>N/A</td>
+</tr>
+<tr>
+<td><strong>Infrastructure</strong></td>
+<td><strong>EventPersistence</strong></td>
+<td>事件落盘管理。App 离线期间，<code>offlineBuffer_</code> 达到容量阈值 (默认 5000 条) 时异步落盘到本地文件，App 恢复后拉取回放。</td>
+<td>独立 I/O 线程</td>
+</tr>
+<tr>
+<td></td>
+<td><strong>StatsReporter</strong></td>
+<td>每小时 (可配置) 采集并打印进程运行时统计：CPU、内存、文件句柄、队列指标等。</td>
+<td>独立 Timer Thread</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>注意</strong>: 系统中只有一个 APP (PolarisAgent) 会和 polarisd 建立连接。polarisd 会将收到的 PolarisEvent 通过 <code>IEventSink</code> 发送到 PolarisAgent。PolarisAgent 同时接收来自 Java SDK 和本地 Monitor 的事件，经过自身的策略联动处理后，统一落盘 (SQLite) 并上传云端。</p>
+</blockquote>
+<h3 id="33-通信通道概览">3.3 通信通道概览</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>通道</th>
+<th>Socket 类型</th>
+<th>协议</th>
+<th>方向</th>
+<th>init.rc 配置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>polarisd ↔ PolarisAgent APK</td>
+<td><code>AF_UNIX</code> + <code>SOCK_SEQPACKET</code></td>
+<td>LSP v1</td>
+<td>双向</td>
+<td><code>socket polaris_bridge seqpacket 0666</code></td>
+</tr>
+<tr>
+<td>Native Client → polarisd</td>
+<td><code>AF_UNIX</code> + <code>SOCK_SEQPACKET</code></td>
+<td>LSP v1</td>
+<td>单向 (上报)</td>
+<td><code>socket polaris_report seqpacket 0666</code></td>
+</tr>
+<tr>
+<td>polarisd ↔ Linux Host</td>
+<td><code>AF_VSOCK</code> + <code>SOCK_STREAM</code></td>
+<td>PLP v1</td>
+<td>双向</td>
+<td>N/A (polarisd 主动 connect Host CID=2)</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="34-通信层通道角色说明">3.4 通信层通道角色说明</h3>
+<p>polarisd 在三条通信通道上扮演不同角色，组件命名直接反映其角色：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>通道</th>
+<th>polarisd 角色</th>
+<th>组件</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App 通道</td>
+<td><strong>服务端</strong></td>
+<td><code>AppServer</code></td>
+<td>bind → listen → accept，双向读写 (命令响应 + 事件下发)</td>
+</tr>
+<tr>
+<td>Native 通道</td>
+<td><strong>服务端</strong></td>
+<td><code>NativeServer</code></td>
+<td>bind → listen → accept，仅接收事件上报</td>
+</tr>
+<tr>
+<td>Host 通道</td>
+<td><strong>客户端</strong></td>
+<td><code>HostConnector</code></td>
+<td>主动 connect Host → 双向读写，断连时请求排队</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>AppServer vs NativeServer 的区别</strong>: 两者都是 SEQPACKET 服务端，但职责不同。AppServer 管理的 AppSession 是双向的 (实现 <code>IResponder</code> + <code>IEventSink</code>，可接收命令响应和事件下发)；NativeServer 管理的 NativeSession 是单向的 (仅读取上报事件，不回写)。两者使用独立的 socket 以保持职责隔离。</p>
+</blockquote>
+<hr />
+<h2 id="4-协议定义-protocols">4. 协议定义 (Protocols)</h2>
+<h3 id="41-lsp-v1-local-socket-protocol">4.1 LSP v1 (Local Socket Protocol)</h3>
+<p>用于 App 与 Native Client 通信。</p>
+<ul>
+<li><strong>结构</strong>: <code>Header (12B) + Payload (JSON)</code></li>
+<li><strong>字节序</strong>: Little Endian</li>
+</ul>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>偏移</th>
+<th>长度</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TotalLen</code></td>
+<td>0</td>
+<td>4</td>
+<td>Header + Payload 总长</td>
+</tr>
+<tr>
+<td><code>MsgType</code></td>
+<td>4</td>
+<td>2</td>
+<td><code>EVENT_REPORT (0x01)</code>, <code>CMD_REQ (0x20)</code>, <code>CMD_RESP (0x21)</code></td>
+</tr>
+<tr>
+<td><code>Reserved</code></td>
+<td>6</td>
+<td>2</td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>ReqID</code></td>
+<td>8</td>
+<td>4</td>
+<td>请求 ID</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="411-核心字段与-framing-策略">4.1.1 核心字段与 Framing 策略</h4>
+<ul>
+<li>
+<p><strong>TotalLen (包总长)</strong></p>
+<ul>
+<li><strong>语义</strong>: 表示整个数据包的长度，计算公式为 <code>TotalLen = 12 (Header) + Payload Length</code>。</li>
+<li><strong>最小有效值</strong>: 12 (即 Payload 为空的情况)。</li>
+<li><strong>最大限制</strong>: 建议限制为 <strong>4MB</strong>。若收到 <code>TotalLen &gt; 4MB</code> 的包，视为非法攻击或错误，应立即断开连接。</li>
+</ul>
+</li>
+<li>
+<p><strong>SOCK_SEQPACKET Framing (分帧) 规则</strong> (适用于 AppServer、NativeServer):</p>
+<ul>
+<li>内核保证消息边界。<code>recv</code> 调用返回的数据即为一个完整包（或被截断）。</li>
+<li><strong>校验</strong>: 接收端仍需校验 <code>recv_count == TotalLen</code>，以确保数据未被内核截断。</li>
+<li>当前实现使用 <code>MSG_TRUNC</code> 标志检测截断。</li>
+</ul>
+</li>
+</ul>
+<h4 id="412-json-payload-schema-定义">4.1.2 JSON Payload Schema 定义</h4>
+<p>所有 Payload 均为 UTF-8 编码的 JSON 字符串。</p>
+<p><strong>A. 事件上报 (<code>EVENT_REPORT</code> - 0x0001)</strong>
+对应 <code>PolarisEvent</code> 数据结构。</p>
+<pre><code class="language-json">{
+  &quot;eventId&quot;: 10001,
+  &quot;timestamp&quot;: 1707123456789,
+  &quot;pid&quot;: 520,
+  &quot;processName&quot;: &quot;audio_hal&quot;,
+  &quot;processVer&quot;: &quot;1.0.2&quot;,
+  &quot;logf&quot;: &quot;/data/local/tmp/audio_dump.pcm&quot;,
+  &quot;params&quot;: {
+    &quot;latency&quot;: 40,
+    &quot;buffer_underrun&quot;: true
+  }
+}
+</code></pre>
+<p><strong>B. 命令请求 (<code>CMD_REQ</code> - 0x0020)</strong>
+对应 <code>CommandRequest</code> 数据结构。</p>
+<pre><code class="language-json">{
+  &quot;reqId&quot;: 8801,
+  &quot;target&quot;: &quot;LOCAL&quot;,
+  &quot;action&quot;: &quot;ping&quot;,
+  &quot;timeout&quot;: 5000,
+  &quot;args&quot;: {}
+}
+</code></pre>
+<p><strong>C. 命令回执 (<code>CMD_RESP</code> - 0x0021)</strong>
+对应 <code>CommandResult</code> 数据结构。</p>
+<pre><code class="language-json">{
+  &quot;reqId&quot;: 8801,
+  &quot;code&quot;: 0,
+  &quot;msg&quot;: &quot;success&quot;,
+  &quot;data&quot;: {
+    &quot;status&quot;: &quot;pong&quot;
+  }
+}
+</code></pre>
+<h3 id="42-plp-v1-polaris-link-protocol">4.2 PLP v1 (Polaris Link Protocol)</h3>
+<p>用于 Host 与 Guest 通信。支持全双工控制。</p>
+<ul>
+<li><strong>结构</strong>: <code>Header (24B) + Payload (Binary/JSON)</code></li>
+<li><strong>字节序</strong>: Little Endian</li>
+</ul>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>消息类型 (Type)</th>
+<th>值</th>
+<th>方向</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PLP_TYPE_HEARTBEAT</code></td>
+<td>0x0001</td>
+<td>Bi-dir</td>
+<td>心跳</td>
+</tr>
+<tr>
+<td><strong>H2G (Host -&gt; Guest)</strong></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>PLP_TYPE_EVENT_H2G</code></td>
+<td>0x0010</td>
+<td>H-&gt;G</td>
+<td>Host 事件上报</td>
+</tr>
+<tr>
+<td><code>PLP_CMD_RESP_H2G</code></td>
+<td>0x0011</td>
+<td>H-&gt;G</td>
+<td>Host 回复 Android 的请求</td>
+</tr>
+<tr>
+<td><code>PLP_CMD_REQ_H2G</code></td>
+<td>0x0012</td>
+<td>H-&gt;G</td>
+<td>Host 请求 Android 执行</td>
+</tr>
+<tr>
+<td><strong>G2H (Guest -&gt; Host)</strong></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>PLP_CMD_REQ_G2H</code></td>
+<td>0x0020</td>
+<td>G-&gt;H</td>
+<td>Android 请求 Host 执行</td>
+</tr>
+<tr>
+<td><code>PLP_CMD_RESP_G2H</code></td>
+<td>0x0021</td>
+<td>G-&gt;H</td>
+<td>Android 回复 Host 的请求</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="421-binary-header-结构定义">4.2.1 Binary Header 结构定义</h4>
+<p>PLP 采用严格的二进制对齐结构（24 字节），并在 C++ 中使用 <code>packed</code> 属性定义。</p>
+<pre><code class="language-cpp">// 字节序: Little Endian
+struct PlpHeader {
+    uint32_t magic;        // 固定值 0x504C5253 (&quot;PLRS&quot;)
+    uint16_t version;      // 协议版本，当前为 0x0001
+    uint16_t header_len;   // 固定值 24
+    uint32_t payload_len;  // 仅 Payload 的长度 (不含 Header)
+    uint16_t type;         // 消息类型 (PlpMsgType)
+    uint16_t flags;        // 标志位 (见下文)
+    uint32_t seq_id;       // 序列号
+    uint32_t crc32;        // Payload 的 CRC32 校验值
+} __attribute__((packed));
+</code></pre>
+<p><strong>关键字段语义</strong>:</p>
+<ul>
+<li>
+<p><strong>Flags (位掩码)</strong>:</p>
+<ul>
+<li><code>Bit 0 (IS_JSON)</code>: 1 表示 Payload 是 JSON 字符串，0 表示是原始二进制。</li>
+<li><code>Bit 1 (GZIP)</code>: 预留，当前版本未实现。</li>
+<li><code>Bit 2~15</code>: 预留。</li>
+</ul>
+</li>
+<li>
+<p><strong>SeqID</strong>:</p>
+<ul>
+<li>用于双向通信的请求-响应匹配。</li>
+<li>发起方（Request）生成 SeqID，响应方（Response）必须回传相同的 SeqID。</li>
+<li>对于主动上报的 Event，SeqID 可由发送方自增，用于接收方检测丢包。</li>
+</ul>
+</li>
+<li>
+<p><strong>CRC32</strong>:</p>
+<ul>
+<li>算法: 标准 IEEE 802.3 CRC32 (编译期生成查找表)。</li>
+<li>范围: <strong>仅计算 Payload 部分</strong>。Header 本身不参与 CRC 计算（Header 依靠 Magic 校验）。</li>
+</ul>
+</li>
+</ul>
+<h4 id="422-传输控制策略">4.2.2 传输控制策略</h4>
+<ul>
+<li><strong>Max Payload (最大载荷)</strong>: <strong>16MB</strong> (PlpCodec 中通过 <code>MAX_PAYLOAD_SIZE</code> 限制)。</li>
+<li><strong>超限策略</strong>: 若试图发送超过限制的数据，<strong>协议层直接拒绝 (Drop)</strong> 并记录错误日志。</li>
+<li><strong>超时机制</strong>: 建议默认超时时间 <strong>3000ms</strong>。若发出 Request 后超时未收到 Response，应向上层返回 <code>TIMEOUT</code> 错误。</li>
+</ul>
+<hr />
+<h2 id="5-关键业务流程">5. 关键业务流程</h2>
+<h3 id="51-事件透传-native--app无联动">5.1 事件透传 (Native → App，无联动)</h3>
+<p>当策略判定为 <code>PASS_THROUGH</code> 时，事件直接转发。</p>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m02.svg" alt="5.1 事件透传 (Native → App，无联动)" /><figcaption>图 2　5.1 事件透传 (Native → App，无联动)</figcaption></figure>
+<ol>
+<li><strong>Source</strong>: Native 进程调用 <code>polaris_event_commit()</code> → <code>libpolaris_client</code> 通过 SEQPACKET 连接发送至 <code>polaris_report</code>。</li>
+<li><strong>Receive</strong>: <code>NativeServer</code> accept 连接后创建 <code>NativeSession</code>，<code>NativeSession.readLoop()</code> 收到数据包 → 调用 <code>LspCodec</code> 解码 → 校验并构造 <code>InternalEvent(TYPE_NATIVE_EVENT)</code>。</li>
+<li><strong>Queue</strong>: Push <code>EventQueue</code>。</li>
+<li><strong>Core</strong>: <code>Dispatcher</code> Pop 事件 → 调用 <code>IEventPolicy::evaluate()</code> → 策略返回 <code>PASS_THROUGH</code> → 通过 <code>IEventSink::sendEvent()</code> 直接转发给 PolarisAgent。</li>
+</ol>
+<h3 id="52-事件联动-native--联动执行--增强后转发-app">5.2 事件联动 (Native → 联动执行 → 增强后转发 App)</h3>
+<p>当策略判定为 <code>ENRICH_THEN_FORWARD</code> 时，Dispatcher 先提交联动 Action 到线程池，等待异步执行完毕，将结果与原始事件合并后再转发。</p>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m03.svg" alt="5.2 事件联动 (Native → 联动执行 → 增强后转发 App)" /><figcaption>图 3　5.2 事件联动 (Native → 联动执行 → 增强后转发 App)</figcaption></figure>
+<ol>
+<li><strong>Source</strong>: Native 上报事件（如音频异常）。</li>
+<li><strong>Receive</strong>: 同 §5.1 步骤 2。</li>
+<li><strong>Queue</strong>: Push <code>EventQueue</code>。</li>
+<li><strong>Core</strong>: <code>Dispatcher</code> Pop 事件 → 调用 <code>IEventPolicy::evaluate()</code> → 策略返回 <code>ENRICH_THEN_FORWARD</code> 及需要执行的联动 Action 列表。</li>
+<li><strong>Suspend</strong>: <code>Dispatcher</code> 将原始事件存入 <code>pendingEvents_[eventId]</code>，提交联动 Action 到 <code>Executor</code> 线程池（携带原始 <code>eventData</code>）。Dispatcher <strong>不阻塞</strong>，继续处理队列中的其他事件。</li>
+<li><strong>Execute</strong>: Executor 线程池分配 worker thread → <code>ActionRegistry::create(&quot;capture_log&quot;)</code> → <code>CaptureLogAction::execute()</code> → 生成 <code>CommandResult</code>（含日志路径等产物）。</li>
+<li><strong>Result Loop-back</strong>: 执行完毕 → 封装 <code>InternalEvent(TYPE_EVENT_ENRICHMENT_RESULT)</code> 并携带原始 <code>eventData</code> 和 <code>resultData</code> → Push 回 <code>EventQueue</code>。</li>
+<li><strong>Merge &amp; Forward</strong>: <code>Dispatcher</code> Pop 结果 → 通过 <code>eventData-&gt;eventId</code> 查找 <code>pendingEvents_</code> → 检查所有联动 Action 是否完成 → 全部完成后将原始事件与 Action 结果合并为增强事件 → 通过 <code>IEventSink::sendEvent()</code> 转发给 PolarisAgent。</li>
+<li><strong>超时降级</strong>: 若联动 Action 在 <strong>30 秒</strong> (可配置) 内未全部完成，Dispatcher 将原始事件 + 已完成的部分结果 + <code>&quot;_enrichTimeout&quot;: true</code> 标记合并后仍然转发给 PolarisAgent，不丢弃事件。</li>
+</ol>
+<blockquote>
+<p><strong>关键设计</strong>: Dispatcher 始终是<strong>非阻塞</strong>的。提交联动 Action 后立即继续处理队列中的后续事件，联动结果通过 <code>TYPE_EVENT_ENRICHMENT_RESULT</code> 异步回到队列，利用现有的 EventQueue 回路机制实现闭环。</p>
+</blockquote>
+<h3 id="53-命令执行闭环-app--polarisd--app">5.3 命令执行闭环 (App → polarisd → App)</h3>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m04.svg" alt="5.3 命令执行闭环 (App → polarisd → App)" /><figcaption>图 4　5.3 命令执行闭环 (App → polarisd → App)</figcaption></figure>
+<ol>
+<li><strong>Request</strong>: App 的 <code>CommandManager.sendAsync(&quot;ping&quot;, ...)</code> → <code>DaemonTransport.sendRaw()</code> → <code>AppSession.readLoop()</code> 收到 → 调用 <code>LspCodec</code> 解码 → 构造 <code>InternalEvent(TYPE_APP_CMD_REQ)</code> 并携带 <code>weak_ptr&lt;IResponder&gt;</code> 指向 AppSession → Push <code>EventQueue</code>。</li>
+<li><strong>Core</strong>: <code>Dispatcher</code> Pop 请求 → 提交到 <code>Executor</code> 线程池执行，将 <code>weak_ptr&lt;IResponder&gt;</code> 随命令传入。</li>
+<li><strong>Execute</strong>: Executor 分配 worker thread → <code>ActionRegistry::create(&quot;ping&quot;)</code> → <code>PingAction::execute()</code> → 生成 <code>CommandResult</code>。</li>
+<li><strong>Result Loop-back</strong>: 执行完毕 → 封装 <code>InternalEvent(TYPE_CMD_EXEC_RESULT)</code> 并携带原始 <code>weak_ptr&lt;IResponder&gt;</code> → Push 回 <code>EventQueue</code>。</li>
+<li><strong>Response</strong>: <code>Dispatcher</code> Pop 结果 → <code>responder.lock()</code> 检查 AppSession 是否存活 → 若存活则调用 <code>IResponder::sendResult()</code> 回包；若已断开则丢弃结果。</li>
+</ol>
+<blockquote>
+<p><strong>关键设计</strong>: Executor 自身<strong>不调用</strong> <code>IResponder::sendResult()</code>，它只负责将结果推回 <code>EventQueue</code>。所有回送决策由 <code>Dispatcher</code> 统一执行，保持&quot;单一大脑&quot;原则。</p>
+</blockquote>
+<h3 id="54-host-命令转发闭环-app--polarisd--host--polarisd--app">5.4 Host 命令转发闭环 (App → polarisd → Host → polarisd → App)</h3>
+<p>当 <code>CommandRequest.target == HOST</code> 时，polarisd 不在本地执行，而是将命令通过 PLP 转发给 Linux Host 执行，等待 Host 回复后将结果回送给 App。</p>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m05.svg" alt="5.4 Host 命令转发闭环 (App → polarisd → Host → polarisd → App)" /><figcaption>图 5　5.4 Host 命令转发闭环 (App → polarisd → Host → polarisd → App)</figcaption></figure>
+<ol>
+<li><strong>Request</strong>: App 发送 <code>CMD_REQ</code> (target=HOST) → AppSession 收到后构造 <code>InternalEvent(TYPE_APP_CMD_REQ)</code> 并携带 <code>weak_ptr&lt;IResponder&gt;</code> 指向 AppSession → Push <code>EventQueue</code>。</li>
+<li><strong>Dispatch</strong>: Dispatcher Pop 请求 → 检测 <code>target == HOST</code> → 生成 PLP <code>seqId</code> → 将 <code>{originalRequester, appReqId, createTimeMs}</code> 存入 <code>pendingHostCommands_[seqId]</code>。</li>
+<li><strong>Forward</strong>: 调用 <code>IHostForwarder::forwardCommand(cmd, seqId)</code> → HostConnector 将命令编码为 <code>PLP_CMD_REQ_G2H</code> 并通过 HostSession 的写队列异步发送到 Host。若 Host 断连，命令进入 HostConnector 的待发送队列排队（参见 §5.7）。</li>
+<li><strong>Host Execute</strong>: Linux Host 收到命令后执行，生成结果，以 <code>PLP_CMD_RESP_H2G</code> (携带相同 <code>seqId</code>) 回复。</li>
+<li><strong>Result Receive</strong>: HostSession.readLoop() 收到 PLP 回复 → PlpCodec 解码 → 构造 <code>InternalEvent(TYPE_CMD_EXEC_RESULT)</code> 并携带 <code>resultData</code> 和 <code>seqId</code> → Push <code>EventQueue</code>。</li>
+<li><strong>Result Match</strong>: Dispatcher Pop 结果 → 通过 <code>seqId</code> 查找 <code>pendingHostCommands_</code> → 若找到：取出 <code>originalRequester</code> 和 <code>appReqId</code> → 将 <code>resultData.reqId</code> 替换为 <code>appReqId</code>；若未找到 (已超时清理)：<strong>静默丢弃</strong>，不做任何处理。</li>
+<li><strong>Response</strong>: 调用 <code>IResponder::sendResult()</code> 将结果回送给 App。若 AppSession 已断开，丢弃结果。</li>
+<li><strong>Timeout</strong>: 若 Host 在 <strong>15 秒</strong> (<code>hostCmdTimeoutMs_</code>, 可配置) 内未回复，Dispatcher 的 <code>cleanExpiredHostCommands()</code> 执行以下操作：回送 <code>TIMEOUT</code> 错误给 App → 通知 <code>HostConnector::cancelPending(seqId)</code> 移除对应的排队命令 → 清理 <code>pendingHostCommands_</code> 条目。</li>
+</ol>
+<blockquote>
+<p><strong>超时分层设计</strong>: HostConnector 的 <code>pendingQueue_</code> 超时为 <strong>10 秒</strong>，Dispatcher 的 <code>pendingHostCommands_</code> 超时为 <strong>15 秒</strong>。Dispatcher 超时 <strong>严格大于</strong> HostConnector 超时，确保 HostConnector 侧先超时丢弃未发送的命令，避免竞态条件。具体场景：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>HostConnector (10s)</th>
+<th>Dispatcher (15s)</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Host 正常回复 (&lt; 10s)</td>
+<td>正常发送</td>
+<td>收到回复，匹配成功</td>
+<td>✅ 正常</td>
+</tr>
+<tr>
+<td>Host 断连 &gt; 10s</td>
+<td>队列超时丢弃</td>
+<td>15s 后超时清理，回送 TIMEOUT</td>
+<td>✅ 一致</td>
+</tr>
+<tr>
+<td>Host 在 9.5s 重连</td>
+<td>drain 队列发送</td>
+<td>等待回复或 15s 超时</td>
+<td>✅ 无竞态</td>
+</tr>
+<tr>
+<td>Dispatcher 超时 (15s) 但 Host 回复晚到</td>
+<td>N/A</td>
+<td><code>pendingHostCommands_</code> 已清理</td>
+<td>✅ 静默丢弃</td>
+</tr>
+</tbody>
+</table></div>
+</blockquote>
+<blockquote>
+<p><strong>关键设计</strong>: App 侧的 <code>reqId</code> 和 PLP 侧的 <code>seqId</code> 是两个独立的序列号空间。Dispatcher 通过 <code>pendingHostCommands_</code> 表建立映射关系，对 App 完全透明——App 只看到自己的 <code>reqId</code> 请求和响应，不感知中间经过了 Host 转发。Dispatcher 对超时命令的处理遵循&quot;简单鲁棒&quot;原则：超时即清理 + 回送错误，晚到的结果静默丢弃，不做复杂的状态同步。</p>
+</blockquote>
+<h3 id="55-host-事件转发-host--polarisd--app">5.5 Host 事件转发 (Host → polarisd → App)</h3>
+<p>Host 事件与 Native 事件走相同的策略判定流程（透传或联动），区别仅在于入口协议为 PLP。</p>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m06.svg" alt="5.5 Host 事件转发 (Host → polarisd → App)" /><figcaption>图 6　5.5 Host 事件转发 (Host → polarisd → App)</figcaption></figure>
+<ol>
+<li><strong>Receive</strong>: <code>HostConnector</code> 通过 VSOCK 连接到 Host (CID=2, Port=9001)，<code>HostSession.readLoop()</code> 收到 PLP 包。</li>
+<li><strong>Decode</strong>: 调用 <code>PlpCodec</code> 校验 PLP Header (Magic, Version, CRC32) → 解码 JSON → 构造 <code>InternalEvent(TYPE_HOST_EVENT)</code>。</li>
+<li><strong>Queue</strong>: Push <code>EventQueue</code>。</li>
+<li><strong>Core</strong>: <code>Dispatcher</code> Pop 事件 → 调用 <code>IEventPolicy::evaluate()</code> → 根据策略结果透传或联动（流程同 §5.1 或 §5.2）。</li>
+</ol>
+<h3 id="56-app-离线事件持久化-polarisd--落盘--app-恢复后拉取">5.6 App 离线事件持久化 (polarisd → 落盘 → App 恢复后拉取)</h3>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m07.svg" alt="5.6 App 离线事件持久化 (polarisd → 落盘 → App 恢复后拉取)" /><figcaption>图 7　5.6 App 离线事件持久化 (polarisd → 落盘 → App 恢复后拉取)</figcaption></figure>
+<ol>
+<li><strong>App 断连</strong>: <code>Dispatcher</code> 检测到 <code>appSink_.lock()</code> 失败，事件暂存到内存 <code>offlineBuffer_</code>。</li>
+<li><strong>容量触发落盘</strong>: 当 <code>offlineBuffer_</code> 积累达到 <strong>5000 条</strong> (可配置，<code>PERSIST_FLUSH_THRESHOLD</code>)，Dispatcher 将 buffer 内容<strong>移动</strong> (<code>std::move</code>) 给 <code>EventPersistence</code> 的独立 I/O 线程，由后台线程完成序列化和文件写入 (追加模式)。Dispatcher <strong>立即清空 buffer 并继续处理</strong>，不阻塞事件循环。</li>
+<li><strong>多次落盘</strong>: App 长时间离线期间，buffer 可能多次达到阈值，每次触发追加写入。落盘文件采用 JSON Lines 格式，支持多次追加。</li>
+<li><strong>落盘路径</strong>: 可通过配置变量 <code>PERSIST_FILE_PATH</code> 指定，默认 <code>/data/local/tmp/polarisd_events.dat</code>。</li>
+<li><strong>App 恢复</strong>: PolarisAgent 重启后重新连接 AppServer → 新的 AppSession 注册为 <code>IEventSink</code> → Dispatcher 触发异步加载 → I/O 线程读取磁盘文件 → 回调 Dispatcher → 按时间顺序依次发送：磁盘旧事件 → 当前 offlineBuffer_ 中的缓存事件 → 后续新事件。</li>
+<li><strong>清理</strong>: 回放成功后，<code>EventPersistence::clear()</code> 删除磁盘文件。</li>
+<li><strong>进程退出保护</strong>: 收到 SIGTERM 时，关闭流程中会同步将 <code>offlineBuffer_</code> 中剩余事件落盘 (此时允许阻塞，因为进程即将退出)。</li>
+</ol>
+<h3 id="57-host-断连期间命令排队">5.7 Host 断连期间命令排队</h3>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m08.svg" alt="5.7 Host 断连期间命令排队" /><figcaption>图 8　5.7 Host 断连期间命令排队</figcaption></figure>
+<ol>
+<li><strong>Host 断连</strong>: HostConnector 检测到 VSOCK 连接断开，进入重连循环。</li>
+<li><strong>命令排队</strong>: 重连期间收到的 <code>forwardCommand()</code> 调用不立即失败，而是放入 HostConnector 内部的 <strong>有界待发送队列</strong> (<code>pendingQueue_</code>)。</li>
+<li><strong>超时分层</strong>: HostConnector 队列超时 <strong>10 秒</strong>，Dispatcher <code>pendingHostCommands_</code> 超时 <strong>15 秒</strong>。两层超时的时序关系确保无竞态：
+<ul>
+<li>HostConnector 先超时 → 命令从 <code>pendingQueue_</code> 中移除，不会被发送给 Host。</li>
+<li>Dispatcher 后超时 → 回送 <code>TIMEOUT</code> 给 App，调用 <code>HostConnector::cancelPending(seqId)</code> 清理残余 (防御性)。</li>
+<li>若 Host 回复晚于 Dispatcher 超时，<code>pendingHostCommands_</code> 已清理，结果被静默丢弃。</li>
+</ul>
+</li>
+<li><strong>重连成功</strong>: HostConnector 重建 HostSession 后，<strong>drain</strong> 待发送队列中未超时的命令，逐个通过新 HostSession 发送。</li>
+<li><strong>队列满</strong>: 若排队期间队列已满 (100 条, 可配置)，新命令直接返回 <code>-EAGAIN</code>，Dispatcher 回送错误给请求方。</li>
+</ol>
+<hr />
+<h2 id="6-内部关键类和数据结构定义">6. 内部关键类和数据结构定义</h2>
+<h3 id="61-internalevent-内部总线对象">6.1 InternalEvent (内部总线对象)</h3>
+<p>这是内部 <code>EventQueue</code> 中流转的唯一对象，用于屏蔽外部差异。</p>
+<pre><code class="language-cpp">namespace polarisd {
+
+struct IResponder;
+
+struct InternalEvent {
+    enum Type {
+        TYPE_NATIVE_EVENT,
+        TYPE_HOST_EVENT,
+        TYPE_APP_CMD_REQ,
+        TYPE_HOST_CMD_REQ,
+        TYPE_CMD_EXEC_RESULT,
+        TYPE_EVENT_ENRICHMENT_RESULT,
+        TYPE_SYSTEM_EXIT = 999
+    };
+
+    Type type = TYPE_SYSTEM_EXIT;
+    std::shared_ptr&lt;polaris::PolarisEvent&gt;    eventData;
+    std::shared_ptr&lt;polaris::CommandRequest&gt;  cmdData;
+    std::shared_ptr&lt;polaris::CommandResult&gt;   resultData;
+    std::weak_ptr&lt;IResponder&gt;                 responder;
+
+    // 判断是否为 CMD 类型 (CMD 类型不被 EventQueue 丢弃)
+    bool isCommand() const {
+        return type == TYPE_APP_CMD_REQ || type == TYPE_HOST_CMD_REQ;
+    }
+
+    // 禁止拷贝，强制移动
+    InternalEvent() = default;
+    InternalEvent(InternalEvent&amp;&amp;) noexcept = default;
+    InternalEvent&amp; operator=(InternalEvent&amp;&amp;) noexcept = default;
+    InternalEvent(const InternalEvent&amp;) = delete;
+    InternalEvent&amp; operator=(const InternalEvent&amp;) = delete;
+};
+
+} // namespace polarisd
+</code></pre>
+<blockquote>
+<p><strong>关联机制</strong>: 事件联动场景中，<code>TYPE_EVENT_ENRICHMENT_RESULT</code> 通过 <code>eventData-&gt;eventId</code> 与 Dispatcher 内部的 <code>pendingEvents_</code> 表关联，无需额外字段。</p>
+</blockquote>
+<h3 id="62-iresponder-命令结果回送接口">6.2 IResponder (命令结果回送接口)</h3>
+<pre><code class="language-cpp">namespace polarisd {
+
+struct IResponder {
+    virtual ~IResponder() = default;
+    virtual void sendResult(std::shared_ptr&lt;polaris::CommandResult&gt; result) = 0;
+};
+
+} // namespace polarisd
+</code></pre>
+<h3 id="63-ieventsink-事件下发接口">6.3 IEventSink (事件下发接口)</h3>
+<pre><code class="language-cpp">namespace polarisd {
+
+struct IEventSink {
+    virtual ~IEventSink() = default;
+    virtual void sendEvent(std::shared_ptr&lt;polaris::PolarisEvent&gt; event) = 0;
+};
+
+} // namespace polarisd
+</code></pre>
+<h3 id="64-ieventpolicy-事件策略接口">6.4 IEventPolicy (事件策略接口)</h3>
+<pre><code class="language-cpp">namespace polarisd {
+
+struct EventDecision {
+    enum Type { PASS_THROUGH, ENRICH_THEN_FORWARD };
+    Type type = PASS_THROUGH;
+    std::vector&lt;EventAction&gt; actions;
+
+    static EventDecision passThrough() { return { PASS_THROUGH, {} }; }
+    static EventDecision enrich(std::vector&lt;EventAction&gt; actions) {
+        return { ENRICH_THEN_FORWARD, std::move(actions) };
+    }
+};
+
+struct IEventPolicy {
+    virtual ~IEventPolicy() = default;
+    virtual EventDecision evaluate(const polaris::PolarisEvent&amp; event) = 0;
+};
+
+} // namespace polarisd
+</code></pre>
+<h3 id="65-ihostforwarder-host-命令转发接口">6.5 IHostForwarder (Host 命令转发接口)</h3>
+<pre><code class="language-cpp">namespace polarisd {
+
+struct IHostForwarder {
+    virtual ~IHostForwarder() = default;
+    virtual void forwardCommand(std::shared_ptr&lt;polaris::CommandRequest&gt; cmd,
+                                uint32_t seqId) = 0;
+    // Dispatcher 超时时调用, 移除 pendingQueue_ 中对应 seqId 的命令
+    virtual void cancelPending(uint32_t seqId) = 0;
+};
+
+} // namespace polarisd
+</code></pre>
+<h3 id="66-dispatcher-内部状态">6.6 Dispatcher 内部状态</h3>
+<pre><code class="language-cpp">// 挂起事件表 (事件联动)
+struct PendingEnrichment {
+    std::shared_ptr&lt;polaris::PolarisEvent&gt;                  originalEvent;
+    int                                                     totalActions;
+    int                                                     completedActions;
+    std::vector&lt;std::shared_ptr&lt;polaris::CommandResult&gt;&gt;    results;
+    uint64_t                                                createTimeMs;
+};
+
+// 挂起命令表 (HOST 目标命令)
+struct PendingHostCommand {
+    std::weak_ptr&lt;IResponder&gt;   originalRequester;
+    uint32_t                    appReqId;
+    uint64_t                    createTimeMs;
+};
+
+std::unordered_map&lt;uint64_t, PendingEnrichment&gt;     pendingEvents_;         // key: eventId
+std::unordered_map&lt;uint32_t, PendingHostCommand&gt;    pendingHostCommands_;   // key: PLP seqId
+
+// App 离线状态追踪
+bool        appOffline_ = false;            // App 是否离线
+uint32_t    persistFileIndex_ = 0;          // 落盘文件追加计数
+</code></pre>
+<h3 id="67-session-接口实现关系">6.7 Session 接口实现关系</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>Session</th>
+<th>IResponder</th>
+<th>IEventSink</th>
+<th>IHostForwarder</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>AppSession</strong></td>
+<td>✅</td>
+<td>✅</td>
+<td>✗</td>
+<td>命令结果回送 + 事件接收</td>
+</tr>
+<tr>
+<td><strong>HostSession</strong></td>
+<td>✅</td>
+<td>✗</td>
+<td>✅</td>
+<td>命令结果回送 + 命令转发到 Host</td>
+</tr>
+<tr>
+<td><strong>NativeSession</strong></td>
+<td>✗</td>
+<td>✗</td>
+<td>✗</td>
+<td>仅上报，不接收任何下行数据</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="68-dispatcher-事件路由规则">6.8 Dispatcher 事件路由规则</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>事件类型</th>
+<th>处理方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TYPE_NATIVE_EVENT</code></td>
+<td>→ <code>IEventPolicy::evaluate()</code> → 透传 (via <code>IEventSink</code>) 或联动 (via <code>Executor</code>)</td>
+</tr>
+<tr>
+<td><code>TYPE_HOST_EVENT</code></td>
+<td>→ <code>IEventPolicy::evaluate()</code> → 透传 (via <code>IEventSink</code>) 或联动 (via <code>Executor</code>)</td>
+</tr>
+<tr>
+<td><code>TYPE_APP_CMD_REQ</code> (target=LOCAL)</td>
+<td>本地执行 (via <code>Executor</code>)，结果通过 <code>IResponder</code> 回送</td>
+</tr>
+<tr>
+<td><code>TYPE_APP_CMD_REQ</code> (target=HOST)</td>
+<td>转发到 Host (via <code>IHostForwarder</code>)，挂起等待 Host 回复</td>
+</tr>
+<tr>
+<td><code>TYPE_HOST_CMD_REQ</code></td>
+<td>本地执行 (via <code>Executor</code>)，结果通过 <code>IResponder</code> 回送</td>
+</tr>
+<tr>
+<td><code>TYPE_CMD_EXEC_RESULT</code></td>
+<td>→ 原始请求方 (via <code>IResponder</code>)</td>
+</tr>
+<tr>
+<td><code>TYPE_EVENT_ENRICHMENT_RESULT</code></td>
+<td>→ 匹配 <code>pendingEvents_[eventId]</code>，合并结果，全部完成后通过 <code>IEventSink</code> 转发</td>
+</tr>
+<tr>
+<td><code>TYPE_SYSTEM_EXIT</code></td>
+<td>终止事件循环</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="69-dispatcher-核心处理伪代码">6.9 Dispatcher 核心处理伪代码</h3>
+<pre><code class="language-cpp">void Dispatcher::processEvent(InternalEvent&amp; ev) {
+    switch (ev.type) {
+
+    case TYPE_NATIVE_EVENT:
+    case TYPE_HOST_EVENT: {
+        auto decision = policy_-&gt;evaluate(*ev.eventData);
+
+        if (decision.type == EventDecision::PASS_THROUGH) {
+            deliverEvent(ev.eventData);
+
+        } else if (decision.type == EventDecision::ENRICH_THEN_FORWARD) {
+            uint64_t id = ev.eventData-&gt;eventId;
+            pendingEvents_[id] = {
+                ev.eventData,
+                (int)decision.actions.size(),
+                0, {},
+                currentTimeMs()
+            };
+            for (auto&amp; action : decision.actions)
+                executor_-&gt;submitForEnrichment(action, ev.eventData);
+        }
+        break;
+    }
+
+    case TYPE_APP_CMD_REQ: {
+        if (ev.cmdData-&gt;target == polaris::CommandTarget::LOCAL) {
+            executor_-&gt;submitCommand(ev.cmdData, ev.responder);
+        } else if (ev.cmdData-&gt;target == polaris::CommandTarget::HOST) {
+            if (auto fwd = hostForwarder_.lock()) {
+                uint32_t seqId = nextPlpSeqId_++;
+                pendingHostCommands_[seqId] = {
+                    ev.responder, ev.cmdData-&gt;reqId, currentTimeMs()
+                };
+                fwd-&gt;forwardCommand(ev.cmdData, seqId);
+            } else {
+                if (auto resp = ev.responder.lock())
+                    resp-&gt;sendResult(polaris::CommandResult::makeError(
+                        ev.cmdData-&gt;reqId, -1, &quot;Host not connected&quot;));
+            }
+        }
+        break;
+    }
+
+    case TYPE_HOST_CMD_REQ:
+        executor_-&gt;submitCommand(ev.cmdData, ev.responder);
+        break;
+
+    case TYPE_CMD_EXEC_RESULT: {
+        // HOST 命令结果: 通过 seqId 匹配
+        // 若 pendingHostCommands_ 中找不到 (已超时清理), 静默丢弃
+        if (auto resp = ev.responder.lock())
+            resp-&gt;sendResult(ev.resultData);
+        break;
+    }
+
+    case TYPE_EVENT_ENRICHMENT_RESULT: {
+        uint64_t id = ev.eventData-&gt;eventId;
+        auto it = pendingEvents_.find(id);
+        if (it == pendingEvents_.end()) break;
+
+        auto&amp; pending = it-&gt;second;
+        pending.completedActions++;
+        pending.results.push_back(ev.resultData);
+
+        if (pending.completedActions == pending.totalActions) {
+            auto enriched = mergeResults(pending.originalEvent, pending.results);
+            deliverEvent(enriched);
+            pendingEvents_.erase(it);
+        }
+        break;
+    }
+
+    case TYPE_SYSTEM_EXIT:
+        running_ = false;
+        break;
+    }
+
+    cleanExpiredEnrichments();    // 超时 30s 降级转发
+    cleanExpiredHostCommands();   // 超时 15s 回送错误 + 通知 HostConnector 清理
+}
+
+// ──────────────────────────────────────────────────────
+// App 离线感知的事件投递 (容量触发异步落盘)
+// ──────────────────────────────────────────────────────
+void Dispatcher::deliverEvent(std::shared_ptr&lt;polaris::PolarisEvent&gt; event) {
+    if (auto sink = appSink_.lock()) {
+        // App 在线: 发送事件
+        if (appOffline_) {
+            // 刚恢复: 先异步回放磁盘旧数据 + 内存缓存
+            appOffline_ = false;
+            replayPersistedEventsAsync();   // I/O 线程加载磁盘 → 回调发送
+            for (auto&amp; cached : offlineBuffer_)
+                sink-&gt;sendEvent(cached);
+            offlineBuffer_.clear();
+        }
+        sink-&gt;sendEvent(event);
+    } else {
+        // App 离线: 暂存内存
+        appOffline_ = true;
+        offlineBuffer_.push_back(event);
+
+        // 容量触发异步落盘: buffer 达到阈值时移交给 I/O 线程
+        if (offlineBuffer_.size() &gt;= persistFlushThreshold_) {
+            persistence_-&gt;asyncPersist(std::move(offlineBuffer_));  // 移动, 不拷贝
+            offlineBuffer_.clear();                                  // 移动后为空, 显式 clear
+            offlineBuffer_.reserve(persistFlushThreshold_);          // 预分配下一轮
+        }
+    }
+}
+
+// ──────────────────────────────────────────────────────
+// 联动超时降级: 原事件 + 部分结果 + timeout 标记
+// ──────────────────────────────────────────────────────
+void Dispatcher::cleanExpiredEnrichments() {
+    auto now = currentTimeMs();
+    for (auto it = pendingEvents_.begin(); it != pendingEvents_.end(); ) {
+        if (now - it-&gt;second.createTimeMs &gt; ENRICHMENT_TIMEOUT_MS) {
+            auto enriched = mergeResults(it-&gt;second.originalEvent,
+                                          it-&gt;second.results);
+            enriched-&gt;params += &quot;, \&quot;_enrichTimeout\&quot;: true&quot;;
+            deliverEvent(enriched);
+            it = pendingEvents_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+// ──────────────────────────────────────────────────────
+// Host 命令超时 (15s): 回送 TIMEOUT + 通知 HostConnector 移除 seqId
+// ──────────────────────────────────────────────────────
+void Dispatcher::cleanExpiredHostCommands() {
+    auto now = currentTimeMs();
+    for (auto it = pendingHostCommands_.begin(); it != pendingHostCommands_.end(); ) {
+        if (now - it-&gt;second.createTimeMs &gt; HOST_CMD_TIMEOUT_MS) {
+            // 回送 TIMEOUT 给 App
+            if (auto resp = it-&gt;second.originalRequester.lock())
+                resp-&gt;sendResult(polaris::CommandResult::makeError(
+                    it-&gt;second.appReqId, -2, &quot;Host command timeout&quot;));
+
+            // 通知 HostConnector 移除排队中的该命令 (防御性清理)
+            if (auto fwd = hostForwarder_.lock())
+                fwd-&gt;cancelPending(it-&gt;first);  // seqId
+
+            it = pendingHostCommands_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+</code></pre>
+<h3 id="610-已实现的-action">6.10 已实现的 Action</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>Action 名称</th>
+<th>类</th>
+<th>触发方式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ping</code></td>
+<td><code>PingAction</code></td>
+<td>命令请求</td>
+<td>链路连通性测试，直接返回 <code>{&quot;status&quot;: &quot;pong&quot;}</code></td>
+</tr>
+<tr>
+<td><code>capture_log</code></td>
+<td><code>CaptureLogAction</code></td>
+<td>事件联动</td>
+<td>抓取指定模块日志，返回文件路径</td>
+</tr>
+</tbody>
+</table></div>
+<p>新增 Action 只需：继承 <code>IAction</code> → 实现 <code>execute()</code> → 在 <code>ActionRegistry</code> 中注册。命令请求和事件联动共用同一套 Action 体系。</p>
+<hr />
+<h2 id="7-java-层-polarisagent-apk--polaris-sdk">7. Java 层 (PolarisAgent APK &amp; polaris-sdk)</h2>
+<h3 id="71-polaris-sdk-java-客户端-sdk">7.1 polaris-sdk (Java 客户端 SDK)</h3>
+<p>提供给第三方 App 调用的 Java SDK，通过 AIDL Binder 与 PolarisAgent 通信。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>IPolarisAgentService.aidl</code></td>
+<td>AIDL 接口定义（含事件上报 + 命令请求）</td>
+</tr>
+<tr>
+<td><code>PolarisAgentManager</code></td>
+<td>SDK 入口，单例模式，自动绑定 Service，支持 DeathRecipient 断线重连</td>
+</tr>
+<tr>
+<td><code>PolarisEvent</code></td>
+<td>事件数据 Parcelable，支持 <code>fromJson()</code> 反序列化</td>
+</tr>
+<tr>
+<td><code>EventID</code></td>
+<td>事件 ID 枚举</td>
+</tr>
+<tr>
+<td><code>RateLimiter</code></td>
+<td>限频工具</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="72-polarisagent-apk-系统特权应用">7.2 PolarisAgent APK (系统特权应用)</h3>
+<p>作为 polarisd 在 Java Framework 侧的代理，安装在 <code>/system_ext/priv-app/</code>，使用 platform 签名。</p>
+<h4 id="721-整体架构视图">7.2.1 整体架构视图</h4>
+<p>PolarisAgent 采用与 polarisd <strong>对称的处理管线</strong>：统一入口队列 → 策略联动 → 落盘 → 上传/旁路。</p>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m09.svg" alt="事件来源、处理管线与消费端之间的关系" /><figcaption>图 9　事件来源、处理管线与消费端之间的关系</figcaption></figure>
+<h4 id="722-事件来源">7.2.2 事件来源</h4>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>来源</th>
+<th>入口组件</th>
+<th>协议</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>polarisd</td>
+<td>DaemonTransport</td>
+<td>LSP (SEQPACKET)</td>
+<td>Native/Host 事件经 polarisd 策略联动后转发</td>
+</tr>
+<tr>
+<td>Java SDK</td>
+<td>PolarisAgentService (AIDL)</td>
+<td>Binder IPC</td>
+<td>第三方 App 通过 <code>PolarisAgentManager.report()</code> 上报</td>
+</tr>
+<tr>
+<td>本地 Monitor</td>
+<td>DropBoxMonitor 等</td>
+<td>进程内直接调用</td>
+<td>ANR、Crash 等系统事件自采集</td>
+</tr>
+</tbody>
+</table></div>
+<p>三个来源统一调用 <code>EventQueue.put(event)</code> 汇入处理管线。</p>
+<h4 id="723-核心组件">7.2.3 核心组件</h4>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>PolarisAgentService</strong></td>
+<td>Android Service (START_STICKY)，暴露 AIDL Binder，初始化所有模块，接收 SDK 事件入队</td>
+</tr>
+<tr>
+<td><strong>DaemonTransport</strong></td>
+<td>通过 <code>LocalSocket</code> (SEQPACKET) 连接 polarisd 的 <code>polaris_bridge</code> socket，收到事件后入队</td>
+</tr>
+<tr>
+<td><strong>LspDecoder</strong></td>
+<td>Java 侧 LSP 分帧解码器，4MB ByteBuffer</td>
+</tr>
+<tr>
+<td><strong>CommandManager</strong></td>
+<td>命令管理器，生成 ReqID，维护 <code>ConcurrentHashMap&lt;ReqId, CompletableFuture&gt;</code> 挂起队列</td>
+</tr>
+<tr>
+<td><strong>EventQueue</strong></td>
+<td><code>LinkedBlockingQueue</code>，三个来源统一入口，单消费者 (EventProcessor)</td>
+</tr>
+<tr>
+<td><strong>EventProcessor</strong></td>
+<td><strong>Java 侧的 Dispatcher</strong>。单线程事件循环，调用 <code>IEventPolicy</code> 策略判定，透传或联动后投递给消费层</td>
+</tr>
+<tr>
+<td><strong>IEventPolicy</strong></td>
+<td>事件策略接口。根据 eventId 判定透传或联动 (抓取 dumpsys、logcat 等)</td>
+</tr>
+<tr>
+<td><strong>AsyncExecutor</strong></td>
+<td><code>ThreadPoolExecutor</code>，执行联动任务 (dumpsys、logcat)，结果回调给 EventProcessor</td>
+</tr>
+<tr>
+<td><strong>EventStore</strong></td>
+<td><strong>SQLite WAL 模式</strong>。所有事件先落盘，是唯一的数据持久化层</td>
+</tr>
+<tr>
+<td><strong>CloudUploader</strong></td>
+<td>通过 <code>ContentObserver</code> 监听 EventStore 数据库变化，收到通知后查询 <code>status=0</code> 的记录批量上传，成功后标记 <code>status=1</code></td>
+</tr>
+<tr>
+<td><strong>LanServer</strong></td>
+<td><strong>局域网 TCP 服务端</strong> (预留)。通过 <code>ContentObserver</code> 监听 EventStore 变化，收到通知后读取新事件发送给 PC 客户端，不修改记录状态</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="73-daemontransport">7.3 DaemonTransport</h3>
+<h4 id="线程模型">线程模型</h4>
+<ul>
+<li><strong>Read Thread</strong> (<code>Polaris-DaemonTransport-Read</code>): 连接循环 + 阻塞读取，断线后 5 秒自动重连。收到事件后调用 <code>eventQueue.put(event)</code> 入队。</li>
+<li><strong>Write Executor</strong>: <code>SingleThreadExecutor</code>，串行化所有写操作，避免并发写 Socket。</li>
+</ul>
+<h4 id="commandmanager-异步模型">CommandManager 异步模型</h4>
+<pre><code>sendAsync(&quot;ping&quot;, null)
+    ├── 生成 reqId (AtomicInteger)
+    ├── 创建 CompletableFuture
+    ├── 放入 mPendingMap
+    ├── 启动 Timeout 看门狗 (ScheduledExecutorService)
+    └── 打包 LSP 包 → DaemonTransport.sendRaw()
+
+onResponse(result)           // DaemonTransport 读线程回调
+    ├── mPendingMap.remove(reqId)
+    └── future.complete(result)  // 唤醒调用者
+</code></pre>
+<h3 id="74-eventprocessor-策略联动处理器">7.4 EventProcessor (策略联动处理器)</h3>
+<p>EventProcessor 是 PolarisAgent 的<strong>事件处理核心</strong>，与 polarisd 的 Dispatcher 对称设计。</p>
+<h4 id="741-ieventpolicy-java-侧策略接口">7.4.1 IEventPolicy (Java 侧策略接口)</h4>
+<pre><code class="language-java">public interface IEventPolicy {
+    EventDecision evaluate(PolarisEvent event);
+}
+
+public class EventDecision {
+    public enum Type { PASS_THROUGH, ENRICH_THEN_FORWARD }
+
+    public final Type type;
+    public final List&lt;EnrichAction&gt; actions;
+
+    public static EventDecision passThrough() { ... }
+    public static EventDecision enrich(List&lt;EnrichAction&gt; actions) { ... }
+}
+
+public class EnrichAction {
+    public final String action;     // 如 &quot;dumpsys&quot;, &quot;logcat&quot;
+    public final String args;       // 如 &quot;audio&quot;, &quot;-d -t 30s&quot;
+}
+</code></pre>
+<h4 id="742-处理流程">7.4.2 处理流程</h4>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m10.svg" alt="事件队列、策略处理、异步执行与持久化的协作时序" /><figcaption>图 10　事件队列、策略处理、异步执行与持久化的协作时序</figcaption></figure>
+<h4 id="743-核心伪代码">7.4.3 核心伪代码</h4>
+<pre><code class="language-java">public class EventProcessor implements Runnable {
+    private final LinkedBlockingQueue&lt;PolarisEvent&gt; eventQueue;
+    private final IEventPolicy policy;
+    private final AsyncExecutor asyncExecutor;
+    private final EventStore eventStore;
+    private final ConcurrentHashMap&lt;Long, PendingEnrichment&gt; pendingEvents;
+
+    private static final long ENRICH_TIMEOUT_MS = 30_000;  // 30s
+
+    @Override
+    public void run() {
+        while (running) {
+            PolarisEvent event = eventQueue.take();
+            processEvent(event);
+            cleanExpiredEnrichments();
+        }
+    }
+
+    private void processEvent(PolarisEvent event) {
+        EventDecision decision = policy.evaluate(event);
+
+        if (decision.type == PASS_THROUGH) {
+            deliverToConsumers(event);
+
+        } else if (decision.type == ENRICH_THEN_FORWARD) {
+            PendingEnrichment pending = new PendingEnrichment(
+                event, decision.actions.size());
+            pendingEvents.put(event.eventId, pending);
+
+            for (EnrichAction action : decision.actions) {
+                asyncExecutor.submit(action, event.eventId, this::onEnrichResult);
+            }
+        }
+    }
+
+    // AsyncExecutor 回调 (在 worker 线程, 通过 eventQueue 回到主线程)
+    void onEnrichResult(long eventId, EnrichResult result) {
+        PendingEnrichment pending = pendingEvents.get(eventId);
+        if (pending == null) return;
+
+        synchronized (pending) {
+            pending.results.add(result);
+            pending.completedActions++;
+
+            if (pending.completedActions == pending.totalActions) {
+                PolarisEvent enriched = mergeResults(pending.originalEvent,
+                                                     pending.results);
+                deliverToConsumers(enriched);
+                pendingEvents.remove(eventId);
+            }
+        }
+    }
+
+    // 投递给消费层: 写入 SQLite 后由 ContentObserver 通知 CloudUploader 和 LanServer
+    private void deliverToConsumers(PolarisEvent event) {
+        eventStore.insert(event);   // 内部触发 notifyChange()
+    }
+
+    // 联动超时降级: 30s 后发送原事件 + 已完成的部分结果 + timeout 标记
+    private void cleanExpiredEnrichments() {
+        long now = SystemClock.elapsedRealtime();
+        for (Map.Entry&lt;Long, PendingEnrichment&gt; entry : pendingEvents.entrySet()) {
+            PendingEnrichment pending = entry.getValue();
+            if (now - pending.createTimeMs &gt; ENRICH_TIMEOUT_MS) {
+                PolarisEvent enriched = mergeResults(pending.originalEvent,
+                                                     pending.results);
+                enriched.params.put(&quot;_enrichTimeout&quot;, true);
+                deliverToConsumers(enriched);
+                pendingEvents.remove(entry.getKey());
+            }
+        }
+    }
+}
+</code></pre>
+<h3 id="75-eventstore-sqlite-持久化">7.5 EventStore (SQLite 持久化)</h3>
+<p>EventStore 是 PolarisAgent 的<strong>唯一数据持久化层</strong>。所有事件先写入 SQLite，写入后通过 <code>ContentResolver.notifyChange()</code> 通知 CloudUploader。</p>
+<h4 id="751-设计参数">7.5.1 设计参数</h4>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>要素</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>数据库</strong></td>
+<td>SQLite WAL 模式，存储在 App 私有目录</td>
+</tr>
+<tr>
+<td><strong>ContentProvider</strong></td>
+<td>通过 <code>EventContentProvider</code> 暴露 URI，供 <code>ContentObserver</code> 监听变化</td>
+</tr>
+<tr>
+<td><strong>写入时机</strong></td>
+<td>EventProcessor 处理完毕后<strong>同步写入</strong> (每条事件)，写入后触发 <code>notifyChange()</code></td>
+</tr>
+<tr>
+<td><strong>批量优化</strong></td>
+<td>高频场景下可开启批量写入模式 (攒 N 条或 T 毫秒后 batch commit)，batch 结束后统一触发一次 <code>notifyChange()</code></td>
+</tr>
+<tr>
+<td><strong>最大记录数</strong></td>
+<td>10000 条 (可配置)，超限时清理最旧的已发送记录</td>
+</tr>
+<tr>
+<td><strong>保留策略</strong></td>
+<td>已发送记录保留 7 天后自动清理</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="752-contentprovider-uri">7.5.2 ContentProvider URI</h4>
+<pre><code>content://com.company.polaris.agent.provider/events
+</code></pre>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>URI 路径</th>
+<th>操作</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/events</code></td>
+<td>insert / query / update</td>
+<td>事件表 CRUD</td>
+</tr>
+<tr>
+<td><code>/events/pending</code></td>
+<td>query</td>
+<td>快捷查询 <code>status=0</code> 的待发送记录</td>
+</tr>
+<tr>
+<td><code>/events/{id}</code></td>
+<td>update</td>
+<td>更新单条记录状态</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="753-表结构">7.5.3 表结构</h4>
+<pre><code class="language-sql">CREATE TABLE events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id    INTEGER NOT NULL,               -- PolarisEvent.eventId
+    event_json  TEXT NOT NULL,                   -- 完整事件 JSON
+    timestamp   INTEGER NOT NULL,               -- PolarisEvent.timestamp
+    status      INTEGER NOT NULL DEFAULT 0,     -- 0=待发送, 1=已发送
+    retry_count INTEGER NOT NULL DEFAULT 0,     -- 云端上传重试次数
+    created_at  INTEGER NOT NULL                -- 入库时间 (ms)
+);
+
+CREATE INDEX idx_status_timestamp ON events(status, timestamp);
+CREATE INDEX idx_created_at ON events(created_at);
+</code></pre>
+<h4 id="754-核心接口">7.5.4 核心接口</h4>
+<pre><code class="language-java">public class EventStore {
+    private static final Uri CONTENT_URI =
+        Uri.parse(&quot;content://com.company.polaris.agent.provider/events&quot;);
+
+    // 写入 (写入后自动 notifyChange)
+    void insert(PolarisEvent event);
+    void insertBatch(List&lt;PolarisEvent&gt; events);    // 批量写入 (事务), batch 完成后统一通知
+
+    // CloudUploader 读取
+    List&lt;EventRecord&gt; queryPending(int limit);      // status=0, ORDER BY timestamp ASC
+    void markSent(long id);                         // status → 1
+    void incrementRetry(long id);                   // retry_count++
+
+    // LanServer 读取 (只读, 不改变状态)
+    List&lt;EventRecord&gt; queryAfter(long afterId);     // id &gt; afterId, ORDER BY id ASC
+
+    // 清理
+    void cleanSentOlderThan(long retentionMs);      // 清理已发送的过期记录
+    void cleanOldestSentIfOverLimit(int maxRecords); // 超限时清理最旧已发送记录
+
+    // 统计
+    int pendingCount();
+    int totalCount();
+}
+</code></pre>
+<p>写入触发通知:</p>
+<pre><code class="language-java">// EventStore.insert() 内部
+void insert(PolarisEvent event) {
+    db.insert(&quot;events&quot;, null, toContentValues(event));
+    context.getContentResolver().notifyChange(CONTENT_URI, null);
+}
+</code></pre>
+<h3 id="76-clouduploader-云端上传">7.6 CloudUploader (云端上传)</h3>
+<p>CloudUploader 通过 <code>ContentObserver</code> 监听 EventStore 的数据变化。收到通知后查询待发送记录并批量上传，空闲时零 CPU 开销。</p>
+<h4 id="761-数据流">7.6.1 数据流</h4>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m11.svg" alt="事件从本地存储经变更通知传递到云端上传器的路径" /><figcaption>图 11　事件从本地存储经变更通知传递到云端上传器的路径</figcaption></figure>
+<h4 id="762-状态机">7.6.2 状态机</h4>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m12.svg" alt="云端上传器在批次处理、断线与重连间的状态转换" /><figcaption>图 12　云端上传器在批次处理、断线与重连间的状态转换</figcaption></figure>
+<h4 id="763-核心伪代码">7.6.3 核心伪代码</h4>
+<pre><code class="language-java">public class CloudUploader {
+    private static final int BATCH_SIZE = 50;
+    private final HandlerThread handlerThread;
+    private final Handler handler;
+    private final ContentObserver observer;
+
+    public CloudUploader(Context context, EventStore eventStore, CloudClient cloudClient) {
+        this.eventStore = eventStore;
+        this.cloudClient = cloudClient;
+
+        // ContentObserver 运行在独立 HandlerThread, 避免阻塞主线程
+        handlerThread = new HandlerThread(&quot;Polaris-CloudUploader&quot;);
+        handlerThread.start();
+        handler = new Handler(handlerThread.getLooper());
+
+        observer = new ContentObserver(handler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                triggerUpload();
+            }
+        };
+    }
+
+    public void start() {
+        // 注册监听 EventStore 变化
+        context.getContentResolver().registerContentObserver(
+            EventStore.CONTENT_URI, true, observer);
+
+        // 启动时先消费一次积压 (进程重启后可能有未发送记录)
+        triggerUpload();
+    }
+
+    public void stop() {
+        context.getContentResolver().unregisterContentObserver(observer);
+        handlerThread.quitSafely();
+    }
+
+    private void triggerUpload() {
+        // 已在 HandlerThread 中, 串行执行, 无并发问题
+        if (!cloudClient.isConnected()) {
+            cloudClient.reconnectAsync(this::triggerUpload);  // 重连成功后回调
+            return;
+        }
+
+        while (true) {
+            List&lt;EventRecord&gt; batch = eventStore.queryPending(BATCH_SIZE);
+            if (batch.isEmpty()) break;
+
+            for (EventRecord record : batch) {
+                boolean ok = cloudClient.upload(record.eventJson);
+                if (ok) {
+                    eventStore.markSent(record.id);
+                } else {
+                    eventStore.incrementRetry(record.id);
+                    // 上传失败, 退出本轮, 等待下次 onChange 或重连后重试
+                    return;
+                }
+            }
+        }
+    }
+}
+</code></pre>
+<p><strong>设计优势</strong>:</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>对比项</th>
+<th>轮询模式</th>
+<th>ContentObserver 模式 (当前)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>空闲时 CPU</td>
+<td>持续唤醒</td>
+<td>零开销，事件驱动</td>
+</tr>
+<tr>
+<td>响应延迟</td>
+<td>最差 = pollInterval</td>
+<td>近实时 (notifyChange → onChange)</td>
+</tr>
+<tr>
+<td>积压消费</td>
+<td>依赖 pollInterval 频率</td>
+<td>onChange 触发后循环消费直到清空</td>
+</tr>
+<tr>
+<td>进程重启</td>
+<td>需等待首次轮询</td>
+<td><code>start()</code> 时主动消费一次积压</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="77-lanserver-局域网服务端预留">7.7 LanServer (局域网服务端，预留)</h3>
+<p>LanServer 与 CloudUploader 采用相同的 <code>ContentObserver</code> 模式监听 EventStore 变化，收到通知后读取新事件发送给已连接的 PC 客户端。<strong>LanServer 不修改数据库中的记录状态</strong>。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>设计要素</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>协议</strong></td>
+<td>TCP <code>ServerSocket</code>，监听可配置端口 (默认 <code>9100</code>)</td>
+</tr>
+<tr>
+<td><strong>连接方式</strong></td>
+<td>PC 通过 WiFi 局域网直连，或通过 <code>adb forward tcp:9100 tcp:9100</code> 转发</td>
+</tr>
+<tr>
+<td><strong>数据格式</strong></td>
+<td>LSP v1 协议 (复用现有编解码)，仅发送 <code>EVENT_REPORT</code> 类型</td>
+</tr>
+<tr>
+<td><strong>多客户端</strong></td>
+<td>支持多个 PC 同时连接，每个连接独立线程处理</td>
+</tr>
+<tr>
+<td><strong>生命周期</strong></td>
+<td>默认关闭。通过 <code>adb shell setprop polaris.lan.enabled true</code> 或命令请求动态开启</td>
+</tr>
+<tr>
+<td><strong>数据获取</strong></td>
+<td><code>ContentObserver</code> 监听 EventStore 变化，<code>onChange()</code> 时查询最新记录 (按 <code>id &gt; lastSentId</code> 过滤)</td>
+</tr>
+<tr>
+<td><strong>状态隔离</strong></td>
+<td><strong>只读 EventStore，不调用 <code>markSent()</code></strong>。LanServer 是否消费成功不影响记录的 <code>status</code> 字段</td>
+</tr>
+<tr>
+<td><strong>可靠性</strong></td>
+<td>发送失败不重试，PC 客户端重连后从当前时间点继续接收</td>
+</tr>
+</tbody>
+</table></div>
+<p>核心要点:</p>
+<pre><code class="language-java">public class LanServer {
+    private long lastSentId = 0;    // 记录上次发送到的位置
+
+    // ContentObserver.onChange() 回调
+    private void onNewEvents() {
+        // 查询 id &gt; lastSentId 的所有新记录 (不关心 status)
+        List&lt;EventRecord&gt; newEvents = eventStore.queryAfter(lastSentId);
+        if (newEvents.isEmpty()) return;
+
+        for (EventRecord record : newEvents) {
+            broadcastToClients(record);     // best-effort, 失败跳过
+            lastSentId = record.id;
+        }
+    }
+}
+</code></pre>
+<h3 id="78-polarisagent-与-polarisd-的架构对称性">7.8 PolarisAgent 与 polarisd 的架构对称性</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>设计维度</th>
+<th>polarisd (C++)</th>
+<th>PolarisAgent (Java)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>统一入口</td>
+<td><code>EventQueue</code> (环形缓冲区)</td>
+<td><code>EventQueue</code> (<code>LinkedBlockingQueue</code>)</td>
+</tr>
+<tr>
+<td>策略判定</td>
+<td><code>IEventPolicy::evaluate()</code></td>
+<td><code>IEventPolicy.evaluate()</code></td>
+</tr>
+<tr>
+<td>策略决策</td>
+<td><code>EventDecision</code> (PASS_THROUGH / ENRICH)</td>
+<td><code>EventDecision</code> (PASS_THROUGH / ENRICH)</td>
+</tr>
+<tr>
+<td>异步执行</td>
+<td><code>Executor</code> (ThreadPool, C++)</td>
+<td><code>AsyncExecutor</code> (ThreadPoolExecutor, Java)</td>
+</tr>
+<tr>
+<td>单线程决策</td>
+<td><code>Dispatcher</code> (事件循环)</td>
+<td><code>EventProcessor</code> (事件循环)</td>
+</tr>
+<tr>
+<td>联动挂起</td>
+<td><code>pendingEvents_</code> (unordered_map)</td>
+<td><code>pendingEvents</code> (ConcurrentHashMap)</td>
+</tr>
+<tr>
+<td>联动超时</td>
+<td>30s 降级转发 + <code>_enrichTimeout</code> 标记</td>
+<td>30s 降级转发 + <code>_enrichTimeout</code> 标记</td>
+</tr>
+<tr>
+<td>事件投递</td>
+<td><code>IEventSink::sendEvent()</code> → App</td>
+<td><code>EventStore.insert()</code> → <code>notifyChange()</code> → CloudUploader / LanServer</td>
+</tr>
+<tr>
+<td>持久化</td>
+<td><code>EventPersistence</code> (文件, 临时)</td>
+<td><code>EventStore</code> (SQLite, 持久)</td>
+</tr>
+<tr>
+<td>云端上传</td>
+<td>N/A (由 PolarisAgent 负责)</td>
+<td><code>CloudUploader</code> (ContentObserver 监听 SQLite 变化)</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="8-native-客户端-sdk-libpolaris_client">8. Native 客户端 SDK (libpolaris_client)</h2>
+<h3 id="81-设计目标">8.1 设计目标</h3>
+<ul>
+<li><strong>跨平台一致</strong>: Android 端与 Linux Host 端共享同一套代码结构，便于统一维护</li>
+<li><strong>轻量级</strong>: 供 HAL 等 Native 进程使用，无后台服务依赖</li>
+<li><strong>非阻塞</strong>: 调用者线程不会被 IPC 阻塞</li>
+<li><strong>Best-effort</strong>: 至多一次投递 (at-most-once)，队列满时丢弃</li>
+</ul>
+<h3 id="82-c-api-polaris_apih">8.2 C API (polaris_api.h)</h3>
+<p>Builder 模式，三步完成上报:</p>
+<pre><code class="language-c">// 步骤 1: 创建
+PolarisEventHandle handle;
+polaris_event_create(10001, &quot;audio_hal&quot;, &quot;1.0.2&quot;, &amp;handle);
+
+// 步骤 2: 添加参数
+polaris_event_add_int(handle, &quot;latency&quot;, 40);
+polaris_event_add_bool(handle, &quot;buffer_underrun&quot;, true);
+
+// 步骤 3: 提交 (序列化 → 入队 → 后台线程发送)
+polaris_event_commit(handle, &quot;/data/audio_dump.pcm&quot;);
+</code></pre>
+<p>支持的类型: <code>string</code>, <code>int32</code>, <code>int64</code>, <code>double</code>, <code>bool</code>。</p>
+<p>也提供 Raw JSON 接口: <code>polaris_report_raw(event_id, name, ver, json_body, log_path)</code>。</p>
+<h3 id="83-内部架构">8.3 内部架构</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PolarisEventBuilder</code></td>
+<td>实现 Builder 模式，构建 JSON 字符串</td>
+</tr>
+<tr>
+<td><code>PolarisClient</code></td>
+<td>单例核心管理器，维护异步发送队列 (4MB 上限，单包 1024 字节)，Worker Thread 消费</td>
+</tr>
+<tr>
+<td><code>Transport</code></td>
+<td>SEQPACKET Socket 通信层，连接 <code>/dev/socket/polaris_report</code>，指数退避重连 (100ms → 5s)</td>
+</tr>
+<tr>
+<td><code>polaris_api.cpp</code></td>
+<td>C Wrapper，将 C API 调用桥接到 C++ 实现</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="84-流量控制">8.4 流量控制</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>队列总容量</td>
+<td>4MB</td>
+</tr>
+<tr>
+<td>单包上限</td>
+<td>1024 字节</td>
+</tr>
+<tr>
+<td>队列满策略</td>
+<td>返回 <code>-EAGAIN</code>，事件被丢弃</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="85-可观测性">8.5 可观测性</h3>
+<p><code>PolarisClient::getStats()</code> 提供运行时统计:</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enqueueCount</code></td>
+<td>累计入队次数</td>
+</tr>
+<tr>
+<td><code>dropCount</code></td>
+<td>累计丢弃次数</td>
+</tr>
+<tr>
+<td><code>sendSuccessCount</code></td>
+<td>累计发送成功次数</td>
+</tr>
+<tr>
+<td><code>sendFailCount</code></td>
+<td>累计发送失败次数</td>
+</tr>
+<tr>
+<td><code>pendingBytes</code></td>
+<td>当前队列积压字节数</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="9-可配置参数">9. 可配置参数</h2>
+<h3 id="91-polarisd-配置项">9.1 polarisd 配置项</h3>
+<p>所有参数可通过 Android System Property 或编译期常量配置。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>默认值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>polaris.executor.pool_size</code></td>
+<td>4</td>
+<td>Executor 线程池大小</td>
+</tr>
+<tr>
+<td><code>polaris.executor.queue_size</code></td>
+<td>100</td>
+<td>Executor 任务队列容量</td>
+</tr>
+<tr>
+<td><code>polaris.eventqueue.capacity</code></td>
+<td>2000</td>
+<td>EventQueue 环形缓冲区容量</td>
+</tr>
+<tr>
+<td><code>polaris.enrichment.timeout_ms</code></td>
+<td>30000</td>
+<td>事件联动超时 (ms)，超时后降级转发</td>
+</tr>
+<tr>
+<td><code>polaris.host.cmd_timeout_ms</code></td>
+<td>15000</td>
+<td><strong>Dispatcher 侧</strong> Host 命令超时 (ms)，必须 &gt; pending_timeout_ms</td>
+</tr>
+<tr>
+<td><code>polaris.host.pending_timeout_ms</code></td>
+<td>10000</td>
+<td><strong>HostConnector 侧</strong> 排队命令超时 (ms)</td>
+</tr>
+<tr>
+<td><code>polaris.host.pending_queue_size</code></td>
+<td>100</td>
+<td>HostConnector 断连期间的待发送队列容量</td>
+</tr>
+<tr>
+<td><code>polaris.persist.flush_threshold</code></td>
+<td>5000</td>
+<td>offlineBuffer_ 达到此容量时触发异步落盘</td>
+</tr>
+<tr>
+<td><code>polaris.persist.file_path</code></td>
+<td><code>/data/local/tmp/polarisd_events.dat</code></td>
+<td>落盘文件路径</td>
+</tr>
+<tr>
+<td><code>polaris.stats.interval_minutes</code></td>
+<td>60</td>
+<td>StatsReporter 打印间隔 (分钟)</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="92-polarisagent-配置项">9.2 PolarisAgent 配置项</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>参数名</th>
+<th>默认值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>polaris.agent.executor_pool_size</code></td>
+<td>3</td>
+<td>AsyncExecutor 线程池大小</td>
+</tr>
+<tr>
+<td><code>polaris.agent.enrichment_timeout_ms</code></td>
+<td>30000</td>
+<td>事件联动超时 (ms)，超时后降级转发</td>
+</tr>
+<tr>
+<td><code>polaris.cloud.retry_interval_ms</code></td>
+<td>5000</td>
+<td>云端断链重连间隔</td>
+</tr>
+<tr>
+<td><code>polaris.cloud.batch_size</code></td>
+<td>50</td>
+<td>CloudUploader 单次批量上传条数</td>
+</tr>
+<tr>
+<td><code>polaris.store.max_records</code></td>
+<td>10000</td>
+<td>SQLite 最大缓存事件数</td>
+</tr>
+<tr>
+<td><code>polaris.store.retention_days</code></td>
+<td>7</td>
+<td>已发送记录保留天数</td>
+</tr>
+<tr>
+<td><code>polaris.lan.enabled</code></td>
+<td>false</td>
+<td>局域网服务端是否开启</td>
+</tr>
+<tr>
+<td><code>polaris.lan.port</code></td>
+<td>9100</td>
+<td>局域网服务端监听端口</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="10-进程启动与关闭">10. 进程启动与关闭</h2>
+<h3 id="101-启动流程-maincpp">10.1 启动流程 (main.cpp)</h3>
+<pre><code>1.  InitLogging()                      // 初始化 Android 日志
+2.  SetupSignalHandlers()              // 注册 SIGTERM/SIGINT, 忽略 SIGPIPE
+3.  LoadConfig()                       // 加载可配置参数
+4.  ProcessState::startThreadPool()    // 启动 Binder 线程池
+5.  创建组件实例                         // AppServer, NativeServer, HostConnector
+6.  创建核心实例                         // EventQueue, Executor(pool_size), Dispatcher
+7.  创建基础设施                         // EventPersistence, StatsReporter
+8.  创建策略实例                         // DefaultEventPolicy → Dispatcher.setPolicy()
+9.  依赖注入                            // setCodec(), setEventQueue(), setPersistence()
+10. 启动 StatsReporter                  // 定时打印统计
+11. 启动通信层 (底层先启)                // NativeServer → AppServer → HostConnector
+12. 启动 Dispatcher (核心后启)          // Dispatcher::start()
+13. 主线程阻塞                          // condition_variable.wait(gExitRequested)
+</code></pre>
+<h3 id="102-关闭流程">10.2 关闭流程</h3>
+<pre><code>收到 SIGTERM/SIGINT
+    ├── SignalHandler → gExitRequested = true → notify
+    ├── 停止 StatsReporter
+    ├── 停止通信层 (入口先停)           // AppServer → HostConnector → NativeServer
+    ├── 停止 Dispatcher                // push TYPE_SYSTEM_EXIT (Poison Pill) 唤醒队列
+    ├── Dispatcher.join()              // 等待事件循环线程退出
+    ├── 停止 Executor                  // 等待线程池所有 worker 完成
+    └── 同步落盘 offlineBuffer_          // EventPersistence::syncPersist() (允许阻塞)
+</code></pre>
+<h3 id="103-initrc-配置">10.3 init.rc 配置</h3>
+<pre><code class="language-rc">service polarisd /system/bin/polarisd
+    class main
+    user system
+    group system
+    socket polaris_bridge seqpacket 0666 system system
+    socket polaris_report seqpacket 0666 system system
+    seclabel u:r:shell:s0
+</code></pre>
+<hr />
+<h2 id="11-部署目录结构">11. 部署目录结构</h2>
+<pre><code class="language-txt">vendor/company/system/polaris/
+├── README.md
+│
+├── native/
+│   │
+│   ├── common/                                  # 公共契约 (header-only)
+│   │   ├── Android.bp
+│   │   └── include/polaris/
+│   │       ├── PolarisEvent.h                   #   事件模型
+│   │       ├── CommandRequest.h                 #   命令请求
+│   │       ├── CommandResult.h                  #   命令结果
+│   │       ├── EventId.h                        #   事件 ID 枚举
+│   │       └── LspDef.h                         #   LSP 协议常量
+│   │
+│   ├── polarisd/                                # 系统守护进程
+│   │   ├── Android.bp
+│   │   ├── polarisd.rc
+│   │   ├── main.cpp
+│   │   │
+│   │   ├── comm/                                # Layer 1 · 通信层
+│   │   │   ├── app/
+│   │   │   │   ├── AppServer.h/cpp              #   SEQPACKET 服务端, accept 循环
+│   │   │   │   └── AppSession.h/cpp             #   双线程 R/W, impl IResponder + IEventSink
+│   │   │   ├── native/
+│   │   │   │   ├── NativeServer.h/cpp           #   SEQPACKET 服务端, accept 循环
+│   │   │   │   └── NativeSession.h/cpp          #   单 Read Thread (仅接收上报)
+│   │   │   └── host/
+│   │   │       ├── HostConnector.h/cpp          #   VSOCK 客户端, 自动重连, 断连排队
+│   │   │       └── HostSession.h/cpp            #   双线程 R/W, impl IResponder + IHostForwarder
+│   │   │
+│   │   ├── codec/                               # Layer 2 · 协议编解码
+│   │   │   ├── LspCodec.h/cpp
+│   │   │   ├── PlpCodec.h/cpp
+│   │   │   └── MsgType.h                        #   消息类型常量
+│   │   │
+│   │   ├── core/                                # Layer 3 · 事件中枢
+│   │   │   ├── Dispatcher.h/cpp                 #   事件循环, 策略分发, 离线感知
+│   │   │   ├── EventQueue.h/cpp                 #   环形缓冲区, CMD 不丢弃, 丢弃计数
+│   │   │   ├── InternalEvent.h                  #   内部总线事件信封
+│   │   │   ├── EventAction.h                    #   联动 Action 描述
+│   │   │   ├── IResponder.h                     #   命令结果回送接口
+│   │   │   ├── IEventSink.h                     #   事件下发接口
+│   │   │   ├── IEventPolicy.h                   #   事件策略接口
+│   │   │   └── IHostForwarder.h                 #   Host 命令转发接口
+│   │   │
+│   │   ├── policy/                              # 策略实现
+│   │   │   └── DefaultEventPolicy.h/cpp         #   默认策略 (透传/联动规则)
+│   │   │
+│   │   ├── execution/                           # Layer 4 · 命令执行
+│   │   │   ├── Executor.h/cpp                   #   有界线程池 (命令 + 联动共用)
+│   │   │   ├── ActionRegistry.h/cpp             #   Action 注册 + 查找
+│   │   │   ├── IAction.h                        #   Action 接口
+│   │   │   └── action/
+│   │   │       ├── PingAction.h/cpp             #   ping → pong
+│   │   │       └── CaptureLogAction.h/cpp       #   日志抓取
+│   │   │
+│   │   ├── infra/                               # Layer 5 · 基础设施
+│   │   │   ├── EventPersistence.h/cpp           #   事件落盘 + 回放
+│   │   │   ├── StatsReporter.h/cpp              #   进程统计采集 + 打印
+│   │   │   └── Config.h/cpp                     #   可配置参数加载
+│   │   │
+│   │   └── util/
+│   │       ├── Log.h                            #   日志宏
+│   │       ├── Json.h/cpp                       #   JSON 序列化封装
+│   │       └── ThreadPool.h/cpp                 #   通用有界线程池
+│   │
+│   ├── client/                                  # Native SDK (libpolaris_client)
+│   │   ├── Android.bp
+│   │   ├── README.md
+│   │   ├── include/
+│   │   │   └── polaris/
+│   │   │       └── polaris_api.h                #   C 公开 API (Builder 模式)
+│   │   └── src/
+│   │       ├── core/
+│   │       │   ├── PolarisClient.h/cpp          #   单例, 异步队列 + Worker
+│   │       │   ├── PolarisEventBuilder.h/cpp    #   Builder 模式构建 JSON
+│   │       │   └── Transport.h/cpp              #   SEQPACKET Socket 通信
+│   │       └── wrapper/
+│   │           └── polaris_api.cpp              #   C → C++ bridge
+│   │
+│   └── tests/
+│       ├── client_test/                         #   SDK 功能测试
+│       │   ├── Android.bp
+│       │   └── main.cpp
+│       └── daemon_test/                         #   守护进程单元测试 (预留)
+│           ├── Android.bp
+│           └── main.cpp
+│
+└── java/
+    ├── polaris-sdk/                             # Java 客户端 SDK
+    │   ├── Android.bp
+    │   └── src/main/
+    │       ├── aidl/com/company/polaris/
+    │       │   ├── IPolarisAgentService.aidl
+    │       │   └── event/PolarisEvent.aidl
+    │       └── java/com/company/polaris/
+    │           ├── PolarisAgentManager.java
+    │           ├── PolarisConstant.java
+    │           ├── event/
+    │           │   ├── PolarisEvent.java
+    │           │   └── EventID.java
+    │           └── utils/
+    │               └── RateLimiter.java
+    │
+    ├── PolarisAgent/                            # 系统特权 APK
+    │   ├── Android.bp
+    │   ├── AndroidManifest.xml
+    │   └── src/main/java/com/company/polaris/agent/
+    │       ├── PolarisAgentApplication.java
+    │       ├── PolarisAgentService.java         #   Service 入口, 三来源事件入队
+    │       ├── transport/
+    │       │   ├── DaemonTransport.java         #   LocalSocket SEQPACKET 通信
+    │       │   └── ConnectionListener.java      #   连接状态回调
+    │       ├── command/
+    │       │   ├── CommandManager.java          #   异步命令管理 (CompletableFuture)
+    │       │   └── CommandResult.java           #   命令结果数据类
+    │       ├── protocol/
+    │       │   ├── LspConstants.java            #   LSP 协议常量
+    │       │   └── LspDecoder.java              #   LSP 分帧解码器
+    │       ├── processor/                       #   ** 策略联动处理管线 **
+    │       │   ├── EventProcessor.java          #   Java 侧 Dispatcher (单线程事件循环)
+    │       │   ├── IEventPolicy.java            #   事件策略接口
+    │       │   ├── EventDecision.java           #   策略决策结果
+    │       │   ├── EnrichAction.java            #   联动 Action 描述
+    │       │   ├── PendingEnrichment.java        #   联动挂起状态
+    │       │   ├── AsyncExecutor.java           #   联动任务线程池 (dumpsys/logcat)
+    │       │   └── DefaultEventPolicy.java      #   默认策略实现
+    │       ├── cloud/
+    │       │   └── CloudUploader.java           #   ContentObserver 监听, 批量上传云端
+    │       ├── store/
+    │       │   ├── EventStore.java              #   SQLite WAL 持久化 (唯一落盘层)
+    │       │   ├── EventContentProvider.java    #   ContentProvider, 暴露 URI 供 Observer 监听
+    │       │   ├── EventDbHelper.java           #   SQLiteOpenHelper
+    │       │   └── EventRecord.java             #   数据库记录 POJO
+    │       ├── lan/
+    │       │   ├── LanServer.java               #   局域网 TCP 服务端 (ContentObserver, 只读)
+    │       │   └── LanClientHandler.java        #   单客户端连接处理
+    │       ├── monitor/
+    │       │   ├── DropBoxMonitor.java           #   DropBox 监控 (事件来源之一)
+    │       │   └── DropBoxParser.java           #   DropBox 解析
+    │       └── usb/
+    │           └── UsbExporter.java             #   (预留) USB 导出
+    │
+    └── tests/
+        └── PolarisTestApp/
+            ├── Android.bp
+            ├── AndroidManifest.xml
+            └── src/.../MainActivity.java
+</code></pre>
+<hr />
+<h2 id="12-构建系统-androidbp">12. 构建系统 (Android.bp)</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>模块名</th>
+<th>类型</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>libpolaris_common_headers</code></td>
+<td><code>cc_library_headers</code></td>
+<td>公共协议头文件，<code>vendor: true</code></td>
+</tr>
+<tr>
+<td><code>polarisd</code></td>
+<td><code>cc_binary</code></td>
+<td>系统守护进程，依赖 libbase, liblog, libcutils, libutils, libbinder, libjsoncpp</td>
+</tr>
+<tr>
+<td><code>libpolaris_client</code></td>
+<td><code>cc_library_shared</code></td>
+<td>Native SDK，<code>vendor_available: true</code>, <code>double_loadable: true</code></td>
+</tr>
+<tr>
+<td><code>polaris-sdk</code></td>
+<td><code>java_library</code></td>
+<td>Java SDK，含 AIDL 定义，<code>platform_apis: true</code></td>
+</tr>
+<tr>
+<td><code>PolarisAgent</code></td>
+<td><code>android_app</code></td>
+<td>系统 APK，<code>certificate: platform</code>, <code>privileged: true</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="13-线程模型总览">13. 线程模型总览</h2>
+<h3 id="131-polarisd-c">13.1 polarisd (C++)</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>线程名</th>
+<th>所属组件</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>main</code></td>
+<td>polarisd</td>
+<td>主线程，阻塞等待退出信号</td>
+</tr>
+<tr>
+<td><code>PolarisCore</code></td>
+<td>Dispatcher</td>
+<td>事件循环线程，阻塞消费 EventQueue</td>
+</tr>
+<tr>
+<td><code>AppAccept</code></td>
+<td>AppServer</td>
+<td>Accept 循环 (poll, 2s timeout)，定期清理死 Session</td>
+</tr>
+<tr>
+<td><code>AppSession-R</code></td>
+<td>AppSession</td>
+<td>每个 App 连接的读线程</td>
+</tr>
+<tr>
+<td><code>AppSession-W</code></td>
+<td>AppSession</td>
+<td>每个 App 连接的写线程 (Queue-based)</td>
+</tr>
+<tr>
+<td><code>NativeAccept</code></td>
+<td>NativeServer</td>
+<td>Accept 循环 (poll, 2s timeout)，定期清理死 Session</td>
+</tr>
+<tr>
+<td><code>NativeSession-R</code></td>
+<td>NativeSession</td>
+<td>每个 Native 客户端连接的读线程</td>
+</tr>
+<tr>
+<td><code>HostConnect</code></td>
+<td>HostConnector</td>
+<td>VSOCK 连接循环 (1s 轮询保活)</td>
+</tr>
+<tr>
+<td><code>HostSession-R</code></td>
+<td>HostSession</td>
+<td>Host 连接的读线程</td>
+</tr>
+<tr>
+<td><code>HostSession-W</code></td>
+<td>HostSession</td>
+<td>Host 连接的写线程 (Queue-based)</td>
+</tr>
+<tr>
+<td><code>Exec-Worker-N</code></td>
+<td>Executor</td>
+<td>线程池 worker 线程 (默认 4 个, 可配置)</td>
+</tr>
+<tr>
+<td><code>Persist-IO</code></td>
+<td>EventPersistence</td>
+<td>独立 I/O 线程，异步执行事件落盘和加载</td>
+</tr>
+<tr>
+<td><code>StatsTimer</code></td>
+<td>StatsReporter</td>
+<td>定时采集统计线程</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="132-polarisagent-java">13.2 PolarisAgent (Java)</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>线程名</th>
+<th>所属组件</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>main</code> (Binder)</td>
+<td>PolarisAgentService</td>
+<td>Android Service 主线程，处理 AIDL Binder 调用，SDK 事件入队</td>
+</tr>
+<tr>
+<td><code>Polaris-DaemonTransport-Read</code></td>
+<td>DaemonTransport</td>
+<td>Socket 连接+读取线程，polarisd 事件入队</td>
+</tr>
+<tr>
+<td><code>pool-N-thread-1</code></td>
+<td>DaemonTransport</td>
+<td>SingleThreadExecutor 写线程</td>
+</tr>
+<tr>
+<td><code>Polaris-CmdTimeout</code></td>
+<td>CommandManager</td>
+<td>命令超时调度线程 (daemon)</td>
+</tr>
+<tr>
+<td><code>Polaris-EventProcessor</code></td>
+<td>EventProcessor</td>
+<td><strong>单线程事件循环</strong>，策略判定 + 落盘</td>
+</tr>
+<tr>
+<td><code>Polaris-Enrich-N</code></td>
+<td>AsyncExecutor</td>
+<td>联动任务线程池 worker (默认 3 个, 可配置)，执行 dumpsys/logcat</td>
+</tr>
+<tr>
+<td><code>Polaris-CloudUploader</code></td>
+<td>CloudUploader</td>
+<td>HandlerThread，ContentObserver 回调 + 批量上传</td>
+</tr>
+<tr>
+<td><code>Polaris-DropBoxMonitor</code></td>
+<td>DropBoxMonitor</td>
+<td>DropBox 事件监听线程，本地事件入队</td>
+</tr>
+<tr>
+<td><code>Polaris-LanObserver</code></td>
+<td>LanServer</td>
+<td>HandlerThread，ContentObserver 回调 + 读取新事件</td>
+</tr>
+<tr>
+<td><code>Polaris-LanAccept</code></td>
+<td>LanServer</td>
+<td>局域网 TCP accept 线程 (按需启动)</td>
+</tr>
+<tr>
+<td><code>Polaris-LanClient-N</code></td>
+<td>LanClientHandler</td>
+<td>每个 PC 客户端连接的处理线程</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="14-内存保护策略">14. 内存保护策略</h2>
+<h3 id="141-polarisd-c">14.1 polarisd (C++)</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>限制</th>
+<th>策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>EventQueue</td>
+<td>2000 条</td>
+<td>事件满时 Drop Oldest (CMD 请求不丢弃)，丢弃计数</td>
+</tr>
+<tr>
+<td>AppSession 写队列</td>
+<td>2000 包</td>
+<td>超限丢弃，打印 Warning</td>
+</tr>
+<tr>
+<td>HostSession 写队列</td>
+<td>2000 包</td>
+<td>超限丢弃，打印 Warning</td>
+</tr>
+<tr>
+<td>HostConnector 待发送队列</td>
+<td>100 条 (可配置)</td>
+<td>超限返回 -EAGAIN，单条超时 10s</td>
+</tr>
+<tr>
+<td>Executor 任务队列</td>
+<td>100 条 (可配置)</td>
+<td>超限拒绝，返回错误</td>
+</tr>
+<tr>
+<td>LSP 单包</td>
+<td>4MB</td>
+<td>超限断开连接</td>
+</tr>
+<tr>
+<td>PLP Payload</td>
+<td>16MB</td>
+<td>超限拒绝解码</td>
+</tr>
+<tr>
+<td>libpolaris_client 队列</td>
+<td>4MB 总量 / 1024 字节单包</td>
+<td>超限返回 -EAGAIN</td>
+</tr>
+<tr>
+<td>Dispatcher pendingEvents_</td>
+<td>上限 500</td>
+<td>超时 30s 降级转发 (原事件 + 部分结果 + timeout 标记)</td>
+</tr>
+<tr>
+<td>Dispatcher pendingHostCommands_</td>
+<td>上限 100</td>
+<td>超时 15s 回送 TIMEOUT 错误 + 通知 HostConnector 清理</td>
+</tr>
+<tr>
+<td>Dispatcher offlineBuffer_</td>
+<td>达到 5000 条时异步落盘</td>
+<td>容量触发，移交 I/O 线程写入，Dispatcher 不阻塞</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="142-polarisagent-java">14.2 PolarisAgent (Java)</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>限制</th>
+<th>策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>EventQueue (LinkedBlockingQueue)</td>
+<td>5000 条</td>
+<td>超限丢弃最旧事件，打印 Warning</td>
+</tr>
+<tr>
+<td>EventProcessor pendingEvents</td>
+<td>上限 200</td>
+<td>超时 30s 降级转发 (原事件 + 部分结果 + <code>_enrichTimeout</code>)</td>
+</tr>
+<tr>
+<td>AsyncExecutor 任务队列</td>
+<td>50 条</td>
+<td>超限拒绝，事件降级为透传</td>
+</tr>
+<tr>
+<td>EventStore (SQLite)</td>
+<td>10000 条 (可配置)</td>
+<td>超限清理最旧已发送记录</td>
+</tr>
+<tr>
+<td>CloudUploader 重试</td>
+<td>单条最大重试 10 次</td>
+<td>超限标记为失败，不再重试</td>
+</tr>
+<tr>
+<td>LanServer 客户端数</td>
+<td>上限 5</td>
+<td>超限拒绝新连接</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="15-可观测性">15. 可观测性</h2>
+<h3 id="151-polarisd-statsreporter">15.1 polarisd StatsReporter</h3>
+<p><code>StatsReporter</code> 每 <strong>1 小时</strong> (可配置) 采集并通过 <code>LOGI</code> 打印以下进程级统计：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>指标类别</th>
+<th>具体指标</th>
+<th>采集方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>CPU</strong></td>
+<td>平均 CPU 使用率 (%)，最大瞬时 CPU (%)</td>
+<td>读取 <code>/proc/self/stat</code> 计算</td>
+</tr>
+<tr>
+<td><strong>内存</strong></td>
+<td>RSS (Resident Set Size)，VmSize</td>
+<td>读取 <code>/proc/self/status</code></td>
+</tr>
+<tr>
+<td><strong>文件句柄</strong></td>
+<td>当前打开 FD 数量，FD 上限</td>
+<td>读取 <code>/proc/self/fd/</code> 目录，<code>/proc/self/limits</code></td>
+</tr>
+<tr>
+<td><strong>EventQueue</strong></td>
+<td>当前深度，累计入队数，<strong>累计丢弃数</strong>，CMD 请求总数</td>
+<td><code>EventQueue::getStats()</code></td>
+</tr>
+<tr>
+<td><strong>Dispatcher</strong></td>
+<td>pendingEvents_ 数量，pendingHostCommands_ 数量，offlineBuffer_ 数量</td>
+<td>内部计数器</td>
+</tr>
+<tr>
+<td><strong>Executor</strong></td>
+<td>活跃线程数，已完成任务数，队列积压数</td>
+<td><code>ThreadPool::getStats()</code></td>
+</tr>
+<tr>
+<td><strong>通信层</strong></td>
+<td>App 连接状态，Native 连接数，Host 连接状态</td>
+<td>各 Server/Connector</td>
+</tr>
+</tbody>
+</table></div>
+<p>输出示例:</p>
+<pre><code>[I] polarisd stats: cpu_avg=2.3% cpu_max=8.1% rss=4.2MB fds=23/1024
+    queue: depth=12 enqueued=84520 dropped=3 cmds=1204
+    dispatcher: pending_enrich=2 pending_host_cmd=0 offline_buf=0
+    executor: active=1/4 completed=1204 queued=0
+    comm: app=connected native_sessions=3 host=connected
+</code></pre>
+<h3 id="152-eventqueue-丢弃计数">15.2 EventQueue 丢弃计数</h3>
+<p><code>EventQueue</code> 内部维护丢弃统计：</p>
+<pre><code class="language-cpp">struct QueueStats {
+    std::atomic&lt;uint64_t&gt; totalEnqueued{0};
+    std::atomic&lt;uint64_t&gt; totalDropped{0};       // 事件被丢弃的次数
+    std::atomic&lt;uint64_t&gt; totalCmdEnqueued{0};   // CMD 请求入队次数 (从不丢弃)
+};
+</code></pre>
+<blockquote>
+<p><strong>CMD 不丢弃原则</strong>: <code>EventQueue::push()</code> 在容量满时，如果新事件是 CMD 类型 (<code>isCommand() == true</code>)，则强制丢弃最旧的非 CMD 事件腾出空间；如果队列中全是 CMD，则扩容或阻塞 (不丢弃 CMD)。</p>
+</blockquote>
+<hr />
+<h2 id="附录-a-polarisd-头文件定义">附录 A: polarisd 头文件定义</h2>
+<h3 id="a1-公共契约-common">A.1 公共契约 (common/)</h3>
+<h4 id="a11-polariseventh">A.1.1 PolarisEvent.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;cstdint&gt;
+#include &lt;string&gt;
+
+namespace polaris {
+
+struct PolarisEvent {
+    uint64_t    eventId     = 0;
+    uint64_t    timestamp   = 0;
+    int32_t     pid         = 0;
+    std::string processName;
+    std::string processVer;
+    std::string params;         // JSON string
+    std::string logf;           // 关联文件路径
+
+    std::string toJson() const;
+    static PolarisEvent fromJson(const std::string&amp; json);
+};
+
+} // namespace polaris
+</code></pre>
+<h4 id="a12-commandrequesth">A.1.2 CommandRequest.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;cstdint&gt;
+#include &lt;string&gt;
+
+namespace polaris {
+
+enum class CommandTarget : uint8_t {
+    LOCAL,
+    HOST
+};
+
+struct CommandRequest {
+    uint32_t      reqId   = 0;
+    CommandTarget target  = CommandTarget::LOCAL;
+    std::string   action;
+    std::string   args;         // JSON string
+    uint32_t      timeout = 0;  // ms
+
+    std::string toJson() const;
+    static CommandRequest fromJson(const std::string&amp; json);
+};
+
+} // namespace polaris
+</code></pre>
+<h4 id="a13-commandresulth">A.1.3 CommandResult.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;cstdint&gt;
+#include &lt;string&gt;
+#include &lt;memory&gt;
+
+namespace polaris {
+
+struct CommandResult {
+    uint32_t    reqId = 0;
+    int32_t     code  = 0;      // 0 = success
+    std::string msg;
+    std::string data;           // JSON string
+
+    std::string toJson() const;
+    static CommandResult fromJson(const std::string&amp; json);
+
+    static std::shared_ptr&lt;CommandResult&gt; makeSuccess(
+        uint32_t id, const std::string&amp; data = &quot;{}&quot;);
+    static std::shared_ptr&lt;CommandResult&gt; makeError(
+        uint32_t id, int32_t code, const std::string&amp; msg);
+};
+
+} // namespace polaris
+</code></pre>
+<h4 id="a14-eventidh">A.1.4 EventId.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;cstdint&gt;
+
+namespace polaris {
+
+enum class EventId : uint64_t {
+    // Audio (10000~19999)
+    AUDIO_LATENCY_HIGH      = 10001,
+    AUDIO_BUFFER_UNDERRUN   = 10002,
+
+    // System (20000~29999)
+    SYSTEM_ANR              = 20001,
+    SYSTEM_CRASH            = 20002,
+
+    // Display (30000~39999)
+    // Network (40000~49999)
+};
+
+} // namespace polaris
+</code></pre>
+<h4 id="a15-lspdefh">A.1.5 LspDef.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;cstdint&gt;
+
+namespace polaris {
+namespace lsp {
+
+constexpr uint32_t HEADER_SIZE      = 12;
+constexpr uint32_t MAX_PACKET_SIZE  = 4 * 1024 * 1024;     // 4MB
+
+enum MsgType : uint16_t {
+    EVENT_REPORT    = 0x0001,
+    CMD_REQ         = 0x0020,
+    CMD_RESP        = 0x0021,
+};
+
+struct __attribute__((packed)) Header {
+    uint32_t totalLen;
+    uint16_t msgType;
+    uint16_t reserved;
+    uint32_t reqId;
+};
+
+static_assert(sizeof(Header) == HEADER_SIZE, &quot;LSP Header must be 12 bytes&quot;);
+
+} // namespace lsp
+} // namespace polaris
+</code></pre>
+<hr />
+<h3 id="a2-事件中枢-core">A.2 事件中枢 (core/)</h3>
+<h4 id="a21-eventactionh">A.2.1 EventAction.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;string&gt;
+
+namespace polarisd {
+
+struct EventAction {
+    std::string action;     // Action 名称 (如 &quot;capture_log&quot;)
+    std::string args;       // Action 参数 (JSON)
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a22-internaleventh">A.2.2 InternalEvent.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;memory&gt;
+#include &lt;polaris/PolarisEvent.h&gt;
+#include &lt;polaris/CommandRequest.h&gt;
+#include &lt;polaris/CommandResult.h&gt;
+
+namespace polarisd {
+
+struct IResponder;
+
+struct InternalEvent {
+    enum Type {
+        TYPE_NATIVE_EVENT,
+        TYPE_HOST_EVENT,
+        TYPE_APP_CMD_REQ,
+        TYPE_HOST_CMD_REQ,
+        TYPE_CMD_EXEC_RESULT,
+        TYPE_EVENT_ENRICHMENT_RESULT,
+        TYPE_SYSTEM_EXIT = 999
+    };
+
+    Type type = TYPE_SYSTEM_EXIT;
+    std::shared_ptr&lt;polaris::PolarisEvent&gt;    eventData;
+    std::shared_ptr&lt;polaris::CommandRequest&gt;  cmdData;
+    std::shared_ptr&lt;polaris::CommandResult&gt;   resultData;
+    std::weak_ptr&lt;IResponder&gt;                 responder;
+
+    bool isCommand() const {
+        return type == TYPE_APP_CMD_REQ || type == TYPE_HOST_CMD_REQ;
+    }
+
+    // 禁止拷贝，强制移动 (减少 shared_ptr 原子引用计数操作)
+    InternalEvent() = default;
+    InternalEvent(InternalEvent&amp;&amp;) noexcept = default;
+    InternalEvent&amp; operator=(InternalEvent&amp;&amp;) noexcept = default;
+    InternalEvent(const InternalEvent&amp;) = delete;
+    InternalEvent&amp; operator=(const InternalEvent&amp;) = delete;
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a23-iresponderh">A.2.3 IResponder.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;memory&gt;
+
+namespace polaris { struct CommandResult; }
+
+namespace polarisd {
+
+struct IResponder {
+    virtual ~IResponder() = default;
+    virtual void sendResult(std::shared_ptr&lt;polaris::CommandResult&gt; result) = 0;
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a24-ieventsinkh">A.2.4 IEventSink.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;memory&gt;
+
+namespace polaris { struct PolarisEvent; }
+
+namespace polarisd {
+
+struct IEventSink {
+    virtual ~IEventSink() = default;
+    virtual void sendEvent(std::shared_ptr&lt;polaris::PolarisEvent&gt; event) = 0;
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a25-ieventpolicyh">A.2.5 IEventPolicy.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;EventAction.h&quot;
+
+#include &lt;vector&gt;
+#include &lt;polaris/PolarisEvent.h&gt;
+
+namespace polarisd {
+
+struct EventDecision {
+    enum Type {
+        PASS_THROUGH,
+        ENRICH_THEN_FORWARD
+    };
+
+    Type type = PASS_THROUGH;
+    std::vector&lt;EventAction&gt; actions;
+
+    static EventDecision passThrough() {
+        return { PASS_THROUGH, {} };
+    }
+
+    static EventDecision enrich(std::vector&lt;EventAction&gt; actions) {
+        return { ENRICH_THEN_FORWARD, std::move(actions) };
+    }
+};
+
+struct IEventPolicy {
+    virtual ~IEventPolicy() = default;
+    virtual EventDecision evaluate(const polaris::PolarisEvent&amp; event) = 0;
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a26-ihostforwarderh">A.2.6 IHostForwarder.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;polaris/CommandRequest.h&gt;
+#include &lt;memory&gt;
+#include &lt;cstdint&gt;
+
+namespace polarisd {
+
+struct IHostForwarder {
+    virtual ~IHostForwarder() = default;
+    virtual void forwardCommand(std::shared_ptr&lt;polaris::CommandRequest&gt; cmd,
+                                uint32_t seqId) = 0;
+    // Dispatcher 超时时调用, 移除 pendingQueue_ 中对应 seqId 的命令 (防御性)
+    virtual void cancelPending(uint32_t seqId) = 0;
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a27-eventqueueh">A.2.7 EventQueue.h</h4>
+<p>预分配环形缓冲区，CMD 请求不丢弃，丢弃事件打点计数，Drop Oldest 析构移到锁外。</p>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;InternalEvent.h&quot;
+#include &lt;mutex&gt;
+#include &lt;condition_variable&gt;
+#include &lt;vector&gt;
+#include &lt;atomic&gt;
+#include &lt;cstddef&gt;
+
+namespace polarisd {
+
+struct QueueStats {
+    std::atomic&lt;uint64_t&gt; totalEnqueued{0};
+    std::atomic&lt;uint64_t&gt; totalDropped{0};
+    std::atomic&lt;uint64_t&gt; totalCmdEnqueued{0};
+};
+
+class EventQueue {
+public:
+    static constexpr size_t DEFAULT_CAPACITY = 2000;
+
+    explicit EventQueue(size_t capacity = DEFAULT_CAPACITY);
+
+    // 生产者: 线程安全
+    // - 事件满时丢弃最旧的非 CMD 事件, 丢弃计数递增
+    // - CMD 请求 (isCommand()==true) 永不丢弃
+    // - 被丢弃事件在锁外析构
+    void push(InternalEvent event);
+
+    // 消费者: 阻塞直到有事件可取
+    InternalEvent pop();
+
+    size_t size() const;
+    bool empty() const;
+    const QueueStats&amp; stats() const { return stats_; }
+
+private:
+    const size_t                    capacity_;
+    std::vector&lt;InternalEvent&gt;      buffer_;
+    size_t                          head_ = 0;
+    size_t                          tail_ = 0;
+    size_t                          count_ = 0;
+    mutable std::mutex              mutex_;
+    std::condition_variable         cv_;
+    QueueStats                      stats_;
+};
+
+// 实现要点:
+//
+// void EventQueue::push(InternalEvent event) {
+//     InternalEvent evicted;
+//     {
+//         std::lock_guard&lt;std::mutex&gt; lock(mutex_);
+//         stats_.totalEnqueued.fetch_add(1, std::memory_order_relaxed);
+//         if (event.isCommand())
+//             stats_.totalCmdEnqueued.fetch_add(1, std::memory_order_relaxed);
+//
+//         if (count_ &gt;= capacity_) {
+//             if (event.isCommand()) {
+//                 // CMD 不丢弃: 找到最旧的非 CMD 事件替换
+//                 // 如果全是 CMD, 扩容 (极端情况)
+//                 size_t scan = head_;
+//                 for (size_t i = 0; i &lt; count_; ++i) {
+//                     size_t idx = (head_ + i) % capacity_;
+//                     if (!buffer_[idx].isCommand()) {
+//                         evicted = std::move(buffer_[idx]);
+//                         // 将后续元素前移填补空隙
+//                         // ... (具体实现省略)
+//                         --count_;
+//                         stats_.totalDropped.fetch_add(1, std::memory_order_relaxed);
+//                         break;
+//                     }
+//                 }
+//             } else {
+//                 evicted = std::move(buffer_[head_]);
+//                 head_ = (head_ + 1) % capacity_;
+//                 --count_;
+//                 stats_.totalDropped.fetch_add(1, std::memory_order_relaxed);
+//             }
+//         }
+//         buffer_[tail_] = std::move(event);
+//         tail_ = (tail_ + 1) % capacity_;
+//         ++count_;
+//         cv_.notify_one();
+//     }
+//     // evicted 在此处析构 (锁外)
+// }
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a28-dispatcherh">A.2.8 Dispatcher.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;EventQueue.h&quot;
+#include &quot;IResponder.h&quot;
+#include &quot;IEventSink.h&quot;
+#include &quot;IEventPolicy.h&quot;
+#include &quot;IHostForwarder.h&quot;
+#include &lt;polaris/PolarisEvent.h&gt;
+#include &lt;polaris/CommandResult.h&gt;
+
+#include &lt;thread&gt;
+#include &lt;atomic&gt;
+#include &lt;memory&gt;
+#include &lt;unordered_map&gt;
+#include &lt;vector&gt;
+#include &lt;cstdint&gt;
+
+namespace polarisd {
+
+class Executor;
+class EventPersistence;
+
+class Dispatcher {
+public:
+    Dispatcher(std::shared_ptr&lt;EventQueue&gt; queue,
+               std::shared_ptr&lt;Executor&gt; executor);
+    ~Dispatcher();
+
+    void setPolicy(std::shared_ptr&lt;IEventPolicy&gt; policy);
+    void setEventSink(std::weak_ptr&lt;IEventSink&gt; sink);
+    void setHostForwarder(std::weak_ptr&lt;IHostForwarder&gt; forwarder);
+    void setPersistence(std::shared_ptr&lt;EventPersistence&gt; persistence);
+
+    void start();
+    void stop();
+    void join();
+
+    // StatsReporter 用
+    size_t pendingEnrichmentCount() const { return pendingEvents_.size(); }
+    size_t pendingHostCmdCount() const { return pendingHostCommands_.size(); }
+    size_t offlineBufferCount() const { return offlineBuffer_.size(); }
+
+private:
+    void eventLoop();
+    void processEvent(InternalEvent&amp; event);
+
+    void handleIncomingEvent(InternalEvent&amp; event);
+    void handleCommandRequest(InternalEvent&amp; event);
+    void handleCommandResult(InternalEvent&amp; event);
+    void handleEnrichmentResult(InternalEvent&amp; event);
+
+    // 事件投递 (感知 App 在线/离线状态, 容量触发异步落盘)
+    void deliverEvent(std::shared_ptr&lt;polaris::PolarisEvent&gt; event);
+    void replayPersistedEventsAsync();
+
+    // 超时清理
+    void cleanExpiredEnrichments();
+    void cleanExpiredHostCommands();      // 15s 超时 + 通知 HostConnector
+
+    std::shared_ptr&lt;polaris::PolarisEvent&gt; mergeResults(
+        std::shared_ptr&lt;polaris::PolarisEvent&gt; original,
+        const std::vector&lt;std::shared_ptr&lt;polaris::CommandResult&gt;&gt;&amp; results);
+
+    // 挂起事件表 (事件联动)
+    struct PendingEnrichment {
+        std::shared_ptr&lt;polaris::PolarisEvent&gt;                  originalEvent;
+        int                                                     totalActions;
+        int                                                     completedActions;
+        std::vector&lt;std::shared_ptr&lt;polaris::CommandResult&gt;&gt;    results;
+        uint64_t                                                createTimeMs;
+    };
+
+    // 挂起命令表 (HOST 目标命令)
+    struct PendingHostCommand {
+        std::weak_ptr&lt;IResponder&gt;   originalRequester;
+        uint32_t                    appReqId;
+        uint64_t                    createTimeMs;
+    };
+
+    std::shared_ptr&lt;EventQueue&gt;                             queue_;
+    std::shared_ptr&lt;Executor&gt;                               executor_;
+    std::shared_ptr&lt;IEventPolicy&gt;                           policy_;
+    std::shared_ptr&lt;EventPersistence&gt;                       persistence_;
+    std::weak_ptr&lt;IEventSink&gt;                               appSink_;
+    std::weak_ptr&lt;IHostForwarder&gt;                           hostForwarder_;
+
+    std::unordered_map&lt;uint64_t, PendingEnrichment&gt;         pendingEvents_;
+    std::unordered_map&lt;uint32_t, PendingHostCommand&gt;        pendingHostCommands_;
+    std::atomic&lt;uint32_t&gt;                                   nextPlpSeqId_{1};
+
+    // App 离线状态
+    bool                                                    appOffline_ = false;
+    std::vector&lt;std::shared_ptr&lt;polaris::PolarisEvent&gt;&gt;     offlineBuffer_;
+
+    // 可配置参数 (从 Config 加载)
+    size_t      maxPendingEvents_       = 500;
+    size_t      maxPendingHostCmds_     = 100;
+    uint64_t    enrichmentTimeoutMs_    = 30000;    // 30s
+    uint64_t    hostCmdTimeoutMs_       = 15000;    // 15s (必须 &gt; HostConnector 的 10s)
+    size_t      persistFlushThreshold_  = 5000;     // offlineBuffer_ 达到此容量时异步落盘
+
+    std::thread             thread_;
+    std::atomic&lt;bool&gt;       running_{false};
+};
+
+} // namespace polarisd
+</code></pre>
+<hr />
+<h3 id="a3-协议编解码-codec">A.3 协议编解码 (codec/)</h3>
+<h4 id="a31-msgtypeh">A.3.1 MsgType.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;cstdint&gt;
+
+namespace polarisd {
+
+enum class PlpMsgType : uint16_t {
+    HEARTBEAT       = 0x0001,
+    EVENT_H2G       = 0x0010,
+    CMD_RESP_H2G    = 0x0011,
+    CMD_REQ_H2G     = 0x0012,
+    CMD_REQ_G2H     = 0x0020,
+    CMD_RESP_G2H    = 0x0021,
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a32-lspcodech">A.3.2 LspCodec.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;polaris/LspDef.h&gt;
+#include &lt;polaris/PolarisEvent.h&gt;
+#include &lt;polaris/CommandRequest.h&gt;
+#include &lt;polaris/CommandResult.h&gt;
+
+#include &lt;cstdint&gt;
+#include &lt;memory&gt;
+#include &lt;vector&gt;
+
+namespace polarisd {
+
+class LspCodec {
+public:
+    struct DecodeResult {
+        polaris::lsp::MsgType msgType;
+        uint32_t reqId;
+        std::unique_ptr&lt;polaris::PolarisEvent&gt;   event;
+        std::unique_ptr&lt;polaris::CommandRequest&gt;  cmdReq;
+        std::unique_ptr&lt;polaris::CommandResult&gt;   cmdResp;
+    };
+
+    static bool decode(const uint8_t* data, size_t len, DecodeResult&amp; out);
+    static std::vector&lt;uint8_t&gt; encodeEvent(const polaris::PolarisEvent&amp; event);
+    static std::vector&lt;uint8_t&gt; encodeCommandRequest(const polaris::CommandRequest&amp; req);
+    static std::vector&lt;uint8_t&gt; encodeCommandResult(const polaris::CommandResult&amp; result);
+    static bool validateHeader(const uint8_t* data, size_t len);
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a33-plpcodech">A.3.3 PlpCodec.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;MsgType.h&quot;
+#include &lt;polaris/PolarisEvent.h&gt;
+#include &lt;polaris/CommandRequest.h&gt;
+#include &lt;polaris/CommandResult.h&gt;
+
+#include &lt;cstdint&gt;
+#include &lt;memory&gt;
+#include &lt;vector&gt;
+
+namespace polarisd {
+
+struct PlpHeader {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t header_len;
+    uint32_t payload_len;
+    uint16_t type;
+    uint16_t flags;
+    uint32_t seq_id;
+    uint32_t crc32;
+} __attribute__((packed));
+
+static_assert(sizeof(PlpHeader) == 24, &quot;PLP Header must be 24 bytes&quot;);
+
+class PlpCodec {
+public:
+    static constexpr uint32_t MAGIC             = 0x504C5253;
+    static constexpr uint16_t VERSION           = 0x0001;
+    static constexpr uint16_t HEADER_LEN        = 24;
+    static constexpr uint32_t MAX_PAYLOAD_SIZE  = 16 * 1024 * 1024;
+
+    static constexpr uint16_t FLAG_IS_JSON      = 0x0001;
+    static constexpr uint16_t FLAG_GZIP         = 0x0002;
+
+    struct DecodeResult {
+        PlpMsgType  type;
+        uint32_t    seqId;
+        uint16_t    flags;
+        std::unique_ptr&lt;polaris::PolarisEvent&gt;    event;
+        std::unique_ptr&lt;polaris::CommandRequest&gt;  cmdReq;
+        std::unique_ptr&lt;polaris::CommandResult&gt;   cmdResp;
+    };
+
+    static bool decode(const uint8_t* data, size_t len, DecodeResult&amp; out);
+    static std::vector&lt;uint8_t&gt; encodeEvent(const polaris::PolarisEvent&amp; event,
+                                            uint32_t seqId);
+    static std::vector&lt;uint8_t&gt; encodeCommandRequest(const polaris::CommandRequest&amp; req,
+                                                     uint32_t seqId);
+    static std::vector&lt;uint8_t&gt; encodeCommandResult(const polaris::CommandResult&amp; result,
+                                                    uint32_t seqId);
+    static bool validateHeader(const PlpHeader&amp; header);
+    static uint32_t computeCrc32(const uint8_t* data, size_t len);
+    static size_t tryReadFrame(const uint8_t* buf, size_t bufLen,
+                               std::vector&lt;uint8_t&gt;&amp; frameOut);
+};
+
+} // namespace polarisd
+</code></pre>
+<hr />
+<h3 id="a4-通信层-comm">A.4 通信层 (comm/)</h3>
+<h4 id="a41-appserverh">A.4.1 AppServer.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;string&gt;
+#include &lt;vector&gt;
+#include &lt;memory&gt;
+#include &lt;thread&gt;
+#include &lt;mutex&gt;
+#include &lt;atomic&gt;
+
+namespace polarisd {
+
+class AppSession;
+class EventQueue;
+
+class AppServer {
+public:
+    AppServer(const std::string&amp; socketName,
+              std::shared_ptr&lt;EventQueue&gt; queue);
+    ~AppServer();
+
+    void start();
+    void stop();
+    std::shared_ptr&lt;AppSession&gt; getSession() const;
+
+private:
+    void acceptLoop();
+    void cleanDeadSessions();
+
+    std::string                                 socketName_;
+    std::shared_ptr&lt;EventQueue&gt;                 queue_;
+    int                                         listenFd_{-1};
+
+    mutable std::mutex                          mutex_;
+    std::vector&lt;std::shared_ptr&lt;AppSession&gt;&gt;    sessions_;
+
+    std::thread                                 acceptThread_;
+    std::atomic&lt;bool&gt;                           running_{false};
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a42-appsessionh">A.4.2 AppSession.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;core/IResponder.h&quot;
+#include &quot;core/IEventSink.h&quot;
+#include &lt;polaris/PolarisEvent.h&gt;
+#include &lt;polaris/CommandResult.h&gt;
+
+#include &lt;memory&gt;
+#include &lt;thread&gt;
+#include &lt;mutex&gt;
+#include &lt;queue&gt;
+#include &lt;condition_variable&gt;
+#include &lt;atomic&gt;
+#include &lt;vector&gt;
+
+namespace polarisd {
+
+class EventQueue;
+
+class AppSession : public IResponder,
+                   public IEventSink,
+                   public std::enable_shared_from_this&lt;AppSession&gt; {
+public:
+    AppSession(int fd, std::shared_ptr&lt;EventQueue&gt; queue);
+    ~AppSession();
+
+    void start();
+    void stop();
+    bool isAlive() const;
+
+    void sendResult(std::shared_ptr&lt;polaris::CommandResult&gt; result) override;
+    void sendEvent(std::shared_ptr&lt;polaris::PolarisEvent&gt; event) override;
+
+private:
+    void readLoop();
+    void writeLoop();
+    void enqueueWrite(std::vector&lt;uint8_t&gt; data);
+
+    int                                 fd_;
+    std::shared_ptr&lt;EventQueue&gt;         queue_;
+
+    static constexpr size_t             MAX_WRITE_QUEUE = 2000;
+    std::mutex                          writeMutex_;
+    std::condition_variable             writeCv_;
+    std::queue&lt;std::vector&lt;uint8_t&gt;&gt;    writeQueue_;
+
+    std::thread                         readThread_;
+    std::thread                         writeThread_;
+    std::atomic&lt;bool&gt;                   running_{false};
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a43-nativeserverh">A.4.3 NativeServer.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;string&gt;
+#include &lt;vector&gt;
+#include &lt;memory&gt;
+#include &lt;thread&gt;
+#include &lt;mutex&gt;
+#include &lt;atomic&gt;
+
+namespace polarisd {
+
+class NativeSession;
+class EventQueue;
+
+class NativeServer {
+public:
+    NativeServer(const std::string&amp; socketName,
+                 std::shared_ptr&lt;EventQueue&gt; queue);
+    ~NativeServer();
+
+    void start();
+    void stop();
+    size_t sessionCount() const;    // StatsReporter 用
+
+private:
+    void acceptLoop();
+    void cleanDeadSessions();
+
+    std::string                                 socketName_;
+    std::shared_ptr&lt;EventQueue&gt;                 queue_;
+    int                                         listenFd_{-1};
+
+    mutable std::mutex                          mutex_;
+    std::vector&lt;std::shared_ptr&lt;NativeSession&gt;&gt; sessions_;
+
+    std::thread                                 acceptThread_;
+    std::atomic&lt;bool&gt;                           running_{false};
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a44-nativesessionh">A.4.4 NativeSession.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;memory&gt;
+#include &lt;thread&gt;
+#include &lt;atomic&gt;
+
+namespace polarisd {
+
+class EventQueue;
+
+class NativeSession {
+public:
+    NativeSession(int fd, std::shared_ptr&lt;EventQueue&gt; queue);
+    ~NativeSession();
+
+    void start();
+    void stop();
+    bool isAlive() const;
+
+private:
+    void readLoop();
+
+    int                             fd_;
+    std::shared_ptr&lt;EventQueue&gt;     queue_;
+    std::thread                     readThread_;
+    std::atomic&lt;bool&gt;               running_{false};
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a45-hostconnectorh">A.4.5 HostConnector.h</h4>
+<p>HostConnector 在断连期间维护有界待发送队列，重连成功后 drain 发送。</p>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;core/IHostForwarder.h&quot;
+#include &lt;polaris/CommandRequest.h&gt;
+
+#include &lt;memory&gt;
+#include &lt;thread&gt;
+#include &lt;mutex&gt;
+#include &lt;queue&gt;
+#include &lt;atomic&gt;
+#include &lt;cstdint&gt;
+
+namespace polarisd {
+
+class HostSession;
+class EventQueue;
+
+class HostConnector : public IHostForwarder,
+                      public std::enable_shared_from_this&lt;HostConnector&gt; {
+public:
+    static constexpr uint32_t HOST_CID  = 2;
+    static constexpr uint32_t HOST_PORT = 9001;
+
+    HostConnector(std::shared_ptr&lt;EventQueue&gt; queue,
+                  size_t pendingQueueSize = 100,
+                  uint64_t pendingTimeoutMs = 10000);
+    ~HostConnector();
+
+    void start();
+    void stop();
+    bool isConnected() const;
+
+    // IHostForwarder: 连接正常时直接发送, 断连时入待发送队列
+    void forwardCommand(std::shared_ptr&lt;polaris::CommandRequest&gt; cmd,
+                        uint32_t seqId) override;
+
+    // Dispatcher 超时时调用, 从 pendingQueue_ 中移除对应 seqId (防御性清理)
+    void cancelPending(uint32_t seqId) override;
+
+    std::shared_ptr&lt;HostSession&gt; getSession() const;
+
+private:
+    void connectLoop();
+    void drainPendingQueue();       // 重连后逐个发送排队命令
+
+    struct PendingForward {
+        std::shared_ptr&lt;polaris::CommandRequest&gt; cmd;
+        uint32_t seqId;
+        uint64_t enqueueTimeMs;
+    };
+
+    std::shared_ptr&lt;EventQueue&gt;     queue_;
+    const size_t                    pendingQueueSize_;
+    const uint64_t                  pendingTimeoutMs_;
+
+    mutable std::mutex              mutex_;
+    std::shared_ptr&lt;HostSession&gt;    session_;
+    std::queue&lt;PendingForward&gt;      pendingQueue_;  // 断连期间排队
+
+    std::thread                     connectThread_;
+    std::atomic&lt;bool&gt;               running_{false};
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a46-hostsessionh">A.4.6 HostSession.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;core/IResponder.h&quot;
+#include &lt;polaris/CommandRequest.h&gt;
+#include &lt;polaris/CommandResult.h&gt;
+
+#include &lt;memory&gt;
+#include &lt;thread&gt;
+#include &lt;mutex&gt;
+#include &lt;queue&gt;
+#include &lt;condition_variable&gt;
+#include &lt;atomic&gt;
+#include &lt;vector&gt;
+#include &lt;cstdint&gt;
+
+namespace polarisd {
+
+class EventQueue;
+
+class HostSession : public IResponder,
+                    public std::enable_shared_from_this&lt;HostSession&gt; {
+public:
+    HostSession(int fd, std::shared_ptr&lt;EventQueue&gt; queue);
+    ~HostSession();
+
+    void start();
+    void stop();
+    bool isAlive() const;
+
+    void sendResult(std::shared_ptr&lt;polaris::CommandResult&gt; result) override;
+
+    // 发送 PLP 编码数据 (由 HostConnector 调用)
+    void sendPLP(const std::vector&lt;uint8_t&gt;&amp; data);
+
+private:
+    void readLoop();
+    void writeLoop();
+    void enqueueWrite(std::vector&lt;uint8_t&gt; data);
+
+    int                                 fd_;
+    std::shared_ptr&lt;EventQueue&gt;         queue_;
+
+    static constexpr size_t             MAX_WRITE_QUEUE = 2000;
+    std::mutex                          writeMutex_;
+    std::condition_variable             writeCv_;
+    std::queue&lt;std::vector&lt;uint8_t&gt;&gt;    writeQueue_;
+
+    std::thread                         readThread_;
+    std::thread                         writeThread_;
+    std::atomic&lt;bool&gt;                   running_{false};
+};
+
+} // namespace polarisd
+</code></pre>
+<hr />
+<h3 id="a5-策略实现-policy">A.5 策略实现 (policy/)</h3>
+<h4 id="a51-defaulteventpolicyh">A.5.1 DefaultEventPolicy.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;core/IEventPolicy.h&quot;
+
+namespace polarisd {
+
+class DefaultEventPolicy : public IEventPolicy {
+public:
+    EventDecision evaluate(const polaris::PolarisEvent&amp; event) override;
+
+private:
+    bool needsLogCapture(uint64_t eventId) const;
+};
+
+} // namespace polarisd
+</code></pre>
+<hr />
+<h3 id="a6-命令执行-execution">A.6 命令执行 (execution/)</h3>
+<h4 id="a61-iactionh">A.6.1 IAction.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;polaris/CommandResult.h&gt;
+#include &lt;memory&gt;
+#include &lt;string&gt;
+#include &lt;cstdint&gt;
+
+namespace polarisd {
+
+class IAction {
+public:
+    virtual ~IAction() = default;
+    virtual std::shared_ptr&lt;polaris::CommandResult&gt; execute(
+        uint32_t reqId, const std::string&amp; args) = 0;
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a62-actionregistryh">A.6.2 ActionRegistry.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;string&gt;
+#include &lt;memory&gt;
+#include &lt;unordered_map&gt;
+#include &lt;functional&gt;
+
+namespace polarisd {
+
+class IAction;
+
+class ActionRegistry {
+public:
+    using ActionCreator = std::function&lt;std::unique_ptr&lt;IAction&gt;()&gt;;
+
+    ActionRegistry() = default;
+
+    void registerAction(const std::string&amp; name, ActionCreator creator);
+    std::unique_ptr&lt;IAction&gt; create(const std::string&amp; name) const;
+    bool hasAction(const std::string&amp; name) const;
+
+private:
+    std::unordered_map&lt;std::string, ActionCreator&gt; registry_;
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a63-executorh">A.6.3 Executor.h</h4>
+<p>基于有界线程池，线程数和任务队列容量可配置。</p>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;core/InternalEvent.h&quot;
+#include &quot;core/EventAction.h&quot;
+#include &lt;polaris/PolarisEvent.h&gt;
+#include &lt;polaris/CommandRequest.h&gt;
+
+#include &lt;memory&gt;
+#include &lt;cstddef&gt;
+
+namespace polarisd {
+
+class EventQueue;
+class ActionRegistry;
+class ThreadPool;
+
+class Executor {
+public:
+    // poolSize:  worker 线程数 (默认 4)
+    // queueSize: 任务队列容量 (默认 100, 超限拒绝)
+    Executor(std::shared_ptr&lt;EventQueue&gt; queue,
+             std::shared_ptr&lt;ActionRegistry&gt; registry,
+             size_t poolSize = 4,
+             size_t queueSize = 100);
+    ~Executor();
+
+    // 命令执行: 结果通过 TYPE_CMD_EXEC_RESULT 推回队列
+    // 返回 false 表示线程池队列已满, 任务被拒绝
+    bool submitCommand(std::shared_ptr&lt;polaris::CommandRequest&gt; cmd,
+                       std::weak_ptr&lt;IResponder&gt; responder);
+
+    // 事件联动执行: 结果通过 TYPE_EVENT_ENRICHMENT_RESULT 推回队列
+    bool submitForEnrichment(const EventAction&amp; action,
+                             std::shared_ptr&lt;polaris::PolarisEvent&gt; eventData);
+
+    void shutdown();    // 等待所有 worker 完成
+
+    // StatsReporter 用
+    size_t activeWorkers() const;
+    size_t completedTasks() const;
+    size_t queuedTasks() const;
+
+private:
+    std::shared_ptr&lt;EventQueue&gt;         queue_;
+    std::shared_ptr&lt;ActionRegistry&gt;     registry_;
+    std::unique_ptr&lt;ThreadPool&gt;         pool_;
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a64-pingactionh">A.6.4 PingAction.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;IAction.h&quot;
+
+namespace polarisd {
+
+class PingAction : public IAction {
+public:
+    std::shared_ptr&lt;polaris::CommandResult&gt; execute(
+        uint32_t reqId, const std::string&amp; args) override;
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a65-capturelogactionh">A.6.5 CaptureLogAction.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &quot;IAction.h&quot;
+
+namespace polarisd {
+
+class CaptureLogAction : public IAction {
+public:
+    std::shared_ptr&lt;polaris::CommandResult&gt; execute(
+        uint32_t reqId, const std::string&amp; args) override;
+};
+
+} // namespace polarisd
+</code></pre>
+<hr />
+<h3 id="a7-基础设施-infra">A.7 基础设施 (infra/)</h3>
+<h4 id="a71-eventpersistenceh">A.7.1 EventPersistence.h</h4>
+<p>异步落盘: Dispatcher 将 buffer 移交给独立 I/O 线程，不阻塞事件循环。</p>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;polaris/PolarisEvent.h&gt;
+#include &lt;memory&gt;
+#include &lt;vector&gt;
+#include &lt;string&gt;
+#include &lt;thread&gt;
+#include &lt;mutex&gt;
+#include &lt;condition_variable&gt;
+#include &lt;queue&gt;
+#include &lt;functional&gt;
+#include &lt;atomic&gt;
+
+namespace polarisd {
+
+class EventPersistence {
+public:
+    // filePath: 落盘文件路径 (可通过 Config 配置)
+    explicit EventPersistence(const std::string&amp; filePath);
+    ~EventPersistence();
+
+    void start();   // 启动 I/O 线程
+    void stop();    // 停止 I/O 线程
+
+    // ── 异步接口 (Dispatcher 调用, 不阻塞) ──
+
+    // 将事件列表移交给 I/O 线程异步写入磁盘 (JSON Lines, 追加模式)
+    // Dispatcher 调用后立即返回, offlineBuffer_ 内容已被 move 走
+    void asyncPersist(std::vector&lt;std::shared_ptr&lt;polaris::PolarisEvent&gt;&gt; events);
+
+    // 异步加载磁盘数据, 完成后通过 callback 回调 (在 I/O 线程中执行)
+    using LoadCallback = std::function&lt;void(
+        std::vector&lt;std::shared_ptr&lt;polaris::PolarisEvent&gt;&gt;)&gt;;
+    void asyncLoad(LoadCallback callback);
+
+    // ── 同步接口 (仅用于进程退出时的最后一次落盘) ──
+
+    void syncPersist(const std::vector&lt;std::shared_ptr&lt;polaris::PolarisEvent&gt;&gt;&amp; events);
+
+    // 清理磁盘文件 (回放成功后调用)
+    void clear();
+
+    // 是否有待发送数据
+    bool hasPending() const;
+
+private:
+    void ioLoop();
+
+    std::string                             filePath_;
+    std::thread                             ioThread_;
+    std::mutex                              mutex_;
+    std::condition_variable                 cv_;
+    std::queue&lt;std::function&lt;void()&gt;&gt;       taskQueue_;
+    std::atomic&lt;bool&gt;                       running_{false};
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a72-statsreporterh">A.7.2 StatsReporter.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;thread&gt;
+#include &lt;atomic&gt;
+#include &lt;memory&gt;
+#include &lt;cstdint&gt;
+
+namespace polarisd {
+
+class EventQueue;
+class Dispatcher;
+class Executor;
+class AppServer;
+class NativeServer;
+class HostConnector;
+
+class StatsReporter {
+public:
+    // intervalMinutes: 打印间隔 (分钟, 默认 60)
+    explicit StatsReporter(uint32_t intervalMinutes = 60);
+    ~StatsReporter();
+
+    // 注入所有需要采集统计的组件
+    void setComponents(std::shared_ptr&lt;EventQueue&gt; queue,
+                       Dispatcher* dispatcher,
+                       std::shared_ptr&lt;Executor&gt; executor,
+                       std::shared_ptr&lt;AppServer&gt; appServer,
+                       std::shared_ptr&lt;NativeServer&gt; nativeServer,
+                       std::shared_ptr&lt;HostConnector&gt; hostConnector);
+
+    void start();
+    void stop();
+
+private:
+    void timerLoop();
+    void collectAndPrint();
+
+    // /proc/self 采集
+    struct ProcStats {
+        double  cpuPercent;         // 采集周期内平均 CPU%
+        double  cpuPeakPercent;     // 峰值 CPU%
+        size_t  rssKB;              // Resident Set Size (KB)
+        size_t  vmSizeKB;           // Virtual Memory Size (KB)
+        size_t  openFDs;            // 当前打开的文件描述符数
+        size_t  maxFDs;             // FD 上限
+    };
+    ProcStats readProcStats();
+
+    uint32_t                        intervalMinutes_;
+    std::shared_ptr&lt;EventQueue&gt;     queue_;
+    Dispatcher*                     dispatcher_ = nullptr;
+    std::shared_ptr&lt;Executor&gt;       executor_;
+    std::shared_ptr&lt;AppServer&gt;      appServer_;
+    std::shared_ptr&lt;NativeServer&gt;   nativeServer_;
+    std::shared_ptr&lt;HostConnector&gt;  hostConnector_;
+
+    uint64_t                        lastCpuTime_ = 0;   // 上次采集的 CPU 时间
+    uint64_t                        lastWallTime_ = 0;
+
+    std::thread                     thread_;
+    std::atomic&lt;bool&gt;               running_{false};
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a73-configh">A.7.3 Config.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;string&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstddef&gt;
+
+namespace polarisd {
+
+struct Config {
+    // Executor
+    size_t      executorPoolSize        = 4;
+    size_t      executorQueueSize       = 100;
+
+    // EventQueue
+    size_t      eventQueueCapacity      = 2000;
+
+    // Dispatcher
+    uint64_t    enrichmentTimeoutMs     = 30000;        // 30s
+    uint64_t    hostCmdTimeoutMs        = 15000;        // 15s (必须 &gt; hostPendingTimeoutMs)
+    size_t      persistFlushThreshold   = 5000;         // offlineBuffer_ 达到此容量时异步落盘
+
+    // HostConnector
+    size_t      hostPendingQueueSize    = 100;
+    uint64_t    hostPendingTimeoutMs    = 10000;        // 10s (必须 &lt; hostCmdTimeoutMs)
+
+    // EventPersistence
+    std::string persistFilePath         = &quot;/data/local/tmp/polarisd_events.dat&quot;;
+
+    // StatsReporter
+    uint32_t    statsIntervalMinutes    = 60;           // 1 hour
+
+    // 从 Android System Property 加载, 缺省使用上述默认值
+    static Config load();
+};
+
+} // namespace polarisd
+</code></pre>
+<hr />
+<h3 id="a8-工具-util">A.8 工具 (util/)</h3>
+<h4 id="a81-threadpoolh">A.8.1 ThreadPool.h</h4>
+<p>通用有界线程池，供 Executor 使用。</p>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;functional&gt;
+#include &lt;thread&gt;
+#include &lt;vector&gt;
+#include &lt;queue&gt;
+#include &lt;mutex&gt;
+#include &lt;condition_variable&gt;
+#include &lt;atomic&gt;
+#include &lt;cstddef&gt;
+
+namespace polarisd {
+
+class ThreadPool {
+public:
+    // poolSize:  worker 线程数
+    // queueSize: 任务队列容量, 超限时 submit 返回 false
+    ThreadPool(size_t poolSize, size_t queueSize);
+    ~ThreadPool();
+
+    // 提交任务, 返回 false 表示队列已满被拒绝
+    bool submit(std::function&lt;void()&gt; task);
+
+    // 等待所有 worker 线程退出 (不再接受新任务)
+    void shutdown();
+
+    size_t activeWorkers() const;
+    size_t completedTasks() const;
+    size_t queuedTasks() const;
+
+private:
+    void workerLoop();
+
+    std::vector&lt;std::thread&gt;            workers_;
+    std::queue&lt;std::function&lt;void()&gt;&gt;   taskQueue_;
+    const size_t                        queueSize_;
+    mutable std::mutex                  mutex_;
+    std::condition_variable             cv_;
+
+    std::atomic&lt;bool&gt;                   shutdown_{false};
+    std::atomic&lt;size_t&gt;                 activeCount_{0};
+    std::atomic&lt;uint64_t&gt;               completedCount_{0};
+};
+
+} // namespace polarisd
+</code></pre>
+<h4 id="a82-logh">A.8.2 Log.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#ifdef __ANDROID__
+#include &lt;android/log.h&gt;
+#define LOG_TAG &quot;polarisd&quot;
+#define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__)
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO,  LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN,  LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#else
+#include &lt;cstdio&gt;
+#define LOGD(...) do { fprintf(stdout, &quot;[D] &quot; __VA_ARGS__); fprintf(stdout, &quot;\n&quot;); } while(0)
+#define LOGI(...) do { fprintf(stdout, &quot;[I] &quot; __VA_ARGS__); fprintf(stdout, &quot;\n&quot;); } while(0)
+#define LOGW(...) do { fprintf(stderr, &quot;[W] &quot; __VA_ARGS__); fprintf(stderr, &quot;\n&quot;); } while(0)
+#define LOGE(...) do { fprintf(stderr, &quot;[E] &quot; __VA_ARGS__); fprintf(stderr, &quot;\n&quot;); } while(0)
+#endif
+</code></pre>
+<h4 id="a83-jsonh">A.8.3 Json.h</h4>
+<pre><code class="language-cpp">#pragma once
+
+#include &lt;string&gt;
+#include &lt;json/json.h&gt;
+
+namespace polarisd {
+namespace json {
+
+bool parse(const std::string&amp; str, Json::Value&amp; out);
+std::string serialize(const Json::Value&amp; value);
+
+std::string getString(const Json::Value&amp; obj, const char* key,
+                      const std::string&amp; defaultVal = &quot;&quot;);
+int32_t     getInt(const Json::Value&amp; obj, const char* key, int32_t defaultVal = 0);
+uint64_t    getUint64(const Json::Value&amp; obj, const char* key, uint64_t defaultVal = 0);
+double      getDouble(const Json::Value&amp; obj, const char* key, double defaultVal = 0.0);
+bool        getBool(const Json::Value&amp; obj, const char* key, bool defaultVal = false);
+
+} // namespace json
+} // namespace polarisd
+</code></pre>
+<hr />
+<h3 id="a9-头文件依赖关系总览">A.9 头文件依赖关系总览</h3>
+<figure><img src="/ethenslab/performance-stability/polaris/images/polarisd-design-m13.svg" alt="A.9 头文件依赖关系总览" /><figcaption>图 13　A.9 头文件依赖关系总览</figcaption></figure>
+
+    </article>
+
+    <footer class="kb-footer">
+      <section class="backlinks-box" aria-label="反向引用">
+        <h2 class="backlinks-title">
+          <span>引用本文的文档（1）</span>
+        </h2>
+        <div class="backlinks-grid">
+          <a class="backlink-card" href="/ethenslab/platform/communication/android16-network-traffic-accounting/">
+            <div class="backlink-card-type">平台实现 · 未审阅</div>
+            <div class="backlink-card-name">Android 16 网络流量计量：eBPF 计费机制与平台落地</div>
+          </a>
+        </div>
+      </section>
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,64 @@
+@startuml
+!theme plain
+
+participant "ActivityStarter" as Starter
+participant "RootWindowContainer" as RWC
+participant "Task (Current)" as OldTask
+participant "Task (New PiP)" as NewTask
+participant "WindowContainer" as WC
+participant "TransitionController" as TC
+participant "SurfaceFreezer" as SF
+
+note over Starter
+  1. 标准启动流程结束
+  (startActivityInner)
+end note
+
+Starter -> Starter: Check mOptions.isLaunchIntoPip()
+activate Starter
+    note right
+      代码最后一道防线：
+      若包含 PiP 标志，则触发移动
+    end note
+
+    Starter -> RWC: moveActivityToPinnedRootTask(r, source, ...)
+    activate RWC
+
+        RWC -> OldTask: getNonFinishingActivityCount()
+
+        alt Case A: 单个 Activity (独占 Task)
+            RWC -> RWC: rootTask = OldTask
+            note right: 直接将当前 Task\n变更为 Pinned 模式
+
+        else Case B: 多个 Activities (共享 Task)
+            RWC -> NewTask: new Task.Builder().build()
+            activate NewTask
+            note right: 必须剥离：创建新 Task\n作为 PiP 容器
+
+            RWC -> WC: r.reparent(NewTask, MAX, ...)
+            WC -> OldTask: Remove Child
+            WC -> NewTask: Add Child
+            note right: 将 ActivityRecord\n移动到新 Task
+        end
+
+        RWC -> NewTask: reparent(TaskDisplayArea, ON_TOP)
+        note right: 确保 PiP 窗口\n悬浮于所有 Task 之上
+
+        RWC -> NewTask: setWindowingMode(PINNED)
+
+        RWC -> TC: requestStartTransition(TRANSIT_PIP)
+        activate TC
+        note left: 触发过渡动画
+
+            TC -> SF: freeze()
+            activate SF
+            SF -> SF: captureLayers()
+            SF -> SF: createAnimationLeash()
+            note right: 截图并创建\n动画容器
+            deactivate SF
+
+        deactivate TC
+
+    deactivate RWC
+deactivate Starter
+@enduml

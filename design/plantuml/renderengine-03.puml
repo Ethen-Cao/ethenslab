@@ -1,0 +1,31 @@
+@startuml
+!theme plain
+
+hide footbox
+
+participant "调用方\nOutput" as Caller
+participant "RE 工作线程" as Worker
+participant "GPU" as GPU
+participant "HWC / 显示硬件" as HWC
+
+Caller ->> Worker : drawLayers 经线程包装入队
+Caller -> Caller : 取得 Future\nget() 等待结果
+Worker -> Worker : 准备资源\n记录绘制命令
+Worker ->> GPU : 建立依赖并提交
+note over Worker, GPU
+GPU 执行可与 CPU 重叠。
+此图仅示意一种时序。
+end note
+Worker --> Caller : 设置 Promise\nget() 返回 FenceResult
+note over Caller, Worker
+取得 drawFence 时，
+GPU 不一定已经完成。
+end note
+Caller ->> HWC : 经显示输出链路提交\nClientTarget + drawFence
+GPU -> GPU : 完成本次读写\ndrawFence signal
+note over GPU, HWC
+读取 ClientTarget 前，
+必须满足其 acquire fence。
+end note
+HWC -> HWC : 消费 ClientTarget
+@enduml

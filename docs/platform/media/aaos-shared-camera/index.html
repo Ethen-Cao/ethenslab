@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>AAOS 共享摄像头的多客户端访问机制 · 智能座舱工程知识库</title>
+<meta name="description" content="以一颗摄像头同时服务监测和通话为例，说明多客户端开流、图像分发、配置约束及与 EVS 的差异。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/media/aaos-shared-camera/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details" open>
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/" aria-current="page">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/camera-shutter-sound/">Android 16 相机快门音控制机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/chromium-drm/">Chromium + Android Widevine：L1/L3 选择与视频播放架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/netflix-verification/">Netflix DRM 流程与白名单验证</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-需求背景">1. 需求背景</a>
+</li>
+<li>
+  <a href="#2-软件架构">2. 软件架构</a>
+</li>
+<li>
+  <a href="#3-关键时序">3. 关键时序</a>
+  <ul><li>
+  <a href="#细节解析">细节解析</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-配置与约束">4. 配置与约束</a>
+  <ul><li>
+  <a href="#静态配置要求">静态配置要求</a>
+</li>
+<li>
+  <a href="#核心约束与风险">核心约束与风险</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-与-evs-的对比">5. 与 EVS 的对比</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/media/">媒体框架</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+      </nav>
+
+      <h1 id="aaos-共享摄像头的多客户端访问机制" class="doc-title">AAOS 共享摄像头的多客户端访问机制</h1>
+        <p class="doc-lead">以一颗摄像头同时服务监测和通话为例，说明多客户端开流、图像分发、配置约束及与 EVS 的差异。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-08-08</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<h2 id="1-需求背景">1. 需求背景</h2>
+<p>在现代智能座舱架构中，单颗物理摄像头往往需要并发服务于多个业务场景。例如，舱内摄像头（In-cabin Camera）通常需要将视频流实时提供给后台的 DMS（驾驶员监测系统）算法进程进行疲劳状态追踪，同时可能还需要赋能 OMS（乘员监测系统）进行座舱行为识别；而在特定的座舱交互中，该摄像头还需要将画面投射到中控屏，供用户进行流畅的视频通话，或是捕捉高质量的车内多人合影。</p>
+<p>传统的 Android Camera API 采用排他性设计，同一时间仅允许一个应用独占摄像头硬件资源。若通过应用层（如使用 AIDL、Socket 或共享内存）手动转发视频流，会面临以下挑战：</p>
+<ul>
+<li><strong>高系统开销</strong>：显存拷贝带宽大，增加 CPU 和 GPU 负载。</li>
+<li><strong>高延迟</strong>：链路过长，无法满足安全监控的实时性要求。</li>
+<li><strong>并发冲突</strong>：高优先级的系统应用会强制驱逐低优先级的应用，导致后台任务（如算法推理）意外中断。</li>
+</ul>
+<p>Shared Camera 机制通过在 Android Camera Service 层引入底层的零拷贝（Zero-copy）流分发代理，解决了上述资源竞争与性能瓶颈。</p>
+<hr />
+<h2 id="2-软件架构">2. 软件架构</h2>
+<p>Shared Camera 机制的核心思想是将“一对一”的硬件绑定，解耦为“一对多”的句柄分发。底层的 <code>libcameraservice</code> 充当了数据流的“路由器”。</p>
+<figure><img src="/ethenslab/platform/media/images/aaos-shared-camera-p01.svg" alt="共享相机从客户端到 Camera HAL 的分层架构" /><figcaption>图 1　共享相机从客户端到 Camera HAL 的分层架构</figcaption></figure>
+<p><strong>关键组件说明：</strong></p>
+<ul>
+<li><strong>CameraManager &amp; Java API</strong>：暴露了系统级 API（<code>openSharedCamera</code>）。客户端被明确划分为 Primary（主）和 Secondary（从）角色。Primary 拥有硬件参数控制权，Secondary 仅拥有数据流接收权。</li>
+<li><strong>Camera3SharedOutputStream</strong>：专为多客户端定制的输出流管道。它负责解析静态配置文件，并收集、管理所有接入此摄像头的客户端 Surface。</li>
+<li><strong>Camera3StreamSplitter</strong>：核心分发引擎。它对 HAL 层伪装成单一消费者，对上层各 App 伪装成生产者，通过句柄共享而非内存拷贝来实现流的分发。</li>
+</ul>
+<hr />
+<h2 id="3-关键时序">3. 关键时序</h2>
+<p>这是一个基于 AOSP 源码，以 <code>ImageReader</code>（用于算法处理与数据提取）为例的时序图。</p>
+<p>图中详细展示了从底层 <code>Camera3StreamSplitter</code> 分发句柄，到 Java 层 <code>ImageReader</code> 消费并最终安全释放 GraphicBuffer 的完整代码调用链路。</p>
+<figure><img src="/ethenslab/platform/media/images/aaos-shared-camera-p02.svg" alt="共享相机通过 Camera3StreamSplitter 分发图像帧的时序" /><figcaption>图 2　共享相机通过 Camera3StreamSplitter 分发图像帧的时序</figcaption></figure>
+<h3 id="细节解析">细节解析</h3>
+<ul>
+<li><strong>分发准备阶段 (<code>acquireBuffer</code> &amp; <code>detachBuffer</code>)</strong>
+当 HAL 层通过回调通知有新帧到达时，<code>Camera3StreamSplitter</code> 首先作为消费者，从输入队列中获取（<code>acquire</code>）这块 Buffer。紧接着调用 <code>detachBuffer</code>，将这块物理内存从原有的单一输入队列中“解绑”，以便 Splitter 接管它的绝对生命周期控制权。</li>
+<li><strong>句柄传递阶段 (<code>attachBuffer</code> &amp; <code>queueBuffer</code>)</strong>
+Splitter 遍历其内部注册的各个客户端 Surface。它调用 App 端 Surface 底层对应的 <code>IGraphicBufferProducer</code> 接口。<code>attachBuffer</code> 负责将 GraphicBuffer 的句柄（包含文件描述符 FD）注册到 App 的缓冲队列中，而 <code>queueBuffer</code> 则正式将该帧推入队列，此时<strong>没有发生任何内存数据的拷贝</strong>。</li>
+<li><strong>应用层唤醒与数据提取 (<code>onImageAvailable</code> &amp; <code>acquireNextImage</code>)</strong>
+队列收到数据后，底层机制会跨进程唤醒 App，最终在 Java 层触发您在 <code>ImageReader</code> 中注册的 <code>OnImageAvailableListener</code>。App 调用 <code>acquireNextImage()</code> 时，框架层会锁定这块跨进程共享的内存，并将其封装为 <code>Image</code> 对象。随后通过 <code>getPlanes()[0].getBuffer()</code> 即可获取直接指向物理内存的 <code>ByteBuffer</code>，供智能座舱的视觉算法（如 DMS 疲劳检测）读取。</li>
+<li><strong>安全释放闭环 (<code>image.close()</code> &amp; <code>onBufferReleased</code>)</strong>
+算法读取完数据后，<strong>必须</strong>显式调用 <code>image.close()</code>。这个 Java 层的方法调用会深入到 Native 层，对 <code>IGraphicBufferConsumer</code> 执行 <code>releaseBuffer</code>。由于 Splitter 在分发时注册了 <code>OutputListener</code>，它会立刻收到释放信号并将内部的引用计数减一。只有当参与共享的多个客户端（例如既有跑算法的 ImageReader，又有用于预览的 SurfaceView）都执行了释放操作，引用计数才会归零，Splitter 才会将这块昂贵的显存交还给 Camera HAL 进行下一轮曝光采集。</li>
+</ul>
+<hr />
+<h2 id="4-配置与约束">4. 配置与约束</h2>
+<h3 id="静态配置要求">静态配置要求</h3>
+<p>共享模式高度依赖于预设的系统配置。配置文件位于 <code>/system_ext/etc/shared_session_config.xml</code>。
+所有参与共享的应用在创建 Capture Session 时，请求的 <code>Surface</code> 宽、高和像素格式必须与 XML 文件中的 <code>OutputConfiguration</code> 完全匹配，否则连接将被拒绝。</p>
+<h3 id="核心约束与风险">核心约束与风险</h3>
+<ul>
+<li><strong>慢客户端效应 (Slow Consumer)</strong>：由于 Splitter 采用严格的引用计数机制，如果某一次要客户端（如发生死锁的后台算法）迟迟不释放 Buffer，会导致 HAL 层的可用 Buffer 耗尽。这会引发级联阻塞，导致主要客户端同样发生画面卡顿。</li>
+<li><strong>权限管控</strong>：<code>openSharedCamera</code> 属于 <code>@SystemApi</code>，需要 <code>android.permission.CAMERA</code> 权限，通常仅限预置在 <code>priv-app</code> 目录下的系统应用调用。</li>
+<li><strong>高级功能受限</strong>：共享模式下不支持高速录像（High-speed sessions）、多帧连拍（Burst capture）以及离线会话等独占性强的高级相机功能。</li>
+</ul>
+<hr />
+<h2 id="5-与-evs-的对比">5. 与 EVS 的对比</h2>
+<p>在车载环境中，Extended View System (EVS) 和 Android Camera Service (ACS) 是两条并行的相机技术栈。了解两者的区别对于架构选型至关重要。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Shared Camera (ACS)</th>
+<th>EVS Manager 多客户端</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>系统层级</td>
+<td>Android Framework 层 (<code>libcameraservice</code>)</td>
+<td>Automotive 硬件服务层 (<code>evsmanager</code>)</td>
+</tr>
+<tr>
+<td>启动时机</td>
+<td>依赖 Android 核心服务，启动较晚</td>
+<td>独立 Native 进程，支持 Early-car 极速启动</td>
+</tr>
+<tr>
+<td>分发机制</td>
+<td>基于 <code>StreamSplitter</code> 的 GraphicBuffer 句柄转发</td>
+<td>基于内部 <code>VirtualCamera</code> 的帧广播逻辑</td>
+</tr>
+<tr>
+<td>客户端类型</td>
+<td>主要面向 Java 层的系统级 App</td>
+<td>面向 C++ Native 服务及 Java 核心车载应用</td>
+</tr>
+<tr>
+<td>典型应用场景</td>
+<td>行车记录仪、舱内多媒体交互、视频通话</td>
+<td>倒车影像 (RVC)、360环视、电子后视镜</td>
+</tr>
+<tr>
+<td>硬件互斥性</td>
+<td>若底层硬件被 ACS 占用，EVS 无法打开，反之亦然</td>
+<td>若底层硬件被 EVS 占用，ACS 无法打开，反之亦然</td>
+</tr>
+</tbody>
+</table></div>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

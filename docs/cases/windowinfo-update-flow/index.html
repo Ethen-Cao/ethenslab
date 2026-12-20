@@ -1,0 +1,988 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android 13 窗口信息更新积压与发送端背压修复 · 智能座舱工程知识库</title>
+<meta name="description" content="还原窗口属性从合成服务向输入系统传递时的消息积压问题，分析发送端背压修复如何约束更新节奏。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/cases/windowinfo-update-flow/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">工程案例</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/" aria-current="true">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details" open>
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/windowinfo-update-flow/" aria-current="page">Android 13 窗口信息更新积压与发送端背压修复</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-概述">1. 概述</a>
+</li>
+<li>
+  <a href="#2-核心架构">2. 核心架构</a>
+  <ul><li>
+  <a href="#21-注册链三个调用者一条-binder-通道">2.1 注册链：三个调用者，一条 Binder 通道</a>
+</li>
+<li>
+  <a href="#22-各消费者注册原因与流程">2.2 各消费者注册原因与流程</a>
+</li>
+<li>
+  <a href="#23-关键类和调用关系">2.3 关键类和调用关系</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-bug-分析">3. Bug 分析</a>
+  <ul><li>
+  <a href="#31-现象">3.1 现象</a>
+</li>
+<li>
+  <a href="#32-时序">3.2 时序</a>
+</li>
+<li>
+  <a href="#33-根因">3.3 根因</a>
+</li>
+<li>
+  <a href="#34-阻塞点定位两个-listener-都会阻塞但原因不同">3.4 阻塞点定位：两个 listener 都会阻塞，但原因不同</a>
+</li>
+<li>
+  <a href="#35-关键代码路径上的锁汇总">3.5 关键代码路径上的锁汇总</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-修复sender-side-backpressure">4. 修复：Sender-side Backpressure</a>
+  <ul><li>
+  <a href="#41-核心思想">4.1 核心思想</a>
+</li>
+<li>
+  <a href="#42-新增状态">4.2 新增状态</a>
+</li>
+<li>
+  <a href="#43-windowinfosreportedlistenerbinder-对象编码标识">4.3 WindowInfosReportedListener：Binder 对象编码标识</a>
+</li>
+<li>
+  <a href="#44-发送路径">4.4 发送路径</a>
+</li>
+<li>
+  <a href="#45-ack-路径">4.5 ack 路径</a>
+</li>
+<li>
+  <a href="#46-surfaceflingercpp-调用点变化">4.6 SurfaceFlinger.cpp 调用点变化</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-时序图">5. 时序图</a>
+  <ul><li>
+  <a href="#51-正常流程-无背压">5.1 正常流程 (无背压)</a>
+</li>
+<li>
+  <a href="#52-system_server-阻塞时的背压流程">5.2 system_server 阻塞时的背压流程</a>
+</li>
+<li>
+  <a href="#53-force-更新达到硬上限">5.3 force 更新达到硬上限</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-完整注册与更新流程-plantuml-长图">6. 完整注册与更新流程 (PlantUML 长图)</a>
+</li>
+<li>
+  <a href="#7-修复效果">7. 修复效果</a>
+</li>
+<li>
+  <a href="#8-附录">8. 附录</a>
+  <ul><li>
+  <a href="#81-surfaceflingerupdateinputflinger-调用上下文">8.1 SurfaceFlinger::updateInputFlinger() 调用上下文</a>
+</li>
+<li>
+  <a href="#82-线程模型">8.2 线程模型</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/cases/">工程案例</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/cases/windowinfo-update-flow/">Android 13 窗口信息更新积压与发送端背压修复</a>
+      </nav>
+
+      <h1 id="android-13-窗口信息更新积压与发送端背压修复" class="doc-title">Android 13 窗口信息更新积压与发送端背压修复</h1>
+        <p class="doc-lead">还原窗口属性从合成服务向输入系统传递时的消息积压问题，分析发送端背压修复如何约束更新节奏。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">实践案例</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-06-07</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<h2 id="1-概述">1. 概述</h2>
+<p>WindowInfos Update Flow 是 Android 图形与输入系统协同工作的核心机制。SurfaceFlinger (SF) 每帧合成后将最新窗口属性（<code>WindowInfo</code>：几何位置、Z-Order、触摸区域、输入标志、变换矩阵）通过 oneway Binder 实时同步给消费者进程。</p>
+<p><strong>主要消费者</strong>：</p>
+<ul>
+<li><strong>InputDispatcher</strong> (system_server 进程)：根据窗口信息计算触摸事件的目标窗口（Hit Testing）。</li>
+<li><strong>PointerController</strong> (system_server 进程)：处理鼠标/触控笔指针的显示与坐标映射。</li>
+<li><strong>AccessibilityWindowsPopulator</strong> (system_server 进程)：为无障碍服务（A11y）构建屏幕窗口节点树。</li>
+</ul>
+<p>该机制的高频跨进程特性（每 16ms 一次）使其成为 Binder 缓冲区耗尽的高发区。本文档描述了 8295/AOSP13 中该流程的原始实现、一个导致 system_server 冻屏的 bug 的完整根因分析，以及基于 backpressure 的修复方案。</p>
+<h2 id="2-核心架构">2. 核心架构</h2>
+<h3 id="21-注册链三个调用者一条-binder-通道">2.1 注册链：三个调用者，一条 Binder 通道</h3>
+<p>所有消费者都调用 <code>SurfaceComposerClient::addWindowInfosListener()</code>，该函数路由到本进程的 <code>WindowInfosListenerReporter</code> 单例。Reporter 只在第一个本地 listener 注册时向 SF 建立 Binder 通道。Android 10 起 Input 栈（<code>libinputservice</code>、<code>libinputdispatcher</code>）编译进 system_server，因此所有三个消费者均在 system_server 进程内，共享同一个 Reporter 单例。</p>
+<pre><code>                     SurfaceFlinger
+                          │
+                          │ oneway binder (唯一)
+                          ▼
+              system_server 的
+              WindowInfosListenerReporter (单例)
+              ┌──────────────────────────────┐
+              │ InputDispatcher (local cb)   │
+              │ PointerController (local cb) │
+              │ A11yPop JNI (local cb)       │
+              └──────────────────────────────┘
+</code></pre>
+<p>从 SF 的 <code>WindowInfosListenerInvoker::mWindowInfosListeners</code> 视角，只看到 <strong>1 个</strong> binder 级 listener：system_server 的 Reporter。本机日志验证：全部 28996 条 <code>&quot;Recorded window infos message ... for 1 listener(s)&quot;</code>。</p>
+<h3 id="22-各消费者注册原因与流程">2.2 各消费者注册原因与流程</h3>
+<h4 id="为什么需要-windowinfo">为什么需要 WindowInfo？</h4>
+<p>三个消费者对窗口信息的需求各不相同，但都<strong>只能从 SurfaceFlinger 获取</strong>——SF 是唯一拥有合成后窗口实际几何状态（变换矩阵、裁剪区域、Z-Order）的组件：</p>
+<ul>
+<li><strong>InputDispatcher</strong>：需要窗口的 Z-Order 和触摸区域来做点击测试（Hit Testing），确定触摸事件分发给哪个窗口。</li>
+<li><strong>PointerController</strong>：需要 display 的变换矩阵来正确映射鼠标/触控笔坐标。</li>
+<li><strong>AccessibilityWindowsPopulator</strong>：需要<strong>屏幕上每个窗口的完整信息</strong>（位置、大小、层级、触摸区域、是否可见、是否被遮挡），为无障碍服务（如 TalkBack）构建窗口节点树。视障用户依赖这些信息来理解屏幕内容和进行代理操作。</li>
+</ul>
+<h4 id="无障碍注册触发时机">无障碍注册触发时机</h4>
+<p>无障碍的 <code>WindowInfosListener</code> 注册并非开机即完成，而是<strong>按需注册</strong>。调用链如下：</p>
+<pre><code>AccessibilityManagerService
+  → accessibilityWindowManager.startTrackingWindows(displayId)
+  → WindowManagerService.setWindowsForAccessibilityCallback(displayId, ...)
+  → AccessibilityWindowsPopulator.setWindowsNotification(true)
+      → register()                                    // 行 221
+      → nativeRegister()                              // JNI → android_window_WindowInfosListener.cpp:140
+      → SurfaceComposerClient::addWindowInfosListener(listener)
+      → WindowInfosListenerReporter::addWindowInfosListener(listener, ...)
+      → if (mWindowInfosListeners.empty()) {
+            surfaceComposer-&gt;addWindowInfosListener(this);  // Reporter 向 SF 注册自身
+        }
+      → mWindowInfosListeners.insert(listener)        // 本地 listener 加入集合
+</code></pre>
+<p>触发时机：</p>
+<ul>
+<li>系统启动完毕（<code>BOOT_COMPLETED</code>）</li>
+<li>用户开启无障碍服务（TalkBack、放大镜等）</li>
+<li>显示器插拔（<code>onDisplayAdded</code>）</li>
+</ul>
+<p>当所有无障碍服务关闭时，调用 <code>setWindowsNotification(false)</code> → <code>unregister()</code> → 从 Reporter 的本地集合中移除 listener。如果这是最后一个本地 listener，Reporter 还会从 SF 注销，<strong>关闭 Binder 通道</strong>。</p>
+<h4 id="iwindowinfosreportedlistener修复前后不变的基础设施"><code>IWindowInfosReportedListener</code>：修复前后不变的基础设施</h4>
+<p><code>IWindowInfosReportedListener</code> 和 <code>IWindowInfosReportedListener</code> 创建于 2020 年（AOSP 11 引入）：</p>
+<pre><code class="language-aidl">// IWindowInfosListener.aidl (修复前后不变)
+oneway interface IWindowInfosListener {
+    void onWindowInfosChanged(
+        in WindowInfo[] windowInfos,
+        in DisplayInfo[] displayInfos,
+        in @nullable IWindowInfosReportedListener windowInfosReportedListener  // ← 一直存在
+    );
+}
+
+// IWindowInfosReportedListener.aidl (修复前后不变)
+oneway interface IWindowInfosReportedListener {
+    void onWindowInfosReported();
+}
+</code></pre>
+<p>Reporter 收到回调后，在进程内同步分发完所有本地 listener 后，如果 <code>windowInfosReportedListener</code> 非 null，就回调它：</p>
+<pre><code class="language-cpp">// WindowInfosListenerReporter.cpp:97-102 (修复前后不变)
+for (auto listener : windowInfosListeners) {
+    listener-&gt;onWindowInfosChanged(windowInfos, displayInfos);
+}
+if (windowInfosReportedListener) {
+    windowInfosReportedListener-&gt;onWindowInfosReported();  // ack
+}
+</code></pre>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th></th>
+<th>修复前</th>
+<th>修复后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>何时传 non-null</td>
+<td>仅 <code>shouldSync=true</code>（syncInputWindows）</td>
+<td><strong>每次更新都传递</strong></td>
+</tr>
+<tr>
+<td>传递什么对象</td>
+<td>同一个 <code>mWindowInfosReportedListener</code></td>
+<td><strong>每消息新建</strong> <code>WindowInfosReportedListener(messageId, targetListener)</code></td>
+</tr>
+<tr>
+<td>用途</td>
+<td>计数归零 → 通知 sync 事务完成</td>
+<td><strong>per-message ack 追踪</strong> → backpressure 的控制通道</td>
+</tr>
+</tbody>
+</table></div>
+<p>修复不改变 AIDL 协议，只改变 SF 侧<strong>何时传、传什么对象</strong>——把原本只用于 sync 事务的 ack 通道扩展为通用的 flow-control 通道。</p>
+<h3 id="23-关键类和调用关系">2.3 关键类和调用关系</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>层级</th>
+<th>类/方法</th>
+<th>进程</th>
+<th>角色</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>发送</td>
+<td><code>SurfaceFlinger::updateInputFlinger()</code></td>
+<td>SF</td>
+<td>每帧入口</td>
+</tr>
+<tr>
+<td>发送</td>
+<td><code>SurfaceFlinger::buildWindowInfos()</code></td>
+<td>SF</td>
+<td>图层→WindowInfo 转换</td>
+</tr>
+<tr>
+<td>发送</td>
+<td><code>WindowInfosListenerInvoker::windowInfosChanged()</code></td>
+<td>SF</td>
+<td>遍历 listener 发送</td>
+</tr>
+<tr>
+<td>协议</td>
+<td><code>IWindowInfosListener.onWindowInfosChanged()</code></td>
+<td>AIDL</td>
+<td><strong>oneway</strong></td>
+</tr>
+<tr>
+<td>接收</td>
+<td><code>WindowInfosListenerReporter::onWindowInfosChanged()</code></td>
+<td>system_server</td>
+<td>Binder stub</td>
+</tr>
+<tr>
+<td>消费</td>
+<td><code>InputDispatcher::onWindowInfosChanged()</code></td>
+<td>system_server</td>
+<td>同步持锁处理</td>
+</tr>
+<tr>
+<td>消费</td>
+<td><code>PointerController::DisplayInfoListener::onWindowInfosChanged()</code></td>
+<td>system_server</td>
+<td>同步持锁处理</td>
+</tr>
+<tr>
+<td>消费</td>
+<td>JNI <code>WindowInfosListener::onWindowInfosChanged()</code></td>
+<td>system_server</td>
+<td>弱引用解包→Java</td>
+</tr>
+<tr>
+<td>消费</td>
+<td><code>AccessibilityWindowsPopulator.onWindowInfosChanged()</code></td>
+<td>system_server</td>
+<td><code>mHandler.post()</code> 异步</td>
+</tr>
+<tr>
+<td>ack</td>
+<td><code>IWindowInfosReportedListener.onWindowInfosReported()</code></td>
+<td>AIDL</td>
+<td><strong>oneway</strong>，仅 sync 时非空</td>
+</tr>
+<tr>
+<td>ack</td>
+<td><code>WindowInfosListenerInvoker::onListenerReported()</code></td>
+<td>SF</td>
+<td>新增：处理 ack</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="3-bug-分析">3. Bug 分析</h2>
+<h3 id="31-现象">3.1 现象</h3>
+<p>在 CPU 压力场景（6 个 <code>yes</code> 进程占满 CPU0-5）下，system_server 出现约 1.78 秒的冻屏，Perfetto trace 记录如下：</p>
+<pre><code>slice: onWindowInfosChanged
+  process: system_server [1475]
+  thread:  binder:1475_1D [3807]
+  duration: 1,777,357 μs (≈1.78s)
+  nested slice: &quot;Contending for pthread mutex, mutex owner: 1612&quot; → 1,776,669 μs (99.96%)
+</code></pre>
+<p>同时 <code>logcat</code> 中密集出现：</p>
+<pre><code>oneway spamming  →  每份 log 出现 11-40 次
+binder_alloc_buf failed to map pages in userspace, no vma
+setTransactionState timed out!
+</code></pre>
+<h3 id="32-时序">3.2 时序</h3>
+<pre><code>时刻 T0: SF updateInputFlinger() 发送 oneway onWindowInfosChanged
+        → system_server Binder 线程收到 → JNI → 路径上访问 ART 全局引用锁
+        → 该锁被 android.bg (tid 1612) 持有
+        → android.bg 正在 UsageStatsService.H.handleMessage() 内
+        → android.bg 优先级 130，低于 yes 的 120 → 几乎得不到 CPU
+
+T0+16ms: SF 下一帧 → 再发一条 oneway onWindowInfosChanged
+T0+32ms: 又一条
+...
+T0+1.78s: 共 ~111 条 oneway 消息堆积在 system_server 的 async binder buffer
+         → binder buffer 耗尽 → binder_alloc_buf failed → 冻屏
+T0+1.78s: android.bg 终于得到 CPU → 释放锁
+         → binder 线程获取锁 → 处理堆积的 111 条消息 (无意义，仅最新状态有用)
+</code></pre>
+<h3 id="33-根因">3.3 根因</h3>
+<p><strong>SF 侧无 sender-side backpressure。</strong> 核心链路有三重因素共同导致：</p>
+<ol>
+<li>
+<p><strong><code>oneway</code> 语义</strong>：<code>IWindowInfosListener.onWindowInfosChanged()</code> 定义为 <code>oneway</code>。调用方 <code>transact()</code> 即时返回，不等待远端处理。SF 可以 16ms/次无限制发送，不感知远端是否拥堵。</p>
+</li>
+<li>
+<p><strong><code>BackgroundExecutor</code> 异步投递</strong>：<code>SurfaceFlinger::updateInputFlinger()</code> 将发送逻辑打包为 lambda 投递给 <code>BackgroundExecutor</code>。每帧一个 lambda，阻塞发生时 lambda 持续堆积排队。</p>
+<pre><code class="language-cpp">// SurfaceFlinger.cpp:3265-3283 (修复前)
+BackgroundExecutor::getInstance().sendCallbacks({[...]() {
+    mWindowInfosListenerInvoker-&gt;windowInfosChanged(
+        windowInfos, displayInfos,
+        inputWindowCommands.syncInputWindows);  // shouldSync
+}});
+</code></pre>
+</li>
+<li>
+<p><strong><code>WindowInfosListenerInvoker::windowInfosChanged()</code> 无条件全量发送</strong>：修复前实现简单遍历所有 listener，无条件调用 oneway Binder：</p>
+<pre><code class="language-cpp">// WindowInfosListenerInvoker.cpp (修复前)
+void WindowInfosListenerInvoker::windowInfosChanged(...) {
+    mCallbacksPending = windowInfosListeners.size();
+    for (const auto&amp; listener : windowInfosListeners) {
+        listener-&gt;onWindowInfosChanged(windowInfos, displayInfos,
+            shouldSync ? mWindowInfosReportedListener : nullptr);
+    }
+}
+</code></pre>
+<p><code>mCallbacksPending</code> 仅用于 sync 事务的计数（当所有 listener ack 后触发 <code>mFlinger.windowInfosReported()</code>），<strong>不是发送侧限流条件</strong>。</p>
+</li>
+</ol>
+<h3 id="34-阻塞点定位两个-listener-都会阻塞但原因不同">3.4 阻塞点定位：两个 listener 都会阻塞，但原因不同</h3>
+<p>Reporter 在 Binder 线程中<strong>同步串行</strong>调用所有本地 listener。一旦某个 listener 阻塞，后续 listener 根本不会被调用到：</p>
+<pre><code class="language-cpp">// WindowInfosListenerReporter.cpp:97-99 (修复前后逻辑相同)
+for (auto listener : windowInfosListeners) {
+    listener-&gt;onWindowInfosChanged(windowInfos, displayInfos);  // 同步，逐个调用
+}
+</code></pre>
+<p>在 Reporter 中添加计时代码后的复现日志证实<strong>两个 listener 都有超时</strong>：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>地址</th>
+<th>注册时间</th>
+<th>身份</th>
+<th>总调用</th>
+<th>超时(&gt;16ms)</th>
+<th>最大超时</th>
+<th>平均</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0xb4000072ecf4df00</code></td>
+<td>05:12:28.256</td>
+<td>InputDispatcher</td>
+<td>601</td>
+<td>10 次</td>
+<td><strong>96ms</strong></td>
+<td>1.1ms</td>
+</tr>
+<tr>
+<td><code>0xb4000072ecf19820</code></td>
+<td>05:12:36.711</td>
+<td>JNI A11yPop</td>
+<td>435</td>
+<td>8 次</td>
+<td>31ms</td>
+<td>1.4ms</td>
+</tr>
+</tbody>
+</table></div>
+<p>注册时间戳排除了歧义：<code>0xb4000072ecf4df00</code> 在 05:12:28.256 注册，早于 <code>AccessibilityManagerService</code> 启动（05:12:28.432），必定是 <code>InputDispatcher</code>（<code>inputManager.start()</code> 内构造函数注册）。<code>0xb4000072ecf19820</code> 在 8 秒后注册，是 JNI A11yPop。</p>
+<p>同一线程、同一时间戳的两条日志揭示了 <code>unordered_set</code> 的遍历顺序：</p>
+<pre><code>05:12:36.901  TID 1669  listener 0xb4000072ecf19820 took 0 ms   ← 先调用 (JNI A11yPop)
+05:12:36.901  TID 1669  listener 0xb4000072ecf4df00 took 0 ms   ← 后调用 (InputDispatcher)
+</code></pre>
+<p>两个 listener 的阻塞原因<strong>不同</strong>：</p>
+<h4 id="inputdispatcher--被自身-looper-线程阻塞mlock-竞争">InputDispatcher —— 被自身 looper 线程阻塞（mLock 竞争）</h4>
+<p><code>InputDispatcher.cpp:6346-6363</code>：</p>
+<pre><code class="language-cpp">void InputDispatcher::onWindowInfosChanged(...) {
+    // 行 6340-6344: 纯本地堆操作，无共享锁
+    std::scoped_lock _l(mLock);   // ← 唯一获取的锁
+    setInputWindowsLocked(handles, displayId);
+    mLooper-&gt;wake();
+}
+</code></pre>
+<p><code>mLock</code> 定义在 <code>InputDispatcher.h:171</code>：<code>std::mutex mLock</code>。<strong>这把锁不是只有 Binder 线程获取</strong>——InputDispatcher 的 looper 线程在 <code>dispatchOnceInnerLocked()</code> 分发输入事件时也需要持有 <code>mLock</code>。如果 looper 线程在处理大量积压的输入事件（持锁数十 ms），Binder 线程的 <code>onWindowInfosChanged</code> 就会在 <code>mLock</code> 上阻塞。</p>
+<p><code>android.bg</code>（tid 1612）确实<strong>不会</strong>持有 <code>InputDispatcher::mLock</code>。但 <strong>InputDispatcher 自己的 looper 线程会</strong>。日志中 96ms 的峰值就是 looper 线程持锁分发事件时 Binder 线程等待的结果。</p>
+<h4 id="jni-路径--被任意-jni-线程阻塞art-vm-全局锁竞争">JNI 路径 —— 被任意 JNI 线程阻塞（ART VM 全局锁竞争）</h4>
+<p><code>android_window_WindowInfosListener.cpp:96-121</code>：</p>
+<pre><code class="language-cpp">void onWindowInfosChanged(...) override {
+    JNIEnv* env = AndroidRuntime::getJNIEnv();
+    ScopedLocalFrame localFrame(env);
+    jobject listener = env-&gt;NewGlobalRef(mListener);  // ← 行 103: 需要 VM 级锁
+    ...
+}
+</code></pre>
+<p><code>NewGlobalRef(mListener)</code> 中 <code>mListener</code> 是 <code>jweak</code>——弱全局引用。调用链：</p>
+<pre><code>jni_internal.cc:851  NewGlobalRef(env, obj)
+  → ScopedObjectAccess soa(env)
+  → Decode&lt;Object&gt;(obj)              // 解析 weak ref: 访问 indirect reference table
+  → AddGlobalRef(self, decoded)      // java_vm_ext.cc:692
+      → WriterMutexLock mu(self, *Locks::jni_globals_lock_);   // 行 700: VM 级锁
+      → globals_.Add(...)
+</code></pre>
+<p><code>Locks::jni_globals_lock_</code> 是 <strong>ART VM 级的 ReaderWriterMutex</strong>（<code>art/runtime/base/locks.cc:147-148</code>）。<code>android.bg</code>（tid 1612）执行 <code>UsageStatsService.H.handleMessage()</code> → <code>FrameworkStatsLog.write()</code> → JNI → native 层时可能持有该锁。在 CPU 饥饿下（6 个 <code>yes</code> 进程抢占 CPU0-5），<code>android.bg</code> 得不到调度释放锁 → Binder 线程的 <code>NewGlobalRef</code> 等待该锁。</p>
+<h4 id="两条阻塞路径对比">两条阻塞路径对比</h4>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>锁</th>
+<th>被谁持有</th>
+<th>阻塞对象</th>
+<th>严重程度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>InputDispatcher::mLock</code></td>
+<td><strong>InputDispatcher looper 线程</strong>（分发事件）</td>
+<td>InputDispatcher Binder 回调</td>
+<td>数十 ms（96ms 峰值）</td>
+</tr>
+<tr>
+<td><code>Locks::jni_globals_lock_</code></td>
+<td><strong>任意 JNI 线程</strong>（android.bg 等）</td>
+<td>JNI Binder 回调</td>
+<td>数十 ms 到秒级（原 trace 1.78s）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>这两个阻塞独立发生且可叠加</strong>：在 Reporter 的同步循环中，InputDispatcher 阻塞 96ms + JNI 阻塞 31ms = 总延迟 &gt;127ms，远超过 16ms 帧间隔。</p>
+<h3 id="35-关键代码路径上的锁汇总">3.5 关键代码路径上的锁汇总</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>锁</th>
+<th>位置</th>
+<th>作用域</th>
+<th>持有者</th>
+<th>与 onWindowInfosChanged 交集</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>InputDispatcher::mLock</code></td>
+<td><code>setInputWindowsLocked()</code></td>
+<td>InputDispatcher 对象</td>
+<td><strong>InputDispatcher looper 线程</strong></td>
+<td>✅ Binder 线程等待 looper 释放</td>
+</tr>
+<tr>
+<td><code>Locks::jni_globals_lock_</code></td>
+<td><code>AddGlobalRef()</code> → <code>NewGlobalRef()</code></td>
+<td><strong>ART VM 全局</strong></td>
+<td>任何 JNI 线程（android.bg 等）</td>
+<td>✅ Binder JNI 线程等待其他 JNI 线程</td>
+</tr>
+<tr>
+<td><code>Locks::jni_weak_globals_lock_</code></td>
+<td>weak global ref 解引用</td>
+<td><strong>ART VM 全局</strong></td>
+<td>任何 JNI 线程</td>
+<td>✅ 同上</td>
+</tr>
+<tr>
+<td><code>BinderProxy.sProxyMap</code></td>
+<td><code>javaObjectForIBinder()</code></td>
+<td>Java 静态对象</td>
+<td>任何 Binder 调用者</td>
+<td>✅ 窗口 token 转换</td>
+</tr>
+<tr>
+<td><code>DisplayInfoListener::mLock</code></td>
+<td><code>onDisplayInfosChangedLocked()</code></td>
+<td>DisplayInfoListener 对象</td>
+<td>PointerController 自身</td>
+<td>⚠️ 仅在 pointer 生命周期变更时短暂持锁</td>
+</tr>
+<tr>
+<td>WMS <code>mGlobalLock</code></td>
+<td><code>getWindowsTransformMatrix()</code></td>
+<td>WMS 全局</td>
+<td>WMS 线程</td>
+<td>⚠️ A11yPop 异步处理时</td>
+</tr>
+</tbody>
+</table></div>
+<p>这些锁本身持有时间极短（μs 级），但在 CPU 饥饿下，锁持有者得不到调度，等待被放大到百毫秒甚至秒级。</p>
+<h2 id="4-修复sender-side-backpressure">4. 修复：Sender-side Backpressure</h2>
+<h3 id="41-核心思想">4.1 核心思想</h3>
+<p>复用旧协议中已有但仅用于 sync 的 <code>IWindowInfosReportedListener.onWindowInfosReported()</code> 回调，不改 AIDL 接口。</p>
+<ul>
+<li><strong>普通更新</strong>：最多 1 个 in-flight 消息，后续帧合并为一份 latest-wins 延迟更新</li>
+<li><strong>强制更新</strong>（可见窗口变化 / 焦点切换）：允许穿透，但受 <code>kMaxInFlightMessages</code> 硬上限限制</li>
+<li><strong>Sync 更新</strong>：永远立即发送（调用方阻塞等待，不可 defer）</li>
+</ul>
+<h3 id="42-新增状态">4.2 新增状态</h3>
+<pre><code class="language-cpp">// WindowInfosListenerInvoker.h
+std::mutex mMessagesMutex;           // 保护 flow-control 状态
+uint64_t mNextMessageId = 1;
+
+struct UnackedMessage {
+    bool shouldSync;
+    std::vector&lt;wp&lt;IBinder&gt;&gt; unackedListeners;   // 尚欠 ack 的 listener
+    std::vector&lt;sp&lt;IWindowInfosReportedListener&gt;&gt; reportedListeners; // strong ref
+};
+std::unordered_map&lt;uint64_t, UnackedMessage&gt; mUnackedMessages;
+
+bool mHasDelayedUpdate = false;
+std::vector&lt;WindowInfo&gt; mDelayedWindowInfos;     // 合并后的最新更新
+std::vector&lt;DisplayInfo&gt; mDelayedDisplayInfos;
+uint32_t mDelayedCount = 0;
+
+static constexpr size_t kMaxInFlightMessages = 4; // 硬上限
+</code></pre>
+<h3 id="43-windowinfosreportedlistenerbinder-对象编码标识">4.3 <code>WindowInfosReportedListener</code>：Binder 对象编码标识</h3>
+<p>旧 AIDL 中 <code>onWindowInfosReported()</code> 无参数。通过在 Binder 对象自身携带 <code>(messageId, targetListener)</code> 来支持多 in-flight 消息追踪，不改 AIDL：</p>
+<pre><code class="language-cpp">struct WindowInfosListenerInvoker::WindowInfosReportedListener
+      : gui::BnWindowInfosReportedListener {
+    WindowInfosListenerInvoker&amp; mInvoker;
+    const uint64_t mMessageId;
+    const wp&lt;IBinder&gt; mTargetListener;   // 哪个 listener 发的 ack
+
+    binder::Status onWindowInfosReported() override {
+        mInvoker.onListenerReported(mMessageId, mTargetListener, false);
+        return binder::Status::ok();
+    }
+};
+</code></pre>
+<h3 id="44-发送路径">4.4 发送路径</h3>
+<pre><code class="language-cpp">void WindowInfosListenerInvoker::windowInfosChanged(...) {
+    std::scoped_lock lock(mMessagesMutex);
+
+    // 背压决策
+    const bool atCapacity = mUnackedMessages.size() &gt;= kMaxInFlightMessages;
+    const bool deferUpdate = !shouldSync &amp;&amp; !mUnackedMessages.empty() &amp;&amp;
+            (!forceImmediateCall || atCapacity);
+
+    if (deferUpdate) {
+        // latest-wins: 只保留最新一份
+        mDelayedWindowInfos = windowInfos;
+        mDelayedDisplayInfos = displayInfos;
+        mHasDelayedUpdate = true;
+        mDelayedCount++;
+        return;  // 不发送
+    }
+
+    // force 更新淘汰旧的 delayed 数据 (携带更新状态)
+    if (mHasDelayedUpdate) {
+        mHasDelayedUpdate = false;
+        mDelayedCount = 0;
+    }
+
+    // 注册消息 + 快照 listener + 分配 messageId
+    dispatchList = recordMessageLocked(shouldSync, &amp;messageId);
+    dispatchWindowInfos(messageId, dispatchList, windowInfos, displayInfos);
+}
+</code></pre>
+<h3 id="45-ack-路径">4.5 ack 路径</h3>
+<pre><code>Reporter 处理完所有本地 listener
+  → if (windowInfosReportedListener) onWindowInfosReported()  // oneway 回 SF
+  → WindowInfosReportedListener::onWindowInfosReported()
+  → WindowInfosListenerInvoker::onListenerReported(messageId, target, false)
+      {
+          scoped_lock(mMessagesMutex);
+          找到消息 → 移除 target → 若 unacked 为空 → erase 消息
+          若 shouldSync → syncCompletions++
+          若 mUnackedMessages 为空 且 mHasDelayedUpdate → 准备 flush
+      }
+      mFlinger.windowInfosReported() × syncCompletions
+      若 flush → dispatchWindowInfos(delayed)
+</code></pre>
+<h3 id="46-surfaceflingercpp-调用点变化">4.6 <code>SurfaceFlinger.cpp</code> 调用点变化</h3>
+<pre><code class="language-cpp">// 修复前
+mWindowInfosListenerInvoker-&gt;windowInfosChanged(
+    windowInfos, displayInfos, syncInputWindows);
+
+// 修复后
+const bool forceImmediateCall = visibleWindowsChanged ||
+        inputWindowCommands.syncInputWindows ||
+        !inputWindowCommands.focusRequests.empty();
+mWindowInfosListenerInvoker-&gt;windowInfosChanged(
+    windowInfos, displayInfos, syncInputWindows, forceImmediateCall);
+</code></pre>
+<p>新增 <code>visibleWindowsChanged</code> 检测：通过对比相邻帧的可见窗口 ID set（<code>mVisibleWindowIds</code>），识别窗口出现/消失（稀疏事件，不会被 backpressure spam）。</p>
+<h2 id="5-时序图">5. 时序图</h2>
+<h3 id="51-正常流程-无背压">5.1 正常流程 (无背压)</h3>
+<figure><img src="/ethenslab/cases/images/windowinfo-update-flow-p01.svg" alt="5.1 正常流程 (无背压)" /><figcaption>图 1　5.1 正常流程 (无背压)</figcaption></figure>
+<h3 id="52-system_server-阻塞时的背压流程">5.2 system_server 阻塞时的背压流程</h3>
+<figure><img src="/ethenslab/cases/images/windowinfo-update-flow-p02.svg" alt="5.2 system_server 阻塞时的背压流程" /><figcaption>图 2　5.2 system_server 阻塞时的背压流程</figcaption></figure>
+<h3 id="53-force-更新达到硬上限">5.3 force 更新达到硬上限</h3>
+<figure><img src="/ethenslab/cases/images/windowinfo-update-flow-p03.svg" alt="5.3 force 更新达到硬上限" /><figcaption>图 3　5.3 force 更新达到硬上限</figcaption></figure>
+<h2 id="6-完整注册与更新流程-plantuml-长图">6. 完整注册与更新流程 (PlantUML 长图)</h2>
+<figure><img src="/ethenslab/cases/images/windowinfo-update-flow-p04.svg" alt="6. 完整注册与更新流程 (PlantUML 长图)" /><figcaption>图 4　6. 完整注册与更新流程 (PlantUML 长图)</figcaption></figure>
+<h2 id="7-修复效果">7. 修复效果</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>修复前</th>
+<th>修复后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>&quot;oneway spamming&quot;</td>
+<td>11-40 次/份日志</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td><code>binder_alloc_buf failed</code></td>
+<td>密集出现</td>
+<td>与 WindowInfo 路径无关的其他 binder 错误</td>
+</tr>
+<tr>
+<td>SF transact failed</td>
+<td>N/A</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td>listener died</td>
+<td>N/A</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td>Recorded ≈ fully acked</td>
+<td>无追踪</td>
+<td><strong>完全匹配</strong> (消息生命周期健康)</td>
+</tr>
+<tr>
+<td>背压 coalesce 率</td>
+<td>无</td>
+<td>50-57% (正常负载下拦截一半以上)</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="8-附录">8. 附录</h2>
+<h3 id="81-surfaceflingerupdateinputflinger-调用上下文">8.1 <code>SurfaceFlinger::updateInputFlinger()</code> 调用上下文</h3>
+<pre><code>VSYNC Signal
+  ↓
+MessageQueue::handleMessage()
+  ↓
+SurfaceFlinger::commit()
+  ├── commitTransactions()        ← 应用窗口属性变更
+  ├── updateLayerGeometry()       ← 计算可见区域
+  ├── updateInputFlinger()        ← [本文主角] 窗口信息同步
+  │     ├── buildWindowInfos()
+  │     ├── 检测 visibleWindowsChanged
+  │     └── BackgroundExecutor::sendCallbacks(lambda)
+  │           └── WindowInfosListenerInvoker::windowInfosChanged()
+  │                 ├── [背压决策] defer / send
+  │                 ├── recordMessageLocked()
+  │                 └── dispatchWindowInfos()
+  │                       └── listener-&gt;onWindowInfosChanged() oneway Binder
+  └── composite()                ← GPU/HWC 合成上屏
+</code></pre>
+<h3 id="82-线程模型">8.2 线程模型</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>线程</th>
+<th>进程</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SF Main Thread</td>
+<td>surfaceflinger</td>
+<td><code>updateInputFlinger()</code> 入口</td>
+</tr>
+<tr>
+<td>BackgroundExecutor</td>
+<td>surfaceflinger</td>
+<td>执行 lambda (发送 Binder)</td>
+</tr>
+<tr>
+<td>Binder threads</td>
+<td>surfaceflinger</td>
+<td>接收 <code>onWindowInfosReported()</code> ack</td>
+</tr>
+<tr>
+<td>Binder threads</td>
+<td>system_server</td>
+<td>接收 <code>onWindowInfosChanged()</code> → Reporter 同步分发到 InputDispatcher/PointerCtrl/JNI</td>
+</tr>
+<tr>
+<td>WMS Handler</td>
+<td>system_server</td>
+<td><code>onWindowInfosChangedInternal()</code> 异步处理</td>
+</tr>
+</tbody>
+</table></div>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

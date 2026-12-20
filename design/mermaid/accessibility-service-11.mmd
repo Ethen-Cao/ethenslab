@@ -1,0 +1,52 @@
+sequenceDiagram
+    autonumber
+    box LightCyan System Server (Native)
+    participant Disp as InputDispatcher
+    end
+
+    box LightYellow System Server (Java)
+    participant IMS as InputManagerService
+    participant Filter as AccessibilityInputFilter
+    participant KeyInt as KeyboardInterceptor
+    participant KED as KeyEventDispatcher (AMS)
+    participant Conn as AccessibilityServiceConnection
+    end
+
+    box LightPink App Process (Accessibility Service)
+    participant Wrapper as IAccessibilityServiceClientWrapper<br/>(Binder 线程)
+    participant Main as MainExecutor<br/>(App 主线程)
+    participant Service as MyAccessibilityService
+    end
+
+    Disp->>IMS: JNI: filterInputEvent(KeyEvent) -> 返回 false 中断原生分发
+    IMS->>Filter: MSG_INPUT_EVENT -> processKeyEvent()
+    Filter->>KeyInt: onKeyEvent(event, policyFlags)
+    KeyInt->>KED: AMS.notifyKeyEvent() -> notifyKeyEventLocked()
+
+    rect rgb(240, 248, 255)
+    Note over KED, Conn: 1. 引用计数登记与 500ms 超时兜底保护
+    KED->>KED: 创建 PendingKeyEvent (referenceCount = 目标服务数)
+    KED->>KED: sendMessageDelayed(MSG_ON_KEY_EVENT_TIMEOUT, 500ms)
+    KED->>Conn: onKeyEvent(cloneEvent, sequenceNumber)
+    Conn->>Wrapper: oneway IPC: onKeyEvent(event, sequence)
+    end
+
+    rect rgb(255, 245, 245)
+    Note over Wrapper, Service: 2. 切回主线程执行业务消费并异步回传结果
+    Wrapper->>Main: mExecutor.execute()
+    Main->>Service: boolean handled = onKeyEvent(event)
+    Main->>Conn: oneway IPC: setOnKeyEventResult(handled, sequence)
+    Conn->>KED: setOnKeyEventResult(this, handled, sequence)
+    end
+
+    rect rgb(235, 255, 235)
+    Note over Filter, KED: 3. 汇总裁决：消费吞没 vs 超时/未消费重注入
+    alt 任一服务在 500ms 内返回 handled == true
+        KED->>KED: 标记 pendingEvent.handled = true，唤醒 PowerManager.userActivity
+        Note right of KED: 引用归零后直接 recycle 丢弃事件，<br/>前台焦点 App 彻底收不到该按键
+    else 所有服务均返回 false 或触发 500ms 超时
+        KED->>Filter: 投递未消费按键 (附带 FLAG_PASS_TO_USER)
+        Filter->>IMS: sendInputEvent() -> injectInputEvent(FLAG_FILTERED)
+        IMS->>Disp: 重新注入 InputDispatcher 正常派发给焦点窗口
+    end
+    end

@@ -1,0 +1,38 @@
+sequenceDiagram
+    autonumber
+    participant CPU as GVM vCPU N
+    participant VC as GVM virtio_console
+    participant CVM as PVM qcrosvm console worker
+    participant FS as PVM ext4/JBD2/UFS
+    participant WDT as GVM qcom_wdt kthread
+    participant HW as GVM WDT / Hypervisor
+
+    Note over WDT,HW: t0：reset_wdt()，硬件开始新一轮计时
+    CPU->>VC: printk/hvc → put_chars()
+    activate CPU
+    CPU->>VC: __send_to_port(..., nonblock=false)
+    VC->>VC: spin_lock_irqsave()
+    VC->>CVM: virtqueue_add_outbuf() + virtqueue_kick()
+    CVM->>CVM: process_transmit_queue()
+    CVM->>FS: write_all(/log/la_gvm/la_gvm.txt)
+    activate FS
+    FS--xCVM: ext4/JBD2/UFS 长尾等待，write 尚未返回
+    Note over VC: virtqueue_get_buf() 忙等<br/>本地中断尚未恢复
+
+    Note over WDT: t0 + 9360 ms：pet timer 唤醒
+    WDT->>WDT: qcom_wdt_ping_other_cpus()
+    WDT->>CPU: smp_call_function_single(..., wait=1)
+    Note over CPU: IPI pending；当前本地中断关闭<br/>keep_alive_response() 无法执行
+    WDT--xWDT: 同步等待 CPU N，不能继续到 reset_wdt()
+
+    Note over HW: t0 + 11000 ms：bark
+    HW->>WDT: apps_wdog_bark IRQ
+    WDT->>WDT: dump alive_mask + md_dump_process()
+    WDT->>HW: qcom_wdt_trigger_bite()
+    HW-->>CPU: VM 故障恢复/复位
+
+    FS-->>CVM: write 返回（若在复位前完成）
+    deactivate FS
+    CVM-->>VC: add_used() + trigger_interrupt()
+    VC->>VC: virtqueue_get_buf() 成功<br/>spin_unlock_irqrestore()
+    deactivate CPU

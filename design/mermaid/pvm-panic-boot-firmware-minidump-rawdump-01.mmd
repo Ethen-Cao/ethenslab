@@ -1,0 +1,18 @@
+flowchart TD
+    A["PVM 运行：minidump.ko 成功 probe<br/>登记 KMSG 等区域到 Minidump TOC"]
+    B["PVM 运行：qcom_dload_mode 成功 probe<br/>设置 mini=0x20、本地存储目标=2"]
+    A --> P["前提：区域表与 mini 模式均已生效"]
+    B --> P
+    P --> C{"离开本次运行的路径"}
+    C -->|"正常 reboot / shutdown"| D["device_shutdown 调用 qcom_scm_shutdown<br/>清除 dload 模式位"]
+    D --> N["不按本次 mini 请求采集"]
+    C -->|"PVM kernel panic"| E["panic notifier 收集上下文<br/>kmsg_dump(PANIC) 写 KMSG 缓冲区"]
+    E --> F{"是否发生保留转储信息的整机热复位？"}
+    F -->|"否"| G["停留在 panic<br/>尚未进入固件收集阶段"]
+    F -->|"是"| H["早期启动固件读取保留的 dload 标记<br/>及 Minidump 区域表"]
+    H --> I{"mini 请求、区域表和目标是否有效？"}
+    I -->|"否"| N
+    I -->|"是"| J["固件读取已登记的物理内存区域"]
+    J --> K["HGY 离线模式：写入 rawdump 块分区"]
+    K --> L["后续启动：从 rawdump 提取转储<br/>产物可命名为 sbldump.bin"]
+    L --> M["平台配置可再归档为 pvm-minidump.zip"]

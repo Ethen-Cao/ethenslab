@@ -1,0 +1,46 @@
+sequenceDiagram
+    autonumber
+    participant GVM as GVM Kernel
+    participant GH as Gunyah
+    participant QC as qcrosvm
+    participant SD as systemd
+    participant VMM as vmm-drv
+    participant RD as vmm-ramdump
+    participant LCM as vmm-boot-lcm
+
+    GVM->>GVM: Kernel panic
+    GVM-->>GH: Guest exits
+    GH-->>QC: vCPU exit reason
+    QC-->>SD: Old qcrosvm process exits
+    GH-->>VMM: destroy uevent with vm_exit
+    SD-->>VMM: qcrosvm.service failed
+    VMM->>VMM: Map exit to GVM_WDOG_BITE
+
+    par Ramdump callback
+        VMM->>RD: GVM_WDOG_BITE
+        RD->>GH: Read minidump from debugfs
+        GH-->>RD: Dump entries
+        RD->>RD: Create tar.gz archive
+        RD-->>VMM: NOTIF_ACK_MSG
+    and Lifecycle callback
+        VMM->>LCM: GVM_WDOG_BITE
+        LCM-->>VMM: NOTIF_ACK_MSG
+    end
+    Note over VMM,RD: Wait for all subscribed client ACKs
+
+    VMM->>VMM: VM_HANG to VM_PRE_RESTART to VM_STOPPED
+    VMM->>LCM: GVM_EVENT_DOWN
+    LCM-->>VMM: NOTIF_ACK_MSG
+    LCM->>LCM: Check la_misc and retry counter
+    LCM->>VMM: VM_CONTROL_START
+    VMM->>SD: StartUnit(qcrosvm.service)
+    SD->>QC: Start new qcrosvm process
+    QC->>GH: Create GVM
+    SD-->>VMM: ActiveState active and SubState running
+    VMM->>VMM: VM_HEALTHY
+    VMM->>LCM: GVM_EVENT_UP
+    LCM-->>VMM: NOTIF_ACK_MSG
+    GH->>GVM: Boot firmware, kernel and userspace
+    GVM->>GVM: Android boot completes
+
+    Note over SD,LCM: PVM remains running throughout recovery

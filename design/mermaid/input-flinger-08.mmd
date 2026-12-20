@@ -1,0 +1,69 @@
+sequenceDiagram
+    autonumber
+    
+    box LightCyan Native 层 (C++)
+    participant Disp as InputDispatcher
+    participant NativeIMS as NativeInputManager
+    end
+    
+    box LightYellow System Server (Java)
+    participant IMS as InputManagerService
+    participant A11yFilter as Accessibility<br>InputFilter
+    participant Host as InputFilterHost
+    participant AMS as Accessibility<br>ManagerService
+    end
+    
+    box LightPink App Process
+    participant A11yApp as AccessibilityService<br>(第三方/车机服务)
+    participant App as 前台焦点 App
+    end
+
+    %% --- 1. C++ 层的拦截与强行掐断 ---
+    rect rgb(255, 230, 230)
+    Note over Disp, A11yFilter: 1. 物理管线的无条件阻断
+    Disp ->> Disp: notifyMotion(args)
+    Note right of Disp: 携带原始 inputEventId (A)<br>Source = INPUT_READER
+    Disp ->> Disp: mLock.unlock()
+    Disp ->> NativeIMS: filterInputEvent(event, policyFlags)
+    NativeIMS ->> IMS: JNI: filterInputEvent()
+    
+    IMS ->> A11yFilter: mInputFilter.filterInputEvent()
+    Note right of IMS: 关键源码揭秘：<br>只要挂载了 mInputFilter，<br>IMS 会在此立刻强制 return false！
+    IMS -->> NativeIMS: return false
+    NativeIMS -->> Disp: return false
+    Note left of Disp: C++ 分发流程终止！<br>原始事件 (A) 的 LatencyTracker 追踪链彻底断裂。
+    end
+
+    %% --- 2. Java 层加工与评估阶段 ---
+    rect rgb(240, 240, 240)
+    Note over A11yFilter, AMS: 2. Java 层事件评估流水线 (EventStreamTransformation)
+    A11yFilter ->> A11yFilter: 进入内部判定链 (TouchExplorer 等)
+    
+    alt 分发给注册了的无障碍应用
+        A11yFilter ->> AMS: sendMotionEventToListeningServices(event)
+        AMS ->> A11yApp: Binder Call: onMotionEvent()
+        Note right of AMS: 车机的拦截 App (如 arservice) 此时收到了触摸坐标
+    end
+
+    A11yApp ->> A11yApp: 执行业务逻辑 (如防误触、手势识别)
+    
+    alt 判定为需要拦截的手势
+        Note right of A11yFilter: 判定链终止，丢弃该事件，<br>不再向下调用 super.onInputEvent()
+    end
+    end
+
+    %% --- 3. 重注入与“狸猫换太子” ---
+    rect rgb(230, 255, 230)
+    Note over A11yFilter, App: 3. 正常事件的重注入与“狸猫换太子” (Re-Injection)
+    alt 判定为正常触摸 (放行)
+        A11yFilter ->> Host: 判定链走到底，调用 super.onInputEvent()<br>触发 mHost.sendInputEvent(event, policyFlags)
+        Host ->> NativeIMS: JNI: mNative.injectInputEvent(...)
+        Note right of Host: 注入时强制追加标志位：<br>policyFlags | FLAG_FILTERED
+        
+        NativeIMS ->> Disp: injectInputEvent()
+        Note right of Disp: 【致命身份转换】<br>1. 分配全新的 inputEventId (B)<br>2. 底层自动追加 POLICY_FLAG_INJECTED<br>3. Source 沦为 OTHER
+        Disp ->> Disp: enqueueInboundEventLocked()
+        Disp ->> App: 最终跨进程 Socket 派发给前台应用
+        Note over App: 前台 App 顺利消费，但事件已是携带<br> INJECTED 和 FILTERED 标志的克隆体。
+    end
+    end

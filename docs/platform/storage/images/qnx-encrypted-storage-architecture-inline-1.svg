@@ -1,0 +1,136 @@
+<svg viewBox="0 0 1120 1265" width="1120" height="1265" role="img" aria-labelledby="qsa-title qsa-desc" xmlns="http://www.w3.org/2000/svg"><style>
+
+.qsa-scroll { overflow-x: auto; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; }
+svg { display: block; width: 100%; min-width: 1000px; height: auto; background: #fff; }
+text { fill: #172b45; font-family: system-ui, -apple-system, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+.qsa-title { font-size: 23px; font-weight: 700; }
+.qsa-head { font-size: 19px; font-weight: 700; }
+.qsa-name { font-size: 17px; font-weight: 600; }
+.qsa-detail { font-size: 14px; fill: #40546b; }
+.qsa-label { font-size: 14px; fill: #245d8d; }
+.qsa-control-label { font-size: 14px; fill: #7f632d; }
+.qsa-os { fill: #eff6ff; stroke: #a9bfd5; stroke-width: 1.4; }
+.qsa-android { fill: #f0f9f4; stroke: #aacdb8; stroke-width: 1.4; }
+.qsa-process { fill: #fff; stroke: #7088a1; stroke-width: 1.4; }
+.qsa-library { fill: #fff5e7; stroke: #d6b783; stroke-width: 1; }
+.qsa-hypervisor { fill: #f3f4fa; stroke: #abb5cd; stroke-width: 1.4; }
+.qsa-hardware { fill: #fff8f0; stroke: #c7b18e; stroke-width: 1.4; }
+.qsa-flow { fill: none; stroke: #245d8d; stroke-width: 2; marker-end: url(#qsa-arrow); }
+.qsa-call { fill: none; stroke: #7f632d; stroke-width: 1.6; stroke-dasharray: 5 4; marker-end: url(#qsa-call-arrow); }
+figcaption { margin-top: 10px; font-size: 14px; line-height: 1.7; }
+</style>
+<title id="qsa-title">QNX 与 Android 加密存储架构</title>
+<desc id="qsa-desc">上层左侧是 QNX host，右侧是 Android guest，下方依次为 Hypervisor 和 Hardware。Android 文件系统与块加密层分出两条通路：QTI crypto 经 HAB 向 QNX fde_be 发起加密控制请求；virtio-blk 经 virtqueue 向 qvm 后端提交块请求。fde_be 进程内的 libfde_lib 与存储驱动及安全服务协作。qvm 将数据请求交给 UFS 驱动，再由 UFS Controller 和 ICE 执行内联加解密，介质保存密文。TEE 的内部调用未展开。</desc>
+<defs>
+<marker id="qsa-arrow" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#245d8d"/></marker>
+<marker id="qsa-call-arrow" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#7f632d"/></marker>
+</defs>
+<text class="qsa-title" x="40" y="35">加密存储：控制通路与数据通路</text>
+<path class="qsa-flow" d="M670 29 H710"/>
+<text class="qsa-detail" x="724" y="34">数据 I/O</text>
+<path class="qsa-call" d="M840 29 H880"/>
+<text class="qsa-detail" x="894" y="34">控制 / 生命周期</text>
+
+<!-- OS 边界：QNX 与 Android 并列，前后端位于各自 OS 中。 -->
+<rect class="qsa-os" x="40" y="70" width="450" height="780" rx="9"/>
+<text class="qsa-head" x="65" y="104">QNX · Host</text>
+<text class="qsa-detail" x="65" y="129">存储后端与平台服务</text>
+<rect class="qsa-android" x="640" y="70" width="460" height="780" rx="9"/>
+<text class="qsa-head" x="665" y="104">Android · Guest</text>
+<text class="qsa-detail" x="665" y="129">文件策略与块请求</text>
+
+<!-- QNX：生命周期与 FDE 服务；动态库嵌套在进程内部。 -->
+<rect class="qsa-process" x="70" y="155" width="390" height="85" rx="6"/>
+<text class="qsa-name" x="265" y="185" text-anchor="middle">VMM · guest 生命周期</text>
+<text class="qsa-detail" x="265" y="215" text-anchor="middle">启停、重启通知与资源回收</text>
+<rect class="qsa-process" x="70" y="310" width="390" height="180" rx="8"/>
+<text class="qsa-name" x="265" y="339" text-anchor="middle">fde_be · 加密控制服务</text>
+<text class="qsa-detail" x="265" y="364" text-anchor="middle">HAB 请求处理 / 安全服务适配</text>
+<rect class="qsa-library" x="90" y="382" width="350" height="85" rx="5"/>
+<text class="qsa-name" x="265" y="410" text-anchor="middle">libfde_lib</text>
+<text class="qsa-detail" x="265" y="434" text-anchor="middle">能力检查 · wrapped key · 虚拟槽位</text>
+<text class="qsa-detail" x="265" y="456" text-anchor="middle">清槽 / 派生秘密 · 块设备 devctl</text>
+<path class="qsa-call" d="M265 240 V310"/>
+<text class="qsa-control-label" x="278" y="281">guest 重启 / 资源清理</text>
+
+<!-- Android：文件系统与块加密层；在驱动侧分开控制与数据。 -->
+<rect class="qsa-process" x="670" y="155" width="410" height="85" rx="6"/>
+<text class="qsa-name" x="875" y="182" text-anchor="middle">应用 / init / vold / KeyMint</text>
+<text class="qsa-detail" x="875" y="207" text-anchor="middle">文件读写 · 挂载 /data · FBE 密钥与策略</text>
+<text class="qsa-detail" x="875" y="228" text-anchor="middle">KeyMint 提供安全密钥接口</text>
+<rect class="qsa-process" x="670" y="300" width="410" height="110" rx="6"/>
+<text class="qsa-name" x="875" y="333" text-anchor="middle">ext4 + fscrypt / dm-default-key</text>
+<text class="qsa-detail" x="875" y="361" text-anchor="middle">按请求选择 FBE 或 metadata 加密上下文</text>
+<text class="qsa-detail" x="875" y="386" text-anchor="middle">普通文件内容不重复叠加两次加密</text>
+<path class="qsa-flow" d="M875 240 V300"/>
+<text class="qsa-label" x="889" y="277">文件 I/O</text>
+<rect class="qsa-process" x="670" y="465" width="410" height="75" rx="6"/>
+<text class="qsa-name" x="875" y="495" text-anchor="middle">blk-crypto + keyslot manager</text>
+<text class="qsa-detail" x="875" y="521" text-anchor="middle">密钥槽管理 · 算法 · DUN</text>
+<path class="qsa-flow" d="M875 410 V465"/>
+<text class="qsa-label" x="889" y="443">加密上下文</text>
+<rect class="qsa-process" x="670" y="600" width="190" height="90" rx="6"/>
+<text class="qsa-name" x="765" y="629" text-anchor="middle">QTI crypto + HAB</text>
+<text class="qsa-detail" x="765" y="652" text-anchor="middle">crypto-qti-virt</text>
+<text class="qsa-detail" x="765" y="675" text-anchor="middle">能力查询 / 设置密钥</text>
+<rect class="qsa-process" x="890" y="600" width="190" height="90" rx="6"/>
+<text class="qsa-name" x="985" y="629" text-anchor="middle">virtio-blk</text>
+<text class="qsa-detail" x="985" y="652" text-anchor="middle">块数据前端</text>
+<text class="qsa-detail" x="985" y="675" text-anchor="middle">slot / DUN 扩展</text>
+<path class="qsa-call" d="M765 540 V600"/>
+<text class="qsa-control-label" x="687" y="578">密钥操作</text>
+<path class="qsa-flow" d="M985 540 V600"/>
+<text class="qsa-label" x="999" y="578">块 I/O</text>
+
+<!-- QNX：qvm 数据后端与存储驱动独立于 FDE 控制服务。 -->
+<rect class="qsa-process" x="150" y="600" width="310" height="90" rx="6"/>
+<text class="qsa-name" x="305" y="629" text-anchor="middle">qvm · 虚拟块设备后端</text>
+<text class="qsa-detail" x="305" y="655" text-anchor="middle">接收 guest 块 I/O</text>
+<text class="qsa-detail" x="305" y="678" text-anchor="middle">转交 host 存储栈</text>
+<rect class="qsa-process" x="150" y="745" width="310" height="80" rx="6"/>
+<text class="qsa-name" x="305" y="775" text-anchor="middle">devb_ufs_qualcomm</text>
+<text class="qsa-detail" x="305" y="802" text-anchor="middle">UFS 驱动 · I/O 与加密上下文</text>
+<path class="qsa-flow" d="M305 690 V745"/>
+<text class="qsa-label" x="319" y="723">块请求</text>
+<path class="qsa-call" d="M105 490 V785 H150"/>
+<text class="qsa-control-label" x="117" y="543">块设备 devctl</text>
+
+<!-- 跨 OS 链路直接连接前后端；两条线分开布线，不穿过无关组件。 -->
+<path class="qsa-call" d="M670 645 H570 V355 H460"/>
+<text class="qsa-control-label" x="515" y="340" text-anchor="middle">HAB</text>
+<text class="qsa-control-label" x="515" y="380" text-anchor="middle">加密控制</text>
+<path class="qsa-flow" d="M985 690 V725 H530 V645 H460"/>
+<text class="qsa-label" x="690" y="714">virtqueue · 块请求 + slot / DUN</text>
+<text class="qsa-name" x="670" y="780">两条通路，职责分离</text>
+<text class="qsa-detail" x="670" y="804">HAB 管密钥，virtio 传块请求。</text>
+<text class="qsa-detail" x="670" y="827">文件数据不交给 fde_be 做软件 AES。</text>
+
+<!-- Hypervisor 是共享基础层，不是文件数据的 AES 处理节点。 -->
+<rect class="qsa-hypervisor" x="40" y="885" width="1060" height="120" rx="9"/>
+<text class="qsa-head" x="70" y="920">Hypervisor</text>
+<text class="qsa-name" x="330" y="920">VM 隔离 · vCPU / 中断虚拟化 · 内存映射与访问控制</text>
+<text class="qsa-detail" x="70" y="951">共享内存与通知机制支撑前后端协作；HAB / virtio 协议由对应前后端实现。</text>
+<text class="qsa-detail" x="70" y="977">虚拟化基础层，不执行文件 AES，也不管理 Android 用户密钥策略。</text>
+
+<!-- Hardware：存储 I/O 路径与其他计算 / 隔离硬件。 -->
+<rect class="qsa-hardware" x="40" y="1040" width="1060" height="145" rx="9"/>
+<text class="qsa-head" x="70" y="1071">Hardware</text>
+<text class="qsa-detail" x="330" y="1070">存储内联加解密、计算与隔离；硬件安全能力支撑安全世界</text>
+<rect class="qsa-process" x="70" y="1090" width="390" height="75" rx="6"/>
+<text class="qsa-name" x="265" y="1119" text-anchor="middle">UFS Controller + ICE</text>
+<text class="qsa-detail" x="265" y="1146" text-anchor="middle">依密钥槽与 DUN 执行内联加解密</text>
+<rect class="qsa-process" x="550" y="1090" width="215" height="75" rx="6"/>
+<text class="qsa-name" x="657" y="1119" text-anchor="middle">UFS 存储介质</text>
+<text class="qsa-detail" x="657" y="1146" text-anchor="middle">持久化保存密文</text>
+<path class="qsa-flow" d="M460 1125 H550"/>
+<text class="qsa-label" x="505" y="1112" text-anchor="middle">密文</text>
+<rect class="qsa-process" x="810" y="1090" width="265" height="75" rx="6"/>
+<text class="qsa-name" x="942" y="1119" text-anchor="middle">CPU / MMU / 内存</text>
+<text class="qsa-detail" x="942" y="1146" text-anchor="middle">计算、隔离与共享缓冲区</text>
+
+<!-- host 驱动的设备 I/O 绕过 Hypervisor 内容框，避免暗示其执行加密。 -->
+<path class="qsa-flow" d="M305 825 V875 H20 V1125 H70"/>
+<text class="qsa-label" x="130" y="869">宿主设备 I/O</text>
+<text class="qsa-detail" x="40" y="1220">安全世界（图外）：TEE 是依托硬件的软件 / 固件；KeyMint 与 FDE 通过平台接口访问。</text>
+<text class="qsa-detail" x="40" y="1245">图中省略安全世界内部调用、应答与读数据返回方向；共享内存并非天然的密文通道。</text>
+</svg>

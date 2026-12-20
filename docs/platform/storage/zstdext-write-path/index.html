@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>zstdext OTA 写入与 Linux 存储栈 · 智能座舱工程知识库</title>
+<meta name="description" content="沿用户空间写入、页缓存回写、块层和 UFS 请求追踪升级数据，分析分段大小怎样影响写入行为。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/storage/zstdext-write-path/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details" open>
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/zstdext-write-path/" aria-current="page">zstdext OTA 写入与 Linux 存储栈</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-架构总览从用户缓冲到完成回调">1. 架构总览：从用户缓冲到完成回调</a>
+</li>
+<li>
+  <a href="#2-zstdext-的工作原理与-seg-size-行为解析">2. zstdext 的工作原理与 seg-size 行为解析</a>
+  <ul><li>
+  <a href="#21-差分合并的宏观模型">2.1 差分合并的宏观模型</a>
+</li>
+<li>
+  <a href="#22-seg-size-的控制对象">2.2 seg-size 的控制对象</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-写入生命周期拆解">3. 写入生命周期拆解</a>
+  <ul><li>
+  <a href="#31-缓存写入阶段buffered-io">3.1 缓存写入阶段（Buffered I/O）</a>
+</li>
+<li>
+  <a href="#32-回写触发与同步边界">3.2 回写触发与同步边界</a>
+</li>
+<li>
+  <a href="#33-lba-映射与块层排队">3.3 LBA 映射与块层排队</a>
+</li>
+<li>
+  <a href="#34-trace-量化结果256mib-写回窗口的块层形态">3.4 Trace 量化结果：256MiB 写回窗口的块层形态</a>
+</li>
+<li>
+  <a href="#35-ufs-提交与-dma">3.5 UFS 提交与 DMA</a>
+</li>
+<li>
+  <a href="#36-完成回调与-preempt_rt-放大路径">3.6 完成回调与 PREEMPT_RT 放大路径</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-全局核心时序图">4. 全局核心时序图</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/storage/">存储与升级</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/storage/zstdext-write-path/">zstdext OTA 写入与 Linux 存储栈</a>
+      </nav>
+
+      <h1 id="zstdext-ota-写入与-linux-存储栈" class="doc-title">zstdext OTA 写入与 Linux 存储栈</h1>
+        <p class="doc-lead">沿用户空间写入、页缓存回写、块层和 UFS 请求追踪升级数据，分析分段大小怎样影响写入行为。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-03-15</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>在 Android 与嵌入式 Linux 系统中，应用对块设备的写入通常不会直接到达存储介质，而是先进入内核 Page Cache，再由回写路径异步下沉到块层和 UFS。理解这一数据路径，是分析 OTA 刷写性能与稳定性问题的前提。</p>
+<p>本文结合 <code>zstdext</code> OTA 刷写案例与 kernel trace 数据，分析 <code>--seg-size=256</code>（即 256MB）配置下单个写回窗口在 VFS、Page Cache、blk-mq 与 UFS 路径上的行为。当前工程已将 <code>seg-size</code> 下调为 <code>64MB</code>，其工程目的在于降低单次 <code>fsync()</code> 所驱动的写回批量；本文重点说明 <code>256MB</code> 配置为何更容易形成高密度的块层写回与完成回调。</p>
+<h2 id="1-架构总览从用户缓冲到完成回调">1. 架构总览：从用户缓冲到完成回调</h2>
+<p><code>zstdext</code> 对目标块设备执行的是典型的 Buffered I/O 路径。应用写入首先进入 VFS 和 Page Cache，随后由回写机制将脏页转换为块层 I/O，再由 UFS 控制器完成 DMA 传输，最终通过中断完成路径清理写回状态。</p>
+<figure><img src="/ethenslab/platform/storage/images/zstdext-write-path-m01.svg" alt="1. 架构总览：从用户缓冲到完成回调" /><figcaption>图 1　1. 架构总览：从用户缓冲到完成回调</figcaption></figure>
+<p>图中的三个关键 trace 观测点分别位于块层提交、驱动下发和完成回调阶段：</p>
+<ul>
+<li><code>block_bio_queue</code>：<code>struct bio</code> 进入块层队列。</li>
+<li><code>block_rq_issue</code>：合并后的 <code>request</code> 被下发到低层驱动。</li>
+<li><code>block_rq_complete</code>：<code>request</code> 完成并返回块层。</li>
+</ul>
+<hr />
+<h2 id="2-zstdext-的工作原理与-seg-size-行为解析">2. zstdext 的工作原理与 seg-size 行为解析</h2>
+<h3 id="21-差分合并的宏观模型">2.1 差分合并的宏观模型</h3>
+<p>OTA 升级本质上执行的是：<code>基础镜像（/dev/zero 或旧分区） + 差分文件 (.patch) = 新版本镜像（目标块设备）</code>。</p>
+<ul>
+<li>输入：体积差异较大的 <code>.patch</code> 压缩包。</li>
+<li>输出：一个可能达到数 GB 的完整目标分区镜像。</li>
+</ul>
+<h3 id="22-seg-size-的控制对象">2.2 <code>seg-size</code> 的控制对象</h3>
+<p><code>--seg-size=256</code> 并不是输入 patch 文件的大小，而是 <code>zstdext</code> 在输出解压数据时采用的目标空间写入窗口。对于目标块设备上的每个窗口，<code>zstdext</code> 都会重复执行同一组操作：</p>
+<ol>
+<li>确定当前输出区间，例如 <code>0MB ~ 256MB</code>。</li>
+<li>对该区间执行一轮 <code>64KiB x 4096 次</code> 的 Buffered 预填零，使该窗口对应的地址空间首先积累大量脏页。</li>
+<li>将真实解压数据覆盖写入同一窗口。</li>
+<li>在窗口边界调用 <code>fsync()</code>，要求当前窗口内已提交到 Page Cache 的数据完成持久化。</li>
+<li>窗口滑动到下一段区间，例如 <code>256MB ~ 512MB</code>，重复上述流程。</li>
+</ol>
+<p>这一行为与输入 patch 文件的体积没有直接关系，而与目标输出空间的推进粒度直接相关。对于 <code>256MB</code> 配置，<code>zstdext</code> 每推进 <code>256MB</code> 的物理地址跨度，就会触发一次固定规模的写回窗口；将 <code>seg-size</code> 下调到 <code>64MB</code>，其工程含义是将单次 <code>fsync()</code> 前累积的地址空间跨度和脏页批量压缩为原来的四分之一。</p>
+<hr />
+<h2 id="3-写入生命周期拆解">3. 写入生命周期拆解</h2>
+<h3 id="31-缓存写入阶段buffered-io">3.1 缓存写入阶段（Buffered I/O）</h3>
+<p><code>Page Cache</code> 是内核针对文件与块设备地址空间维护的一层页级缓存。对于 Buffered I/O，应用提交的数据不会立即以设备请求的形式下发到存储介质，而是先写入 <code>Page Cache</code> 中对应的缓存页，并以 <code>dirty</code> 状态留在内存里，等待后续回写。</p>
+<p>引入 <code>Page Cache</code> 的目的主要有四点。其一，解耦应用写入延迟与设备写入延迟，使 <code>write()</code> 可以在内存复制完成后尽快返回。其二，将多个细粒度写入先吸收在内存中，再由内核按页、按地址区间进行整理和批量回写，以减少随机、离散的小 I/O 对底层设备的直接冲击。其三，统一管理脏页、回写、失效与重读路径，使文件系统和块层能够在同一套缓存语义下协同工作。其四，为读路径复用同一份缓存页，避免热点数据被反复从设备读取。</p>
+<p>当 <code>zstdext</code> 持续调用 <code>write()</code> 或 <code>fwrite()</code> 时，数据首先沿着 VFS 与块设备地址空间路径进入内核缓存：</p>
+<ol>
+<li>VFS 接收写请求，并将其路由到目标块设备对应的文件接口与 <code>address_space</code>。</li>
+<li>内核在 Page Cache 中分配或定位对应的 <code>folio</code>。<code>folio</code> 是当前内核用于管理页缓存的一类内存页集合对象。</li>
+<li><code>copy_from_user()</code> 将用户态缓冲区的数据复制到 Page Cache。</li>
+<li>对应 <code>folio</code> 被标记为 <code>dirty</code>，表示内存内容已经新于设备内容。</li>
+<li><code>write()</code> 返回成功。此时完成的是“用户态到 Page Cache”的复制与状态标记，数据尚未进入块层提交队列。</li>
+</ol>
+<h3 id="32-回写触发与同步边界">3.2 回写触发与同步边界</h3>
+<p>Page Cache 中的脏页不会永久停留在内存中。回写机制通常由以下条件触发：</p>
+<ul>
+<li>脏页比例超过 <code>dirty_background_ratio</code> 等阈值。</li>
+<li>脏页驻留时间超过 <code>dirty_expire_centisecs</code> 等上限。</li>
+<li>应用显式调用 <code>fsync()</code> 或 <code>fdatasync()</code>。</li>
+</ul>
+<p>这里需要区分两个常见但含义不同的 VM 参数。</p>
+<ul>
+<li><code>dirty_background_ratio</code>：后台回写启动阈值，表示系统内存中允许处于 <code>dirty</code> 状态的页占比达到某个比例后，内核后台回写线程需要开始异步回写。它控制的是“何时开始在后台清理脏页”，并不直接要求当前写线程阻塞。</li>
+<li><code>dirty_expire_centisecs</code>：脏页老化时间阈值，单位为百分之一秒。某个脏页如果在内存中停留时间超过该阈值，就会被视为“已经足够旧”，在后续周期性回写中优先进入回写候选集。它控制的是“脏页最多可以在内存中保留多久”。</li>
+</ul>
+<p>在 <code>zstdext</code> 场景中，最关键的边界是 <code>fsync()</code>。每个 <code>256MB</code> 写入窗口结束时，<code>zstdext</code> 会显式发起一次 <code>fsync()</code>；其语义不是“继续写下一段”，而是“要求当前窗口内已写入 Page Cache 的内容完成持久化”。因此，<code>write_cache_pages()</code> 会在窗口边界上集中遍历并下发当前窗口内的大量脏页。</p>
+<h3 id="33-lba-映射与块层排队">3.3 LBA 映射与块层排队</h3>
+<p>块层分析需要先明确几个术语。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>定义</th>
+<th>在 trace 中的表示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>LBA</code></td>
+<td>Logical Block Address，块设备逻辑地址。trace 以 sector 为单位记录。</td>
+<td><code>223963224 + 8</code></td>
+</tr>
+<tr>
+<td><code>LBA 区间</code></td>
+<td>由起始 sector 与长度共同表示的地址范围。sector 大小通常为 512B。</td>
+<td><code>[223963224, 223963232)</code></td>
+</tr>
+<tr>
+<td><code>BIO</code></td>
+<td><code>struct bio</code>，块层最初接收的 I/O 描述符。</td>
+<td><code>block_bio_queue</code></td>
+</tr>
+<tr>
+<td><code>Request</code></td>
+<td>blk-mq 调度与合并后的下发单元。</td>
+<td><code>block_rq_issue</code> / <code>block_rq_complete</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>BIO</code> 可以理解为“块层中的一次 I/O 描述对象”。它负责描述这次 I/O 访问哪个块设备、覆盖哪个 LBA 区间、方向是读还是写、数据页位于哪些内存片段中。<code>BIO</code> 面向的是“数据与地址映射”这一层语义，而 <code>request</code> 面向的是“调度、合并和驱动下发”这一层语义。</p>
+<p>引入 <code>BIO</code> 的原因在于，文件系统、回写路径与块设备驱动之间需要一个统一的中间表示。上层首先把脏页转换为若干 <code>BIO</code>，块层随后再根据相邻地址区间、队列策略和驱动能力对这些 <code>BIO</code> 进行合并、拆分或重映射，最终形成可下发的 <code>request</code>。这种分层使“页缓存到块地址的转换”与“调度下发到设备”的职责解耦，也使 scatter-gather 内存布局、分段 I/O 和多队列调度能够在同一框架内工作。</p>
+<p>当 trace 记录一行 <code>block_bio_queue: 8,0 WS 223963224 + 8 [zstdext]</code> 时，可将其理解为：对块设备 <code>8,0</code> 的一次写 BIO，覆盖的 LBA 区间为 <code>[223963224, 223963232)</code>，总长度为 <code>8 sectors = 4096B</code>。对应地，一行 <code>block_rq_issue: ... 224487512 + 1024</code> 表示一个已经合并后的写 request，被下发到低层驱动，其覆盖的 LBA 区间为 <code>[224487512, 224488536)</code>，总长度为 <code>1024 sectors = 512KiB</code>。</p>
+<p>对于普通文件写入，文件系统需要先完成逻辑偏移到物理块的映射；对于 <code>zstdext</code> 这类面向目标块设备节点的写入，映射关系更直接，但最终统一表现为“脏页被转换为一组按 sector 编址的 LBA 区间”，并进入 blk-mq。</p>
+<h3 id="34-trace-量化结果256mib-写回窗口的块层形态">3.4 Trace 量化结果：256MiB 写回窗口的块层形态</h3>
+<p>对 <code>trace_result.dat</code> 中前 <code>10</code> 个完整 <code>256MiB</code> 写回窗口进行统计，并以 LBA 区间重叠关系关联 <code>block_bio_queue</code>、<code>block_rq_issue</code> 与 <code>block_rq_complete</code> 后，可得到如下结果：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>观测结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单窗口持续时间</td>
+<td><code>145.6ms ~ 166.7ms</code>，中位数约 <code>155.3ms</code></td>
+</tr>
+<tr>
+<td><code>block_bio_queue</code> 数量</td>
+<td><code>65537 ~ 65538</code> 个</td>
+</tr>
+<tr>
+<td>BIO 主峰大小</td>
+<td><code>8 sectors = 4KiB</code></td>
+</tr>
+<tr>
+<td>写 <code>block_rq_issue</code> 数量</td>
+<td><code>512 ~ 552</code> 个，中位数 <code>513</code></td>
+</tr>
+<tr>
+<td>Request 主峰大小</td>
+<td><code>1024 sectors = 512KiB</code></td>
+</tr>
+<tr>
+<td><code>BIO -&gt; Request</code> 合并比例</td>
+<td><code>118.73:1 ~ 128:1</code>，中位数 <code>127.75:1</code></td>
+</tr>
+<tr>
+<td><code>rq_issue -&gt; rq_complete</code> 延迟</td>
+<td><code>p50 = 198us</code>，<code>p90 = 5.43ms</code>，<code>p99 = 6.10ms</code>，<code>max = 7.68ms</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>这些数字给出了块层形态的两个关键结论。</p>
+<p>第一，<code>256MiB</code> 写回窗口在 BIO 层几乎等价于约 <code>65536</code> 个 <code>4KiB</code> 写 BIO。这个数量与 <code>256MiB / 4KiB</code> 的理论值严格对齐，说明窗口边界处确实形成了大规模细粒度 BIO 提交。</p>
+<p>第二，blk-mq 对这些 BIO 做了明显合并。下发到低层驱动的写 request 主峰并不是 <code>4KiB</code>，而是 <code>512KiB</code>。因此，对该路径的准确描述应当是“单个 <code>256MiB</code> <code>fsync()</code> 窗口会在约 <code>150ms</code> 的时间尺度内集中产生约 <code>6.55 万</code> 个 <code>4KiB BIO</code>，并进一步形成约 <code>512</code> 个 <code>512KiB</code> 写 request 及其完成回调突发”，而不是“所有底层写请求都被切成 <code>4KiB</code>”。</p>
+<p>这一点同时划定了分析边界：当前 trace 能够证明块层的提交、合并与完成密度，但不能据此反推出 UFS 设备内部 FTL 的实际编程粒度。</p>
+<h3 id="35-ufs-提交与-dma">3.5 UFS 提交与 DMA</h3>
+<p>Request 进入 UFS 路径后，主机控制器与设备完成以下工作：</p>
+<ol>
+<li>驱动将块层 request 翻译为控制器可识别的传输描述符 <code>UTRD</code>（UFS Transfer Request Descriptor）。</li>
+<li>驱动更新命令队列并敲击 Doorbell 寄存器，通知控制器有新的 request 待处理。</li>
+<li>UFS 控制器通过 DMA 从主存中读取对应数据，并与设备侧完成协议交互与数据落盘。</li>
+</ol>
+<p>从块层视角看，<code>block_rq_issue</code> 表示 request 已经向下游提交；从设备视角看，真正的闪存编程、缓存管理与 FTL 细节仍位于控制器和设备内部，不直接暴露在当前 trace 中。</p>
+<h3 id="36-完成回调与-preempt_rt-放大路径">3.6 完成回调与 PREEMPT_RT 放大路径</h3>
+<p>当 UFS 控制器完成 I/O 后，会触发完成中断。在 PREEMPT_RT 内核中，绝大多数中断处理被线程化；因此，I/O 完成回调通常运行在专用的 <code>irq/...</code> 内核线程中，而不是长时间停留在硬中断上下文内。</p>
+<p>这一阶段涉及两个需要明确的内核概念：</p>
+<ul>
+<li><code>IRQ 线程</code>：PREEMPT_RT 下承载中断主要处理逻辑的内核线程。</li>
+<li><code>BH</code>（Bottom Half）：用于承载 softirq 等下半部处理的执行域。<code>local_bh_disable()</code> 与 <code>local_bh_enable()</code> 用于控制该执行域的本地 CPU 进入与退出。</li>
+</ul>
+<p>完成路径大致如下：</p>
+<ol>
+<li>UFS 控制器报告 I/O 完成，唤醒对应的 IRQ 线程。</li>
+<li>IRQ 线程进入 UFS 完成回调，例如 <code>ufshcd_compl_one_cqe()</code>。</li>
+<li>完成通知沿 <code>scsi_done -&gt; blk_mq_complete_request -&gt; bio_endio -&gt; __folio_end_writeback()</code> 向上返回。</li>
+<li><code>__folio_end_writeback()</code> 清除 Page Cache 中相应 <code>folio</code> 的写回状态，并唤醒等待该写回完成的路径。</li>
+</ol>
+<p>结合前述量化结果可以看到，单个 <code>256MiB</code> 写回窗口会在 <code>145ms ~ 167ms</code> 内集中产生约 <code>512</code> 个写 request 完成事件。若完成回调路径同时遭遇 <code>folio</code> 锁竞争或其他同步点，这种完成回调突发会在 PREEMPT_RT 上放大 IRQ 线程与 BH 相关路径的延迟。这正是将 <code>seg-size</code> 从 <code>256MB</code> 下调到 <code>64MB</code> 的重要工程依据之一：问题的核心不是单个 request 的平均带宽，而是单次 <code>fsync()</code> 所驱动的提交与完成密度。</p>
+<hr />
+<h2 id="4-全局核心时序图">4. 全局核心时序图</h2>
+<p>下图给出了 <code>256MiB seg-size</code> 写回窗口在 VFS、Page Cache、blk-mq 与 UFS 路径上的完整时序关系，并将 <code>block_bio_queue</code>、<code>block_rq_issue</code>、<code>block_rq_complete</code> 与 LBA 概念放入同一上下文中。</p>
+<figure><img src="/ethenslab/platform/storage/images/zstdext-write-path-m02.svg" alt="zstdext 写入经页缓存、块层到 UFS 的时序" /><figcaption>图 2　zstdext 写入经页缓存、块层到 UFS 的时序</figcaption></figure>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

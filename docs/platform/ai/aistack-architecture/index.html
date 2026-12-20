@@ -1,0 +1,939 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SA8397 双虚拟机 AI 推理架构 · 智能座舱工程知识库</title>
+<meta name="description" content="以 ONNX Runtime 调用 QNN 为例，追踪请求如何跨虚拟机送到 HTP 以及结果如何返回，并给出分层调试入口。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/ai/aistack-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details" open>
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/" aria-current="page">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-软件架构总图">1. 软件架构总图</a>
+</li>
+<li>
+  <a href="#2-数据流总览">2. 数据流总览</a>
+</li>
+<li>
+  <a href="#3-组件工作原理">3. 组件工作原理</a>
+  <ul><li>
+  <a href="#31-qnnx--qnn-执行引擎gvm">3.1 qnnx · QNN 执行引擎（GVM）</a>
+</li>
+<li>
+  <a href="#32-libcdsprpcsogvmpvm-两侧均有">3.2 libcdsprpc.so（GVM/PVM 两侧均有）</a>
+</li>
+<li>
+  <a href="#33-hfastrpc-驱动gvm-内核">3.3 hfastrpc 驱动（GVM 内核）</a>
+</li>
+<li>
+  <a href="#34-vhost-user-frpcpvm">3.4 vhost-user-frpc（PVM）</a>
+</li>
+<li>
+  <a href="#35-fastrpc-rmpvm">3.5 fastrpc-rm（PVM）</a>
+</li>
+<li>
+  <a href="#36-glink_service_lrmpvm">3.6 glink_service_lrm（PVM）</a>
+</li>
+<li>
+  <a href="#37-pvm-本地-ai-服务">3.7 PVM 本地 AI 服务</a>
+</li>
+<li>
+  <a href="#38-npu-的电源与配置管理pvm-内核">3.8 NPU 的电源与配置管理（PVM 内核）</a>
+</li>
+<li>
+  <a href="#39-qcrosvmhypervisor">3.9 qcrosvm（Hypervisor）</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-应用内调用链onnx-runtime--qnn-ep">4. 应用内调用链：ONNX Runtime × QNN EP</a>
+  <ul><li>
+  <a href="#41-进程内全链路图">4.1 进程内全链路图</a>
+</li>
+<li>
+  <a href="#42-三阶段生命周期">4.2 三阶段生命周期</a>
+</li>
+<li>
+  <a href="#43-组件物理隔离">4.3 组件物理隔离</a>
+</li>
+<li>
+  <a href="#44-在本平台的物理落点映射">4.4 在本平台的物理落点映射</a>
+</li>
+<li>
+  <a href="#45-应用侧集成要点">4.5 应用侧集成要点</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-运行观察与调试">5. 运行观察与调试</a>
+  <ul><li>
+  <a href="#51-分层观察模型">5.1 分层观察模型</a>
+</li>
+<li>
+  <a href="#52-一次请求如何跨层关联">5.2 一次请求如何跨层关联</a>
+</li>
+<li>
+  <a href="#53-常见问题的分层定位">5.3 常见问题的分层定位</a>
+</li>
+<li>
+  <a href="#54-排查命令">5.4 排查命令</a>
+</li>
+<li>
+  <a href="#55-ai-stack-可靠性设计原则">5.5 AI Stack 可靠性设计原则</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-关键组件速查表">6. 关键组件速查表</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/ai/">端侧 AI</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+      </nav>
+
+      <h1 id="sa8397-双虚拟机-ai-推理架构" class="doc-title">SA8397 双虚拟机 AI 推理架构</h1>
+        <p class="doc-lead">以 ONNX Runtime 调用 QNN 为例，追踪请求如何跨虚拟机送到 HTP 以及结果如何返回，并给出分层调试入口。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台实现</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-08-18</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<h2 id="1-软件架构总图">1. 软件架构总图</h2>
+<p>图中实线箭头为<strong>请求数据流</strong>（自上而下），虚线箭头为<strong>应答/控制流</strong>（自下而上）。</p>
+<figure><img src="/ethenslab/platform/ai/images/aistack-architecture-inline-1.svg" alt="SA8397 双虚拟机 AI 推理架构" /><figcaption>图 1　SA8397 双虚拟机 AI 推理架构</figcaption></figure>
+<h2 id="2-数据流总览">2. 数据流总览</h2>
+<p><strong>一次 NPU 推理的完整往返</strong>：</p>
+<pre><code class="language-text">[请求] GVM 应用 → libQnnHtp.so → libQnnHtpV81Stub.so → libcdsprpc.so
+       → ioctl(/dev/fastrpc-nsp100X) → hfastrpc 驱动 → virtio9
+       → qcrosvm（vhost-user-frpc 设备，label 45）
+       → PVM vhost-user-frpc 守护 → fastrpc-rm → glink_service_lrm
+       → umd_glink 驱动 → GLink/SMEM → NSP（HTP）执行
+[应答] NSP 结果经 GLink 原路返回，GVM 侧由 callback 线程收包
+       （dspsignal_wait / notif_fastrpc_thread）
+</code></pre>
+<p><strong>PVM 本地推理路径</strong>（不经过 GVM）：<code>qcxserver 等 → libQnnHtp/libcdsprpc → LRM 消息队列（/dev/shm/lrmc_*）→ glink_service_lrm → umd_glink → DSP</code>。</p>
+<p><strong>资源释放路径</strong>：应用释放 QNN graph/context → <code>libcdsprpc.so</code> 销毁 FastRPC context/domain → GVM <code>hfastrpc</code> 经 virtio 通知 PVM <code>vhost-user-frpc</code> → <code>fastrpc-rm</code> 反注册 PD 和上下文 → <code>glink_service_lrm</code> 通知 DSP 回收远端资源。释放路径与请求路径方向相反，并需要两侧共同确认完成。</p>
+<h2 id="3-组件工作原理">3. 组件工作原理</h2>
+<h3 id="31-qnnx--qnn-执行引擎gvm">3.1 qnnx · QNN 执行引擎（GVM）</h3>
+<ul>
+<li><strong>作用</strong>：模型的加载、编译与执行调度。应用层把 ONNX/自研模型交给 QNN，QNN 把图编译为 HTP 可执行二进制并调度到 NPU。</li>
+<li><strong>工作原理</strong>：
+<ul>
+<li>应用通过 QNN API 或上层模型封装创建 backend、device、context 和 graph，并提交输入/输出 tensor；</li>
+<li><code>libQnnHtp.so</code> 负责 HTP 后端管理（图编译、上下文、profiling），<code>libQnnHtpV81Stub.so</code> 是与 DSP 通信的桩，最终所有 RPC 经 <code>libcdsprpc.so</code> 发出；</li>
+<li>设备选择最终落到 FastRPC domain：一个进程可以同时连接 <code>/dev/fastrpc-nsp1000~1003</code>，但 graph 如何分配到四颗 NSP 由应用配置、QNN backend 策略和平台资源策略共同决定；</li>
+<li>另有 <code>libQnnHtpPrepare.so</code>（离线编译）、<code>libQnnHtpProfilingReader.so</code>（性能采集），以及备用的 CPU/GPU/DSP/HTA 后端库。</li>
+</ul>
+</li>
+</ul>
+<h3 id="32-libcdsprpcsogvmpvm-两侧均有">3.2 libcdsprpc.so（GVM/PVM 两侧均有）</h3>
+<ul>
+<li><strong>作用</strong>：FastRPC 客户端库，应用与 DSP 之间所有 RPC 的统一入口。</li>
+<li><strong>工作原理</strong>：QNN stub 将远端函数调用编码为 FastRPC invoke，<code>libcdsprpc.so</code> 负责句柄、参数封送、设备 ioctl、应答和异步事件分发。一个 domain 中常见三类运行时线程：
+<ul>
+<li><strong>Listener/reverse-RPC 线程</strong>：处理 DSP 主动发回的服务请求；</li>
+<li><strong>Notification 线程</strong>：接收 PD 状态等异步通知；</li>
+<li><strong>Signal/callback 线程</strong>：等待 DSP signal，并唤醒上层队列或回调。</li>
+</ul>
+</li>
+<li>graph execute、context 管理和 listener 循环都可能经过通用 invoke 入口。基础设施线程负责通信控制面，不代表对应 NSP 正在执行多少个 graph，也不能用线程数量衡量 NPU 负载。</li>
+</ul>
+<h4 id="321-四颗-nsp-与-fastrpc-通道的映射">3.2.1 四颗 NSP 与 FastRPC 通道的映射</h4>
+<p>SA8397 提供四个 HTP/NSP 计算实例。GVM 将它们暴露为四个独立的 FastRPC 设备节点，PVM 则通过对应的 SCMI 节点管理每颗 NSP 的电源、时钟和配置：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>计算实例</th>
+<th>GVM FastRPC 节点</th>
+<th>PVM 控制节点</th>
+<th>运行时含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NSP0</td>
+<td><code>/dev/fastrpc-nsp1000</code></td>
+<td><code>/dev/scmi_nsp0</code></td>
+<td>独立的 FastRPC domain、QNN context 和执行资源</td>
+</tr>
+<tr>
+<td>NSP1</td>
+<td><code>/dev/fastrpc-nsp1001</code></td>
+<td><code>/dev/scmi_nsp1</code></td>
+<td>独立的 FastRPC domain、QNN context 和执行资源</td>
+</tr>
+<tr>
+<td>NSP2</td>
+<td><code>/dev/fastrpc-nsp1002</code></td>
+<td><code>/dev/scmi_nsp2</code></td>
+<td>独立的 FastRPC domain、QNN context 和执行资源</td>
+</tr>
+<tr>
+<td>NSP3</td>
+<td><code>/dev/fastrpc-nsp1003</code></td>
+<td><code>/dev/scmi_nsp3</code></td>
+<td>独立的 FastRPC domain、QNN context 和执行资源</td>
+</tr>
+</tbody>
+</table></div>
+<p>四颗 NSP 提供的是四条可独立建立 context、提交 graph 和回收资源的执行通道，并不等于系统会自动做全局负载均衡。应用或平台需要明确模型放置、并发上限、优先级和失败隔离策略；QNN/FastRPC 的 listener、notification、signal 线程只是每条通道的通信配套线程。</p>
+<h3 id="33-hfastrpc-驱动gvm-内核">3.3 hfastrpc 驱动（GVM 内核）</h3>
+<ul>
+<li><strong>作用</strong>：GVM 内的 FastRPC 虚拟设备驱动。应用打开的 <code>/dev/fastrpc-*</code> 节点由它实现，RPC 请求打包后经 virtio（virtio9）送出 GVM。</li>
+<li><strong>工作原理</strong>：GVM 看不到真实 DSP——context 创建/销毁、PD 注册、invoke 和 signal 等 FastRPC 语义都被编码为 virtio 消息交给 Hypervisor。context 销毁或 fd 关闭时，驱动还要与 PVM 后端协同完成 domain 释放，因此这里也是 GVM 与 PVM 生命周期同步的边界。</li>
+</ul>
+<h3 id="34-vhost-user-frpcpvm">3.4 vhost-user-frpc（PVM）</h3>
+<ul>
+<li><strong>作用</strong>：GVM FastRPC 虚拟设备在 PVM 侧的后端，在虚拟机边界两侧转换 virtio 请求与 PVM FastRPC 操作。</li>
+<li><strong>工作原理</strong>：上游监听 <code>/tmp/sock_file_frpc</code>，由 qcrosvm 以 <code>label=45</code> 接入；下游把 invoke、context 和 domain 生命周期请求交给 <code>fastrpc-rm</code>，并将处理结果沿 vhost-user socket 返回 GVM。它不直接执行模型，也不直接访问 NSP。</li>
+</ul>
+<h3 id="35-fastrpc-rmpvm">3.5 fastrpc-rm（PVM）</h3>
+<ul>
+<li><strong>作用</strong>：FastRPC 资源管理器。管理 Protection Domain（PD）、元数据上下文（mdctx）、在途 RPC 应答。</li>
+<li><strong>工作原理</strong>：日志前缀 <code>[FRPC_RM]</code>。关键动作：<code>frpc_deregister</code>（PD 反注册）、<code>reset_pd_info</code>（等待在途 RPC 应答后重置）、<code>frpc_mdctx_remove</code>（移除元数据上下文并回执 err 码）。</li>
+</ul>
+<h3 id="36-glink_service_lrmpvm">3.6 glink_service_lrm（PVM）</h3>
+<ul>
+<li><strong>作用</strong>：GLink 传输服务，PVM 与 7 个 DSP 子系统（adsp0/1/2、cdsp0/1/2/3）之间的唯一通信管道。</li>
+<li><strong>工作原理</strong>：启动参数 <code>-s adsp0_0_0_0 -s cdsp0_0_0_0 -s cdsp1_0_0_0 ...</code> 逐个子系统建立 GLink 通道；向下通过 <code>umd_glink</code> 设备与 SMEM 硬件邮箱收发数据；向上同时服务两类客户端——PVM 本地（经 <code>/dev/shm/lrmc_rq_*</code> 消息队列）与 GVM（经 vhost-user-frpc）。向 DSP 发信通过 <code>glink_os_send_interrupt intr(N)</code> 触发中断。</li>
+</ul>
+<h3 id="37-pvm-本地-ai-服务">3.7 PVM 本地 AI 服务</h3>
+<ul>
+<li><strong>qcxserver（相机服务）</strong>：进程 fd 实测持有 <code>/dev/shm/lrmc_rq_*</code>/<code>lrmc_sq_*</code> 消息队列与 <code>/dev/kiumd</code>， 加载相机管线中的 AI 推理（如人脸/场景识别）走 PVM 本地的 QNN→FastRPC→GLink 路径，不经 GVM。</li>
+<li><strong>oms_main</strong>：乘员监控服务</li>
+<li><strong>AIService</strong>：PVM 侧 AI 服务进程。</li>
+<li><strong>nspconfig_service / nsp_drv</strong>：NPU 配置服务与驱动工具（<code>nsp_drv</code> 是唯一持有 <code>/dev/umd_nsp_drv</code> 的进程）。</li>
+</ul>
+<h3 id="38-npu-的电源与配置管理pvm-内核">3.8 NPU 的电源与配置管理（PVM 内核）</h3>
+<ul>
+<li>4 颗 NPU 通过 SCMI 管理：设备树节点 <code>scmi_nsp0~scmi_nsp3</code>，用户态设备 <code>/dev/scmi_nsp0~3</code>——电源/时钟/频率控制走 SCMI 通道；</li>
+<li><code>nsp_sysmon</code> 负责 NPU 子系统健康监控（subsystem monitor）；</li>
+<li><code>umd_nsp_drv</code>（10,111）为 NSP 用户态驱动接口。</li>
+</ul>
+<h3 id="39-qcrosvmhypervisor">3.9 qcrosvm（Hypervisor）</h3>
+<ul>
+<li><strong>作用</strong>：承载 GVM（<code>--vm=autoghgvm</code>）的虚拟机管理器，为 GVM 提供全部虚拟设备。</li>
+<li><strong>工作原理</strong>：AI 栈相关的是 <code>--vhost-user-frpc</code>（FastRPC 虚拟化，label 45）与 <code>--vhost-user-glinkpassthrough</code>（GLink 直通）；其余 <code>--vhost-user-hab</code>（显示/音频/视频/相机等外设）、<code>--vhost-user-scmi</code>（电源管理）、<code>--vhost-user-ssr</code>（子系统重启事件）与 AI 栈共同构成完整座舱虚拟化环境。</li>
+</ul>
+<h2 id="4-应用内调用链onnx-runtime--qnn-ep">4. 应用内调用链：ONNX Runtime × QNN EP</h2>
+<p>本章描述单个应用进程中，ONNX Runtime 如何通过 QNN Execution Provider 驱动 HTP。这是 §1 总图中 GVM“应用层 → QNN 执行引擎”一段的放大视图。</p>
+<p>这条链路的关键是<strong>控制面与数据面分离</strong>：</p>
+<ul>
+<li><strong>控制面</strong>：模型分区、backend/context/graph 生命周期和 Execute 指令通过 QNN Stub 与 FastRPC 跨处理器传递；</li>
+<li><strong>数据面</strong>：输入输出 tensor 通过注册的 DMA-BUF/共享内存交换，是否达到零拷贝取决于 allocator、I/O Binding 和 buffer 注册方式。</li>
+</ul>
+<h3 id="41-进程内全链路图">4.1 进程内全链路图</h3>
+<p>图的上半部分说明组件物理落点，下半部分按时间顺序展示初始化、Skel 侧载和高频推理三条路径。</p>
+<figure><img src="/ethenslab/platform/ai/images/aistack-architecture-inline-2.svg" alt="SA8397 双虚拟机 AI 推理架构" /><figcaption>图 2　SA8397 双虚拟机 AI 推理架构</figcaption></figure>
+<h3 id="42-三阶段生命周期">4.2 三阶段生命周期</h3>
+<p><strong>第一阶段：初始化与建图（红色，一次性）</strong></p>
+<ol>
+<li>应用调用 <code>CreateSession</code>，ORT 在 CPU 侧读取并解析 <code>model.onnx</code>，完成图优化和能力分区；受 QNN EP 支持的子图才会交给 QNN，模型文件本体不会整体发送到 DSP。</li>
+<li>QNN EP 初始化 Backend Manager（<code>libQnnHtp.so</code>）和 Stub（<code>libQnnHtpV81Stub.so</code>），通过 FastRPC 建立 context/domain 通道。</li>
+<li>远端 QuRT 环境被唤醒并创建 Signed PD，为加载 Skel、创建 graph 和执行推理准备隔离的运行环境。</li>
+</ol>
+<p><strong>第二阶段：Skel 侧载回环（蓝色，反向请求）</strong></p>
+<ol>
+<li>Signed PD 请求加载 HTP 的 DSP 侧服务实现（步骤 4）。</li>
+<li>请求通过 reverse-RPC/Upcall 返回 CPU 侧；在本平台上逻辑链路跨越 GLink、PVM FastRPC 后端、virtio 和 GVM hfastrpc（步骤 5）。</li>
+<li>FastRPC 按 <code>ADSP_LIBRARY_PATH</code> 或平台默认搜索路径定位 <code>libQnnHtpV81Skel.so</code>，读取文件并映射到 DMA-BUF；DSP 随后映射该共享内存并把 Skel 装载到 Signed PD（步骤 6-9）。</li>
+</ol>
+<blockquote>
+<p>本平台已确认虚拟化 FastRPC 和 DMA-BUF 参与链路；Skel reverse-RPC 的每个内部跳点仍需结合 FastRPC trace 或 DSP 侧日志验证，图中按 QNN/FastRPC 逻辑语义表达。</p>
+</blockquote>
+<p><strong>第三阶段：推理执行（绿色，高频路径）</strong></p>
+<ol>
+<li>应用调用 <code>Run()</code>，ORT 将已分区的 QNN 子图及输入输出提交给 QNN EP（步骤 10）。</li>
+<li>Stub 通过 FastRPC 发送轻量的 Execute 控制指令，Skel 接收后调度 HTP 执行，completion 沿原控制路径返回（步骤 11-12）。</li>
+<li>大块 tensor 通过已注册的 DMA-BUF 在 CPU 与 DSP 间共享。使用 QNN EP allocator、I/O Binding 并正确注册 buffer 时可以避免或减少拷贝；普通 CPU tensor 仍可能先复制到共享 buffer，因此不能把所有 <code>Run()</code> 路径都概括为“全程零拷贝”。</li>
+</ol>
+<h3 id="43-组件物理隔离">4.3 组件物理隔离</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>存储位置</th>
+<th>运行位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>model.onnx</code></td>
+<td>应用 Assets 或私有目录</td>
+<td>仅在 CPU 侧解析，不传 DSP</td>
+</tr>
+<tr>
+<td><code>libQnnHtpV81Stub.so</code></td>
+<td>应用 Native 库目录</td>
+<td>CPU 侧（参数编组、FastRPC 客户端）</td>
+</tr>
+<tr>
+<td><code>libQnnHtpV81Skel.so</code></td>
+<td>应用 Native 库目录（磁盘产物）</td>
+<td>经 FastRPC 侧载到 DSP 内存后运行</td>
+</tr>
+<tr>
+<td><code>libQnnHtp.so</code>（Backend Manager）</td>
+<td>系统库目录</td>
+<td>CPU 侧</td>
+</tr>
+<tr>
+<td><code>libcdsprpc.so</code></td>
+<td>系统库目录</td>
+<td>CPU 侧</td>
+</tr>
+<tr>
+<td>Signed PD / Skel Instance</td>
+<td>——</td>
+<td>DSP 域（QuRT 下）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="44-在本平台的物理落点映射">4.4 在本平台的物理落点映射</h3>
+<p>ONNX/QNN 逻辑组件在本平台的真实位置（对照 §1 总图）：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>逻辑组件</th>
+<th>本平台落点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>应用进程 / ORT / QNN EP</td>
+<td>GVM 用户态（Android 应用进程）</td>
+</tr>
+<tr>
+<td>Backend Manager / Stub</td>
+<td>GVM <code>/vendor/lib64/libQnnHtp*.so</code></td>
+</tr>
+<tr>
+<td>FastRPC 客户端（原文称 libadsprpc，为旧命名）</td>
+<td><code>libcdsprpc.so</code>（GVM/PVM 两侧均有）</td>
+</tr>
+<tr>
+<td>FastRPC 驱动（原文&quot;唤醒 DSP/创建 PD&quot;）</td>
+<td>GVM <code>hfastrpc</code> → virtio → Hypervisor → PVM <code>vhost-user-frpc</code>；PD/context 由 PVM <code>fastrpc-rm</code> 管理</td>
+</tr>
+<tr>
+<td>共享内存（原文 ION/DMA-BUF）</td>
+<td>DMA-BUF（PVM FRPC 日志实证参与传输）；ION 为旧命名</td>
+</tr>
+<tr>
+<td>QuRT / Signed PD / HTP</td>
+<td>SoC 硬件 DSP 域（待本平台侧载路径逐跳验证）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="45-应用侧集成要点">4.5 应用侧集成要点</h3>
+<ol>
+<li><strong>先确定 Skel 的部署方式</strong>：若 <code>libQnnHtpV81Skel.so</code> 随 APK 分发，应放入匹配 ABI 的 <code>jniLibs</code>，并在初始化 ORT/QNN 前让 <code>ADSP_LIBRARY_PATH</code> 包含应用 Native 库目录；若由系统镜像统一提供，则使用平台约定的搜索路径。</li>
+<li><strong>Stub/Skel 版本必须匹配</strong>：CPU 侧 Stub 与 DSP 侧 Skel 应来自兼容的 QNN SDK/HTP 版本；错配可能导致接口解析、签名校验或 graph 创建失败。</li>
+<li><strong>不要默认获得零拷贝</strong>：要结合 QNN EP allocator、I/O Binding、tensor 类型和 DMA-BUF 注册方式验证实际拷贝次数，并用 profiling 数据确认收益。</li>
+<li><strong>显式规划 graph 放置</strong>：四颗 NSP 不等于自动全局负载均衡。应用和平台需要共同定义模型放置、并发上限、优先级及失败隔离策略。</li>
+<li><strong>生命周期必须成对</strong>：backend、device、context、graph、注册 buffer 和 FastRPC domain 的创建/释放顺序应明确，并为跨处理器操作设置有界等待和可观测状态。</li>
+</ol>
+<h2 id="5-运行观察与调试">5. 运行观察与调试</h2>
+<h3 id="51-分层观察模型">5.1 分层观察模型</h3>
+<p>一次推理跨越多个进程、虚拟机和处理器，排查时应沿固定层次定位：</p>
+<pre><code class="language-text">① 应用/模型层（GVM）      model、graph、tensor
+② QNN 引擎层（GVM）       backend、context、graph 生命周期
+③ FastRPC 用户态（GVM）   remote handle、invoke、signal/notif
+④ hfastrpc 驱动（GVM）    设备节点、virtio queue、completion
+⑤ Hypervisor（qcrosvm）   vhost-user-frpc 虚拟设备
+⑥ FastRPC 后端（PVM）     vhost-user-frpc、fastrpc-rm、PD/domain
+⑦ GLink 传输（PVM）       glink_service_lrm、umd_glink
+⑧ DSP/NPU（硬件）         HTP 执行、NSP 状态、电源与时钟
+</code></pre>
+<h3 id="52-一次请求如何跨层关联">5.2 一次请求如何跨层关联</h3>
+<p>排查的关键不是先搜索某个错误字符串，而是确认同一次 graph execute 走到了哪一层、在哪个边界失去应答：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>层次</th>
+<th>主要关联对象</th>
+<th>观察内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>应用/QNN</td>
+<td>model、graph、context、backend</td>
+<td>graph 创建是否成功，execute 是否提交，输入输出 tensor 是否匹配</td>
+</tr>
+<tr>
+<td>FastRPC 用户态</td>
+<td>remote handle、domain、设备 fd</td>
+<td>请求落到哪个 <code>/dev/fastrpc-nsp100X</code>，invoke 是否发出并收到应答</td>
+</tr>
+<tr>
+<td>GVM 驱动</td>
+<td>context、invoke id、virtio queue</td>
+<td>ioctl 是否进入 hfastrpc，virtio 请求与 completion 是否配对</td>
+</tr>
+<tr>
+<td>Hypervisor/PVM 后端</td>
+<td>vhost-user 连接、context/domain</td>
+<td><code>/tmp/sock_file_frpc</code> 是否连通，请求是否到达 <code>vhost-user-frpc</code> 和 <code>fastrpc-rm</code></td>
+</tr>
+<tr>
+<td>GLink/DSP</td>
+<td>子系统名、PD、远端消息</td>
+<td>GLink 通道是否在线，DSP 是否接收请求并返回 completion</td>
+</tr>
+<tr>
+<td>电源管理</td>
+<td><code>scmi_nsp0~3</code>、频率和电源状态</td>
+<td>目标 NSP 是否上电，时钟与性能档位是否符合预期</td>
+</tr>
+</tbody>
+</table></div>
+<p>关联时优先使用 context/domain、目标 NSP 和时间窗口。用户态 fd 号与线程号只在单次采样中有效，不应作为跨进程或跨启动的长期标识。</p>
+<h3 id="53-常见问题的分层定位">5.3 常见问题的分层定位</h3>
+<ol>
+<li><strong>graph 创建或执行失败</strong>：先检查模型格式、backend 配置和 tensor，再确认 QNN 是否成功创建 context/graph；只有请求已进入 <code>libcdsprpc.so</code> 才继续向 FastRPC 层排查。</li>
+<li><strong>invoke 延迟异常或无应答</strong>：依次核对 GVM ioctl、virtio queue、<code>vhost-user-frpc</code>、<code>fastrpc-rm</code> 和 GLink 的请求/完成事件，找出最后一个“请求已到达”的边界。</li>
+<li><strong>某颗 NSP 不可用</strong>：确认 graph 实际绑定的 <code>/dev/fastrpc-nsp100X</code>，再检查对应 <code>scmi_nspX</code> 的电源状态、PD 状态和远端 completion；不要用线程数量推断 NPU 负载。</li>
+<li><strong>初始化或释放耗时过长</strong>：分别观察 QNN context、FastRPC domain、PD 和 GLink endpoint 的生命周期，确认创建/销毁操作在 GVM 与 PVM 两侧是否成对完成。</li>
+<li><strong>PVM 本地 AI 与 GVM AI 相互影响</strong>：两条路径在 PVM 的 GLink/NSP 资源层汇合，需要同时观察本地 <code>/dev/shm/lrmc_*</code> 客户端与 GVM vhost-user 客户端的并发和优先级。</li>
+</ol>
+<h3 id="54-排查命令">5.4 排查命令</h3>
+<pre><code class="language-bash"># GVM
+adb -s &lt;gvm-serial&gt; shell &quot;ls -l /proc/&lt;pid&gt;/fd | grep fastrpc&quot;  # graph 进程连接了哪些 NSP
+adb -s &lt;gvm-serial&gt; shell &quot;cat /proc/&lt;pid&gt;/maps | grep QnnHtp&quot;   # QNN HTP backend/stub 是否加载
+adb -s &lt;gvm-serial&gt; shell &quot;ps -T -p &lt;pid&gt;&quot;                       # FastRPC listener/notif/signal 线程
+adb -s &lt;gvm-serial&gt; shell &quot;cat /proc/interrupts | grep -i frpc&quot;  # GVM FastRPC/virtio 中断活动
+
+# PVM
+adb -s &lt;pvm-serial&gt; shell &quot;ps -ef | grep -E 'frpc|glink|nsp'&quot;   # 后端、资源管理和传输服务
+adb -s &lt;pvm-serial&gt; shell &quot;ls -l /proc/&lt;pid&gt;/fd | grep lrmc&quot;    # PVM 本地 AI 的 LRM 队列
+adb -s &lt;pvm-serial&gt; shell &quot;ls -l /dev/scmi_nsp*&quot;                # 四颗 NSP 的控制节点
+adb -s &lt;pvm-serial&gt; shell &quot;journalctl --since 'HH:MM' | grep -E 'FRPC|glink|nsp'&quot;
+</code></pre>
+<h3 id="55-ai-stack-可靠性设计原则">5.5 AI Stack 可靠性设计原则</h3>
+<ul>
+<li><strong>明确资源归属</strong>：model、graph、QNN context、FastRPC domain 和 PD 的创建者同时负责销毁；跨线程或跨进程共享时必须定义所有权和释放顺序。</li>
+<li><strong>有界等待</strong>：graph execute、context teardown、domain deinit 和远端 completion 都应有 deadline、超时状态和上报路径，避免上层只能无限等待。</li>
+<li><strong>按 NSP 隔离</strong>：为每颗 NSP 维护独立的健康状态、并发配额和熔断状态。某条 FastRPC domain 异常时，停止向其提交新任务，并按业务等级切换到其他 NSP 或 CPU/GPU 后端。</li>
+<li><strong>统一资源调度</strong>：GVM AI 与 PVM 本地 AI 最终共享 NSP、GLink 和电源预算；模型放置、优先级和带宽不能只由单个应用决定，应由平台资源策略统一协调。</li>
+<li><strong>分层恢复</strong>：恢复动作从 graph/context 重建、PD/domain reset、GLink endpoint 重建到虚拟机或整机恢复逐级升级，并明确每一级对其他 AI 业务的影响。</li>
+<li><strong>端到端可观测性</strong>：至少记录 graph/context 标识、目标 NSP、invoke 开始/完成、vhost-user context、PD/domain 和 GLink 子系统，使一次请求能够跨 GVM、PVM 和 DSP 关联。</li>
+</ul>
+<h2 id="6-关键组件速查表">6. 关键组件速查表</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>位置</th>
+<th>角色</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>qnnx（QNN 执行引擎）</td>
+<td>GVM <code>/vendor/bin/qnn</code> + <code>/vendor/lib64/libQnnHtp*</code></td>
+<td>模型执行、HTP 后端调度</td>
+</tr>
+<tr>
+<td>libcdsprpc.so</td>
+<td>GVM <code>/vendor/lib64/</code>、PVM <code>/usr/lib/</code></td>
+<td>FastRPC 客户端（invoke/signal/notif）</td>
+</tr>
+<tr>
+<td>hfastrpc 驱动</td>
+<td>GVM 内核（platform + misc，virtio9）</td>
+<td>FastRPC 虚拟设备驱动</td>
+</tr>
+<tr>
+<td>vhost-user-frpc</td>
+<td>PVM <code>/usr/bin/</code></td>
+<td>FastRPC vhost-user 后端（domain/context 生命周期）</td>
+</tr>
+<tr>
+<td>fastrpc-rm</td>
+<td>PVM <code>/usr/bin/</code></td>
+<td>FastRPC 资源管理（PD/上下文）</td>
+</tr>
+<tr>
+<td>glink_service_lrm</td>
+<td>PVM <code>/usr/bin/</code></td>
+<td>GLink 传输（7 个 DSP 子系统）</td>
+</tr>
+<tr>
+<td>umd_glink / sail-mailbox</td>
+<td>PVM 内核</td>
+<td>GLink 与 SAIL 邮箱中断</td>
+</tr>
+<tr>
+<td>umd_nsp_drv / scmi_nsp0~3</td>
+<td>PVM 内核 + <code>/dev</code></td>
+<td>NPU 驱动与 SCMI 电源/配置</td>
+</tr>
+<tr>
+<td>qcrosvm</td>
+<td>PVM <code>/usr/bin/</code></td>
+<td>Hypervisor（vhost-user-frpc / glinkpassthrough / hab / scmi）</td>
+</tr>
+</tbody>
+</table></div>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

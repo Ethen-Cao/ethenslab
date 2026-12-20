@@ -1,0 +1,77 @@
+@startuml
+!theme plain
+
+hide stereotype
+hide footbox
+
+title Android Widevine HDCP 级别获取全链路时序图
+
+participant "诊断 App\n(DRM Info)" as App <<ext>>
+
+box "Android 框架层 (Java & Native)"
+participant "MediaDrm\n(Java API)" as MediaDrmJava
+participant "android_media_MediaDrm\n(JNI Bridge)" as MediaDrmJNI
+participant "libmediadrm.so\n(Native C++)" as MediaDrmNative
+end box
+
+box "HAL 接口与 Widevine CDM"
+participant "WVDrmPlugin\n(DRM HAL Service)" as WVDrmPlugin
+participant "CdmEngine\n(libwvdrmengine.so)" as CdmEngine
+participant "CryptoSession\n(CDM Core Session)" as CryptoSession
+end box
+
+box "安全硬件与 TEE"
+participant "liboemcrypto.so\n(OEMCrypto Adapter)" as OEMCrypto
+participant "TrustZone / QSEE\n(widevine.mbn)" as TrustZone <<ext>>
+end box
+
+autonumber "[00]"
+App -> MediaDrmJava : getPropertyString("hdcpLevel") / getConnectedHdcpLevel()
+activate MediaDrmJava
+
+MediaDrmJava -> MediaDrmJNI : native_getConnectedHdcpLevel()
+activate MediaDrmJNI
+
+MediaDrmJNI -> MediaDrmNative : getConnectedHdcpLevel(&connectedLevel)
+activate MediaDrmNative
+
+MediaDrmNative -> WVDrmPlugin : getHdcpLevels_1_2() [HIDL / AIDL IPC]
+activate WVDrmPlugin
+
+WVDrmPlugin -> CdmEngine : QueryStatus(QUERY_KEY_CURRENT_HDCP_LEVEL)
+activate CdmEngine
+
+CdmEngine -> CryptoSession : GetHdcpCapabilities(&current, &max)
+activate CryptoSession
+
+CryptoSession -> OEMCrypto : OEMCrypto_GetHDCPCapability(&current, &max)
+activate OEMCrypto
+
+OEMCrypto -> TrustZone : SMC 调用陷入安全世界 (QSEECom IPC)
+activate TrustZone
+TrustZone --> OEMCrypto : 返回当前物理显示拓扑等级
+deactivate TrustZone
+
+OEMCrypto --> CryptoSession : OEMCrypto_SUCCESS (返回枚举 current = HDCP_V2_3)
+deactivate OEMCrypto
+
+CryptoSession --> CdmEngine : CdmResponseType::NO_ERROR
+deactivate CryptoSession
+
+CdmEngine -> CdmEngine : MapHdcpVersion(current) -> "HDCP-2.3"
+CdmEngine --> WVDrmPlugin : 返回字符串 "HDCP-2.3"
+deactivate CdmEngine
+
+WVDrmPlugin -> WVDrmPlugin : mapHdcpLevel_1_2("HDCP-2.3")
+WVDrmPlugin --> MediaDrmNative : 返回 Status::OK, HdcpLevel_V1_2::HDCP_V2_3
+deactivate WVDrmPlugin
+
+MediaDrmNative --> MediaDrmJNI : 状态码映射
+deactivate MediaDrmNative
+
+MediaDrmJNI --> MediaDrmJava : 返回整数常量 HDCP_V2_3 (6) / 字符串 "HDCP-2.3"
+deactivate MediaDrmJNI
+
+MediaDrmJava --> App : 界面呈现 Current HDCP Level: HDCP 2.3
+deactivate MediaDrmJava
+@enduml

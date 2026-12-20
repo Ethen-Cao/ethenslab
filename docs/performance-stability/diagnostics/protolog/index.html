@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android ProtoLog 结构化日志机制 · 智能座舱工程知识库</title>
+<meta name="description" content="梳理高频日志从定义、编码到读取的流程，说明系统开发中如何配置和扩展日志分组。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/diagnostics/protolog/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details" open>
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/native-crash-process/">Android 原生崩溃处理与现场采集</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/protolog/" aria-current="page">Android ProtoLog 结构化日志机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/pvm-panic-boot-firmware-minidump-rawdump/">SA8797 PVM panic 后的 Minidump 与 rawdump 流程</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-android-rawdump/">QNX 与 Android 的 Rawdump 采集和存储</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-openwfd-oem-secure-port-analysis/">SA8295P OpenWFD 安全视频输出拦截排查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-ram-dump-analysis/">QNX RAM Dump 实战：现场获取、离线解析与 ASINFO 崩溃分析</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/vmm-ramdump-service/">VMM Ramdump 服务与 GVM 转储归档</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details">
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/monitoring/#kb-hub-children"
+       aria-label="查看运行监控全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details">
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/performance/#kb-hub-children"
+       aria-label="查看性能分析全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details">
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-简介protolog-是什么">1. 简介：ProtoLog 是什么？</a>
+</li>
+<li>
+  <a href="#2-架构与工作机制">2. 架构与工作机制</a>
+  <ul><li>
+  <a href="#工作流程详解">工作流程详解</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-使用场景">3. 使用场景</a>
+</li>
+<li>
+  <a href="#4-扩展rom-开发者如何自定义-protolog">4. 扩展：ROM 开发者如何自定义 ProtoLog</a>
+  <ul><li>
+  <a href="#步骤-1定义新的-protolog-group">步骤 1：定义新的 ProtoLog Group</a>
+</li>
+<li>
+  <a href="#步骤-2在构建系统-androidbp-中集成">步骤 2：在构建系统 (Android.bp) 中集成</a>
+</li>
+<li>
+  <a href="#步骤-3在代码中使用新的日志组">步骤 3：在代码中使用新的日志组</a>
+</li>
+<li>
+  <a href="#步骤-4在设备上控制和查看日志">步骤 4：在设备上控制和查看日志</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#系统-protolog">系统 ProtoLog</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/diagnostics/protolog/">Android ProtoLog 结构化日志机制</a>
+      </nav>
+
+      <h1 id="android-protolog-结构化日志机制" class="doc-title">Android ProtoLog 结构化日志机制</h1>
+        <p class="doc-lead">梳理高频日志从定义、编码到读取的流程，说明系统开发中如何配置和扩展日志分组。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">诊断方法</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-08-28</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>在 Android 系统开发和性能优化中，日志记录是一个不可或缺的工具。然而，传统的字符串日志（如 Log.d, Log.e）在高频或性能敏感的场景下会带来显著的开销。为了解决这个问题，Android 团队引入了一套名为 <strong>ProtoLog</strong> 的高性能日志系统。本文将深入探讨 ProtoLog 的设计理念、工作机制、使用场景以及如何为 ROM 开发进行扩展。</p>
+<h2 id="1-简介protolog-是什么"><strong>1. 简介：ProtoLog 是什么？</strong></h2>
+<p><strong>ProtoLog</strong> 是一套高性能、低开销的日志记录框架，深度集成在 Android 开源项目 (AOSP) 中。它的核心思想是将日志记录对运行时性能的影响降到最低。</p>
+<p>与传统的 android.util.Log 不同，ProtoLog <strong>不会在设备运行时处理和拼接日志字符串</strong>。相反，它通过一个精巧的<strong>编译时转换</strong>机制，将日志调用替换为写入紧凑二进制数据的指令。这使得即使在生产环境中开启大量日志，也不会对设备性能造成明显影响。</p>
+<p><strong>核心优势：</strong></p>
+<ul>
+<li><strong>极致性能</strong>：避免了运行时的字符串操作、格式化和内存分配，CPU 和内存开销极低。</li>
+<li><strong>二进制格式</strong>：日志以高效的 Protocol Buffers (Protobuf) 格式写入流中，体积小，便于机器解析。</li>
+<li><strong>编译时处理</strong>：大部分工作（如解析格式化字符串）在编译代码时完成，而非在设备上。</li>
+<li><strong>动态控制</strong>：可以通过 adb 命令动态开启或关闭不同的日志组，无需重新编译或重启设备。</li>
+</ul>
+<h2 id="2-架构与工作机制"><strong>2. 架构与工作机制</strong></h2>
+<p>ProtoLog 的魔力在于其独特的编译时处理流程。它主要由以下几个部分组成：</p>
+<ul>
+<li><strong>ProtoLog API</strong>：供开发者调用的日志接口，如 ProtoLog.d(GROUP, &quot;format string %d&quot;, value)。</li>
+<li><strong>Javac 编译器插件</strong>：这是 ProtoLog 的核心。在 Java 代码编译期间，该插件会扫描所有 ProtoLog API 调用。</li>
+<li><strong>二进制日志流</strong>：设备上实际记录的数据格式，它不包含原始的字符串，并被写入一个专用的 protolog 日志缓冲区。</li>
+<li><strong>Viewer (查看器) 工具</strong>：用于将设备上捕获的二进制日志流转换回人类可读的文本格式。</li>
+</ul>
+<h3 id="工作流程详解"><strong>工作流程详解</strong></h3>
+<p>以下示例追踪一条日志的处理流程。</p>
+<ol>
+<li>
+<p>编写代码<br />
+开发者在代码中写入一条 ProtoLog 日志：</p>
+<pre><code class="language-java">import com.android.server.wm.ProtoLogGroup;  
+import com.android.internal.protolog.common.ProtoLog;
+
+// ...  
+ProtoLog.v(ProtoLogGroup.WM_DEBUG_ORIENTATION, &quot;Setting orientation to %d&quot;, newOrientation);
+</code></pre>
+</li>
+<li>
+<p>编译时转换 (关键步骤)<br />
+当编译器（Javac）处理这段代码时，ProtoLog 的编译器插件会执行以下操作：</p>
+<ul>
+<li>
+<p><strong>提取格式化字符串</strong>：插件找到 &quot;Setting orientation to %d&quot; 这个字符串。</p>
+</li>
+<li>
+<p><strong>生成唯一哈希 ID</strong>：为这个字符串计算一个稳定且唯一的哈希值（例如 0x1A2B3C4D）。</p>
+</li>
+<li>
+<p><strong>代码替换</strong>：插件将原始的 ProtoLog.v(...) 调用替换为一个高度优化的内部调用。替换后的代码大致等效于：<br />
+// 伪代码，实际实现更复杂</p>
+<pre><code class="language-java">if (ProtoLogImpl.isEnabled(ProtoLogGroup.WM_DEBUG_ORIENTATION)) {  
+    ProtoLogImpl.log(LogLevel.VERBOSE, 0x1A2B3C4D, newOrientation);  
+}
+</code></pre>
+<p>注意，原始的字符串已经消失了，只剩下<strong>哈希 ID</strong> 和<strong>参数</strong> (newOrientation)。</p>
+</li>
+</ul>
+</li>
+<li>
+<p>生成 Viewer 映射文件<br />
+在编译过程中，插件还会将所有提取出的 “哈希 ID -&gt; 格式化字符串” 的映射关系记录到一个 JSON 格式的配置文件中。这个文件是后续解码日志的关键。</p>
+</li>
+<li>
+<p>设备上运行<br />
+当设备上的代码执行到被替换后的日志点时：</p>
+<ul>
+<li>它首先检查 <strong>WM_DEBUG_ORIENTATION</strong> 这个日志组是否被启用。</li>
+<li>如果已启用，它会将日志级别、哈希 ID (0x1A2B3C4D) 和参数 (newOrientation 的值) 以紧凑的二进制格式写入专用的 protolog 日志缓冲区。整个过程不涉及任何字符串操作。</li>
+<li>如果未启用，这个 if 判断会直接跳过，几乎没有性能开销。</li>
+</ul>
+</li>
+<li>
+<p>日志解码与查看<br />
+当开发者抓取日志时，看到的是二进制原始数据，无法直接阅读。此时，需要使用专门的工具（如 AOSP 中的 protologtool 脚本），并提供第 3 步生成的映射文件，才能将二进制日志解码成可读的文本：</p>
+<pre><code class="language-txt"># 二进制流中的片段: [VERBOSE, 0x1A2B3C4D, 1]  
+# 解码工具 + 映射文件 -&gt;  
+# 输出: V WM_DEBUG_ORIENTATION: Setting orientation to 1
+</code></pre>
+</li>
+</ol>
+<p>这个流程巧妙地将最耗费性能的字符串处理工作从设备运行时转移到了开发者的编译机上，从而实现了其高性能的目标。</p>
+<h2 id="3-使用场景"><strong>3. 使用场景</strong></h2>
+<p>由于其设计特点，ProtoLog 特别适用于以下场景：</p>
+<ul>
+<li><strong>性能关键路径</strong>：在 Android Framework 的核心组件中，如 WindowManager、ActivityManagerService、SystemUI 等，这些代码对性能极其敏感，使用 ProtoLog 可以添加详细日志而不影响流畅度。</li>
+<li><strong>高频事件监控</strong>：当需要记录频繁触发的事件时（例如，触摸事件处理、网络包收发、传感器数据更新），传统日志会迅速刷屏并拖慢系统，而 ProtoLog 则可以轻松应对。</li>
+<li><strong>在 Release 版本中保留调试信息</strong>：开发者可以在代码中保留大量的 ProtoLog 日志。在发布给用户的版本中，这些日志默认是关闭的，开销为零。当需要诊断特定问题时，可以通过 adb 命令远程开启相关日志组来收集信息，极大地提升了问题排查的效率。</li>
+<li><strong>系统健康与行为分析</strong>：通过在系统各处埋点，可以安全地收集大量结构化数据，用于后续的自动化分析和性能回归测试。</li>
+</ul>
+<h2 id="4-扩展rom-开发者如何自定义-protolog"><strong>4. 扩展：ROM 开发者如何自定义 ProtoLog</strong></h2>
+<p>对于 ROM 开发者或设备制造商，可以定义自己的 ProtoLog 日志组，并将其集成到系统代码中。</p>
+<h3 id="步骤-1定义新的-protolog-group"><strong>步骤 1：定义新的 ProtoLog Group</strong></h3>
+<p>先创建一个类定义日志组。每个组由一个布尔标志和一个标签（Tag）组成。</p>
+<pre><code class="language-java">// file: packages/services/MyCustomService/src/com/android/server/mycustom/MyProtoLogGroup.java
+
+package com.android.server.mycustom;
+
+import com.android.internal.protolog.common.ProtoLog;
+
+public enum MyProtoLogGroup implements ProtoLog.LogGroup {  
+    // 定义一个名为 MY_CUSTOM_SERVICE_DEBUG 的日志组  
+    MY_CUSTOM_SERVICE_DEBUG(true, &quot;MyCustomSvc&quot;, ProtoLog.LogLevel.DEBUG);
+
+    private final boolean mEnabled;  
+    private final String mTag;  
+    private final ProtoLog.LogLevel mLogLevel;
+
+    MyProtoLogGroup(boolean enabled, String tag, ProtoLog.LogLevel level) {  
+        this.mEnabled = enabled;  
+        this.mTag = tag;  
+        this.mLogLevel = level;  
+    }
+
+    @Override  
+    public boolean isEnabled() {  
+        // isEnabled() 的返回值会被编译时插件优化  
+        return mEnabled;  
+    }
+
+    @Override  
+    public String getTag() {  
+        return mTag;  
+    }  
+}
+</code></pre>
+<h3 id="步骤-2在构建系统-androidbp-中集成"><strong>步骤 2：在构建系统 (Android.bp) 中集成</strong></h3>
+<p>接下来，需要修改模块的 Android.bp 文件，通过 Soong 插件机制启用 ProtoLog。</p>
+<pre><code class="language-txt">// file: packages/services/MyCustomService/Android.bp
+
+java_library {  
+    name: &quot;my-custom-service-lib&quot;,  
+    srcs: [&quot;src/**/*.java&quot;],
+
+    // ... 其他依赖
+
+    // 1. 通过 Soong 插件机制启用 ProtoLog 编译器插件  
+    plugins: [&quot;protolog-plugin&quot;],
+
+    // 2. 指定 Viewer 映射文件的输出路径  
+    protolog: {  
+        output: &quot;my-custom-service-protolog.json&quot;,  
+    },
+
+    // 3. 告知插件在哪里可以找到你的日志组定义  
+    //   这通常是包含 MyProtoLogGroup.java 的模块本身  
+    static_libs: [  
+        &quot;my-custom-service-lib-protolog-groups&quot;,  
+    ],  
+}
+
+// 4. 单独定义一个包含 ProtoLog Group 定义的库  
+java_library {  
+    name: &quot;my-custom-service-lib-protolog-groups&quot;,  
+    srcs: [&quot;src/com/android/server/mycustom/MyProtoLogGroup.java&quot;],  
+}
+</code></pre>
+<h3 id="步骤-3在代码中使用新的日志组"><strong>步骤 3：在代码中使用新的日志组</strong></h3>
+<p>服务代码可以直接使用新定义的日志组。</p>
+<pre><code class="language-java">import static com.android.server.mycustom.MyProtoLogGroup.MY\_CUSTOM\_SERVICE\_DEBUG;  
+import com.android.internal.protolog.common.ProtoLog;
+
+public class MyCustomService {  
+    void doSomething() {  
+        ProtoLog.d(MY_CUSTOM_SERVICE_DEBUG, &quot;Doing something important with value %d.&quot;, 42);  
+    }  
+}
+</code></pre>
+<h3 id="步骤-4在设备上控制和查看日志"><strong>步骤 4：在设备上控制和查看日志</strong></h3>
+<p>编译并刷写系统后，你可以通过 adb shell 来控制日志的开关。</p>
+<pre><code class="language-shell"># 方法一：通过 setprop 启用你的日志组 (Tag 是你在枚举中定义的 &quot;MyCustomSvc&quot;)  
+$ adb shell setprop persist.log.tag.MyCustomSvc DEBUG
+
+# 禁用  
+$ adb shell setprop persist.log.tag.MyCustomSvc &quot;&quot;
+
+# 注意：不同 Android 版本可能存在其他控制方式，例如通过 settings 命令。  
+# 请参考您所使用的 AOSP 版本的具体文档。
+
+# 查看日志 (必须指定 protolog 缓冲区)  
+# 1. 从编译输出目录 (out/...) 中找到 my-custom-service-protolog.json  
+# 2. 运行解码脚本  
+$ adb logcat -b protolog | path/to/aosp/protologtool --viewer-conf my-custom-service-protolog.json
+</code></pre>
+<p>通过以上步骤，ROM 开发者就可以将 ProtoLog 的强大能力无缝集成到自己的定制化模块中，实现高效、可控的日志记录。</p>
+<h2 id="系统-protolog">系统 ProtoLog</h2>
+<ol>
+<li>
+<p>打开 WindowManagerService 的ProtoLog:</p>
+<ul>
+<li>查看可以打开的ProtoGroup：
+frameworks/base/core/java/com/android/internal/protolog/ProtoLogGroup.java</li>
+<li>运行命令： adb shell cmd window logging enable-text XXX</li>
+<li>adb logcat</li>
+</ul>
+</li>
+</ol>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

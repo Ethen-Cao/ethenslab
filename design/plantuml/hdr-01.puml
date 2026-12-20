@@ -1,0 +1,47 @@
+@startuml
+!theme plain
+
+title Android 16 混合 HDR/SDR 渲染流程
+
+participant "应用层 (App)" as App
+participant "SurfaceFlinger\n(合成器)" as SF
+participant "Hardware Composer\n(HWC)" as HWC
+participant "Display Panel\n(屏幕驱动)" as Panel
+
+box "内容源"
+    participant "Video Player\n(HDR Layer)" as HDR_Layer
+    participant "System UI\n(SDR Layer)" as SDR_Layer
+end box
+
+activate App
+App -> HDR_Layer: 解码 HDR10/HLG 视频流
+App -> SDR_Layer: 绘制标准 UI (导航/按钮)
+deactivate App
+
+group SurfaceFlinger 合成阶段
+    HDR_Layer -> SF: 提交 Buffer (Dataspace: BT2020_PQ)
+    SDR_Layer -> SF: 提交 Buffer (Dataspace: sRGB)
+
+    note right of SF
+      Android 16 关键特性:
+      SDR Dimming / Boosting
+      根据当前屏幕亮度目标，
+      调整 SDR 层亮度，
+      使其不随 HDR 高光而过曝
+    end note
+
+    SF -> SF: 色调映射 (Tone Mapping)\n统一转换到显示色彩空间
+end
+
+group 硬件合成与显示
+    SF -> HWC: 传递图层信息 &\n元数据 (Metadata)
+    HWC -> Panel: 发送最终像素流
+
+    note right of Panel
+      屏幕根据元数据
+      分区控光 (Local Dimming)
+      视频区域: 激发 1000nits
+      UI 区域: 保持 200nits
+    end note
+end
+@enduml

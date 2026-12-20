@@ -1,0 +1,23 @@
+flowchart TD
+    subgraph 阶段一 各分区源码到 CIL 文件的独立编译
+        direction LR
+        TE("各个目录下的 .te 文件\n(如 vendor/*.te)") --> M4{"m4 宏预处理器\n(展开 M4 基础宏和变量)"}
+        M4 --> CONF("policy.conf\n(合并后的纯文本策略)")
+        CONF --> CP{"checkpolicy -C\n(语法检查并转为 CIL 格式)"}
+        CP --> CIL("生成对应分区的 .cil 文件\n(如 vendor_sepolicy.cil)")
+    end
+
+    subgraph 阶段二 合并生成 precompiled_sepolicy 宿主机打包时
+        direction LR
+        A[plat_sepolicy.cil] --> SECILC{"secilc 编译器\n(联合编译所有 CIL)"}
+        B[system_ext_sepolicy.cil] --> SECILC
+        C[product_sepolicy.cil] --> SECILC
+        D[vendor_sepolicy.cil] --> SECILC
+        E[odm_sepolicy.cil] --> SECILC
+        
+        SECILC --> OUT["precompiled_sepolicy\n(存放在 Vendor/ODM 的二进制缓存)"]
+        SECILC -.-> HASH["*.sha256\n各分区策略的哈希校验文件"]
+    end
+    
+    CIL -.-> D
+    CIL -.->|其他分区类似| A

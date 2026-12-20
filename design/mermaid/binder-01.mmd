@@ -1,0 +1,35 @@
+flowchart TB
+    classDef java fill:#e8f4fd,stroke:#3b82f6,stroke-width:1px,color:#1e3a8a;
+    classDef jni fill:#ede9fe,stroke:#7c3aed,stroke-width:1px,color:#4c1d95;
+    classDef native fill:#fef3c7,stroke:#d97706,stroke-width:1px,color:#78350f;
+    classDef kernel fill:#dcfce7,stroke:#16a34a,stroke-width:1px,color:#14532d;
+    classDef sm fill:#fee2e2,stroke:#dc2626,stroke-width:1px,color:#7f1d1d;
+
+    subgraph ClientProc ["Client 进程（App / Native 客户端）"]
+        C_Java["Java 层<br/>ServiceManager / BinderProxy / Parcel"]:::java
+        C_JNI["JNI 桥接层 (android_util_Binder.cpp)<br/>BinderProxyNativeData / signalExceptionForError"]:::jni
+        C_Native["Native libbinder<br/>BpBinder / BackendUnifiedServiceManager<br/>ProcessState / IPCThreadState / Parcel"]:::native
+        C_Java --> C_JNI --> C_Native
+    end
+
+    subgraph ServerProc ["Server 进程（system_server / 系统服务）"]
+        S_Java["Java 层<br/>Binder / Stub.onTransact / Parcel"]:::java
+        S_JNI["JNI 桥接层 (android_util_Binder.cpp)<br/>JavaBBinderHolder / JavaBBinder"]:::jni
+        S_Native["Native libbinder<br/>BBinder / PoolThread<br/>ProcessState / IPCThreadState / Parcel"]:::native
+        S_Native --> S_JNI --> S_Java
+    end
+
+    subgraph SMProc ["servicemanager 进程 (Handle 0)"]
+        SM["ServiceManager (C++ 单线程 Looper)<br/>mNameToService / Access SELinux / IClientCallback"]:::sm
+    end
+
+    subgraph Kernel ["Linux 6.12 内核空间 (drivers/android/)"]
+        K_FS["binderfs (/dev/binderfs/*)<br/>binder / hwbinder / vndbinder / features / binder_logs"]:::kernel
+        K_CORE["binder.c<br/>binder_proc / binder_node / binder_ref<br/>transaction_stack / proc->todo / node->async_todo"]:::kernel
+        K_ALLOC["binder_alloc.c<br/>按需物理页映射 / kmap_local 一次拷贝<br/>free_async_space 配额 / LRU Shrinker"]:::kernel
+        K_FS --> K_CORE --> K_ALLOC
+    end
+
+    C_Native <-->|"ioctl(BINDER_WRITE_READ)<br/>BC_TRANSACTION / BR_REPLY"| K_CORE
+    K_CORE <-->|"ioctl(BINDER_WRITE_READ)<br/>BR_TRANSACTION / BC_REPLY / BC_FREE_BUFFER"| S_Native
+    SM <-->|"BINDER_SET_CONTEXT_MGR_EXT<br/>setupPolling + epoll"| K_CORE

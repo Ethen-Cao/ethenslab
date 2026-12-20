@@ -1,0 +1,46 @@
+sequenceDiagram
+    participant PMS as PackageManagerService
+    participant ADH as AppDataHelper
+    participant Installer as Installer
+    participant installd as installd (Native)
+
+    Note over PMS: 所有包扫描完成后
+
+    PMS->>ADH: fixAppsDataOnBoot()
+    ADH->>ADH: reconcileAppsDataLI(UUID_PRIVATE_INTERNAL<br>USER_SYSTEM storageFlags migrateAppData=true)
+
+    rect rgb(255, 248, 240)
+        Note over ADH,installd: Step A 校验现有数据目录
+        ADH->>ADH: listFilesOrEmpty(ceDir)<br>遍历 /data/user/0/ 下所有目录
+        Note over ADH: 找到 /data/user/0/com.app.a/<br>owner UID 1000
+
+        ADH->>ADH: assertPackageStorageValid com.app.a userId
+        Note over ADH: 新 PackageSetting 存在 ✓<br>volumeUuid 匹配 ✓<br>isInstalled true ✓<br>校验通过 数据目录暂时保留
+    end
+
+    rect rgb(240, 248, 255)
+        Note over ADH,installd: Step B 用新 UID 准备数据目录
+        ADH->>ADH: prepareAppDataLeaf(pkg<br>previousAppId=INVALID_UID userId flags)
+        Note over ADH: appId = UserHandle.getAppId(pkg.getUid())<br>等于 10123
+
+        ADH->>Installer: buildCreateAppDataArgs(volumeUuid<br>com.app.a userId flags appId=10123)
+        Note over Installer: Installer.java:275-276<br>args.previousAppId = 0 硬编码<br>禁用数据迁移 b/221088088
+        Installer->>installd: create_app_data(args previousAppId=0)
+
+        Note over installd: 目录已存在 owner=1000<br>新请求 uid=10123<br>previousAppId=0 无有效旧 UID 提示<br>fs_prepare_dir_strict UID 校验失败
+        installd-->>Installer: 返回错误
+        Installer-->>ADH: 抛出异常 e
+
+        Note over ADH: Failed to create app data<br>but trying to recover
+        ADH->>ADH: destroyAppDataLeafLIF(pkg userId flags)
+        ADH->>Installer: destroyAppData()
+        Installer->>installd: destroy_app_data()
+        Note over installd: 删除 /data/user/0/com.app.a/<br>及 /data/user_de/0/com.app.a/<br>数据丢失
+        installd-->>Installer: 返回成功
+
+        ADH->>Installer: createAppData(args) 重试
+        Installer->>installd: create_app_data(args)
+        Note over installd: 创建空目录 owner=10123
+        installd-->>Installer: 返回成功
+        Installer-->>ADH: 恢复完成 数据已空
+    end

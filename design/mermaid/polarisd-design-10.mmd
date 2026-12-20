@@ -1,0 +1,26 @@
+sequenceDiagram
+    participant SRC as 事件来源
+    participant EQ as EventQueue
+    participant EP as EventProcessor
+    participant P as IEventPolicy
+    participant AE as AsyncExecutor
+    participant ES as EventStore (SQLite)
+
+    SRC->>EQ: put(event)
+    EQ->>EP: take()
+    EP->>P: evaluate(event)
+
+    alt PASS_THROUGH
+        P-->>EP: PASS_THROUGH
+        EP->>ES: insert(event)
+        Note over ES: notifyChange() → CloudUploader + LanServer
+    else ENRICH_THEN_FORWARD
+        P-->>EP: ENRICH_THEN_FORWARD [actions]
+        Note over EP: 挂起事件到 pendingEvents
+        EP->>AE: submit(actions)
+        AE->>AE: dumpsys / logcat ...
+        AE-->>EP: onEnrichResult(eventId, result)
+        Note over EP: 合并原始事件 + 联动结果
+        EP->>ES: insert(enrichedEvent)
+        Note over ES: notifyChange() → CloudUploader + LanServer
+    end

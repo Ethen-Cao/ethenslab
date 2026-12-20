@@ -1,0 +1,810 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android SurfaceFlinger 图层管理与显示合成 · 智能座舱工程知识库</title>
+<meta name="description" content="从创建显示设备和更新图层状态开始，追踪合成策略选择、GPU 渲染与硬件提交的分工。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/graphics/surfaceflinger-composition/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details" open>
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/hdcp-level-and-display-interfaces/">Android HDCP 级别查询与 DSI、DP 显示接口</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/pvm-graphics-stack/">PVM 图形栈架构（SA8797 / Gunyah）</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/qnx-screen-graphics-subsystem/">QNX Screen 图形子系统：对象模型、缓冲区生命周期与显示流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/qualcomm-hdr-pipeline/">高通座舱平台 HDR 链路</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/renderengine/">RenderEngine：SurfaceFlinger 的 GPU 合成流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/surfaceflinger-composition/" aria-current="page">Android SurfaceFlinger 图层管理与显示合成</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/vsync/">Android 16 VSync 信号与显示调度</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-display-创建过程">1. Display 创建过程</a>
+  <ul><li>
+  <a href="#11-核心流程时序解析">1.1 核心流程时序解析</a>
+</li>
+<li>
+  <a href="#12-核心对象构建与状态流转细节">1.2 核心对象构建与状态流转细节</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#2-layer-管理与渲染架构">2. Layer 管理与渲染架构</a>
+  <ul><li>
+  <a href="#21-layer-核心架构类图">2.1 Layer 核心架构类图</a>
+</li>
+<li>
+  <a href="#22-核心组件职责与实现-layer--layerfe--outputlayer">2.2 核心组件职责与实现 (Layer / LayerFE / OutputLayer)</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-display-图像合成流程">3. Display 图像合成流程</a>
+  <ul><li>
+  <a href="#31-数据流与合成路径选择">3.1 数据流与合成路径选择</a>
+</li>
+<li>
+  <a href="#32-完整的合成时序">3.2 完整的合成时序</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-深入-renderenginegpu-合成详解">4. 深入 RenderEngine：GPU 合成详解</a>
+  <ul><li>
+  <a href="#41-renderengine-架构概览">4.1 RenderEngine 架构概览</a>
+</li>
+<li>
+  <a href="#42-物理数据流与内存视图">4.2 物理数据流与内存视图</a>
+</li>
+<li>
+  <a href="#43-逻辑工作流draw-call-视图">4.3 逻辑工作流：Draw Call 视图</a>
+</li>
+<li>
+  <a href="#44-renderengine-异步调用时序">4.4 RenderEngine 异步调用时序</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-scheduler-与-vsync-调度">5. Scheduler 与 VSYNC 调度</a>
+  <ul><li>
+  <a href="#51-scheduler-核心架构">5.1 Scheduler 核心架构</a>
+</li>
+<li>
+  <a href="#52-智能刷新率决策流程">5.2 智能刷新率决策流程</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-hwcomposer-硬件抽象与通信">6. HWComposer 硬件抽象与通信</a>
+  <ul><li>
+  <a href="#61-hwcomposer-架构设计">6.1 HWComposer 架构设计</a>
+</li>
+<li>
+  <a href="#62-命令批处理机制-batching">6.2 命令批处理机制 (Batching)</a>
+</li>
+<li>
+  <a href="#63-hwc-交互时序">6.3 HWC 交互时序</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/graphics/">图形与显示</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/graphics/surfaceflinger-composition/">Android SurfaceFlinger 图层管理与显示合成</a>
+      </nav>
+
+      <h1 id="android-surfaceflinger-图层管理与显示合成" class="doc-title">Android SurfaceFlinger 图层管理与显示合成</h1>
+        <p class="doc-lead">从创建显示设备和更新图层状态开始，追踪合成策略选择、GPU 渲染与硬件提交的分工。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-09-29</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>SurfaceFlinger 是 Android 图形栈的核心系统服务，负责全系统的图形合成与显示管理。本文基于 Android 源码，深入剖析其从 Display 创建、Layer 状态管理、合成策略决策到 RenderEngine 渲染执行及 HWC 提交的完整技术链路。</p>
+<hr />
+<h2 id="1-display-创建过程">1. Display 创建过程</h2>
+<p>在 SurfaceFlinger 中，<code>Display</code> 是物理屏幕（由 HWC 管理）或虚拟屏幕（由系统服务请求创建）的抽象实体。Display 的创建是一个异步且多阶段的过程，涉及内核事件响应、状态机更新及渲染资源的初始化。</p>
+<h3 id="11-核心流程时序解析">1.1 核心流程时序解析</h3>
+<p>下图展示了从触发源（硬件热插拔或服务请求）到 SurfaceFlinger 内部对象初始化的完整调用时序。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-m01.svg" alt="1.1 核心流程时序解析" /><figcaption>图 1　1.1 核心流程时序解析</figcaption></figure>
+<h3 id="12-核心对象构建与状态流转细节">1.2 核心对象构建与状态流转细节</h3>
+<ol>
+<li><strong>事件触发与状态标记</strong>：</li>
+</ol>
+<ul>
+<li><strong>物理屏幕</strong>：<code>HWComposer</code> 收到内核的 Hotplug 事件，回调 <code>onHotplugReceived</code>。SF 将新的 Display 信息添加到 <code>mCurrentState.displays</code> 中，并调用 <code>setTransactionFlags(eDisplayTransactionNeeded)</code>，请求在主线程下一次遍历时处理。</li>
+<li><strong>虚拟屏幕</strong>：<code>DisplayManagerService</code> 通过 Binder 调用 <code>createDisplay</code>，同样更新 <code>mCurrentState</code> 并设置标志位。</li>
+</ul>
+<ol start="2">
+<li><strong>状态提交与差异比对</strong>：</li>
+</ol>
+<ul>
+<li>SF 主线程在 <code>handleMessageTransaction</code> 中调用 <code>processDisplayChangesLocked</code>。</li>
+<li>逻辑核心在于比对 <code>mCurrentState</code>（最新状态）与 <code>mDrawingState</code>（上一帧绘制状态）。若发现 <code>mCurrentState</code> 中存在新的 Display Token，则判定为新增屏幕，调用 <code>processDisplayAdded</code>。</li>
+</ul>
+<ol start="3">
+<li><strong>核心对象构建 (<code>processDisplayAdded</code>)</strong>：</li>
+</ol>
+<ul>
+<li>
+<p><strong>CompositionEngine::Display</strong>：调用 <code>getCompositionEngine().createDisplay</code> 创建合成引擎侧的 Display 抽象，用于管理 OutputLayer 和合成状态。</p>
+</li>
+<li>
+<p><strong>BufferQueue</strong>：创建图形缓冲区队列，用于 SF 的 GPU 合成结果输出。</p>
+</li>
+<li>
+<p><strong>DisplayDevice</strong>：根据屏幕类型创建具体的设备抽象。</p>
+</li>
+<li>
+<p><strong>物理屏幕</strong>：创建 <code>FramebufferSurface</code> 作为 BufferQueue 的消费者，直接对接 HWC。</p>
+</li>
+<li>
+<p><strong>虚拟屏幕</strong>：创建 <code>VirtualDisplaySurface</code>，通常对接媒体编解码器或 WiFi Display。</p>
+</li>
+<li>
+<p><strong>Scheduler 注册</strong>：如果是物理屏幕，将其注册到 Scheduler，以便该屏幕能接收 VSYNC 信号并参与刷新率策略决策。</p>
+</li>
+</ul>
+<hr />
+<h2 id="2-layer-管理与渲染架构">2. Layer 管理与渲染架构</h2>
+<p>Layer 是 SurfaceFlinger 进行图形管理和合成的基本单元。现代 Android 架构中，Layer 的设计强调了状态的隔离与流水线处理。</p>
+<h3 id="21-layer-核心架构类图">2.1 Layer 核心架构类图</h3>
+<p>下图展示了 SurfaceFlinger 核心对象、CompositionEngine 以及硬件层之间的静态关系，明确了 Layer 在不同模块中的形态。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-p01.svg" alt="2.1 Layer 核心架构类图" /><figcaption>图 2　2.1 Layer 核心架构类图</figcaption></figure>
+<h3 id="22-核心组件职责与实现-layer--layerfe--outputlayer">2.2 核心组件职责与实现 (Layer / LayerFE / OutputLayer)</h3>
+<ol>
+<li><strong><code>Layer</code> (SurfaceFlinger)</strong>：</li>
+</ol>
+<ul>
+<li><strong>BufferState 管理</strong>：实现了 BufferStateLayer 模式。通过 <code>setBuffer</code> 接收应用提交的 BufferData，更新 <code>mDrawingState</code>。</li>
+<li><strong>Latch 机制</strong>：在 VSYNC 到达时，<code>latchBufferImpl</code> 将 <code>mDrawingState</code> 中的 Buffer 和属性移动到 <code>mBufferInfo</code>，确立当前帧的显示内容。</li>
+<li><strong>LayerFE 工厂</strong>：负责创建并持有 <code>LayerFE</code> 实例，建立与 CompositionEngine 的连接。</li>
+</ul>
+<ol start="2">
+<li><strong><code>LayerFE</code> (Front End)</strong>：</li>
+</ol>
+<ul>
+<li><strong>快照隔离</strong>：LayerFE 充当 Layer 的快照代理。当 <code>latchBuffer</code> 发生时，Layer 的状态被复制到 LayerFE 的 <code>LayerFECompositionState</code> (<code>mSnapshot</code>) 中。</li>
+<li><strong>并发安全</strong>：CompositionEngine 在合成过程中只读取 LayerFE 的快照数据，从而允许 SF 主线程在不阻塞合成的情况下处理下一帧的 Layer 属性更新。</li>
+</ul>
+<ol start="3">
+<li><strong><code>OutputLayer</code> (CompositionEngine)</strong>：</li>
+</ol>
+<ul>
+<li><strong>Output 关联</strong>：一个 Layer 可能显示在多个屏幕上（如镜像）。<code>OutputLayer</code> 将 <code>LayerFE</code> 的数据映射到具体的 <code>Display</code> 坐标系中，计算裁剪、投影和 Z-Order。</li>
+<li><strong>HWC 桥接</strong>：持有 <code>HWC2::Layer</code> 指针，负责将图层属性写入硬件合成器。</li>
+</ul>
+<hr />
+<h2 id="3-display-图像合成流程">3. Display 图像合成流程</h2>
+<p>图像合成是将所有 OutputLayer 的内容按照 Z-Order 叠加并输出到显示缓冲区的过程。该过程是一个由 VSYNC 驱动的闭环。</p>
+<h3 id="31-数据流与合成路径选择">3.1 数据流与合成路径选择</h3>
+<p>下图展示应用 Buffer 经 SurfaceFlinger 接收、锁定并按 Display 组织后，通过 CLIENT 或 DEVICE 路径提交给 HWC 的过程。同一帧可以同时包含两种合成方式。</p>
+<p><img src="/ethenslab/assets/images/surfaceflinger_composition_paths.png" alt="SurfaceFlinger Buffer Submission &amp; Composition" /></p>
+<p><a href="/ethenslab/assets/images/surfaceflinger_composition_paths.png">查看原图</a> · <a href="/ethenslab/assets/images/surfaceflinger_composition_paths.drawio">下载可编辑 draw.io 文件</a></p>
+<p>SurfaceFlinger 是 Native 层的进程。<code>Layer</code> 保存当前锁定的 Buffer 状态，<code>OutputLayer</code> 通过 <code>LayerFE</code> 引用图层的合成状态，表示该图层在某个 Display 上的输出状态；它同时参与 CLIENT 和 DEVICE 路径。<code>Display / Output</code> 组织这些输出图层，并与 HWC 协商合成方式。</p>
+<p><strong>路径 A：GPU 合成（Client Composition）</strong></p>
+<ul>
+<li><strong>选择条件</strong>：经合成策略和 HWC 能力校验，需要由客户端合成的图层，例如硬件不支持的效果或超出硬件合成能力的图层。</li>
+<li><strong>输入与处理</strong>：<code>Output</code> 根据图层状态生成绘制请求，由 <code>RenderEngine</code> 读取各 Layer 的 Buffer，完成 GPU 合成。</li>
+<li><strong>目标 Buffer</strong>：<code>RenderSurface</code> 从输出队列获取目标 <code>GraphicBuffer</code>，<code>RenderEngine</code> 将合成结果写入该 Buffer。</li>
+<li><strong>提交链</strong>：<code>RenderSurface</code> 经 <code>ANativeWindow / IGBP</code> 将目标 Buffer 入队，并通过 <code>DisplaySurface::advanceFrame()</code> 推进显示。<code>FramebufferSurface</code> 从 <code>IGBC</code> 获取该 Buffer 及 fence，再经 <code>HWComposer</code> 将它作为 <strong>ClientTarget</strong> 提交给 HWC。</li>
+</ul>
+<p><strong>路径 B：硬件合成（Device Composition）</strong></p>
+<ul>
+<li><strong>选择条件</strong>：经 HWC 校验，图层可由显示硬件直接合成。</li>
+<li><strong>提交链</strong>：<code>OutputLayer::writeStateToHWC()</code> 将原始 Layer Buffer 的句柄及裁切、位置、混合等状态提交给 HWC 客户端接口；图中将这组接口收拢在 <code>HWComposer</code> 抽象块中。</li>
+<li><strong>输出</strong>：这些图层不经过 <code>RenderEngine</code>，也不生成 GPU 合成的中间目标 Buffer。显示硬件读取原始图层 Buffer，并与 ClientTarget（若有）一起完成最终合成与扫描输出。</li>
+</ul>
+<p>图中的绿色连线表示图像数据读写，蓝色连线表示调用、IPC 或 Buffer 句柄传递，虚实线的具体含义见图例。<code>GraphicBuffer</code> 表示像素存储；<code>BufferQueue</code> 管理 Buffer 槽位、句柄与同步 fence，入队和出队不表示复制像素数据。</p>
+<h3 id="32-完整的合成时序">3.2 完整的合成时序</h3>
+<p>本时序图展示了 Android 图形系统从 VSYNC 信号触发到最终画面上屏的完整生命周期。它精确描绘了 SurfaceFlinger、CompositionEngine 与 Hardware Composer (HWC) 之间的交互细节，涵盖了调度、数据锁定、策略决策、执行合成以及最终提交四个核心阶段。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-p02.svg" alt="3.2 完整的合成时序" /><figcaption>图 3　3.2 完整的合成时序</figcaption></figure>
+<h4 id="phase-1-调度与锁定-scheduling--latching">Phase 1: 调度与锁定 (Scheduling &amp; Latching)</h4>
+<p>这是合成周期的起点，目的是冻结当前帧的数据状态，确保合成过程的一致性。</p>
+<ol>
+<li><strong>VSYNC 触发</strong>: <code>MessageQueue</code> 收到 VSYNC 信号，调用 <code>onMessageInvalidate()</code> 唤醒 SurfaceFlinger 主线程。</li>
+<li><strong>处理事务</strong>: 主线程处理 WindowManager 发来的层级更新和属性变更。</li>
+<li><strong>锁定 Buffer (Latching)</strong>:
+<ul>
+<li>SF 遍历所有 Layer，调用 <code>latchBuffer()</code> 锁定应用最新提交的 Buffer。</li>
+<li><strong>关键动作</strong>: 调用 <code>LayerFE::updateSnapshot()</code>。这会将 Layer 当前的属性（几何、Buffer句柄等）复制到 <code>LayerFE</code> 中。后续的合成操作仅读取 LayerFE 的快照，从而允许 SF 主线程在合成进行的同时处理下一帧的逻辑（实现了无锁并发）。</li>
+</ul>
+</li>
+</ol>
+<h4 id="phase-2-进入合成入口-composite-entry">Phase 2: 进入合成入口 (Composite Entry)</h4>
+<p>此阶段负责准备合成所需的数据结构。</p>
+<ul>
+<li><strong>参数打包</strong>: <code>SurfaceFlinger::composite</code> 将所有的 LayerFE 快照移动到 <code>CompositionRefreshArgs</code> 对象中。</li>
+<li><strong>预处理</strong>: 触发 <code>onPreComposition</code>，更新图层的可信呈现（TrustedPresentation）状态等元数据。</li>
+</ul>
+<h4 id="phase-3-compositionengine-核心流程-the-core-loop">Phase 3: CompositionEngine 核心流程 (The Core Loop)</h4>
+<p>这是最复杂的阶段，由 <code>CompositionEngine::present</code> 驱动，分为策略（Prepare）和执行（Present）两个子步骤。</p>
+<p><strong>3.1 Prepare 阶段：策略协商</strong></p>
+<ul>
+<li><strong>收集可见层</strong>: 遍历 Output，计算每个 Layer 在该屏幕上的可见区域和裁剪矩形。</li>
+<li><strong>更新状态</strong>: 从 LayerFE 快照中获取最新的几何与 Buffer 信息。</li>
+<li><strong>HWC 协商 (Validate)</strong>:
+<ul>
+<li>CE 调用 <code>HWC::validateDisplay()</code> 询问硬件：“这些图层你能处理吗？”</li>
+<li>HWC 返回它无法处理的图层列表。</li>
+<li>CE 根据反馈，将图层标记为 <strong><code>DEVICE</code></strong> (走硬件 Overlay) 或 <strong><code>CLIENT</code></strong> (走 GPU 合成)。</li>
+</ul>
+</li>
+</ul>
+<p><strong>3.2 Present 阶段：执行与提交</strong>
+此阶段将 Buffer 真正分发给硬件。</p>
+<ul>
+<li>
+<p><strong>HWC 状态配置 (Device Composition)</strong>:</p>
+<ul>
+<li>对于标记为 <strong><code>DEVICE</code></strong> 的图层，通过 <code>Output::writeCompositionState</code> -&gt; <code>writeStateToHWC</code>。</li>
+<li><strong>关键路径</strong>: 调用 <code>HWC::setLayerBuffer</code>。这是一次<strong>透传</strong>操作，直接将 App 的 Buffer 句柄交给 HWC 硬件，不经过 GPU。</li>
+</ul>
+</li>
+<li>
+<p><strong>GPU 合成 (Client Composition)</strong>:</p>
+<ul>
+<li>在 <code>Output::finishFrame</code> 中，如果存在标记为 <strong><code>CLIENT</code></strong> 的图层：</li>
+<li><code>RenderSurface</code> 申请目标 Buffer (<code>dequeueRenderBuffer</code>)。</li>
+<li><code>RenderEngine</code> 读取 Layer Buffer 作为纹理，绘制到目标 Buffer 上 (<code>drawLayers</code>)。</li>
+<li><strong>关键路径</strong>: 绘制完成后，Buffer 入队并通过 <code>FramebufferSurface</code> 传递给 <code>HWC::setClientTarget</code>。这块 Buffer 包含了所有 GPU 合成的图层内容。</li>
+</ul>
+</li>
+<li>
+<p><strong>最终提交</strong>:</p>
+<ul>
+<li>调用 <code>Output::presentFrameAndReleaseLayers</code> -&gt; <code>HWC::presentDisplay()</code>。</li>
+<li>这是硬件刷新的“扳机”。HWC 驱动会读取之前配置的 Overlay Layers 和 ClientTarget Buffer，将它们混合并输出到物理屏幕。</li>
+</ul>
+</li>
+</ul>
+<h4 id="phase-4-后处理-post-composition">Phase 4: 后处理 (Post Composition)</h4>
+<p>一帧提交后的收尾工作。</p>
+<ul>
+<li><strong>释放资源</strong>: 释放 LayerFE 快照的所有权。</li>
+<li><strong>VSYNC 反馈</strong>: 通知 Scheduler 合成已完成 (<code>onCompositionPresented</code>)，用于更新 VSYNC 预测模型。</li>
+<li><strong>Input 更新</strong>: 发送最新的窗口信息给 InputFlinger，确保触摸事件能分发给正确的窗口。</li>
+<li><strong>统计</strong>: 记录帧耗时等性能指标。</li>
+</ul>
+<h2 id="4-深入-renderenginegpu-合成详解">4. 深入 RenderEngine：GPU 合成详解</h2>
+<p>RenderEngine 是 SurfaceFlinger 的渲染后端，负责执行所有 Client Composition 任务。它屏蔽了底层 OpenGL ES / Vulkan 的 API 差异，提供面向图层的绘制接口。</p>
+<h3 id="41-renderengine-架构概览">4.1 RenderEngine 架构概览</h3>
+<p>RenderEngine 采用了分层与装饰器模式设计，包含接口定义、线程模型、逻辑实现与后端驱动。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-p03.svg" alt="4.1 RenderEngine 架构概览" /><figcaption>图 4　4.1 RenderEngine 架构概览</figcaption></figure>
+<p><strong>关键组件实现原理：</strong></p>
+<ul>
+<li><strong>RenderEngineThreaded (Threading)</strong>：这是一个装饰器类，用于实现<strong>单线程异步渲染</strong>。它内部维护一个命令队列（<code>mFunctionCalls</code>）和一个后台工作线程（<code>mThread</code>）。当外部调用 <code>drawLayers</code> 时，它将调用参数封装为 Lambda 表达式推入队列，并立即返回 <code>std::future</code>。这确保了 SurfaceFlinger 主线程不会被耗时的 GPU 提交（<code>flush/submit</code>）操作阻塞。</li>
+<li><strong>SkiaRenderEngine (Core Logic)</strong>：这是业务逻辑的核心。它负责将 SurfaceFlinger 的 <code>LayerSettings</code>（包含几何、特效、Buffer）翻译成 Skia 的 <code>SkCanvas</code> 绘图指令。例如，它将 <code>LayerSettings.geometry.positionTransform</code> 转换为 <code>canvas-&gt;concat(matrix)</code>，将圆角参数转换为 <code>canvas-&gt;drawRRect()</code>。</li>
+<li><strong>SkiaGLRenderEngine (GL Backend)</strong>：负责管理 EGL 上下文。在初始化时，它创建 EGLDisplay 和 EGLContext，并将原生的 GL 环境封装成 Skia 的 <code>GrDirectContext</code>，注入到 <code>SkiaRenderEngine</code> 中，使其具备操作 GPU 的能力。</li>
+</ul>
+<h3 id="42-物理数据流与内存视图">4.2 物理数据流与内存视图</h3>
+<p>在 RenderEngine 的合成过程中，数据并未发生拷贝，而是以句柄（Handle）形式在进程间和模块间流转。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-p04.svg" alt="4.2 物理数据流与内存视图" /><figcaption>图 5　4.2 物理数据流与内存视图</figcaption></figure>
+<h3 id="43-逻辑工作流draw-call-视图">4.3 逻辑工作流：Draw Call 视图</h3>
+<p>RenderEngine 将物理 Buffer 抽象为纹理，将合成过程转化为一次标准的 GPU 渲染流程。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-p05.svg" alt="4.3 逻辑工作流：Draw Call 视图" /><figcaption>图 6　4.3 逻辑工作流：Draw Call 视图</figcaption></figure>
+<p><strong>实现细节：</strong></p>
+<ol>
+<li><strong>绑定输入</strong>：<code>SkiaRenderEngine::mapExternalTextureBuffer</code> 将 Layer 的 Buffer 映射为 <code>SkiaBackendTexture</code>。</li>
+<li><strong>绑定输出</strong>：将 FramebufferSurface 提供的 Buffer 封装为 <code>SkSurface</code>，作为渲染画布。</li>
+<li><strong>指令生成</strong>：根据 <code>LayerSettings</code>，通过 <code>SkCanvas</code> 发出 <code>drawImageRect</code> 等指令。</li>
+<li><strong>Shader 执行</strong>：<code>flushAndSubmit</code> 触发 Skia 将高级指令转换为 GL/VK 命令流，GPU 运行 Shader 执行像素混合和特效计算。</li>
+</ol>
+<h3 id="44-renderengine-异步调用时序">4.4 RenderEngine 异步调用时序</h3>
+<p>下图展示了 <code>RenderEngineThreaded</code> 如何通过任务队列实现异步渲染。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-p06.svg" alt="4.4 RenderEngine 异步调用时序" /><figcaption>图 7　4.4 RenderEngine 异步调用时序</figcaption></figure>
+<hr />
+<h2 id="5-scheduler-与-vsync-调度">5. Scheduler 与 VSYNC 调度</h2>
+<p>Scheduler 是 SurfaceFlinger 的时间基准控制中心，负责生成 VSYNC 信号、分发事件以及根据系统状态动态调整刷新率。</p>
+<h3 id="51-scheduler-核心架构">5.1 Scheduler 核心架构</h3>
+<p>Scheduler 位于 HWC 硬件信号与上层逻辑之间，起到解耦和策略控制的作用。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-m02.svg" alt="5.1 Scheduler 核心架构" /><figcaption>图 8　5.1 Scheduler 核心架构</figcaption></figure>
+<p><strong>关键组件机制：</strong></p>
+<ul>
+<li><strong>VsyncModulator</strong>：根据系统负载动态调整 App VSYNC 和 SF VSYNC 的相位偏移（Offset）。例如，当系统掉帧时，减小偏移量以给予 CPU/GPU 更多处理时间。</li>
+<li><strong>LayerHistory</strong>：记录每个 Layer 的提交时间戳，计算其平均帧率。这是内容自适应刷新率（Content Detection）的基础。</li>
+<li><strong>Pacesetter</strong>：在多屏设备中，选定一个主屏作为时间基准，其他屏幕的 VSYNC 基于主屏时钟进行偏移生成，防止节奏混乱。</li>
+</ul>
+<h3 id="52-智能刷新率决策流程">5.2 智能刷新率决策流程</h3>
+<p><strong>场景一：触摸升频 (Touch Boost)</strong>
+为了保证交互的跟手性，当 Input 系统检测到触摸时，Scheduler 会强制将屏幕刷新率提升至最高。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-m03.svg" alt="5.2 智能刷新率决策流程" /><figcaption>图 9　5.2 智能刷新率决策流程</figcaption></figure>
+<p><strong>场景二：内容帧率匹配 (Content Detection)</strong>
+当播放 30fps 视频时，<code>LayerHistory</code> 检测到 Buffer 提交间隔稳定在 33ms，Scheduler 会选择 60Hz 或 30Hz 的显示模式以避免画面抖动（Judder）。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-m04.svg" alt="5.2 智能刷新率决策流程" /><figcaption>图 10　5.2 智能刷新率决策流程</figcaption></figure>
+<hr />
+<h2 id="6-hwcomposer-硬件抽象与通信">6. HWComposer 硬件抽象与通信</h2>
+<p>HWComposer (HWC) 是 SurfaceFlinger 与底层显示驱动交互的 AIDL 接口。为了减少 Binder IPC 通信的开销，HWC 引入了复杂的命令缓冲机制。</p>
+<h3 id="61-hwcomposer-架构设计">6.1 HWComposer 架构设计</h3>
+<p>下图展示了 HWComposer 的层级结构，从顶层的单例管理到底层 AIDL 接口的代理。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-m05.svg" alt="6.1 HWComposer 架构设计" /><figcaption>图 11　6.1 HWComposer 架构设计</figcaption></figure>
+<h3 id="62-命令批处理机制-batching">6.2 命令批处理机制 (Batching)</h3>
+<p><code>AidlComposer</code> 并不直接发起 IPC 调用。它维护了每个 Display 对应的 <code>ComposerClientWriter</code>。当 SurfaceFlinger 调用 <code>setLayerBuffer</code> 或 <code>setLayerColor</code> 等接口时，这些操作被序列化为 AIDL 定义的结构体（<code>DisplayCommand</code>）并缓存在 <code>mCommands</code> 内存缓冲区中。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-m06.svg" alt="6.2 命令批处理机制 (Batching)" /><figcaption>图 12　6.2 命令批处理机制 (Batching)</figcaption></figure>
+<h3 id="63-hwc-交互时序">6.3 HWC 交互时序</h3>
+<p>只有当调用 <code>execute()</code> 或 <code>presentOrValidateDisplay()</code> 时，<code>AidlComposer</code> 才会将缓冲区中的所有命令打包，通过 <code>IComposerClient::executeCommands</code> 发起一次 Binder 调用，并将返回结果交给 <code>ComposerClientReader</code> 解析。</p>
+<figure><img src="/ethenslab/platform/graphics/images/surfaceflinger-composition-p07.svg" alt="6.3 HWC 交互时序" /><figcaption>图 13　6.3 HWC 交互时序</figcaption></figure>
+
+    </article>
+
+    <footer class="kb-footer">
+      <section class="backlinks-box" aria-label="反向引用">
+        <h2 class="backlinks-title">
+          <span>引用本文的文档（2）</span>
+        </h2>
+        <div class="backlinks-grid">
+          <a class="backlink-card" href="/ethenslab/domains/display/">
+            <div class="backlink-card-type">专题导读 · 未审阅</div>
+            <div class="backlink-card-name">显示与人机交互</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/graphics/android-display-subsystem/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">Android 物理显示管理与逻辑屏合成路由</div>
+          </a>
+        </div>
+      </section>
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,27 @@
+flowchart TB
+    subgraph P["Android 语音进程"]
+        A["libasr_inference.so\n对外 API / Fbank / Manager / 模型适配"]
+        O["libonnxruntime.so\nONNX 图执行"]
+        C["libcodetransfor.so\n模型转换/解密等辅助能力"]
+        A -->|"CPU fallback / ONNX path"| O
+        C -. "按产品集成" .-> A
+    end
+
+    subgraph Q["QNN 主机侧运行时"]
+        S["libQnnSystem.so\n系统接口 / 模型元数据"]
+        H["libQnnHtp.so\nHTP backend"]
+        T["libQnnHtpV81Stub.so\nFastRPC stub"]
+        R["libcdsprpc.so\nRPC 封送 / ioctl / signal"]
+        S --> H
+        H --> T --> R
+    end
+
+    D["/dev/fastrpc-nsp1000…nsp1003\nhfastrpc 设备节点"]
+    V["虚拟化或本地 FastRPC 传输\nvhost-user-frpc / fastrpc-rm / GLink"]
+    X["HTP/NPU 远端运行库\n例如 libQnnHtpV81Skel.so"]
+    N["HTP / NSP 计算单元"]
+
+    A -. "dlopen + QNN API" .-> S
+    A -. "dlopen + QNN API" .-> H
+    R --> D --> V --> X --> N
+    N -->|"tensor / completion signal"| R

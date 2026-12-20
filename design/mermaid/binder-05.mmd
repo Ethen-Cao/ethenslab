@@ -1,0 +1,24 @@
+flowchart LR
+    classDef user fill:#e8f4fd,stroke:#3b82f6,stroke-width:1px,color:#1e3a8a;
+    classDef kern fill:#dcfce7,stroke:#16a34a,stroke-width:1px,color:#14532d;
+    classDef phys fill:#fef3c7,stroke:#d97706,stroke-width:1px,color:#78350f;
+
+    subgraph Client ["Client 进程用户空间"]
+        C_Buf["Parcel 发送缓冲<br/>(data + offsets)"]:::user
+    end
+
+    subgraph Kernel ["Linux 内核空间 (binder_alloc_copy_user_to_buffer)"]
+        K_Map["逐页临时映射 kmap_local_page(page)<br/>copy_from_user() 写入后 kunmap_local()"]:::kern
+    end
+
+    subgraph PhysRAM ["物理内存页 (alloc_page)"]
+        P_Page["共享物理页<br/>alloc->pages[index]"]:::phys
+    end
+
+    subgraph Server ["Server 进程用户空间"]
+        S_VMA["mmap 只读接收区 (PROT_READ, 1016 KB)<br/>已通过 vm_insert_page() 映射页表"]:::user
+    end
+
+    C_Buf -->|"唯一 1 次数据拷贝<br/>copy_from_user()"| K_Map
+    K_Map -.->|"临时内核映射写入"| P_Page
+    P_Page ==>|"零拷贝直接读取<br/>(页表直映用户态)"| S_VMA

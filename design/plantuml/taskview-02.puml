@@ -1,0 +1,54 @@
+@startuml
+!theme plain
+
+autonumber
+
+participant "Host Activity" as Host
+participant "ViewGroup\n(parent)" as Parent
+participant TaskView
+participant "SurfaceView\n(super)" as SV
+participant ViewRootImpl as VRI
+participant SurfaceFlinger as SF
+
+Host -> Parent : addView(taskView)
+Parent -> TaskView : onAttachedToWindow()
+TaskView -> SV : super.onAttachedToWindow()
+SV -> VRI : addSurfaceChangedCallback(this)
+note right: 注册 surface 变化回调
+SV -> SV : mAttachedToWindow = true
+SV -> Parent : requestTransparentRegion(this)
+SV -> SV : addOnScrollChangedListener()\naddOnPreDrawListener()
+TaskView -> TaskView : getViewTreeObserver()\n.addOnComputeInternalInsetsListener(this)
+note right: 注册触摸区域排除回调
+
+== Layout 阶段 ==
+VRI -> VRI : scheduleTraversals()
+VRI -> VRI : performTraversals()
+VRI -> Parent : measure() / layout()
+Parent -> TaskView : onMeasure() / onLayout()
+note right: SurfaceView.mHaveFrame = true
+
+== Surface 创建阶段 ==
+SV -> SV : updateSurface()
+note right
+  触发条件：
+  creating = (mSurfaceControl == null)
+    && mRequestedVisible
+end note
+SV -> VRI : getBoundsLayer()
+VRI -> VRI : 懒创建 mBoundsLayer\n(container layer,\nparent = VRI.getSurfaceControl())
+VRI --> SV : boundsLayer
+
+SV -> SV : createBlastSurfaceControls(viewRoot, name)
+SV -> SF : 创建 mSurfaceControl\n(container layer, parent = boundsLayer)
+SV -> SF : 创建 mBlastSurfaceControl\n(BLAST layer, parent = mSurfaceControl)
+SV -> SV : 创建 mBackgroundControl\n(color layer, 但 TaskView 始终隐藏)
+SV -> SV : new BLASTBufferQueue()\n.update(mBlastSurfaceControl, width, height)
+SV -> SV : copySurface() → mSurface 可用
+
+== surfaceCreated 回调 ==
+SV -> TaskView : surfaceCreated(holder)
+TaskView -> TaskView : mSurfaceCreated = true\nmIsInitialized = true
+TaskView -> TaskView : notifyInitialized()
+note right: 通知 Listener：容器已就绪
+@enduml

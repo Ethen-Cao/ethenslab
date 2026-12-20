@@ -1,0 +1,13 @@
+sequenceDiagram
+    autonumber
+    participant NSS as NetworkStatsService
+    participant NSF as NetworkStatsFactory
+    participant BNM as BpfNetMaps
+    participant Kernel as 内核 BPF / configuration_map
+
+    NSS->>NSF: readNetworkStatsDetail()
+    NSF->>BNM: swapActiveStatsMap()
+    BNM->>Kernel: 修改 configuration_map 切换活跃表 (A → B)
+    BNM->>Kernel: synchronize_rcu() 等待所有 CPU 核退出旧 BPF 读临界区
+    Note over Kernel: 所有后续新数据包全部写入新活跃表 B
+    NSF->>Kernel: 安全遍历读取旧表 A 全部条目并逐项删除清空

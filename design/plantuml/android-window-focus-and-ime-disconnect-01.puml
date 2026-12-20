@@ -1,0 +1,180 @@
+@startuml
+!theme plain
+
+autonumber
+
+actor "User" as User
+
+box "应用进程 A (Overlay - 当前焦点持有者)"
+    participant "ViewRootImpl" as Overlay_VRI
+    participant "ImeFocusController" as Overlay_Ctrl
+    participant "InputMethodManager\n(IMM)" as Overlay_IMM
+end box
+
+box "系统服务 (System Server)"
+    participant "InputDispatcher" as InputDispatcher
+    participant "WindowManagerService\n(WMS)" as WMS
+    participant "DisplayContent\n(DC)" as DC
+    participant "InputMethodManagerService\n(IMMS)" as IMMS
+end box
+
+box "应用进程 B (Browser - 触摸事件接收者)"
+    participant "ViewRootImpl" as Browser_VRI
+    participant "Browser\nActivity" as Browser
+    participant "InputMethodManager\n(IMM)" as Browser_IMM
+end box
+
+== 第一阶段：Overlay 窗口添加与焦点计算 ==
+
+Overlay_VRI -> WMS: addWindow(TYPE_APPLICATION_OVERLAY)Flags 中未包含 FLAG_NOT_FOCUSABLE
+activate WMS
+
+    WMS -> WMS: addWindowInner() -> updateFocusedWindowLocked()
+
+    group WMS 焦点更新逻辑
+        WMS -> DC: findFocusedWindowIfNeeded()
+        activate DC
+            DC -> DC: 遍历窗口列表 (Z-Order Top-Down)
+            DC -> DC: 检查 Overlay WindowState
+            DC -> DC: mayUseInputMethod(flags)
+            note right of DC
+                判定逻辑：
+                return (flags & FLAG_NOT_FOCUSABLE) == 0;
+                结果：TRUE
+                (系统判定该窗口具备处理 IME 输入的能力)
+            end note
+        DC --> WMS: 返回 newFocus = Overlay
+        deactivate DC
+    end
+
+    WMS -> WMS: mCurrentFocus = Overlay
+
+    par 并发通知焦点变更
+        WMS -> Overlay_VRI: windowFocusChanged(hasWindowFocus=true)
+        WMS -> Browser_VRI: windowFocusChanged(hasWindowFocus=false)
+    end
+
+deactivate WMS
+
+== 第二阶段：Overlay 建立输入法连接 ==
+
+activate Overlay_VRI
+    note right of Overlay_VRI
+        触发条件：
+        1. 收到 windowFocusChanged 回调
+        2. 或执行 performTraversals 布局遍历
+    end note
+
+    Overlay_VRI -> Overlay_Ctrl: onPostWindowFocus() / onTraversal()
+    activate Overlay_Ctrl
+
+        Overlay_Ctrl -> Overlay_Ctrl: check mayUseInputMethod() == true
+
+        Overlay_Ctrl -> Overlay_IMM: onPostWindowGainedFocus()
+        activate Overlay_IMM
+
+            note right of Overlay_IMM
+                IPC 请求：
+                请求建立输入连接
+            end note
+
+            Overlay_IMM -> IMMS: startInputOrWindowGainedFocus(\n  reason=WINDOW_FOCUS_GAIN,\n  client=Overlay,\n  windowToken=OverlayToken)
+            activate IMMS
+
+== 第三阶段：IMMS 执行客户端切换与解绑 ==
+
+                group IMMS 服务端处理
+                    IMMS -> IMMS: startInputOrWindowGainedFocusInternalLocked()
+
+                    IMMS -> IMMS: check mCurClient (Browser) != newClient (Overlay)
+
+                    IMMS -> IMMS: prepareClientSwitchLocked()
+                    IMMS -> IMMS: unbindCurrentClientLocked(SWITCH_CLIENT)
+
+                    activate IMMS
+                        note right of IMMS
+                            状态清理：
+                            1. userData.mCurClient.mClient.setActive(false)
+                               -> 通知 Browser 停止输入活动
+                            2. finishSessionLocked(session)
+                               -> 销毁 Browser 的 InputChannel
+                            3. mCurClient = null
+                        end note
+                    deactivate IMMS
+
+                    IMMS -> IMMS: mCurClient = Overlay
+                    note right of IMMS
+                        当前状态：
+                        IMMS 服务端记录的 Client 已变更为 Overlay
+                    end note
+                end
+
+            IMMS --> Overlay_IMM: return InputBindResult (SUCCESS)
+            deactivate IMMS
+
+        deactivate Overlay_IMM
+    deactivate Overlay_Ctrl
+deactivate Overlay_VRI
+
+== 第四阶段：触摸事件派发 (Touch Dispatch) ==
+
+User -> InputDispatcher: 点击屏幕 (Touch Down)
+activate InputDispatcher
+
+    note right of InputDispatcher
+        事件派发逻辑：
+        虽然 Overlay Z-Order 最高，但设置了
+        FLAG_NOT_TOUCH_MODAL (或点击区域在 Overlay 范围外)
+        事件向下穿透
+    end note
+
+    InputDispatcher -> Browser_VRI: InputEvent (ACTION_DOWN)
+deactivate InputDispatcher
+
+activate Browser_VRI
+    Browser_VRI -> Browser: dispatchTouchEvent()
+    Browser -> Browser: View.onTouchEvent() -> performClick()
+
+    note right of Browser
+        Browser 能够接收点击事件
+        但此时 Window 焦点已丢失 (HasFocus=false)
+    end note
+
+== 第五阶段：请求输入法失败 ==
+
+    Browser -> Browser_IMM: showSoftInput(view)
+    activate Browser_IMM
+
+        group IMM 客户端自检
+            Browser_IMM -> Browser_IMM: checkFocus()
+            Browser_IMM -> Browser_IMM: hasServedByInputMethodLocked()
+            note left
+                失败点 A (客户端拦截)：
+                由于之前收到 windowFocusChanged(false)
+                ViewRootImpl 判定当前窗口无焦点
+                mServedView 可能为 null 或不匹配
+                Result: return false (Log: "Ignoring... is not served")
+            end note
+        end
+
+        alt 假设绕过客户端检查 (强制请求服务端)
+            Browser_IMM -> IMMS: showSoftInput(client=Browser)
+            activate IMMS
+
+            IMMS -> IMMS: check mCurClient (Overlay) == client (Browser)
+
+            note left of IMMS
+                失败点 B (服务端拒绝)：
+                Validation Failed.
+                请求者 Browser 与当前记录的 mCurClient (Overlay) 不一致。
+            end note
+
+            IMMS -->> Browser_IMM: return false
+            deactivate IMMS
+        end
+
+    Browser_IMM -->> Browser: return false
+    deactivate Browser_IMM
+
+deactivate Browser_VRI
+@enduml

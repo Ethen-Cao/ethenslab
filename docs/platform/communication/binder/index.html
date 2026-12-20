@@ -1,0 +1,1257 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android 16 Binder 通信与内存管理 · 智能座舱工程知识库</title>
+<meta name="description" content="结合 Android 16 和 Linux 6.12 源码，说明服务发现、对象传递、同步与异步事务调度以及缓冲区管理。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/communication/binder/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details" open>
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/" aria-current="page">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#一整体分层架构与-binder-域">一、整体分层架构与 Binder 域</a>
+  <ul><li>
+  <a href="#11-全栈分层架构">1.1 全栈分层架构</a>
+</li>
+<li>
+  <a href="#12-各层核心组件与源码职责">1.2 各层核心组件与源码职责</a>
+</li>
+<li>
+  <a href="#13-binderfs-与三域隔离">1.3 BinderFS 与三域隔离</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#二核心运行时组件与协议状态机">二、核心运行时组件与协议状态机</a>
+  <ul><li>
+  <a href="#21-processstate进程级驱动初始化与线程池管控">2.1 ProcessState：进程级驱动初始化与线程池管控</a>
+</li>
+<li>
+  <a href="#22-ipcthreadstate线程级通信引擎与协议命令">2.2 IPCThreadState：线程级通信引擎与协议命令</a>
+</li>
+<li>
+  <a href="#23-java--jni-桥接机制">2.3 Java / JNI 桥接机制</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#三服务发现对象传递与生命周期管理">三、服务发现、对象传递与生命周期管理</a>
+  <ul><li>
+  <a href="#31-servicemanager-与-handle-0-引导机制">3.1 ServiceManager 与 Handle 0 引导机制</a>
+</li>
+<li>
+  <a href="#32-android-16-客户端服务缓存backendunifiedservicemanager">3.2 Android 16 客户端服务缓存（BackendUnifiedServiceManager）</a>
+</li>
+<li>
+  <a href="#33-跨进程对象扁平化与转换">3.3 跨进程对象扁平化与转换</a>
+</li>
+<li>
+  <a href="#34-引用计数死亡通知与-binderproxy-泄漏治理">3.4 引用计数、死亡通知与 BinderProxy 泄漏治理</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#四同步与异步通信模型及线程调度">四、同步与异步通信模型及线程调度</a>
+  <ul><li>
+  <a href="#41-同步通信synchronous全流程与优先级继承">4.1 同步通信（Synchronous）全流程与优先级继承</a>
+</li>
+<li>
+  <a href="#42-异步通信oneway与两级队列串行化机制">4.2 异步通信（Oneway）与两级队列串行化机制</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#五内核内存管理与一次拷贝机制">五、内核内存管理与“一次拷贝”机制</a>
+  <ul><li>
+  <a href="#51-虚拟地址映射与按需物理页安装">5.1 虚拟地址映射与按需物理页安装</a>
+</li>
+<li>
+  <a href="#52-一次拷贝数据搬运与-lru-延迟回收">5.2 “一次拷贝”数据搬运与 LRU 延迟回收</a>
+</li>
+<li>
+  <a href="#53-异步内存配额与-oneway-spam-精准检测">5.3 异步内存配额与 Oneway Spam 精准检测</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#六android-16-现代演进机制">六、Android 16 现代演进机制</a>
+  <ul><li>
+  <a href="#61-进程冻结感知与异步事务合并">6.1 进程冻结感知与异步事务合并</a>
+</li>
+<li>
+  <a href="#62-接口稳定性分级校验stability">6.2 接口稳定性分级校验（Stability）</a>
+</li>
+<li>
+  <a href="#63-原生可观测性与-rpc-binder-扩展">6.3 原生可观测性与 RPC Binder 扩展</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#七错误码映射体系与工程排障手册">七、错误码映射体系与工程排障手册</a>
+  <ul><li>
+  <a href="#71-错误码与大包阈值精确映射">7.1 错误码与大包阈值精确映射</a>
+</li>
+<li>
+  <a href="#72-典型故障深度排查路径">7.2 典型故障深度排查路径</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+      </nav>
+
+      <h1 id="android-16-binder-通信与内存管理" class="doc-title">Android 16 Binder 通信与内存管理</h1>
+        <p class="doc-lead">结合 Android 16 和 Linux 6.12 源码，说明服务发现、对象传递、同步与异步事务调度以及缓冲区管理。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-12-09</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>Binder 是 Android 系统中最核心的进程间通信（IPC）机制。相较于传统 Linux 管道、Unix Domain Socket 或原始共享内存，Binder 以面向对象的 C/S 模型统一了<strong>跨进程方法调用、Binder 对象引用传递、文件描述符传递、身份鉴权（PID/UID/SELinux SID）与单次拷贝传输</strong>。</p>
+<p>本文基于 <strong>Android 16（API 36）QSSI 用户态源码</strong>（<code>frameworks/native/libs/binder</code>、<code>frameworks/native/cmds/servicemanager</code>、<code>frameworks/base/core/{java/android/os,jni}</code>、<code>bionic/libc/kernel/uapi/linux/android/binder.h</code>），并对照配套 <strong>Linux 6.12 Binder 内核驱动</strong>（<code>drivers/android/{binder.c,binder_alloc.c,binderfs.c}</code>）完成全链路核验，系统拆解 Binder 的分层架构、运行时协议状态机、服务发现与缓存、同步/异步调度模型、内存管理机制、Android 16 现代演进特性以及高频故障排障路径。</p>
+<hr />
+<h2 id="一整体分层架构与-binder-域">一、整体分层架构与 Binder 域</h2>
+<p>Android Binder 在纵向上跨越 <strong>Java 框架层、JNI 桥接层、Native <code>libbinder</code> 层与 Linux 内核驱动层</strong>，在横向上依托独立守护进程 <code>servicemanager</code>（Handle <code>0</code>）作为全局服务注册中心，实现 Client 与 Server 的解耦发现与通信。</p>
+<h3 id="11-全栈分层架构">1.1 全栈分层架构</h3>
+<figure><img src="/ethenslab/platform/communication/images/binder-m01.svg" alt="1.1 全栈分层架构" /><figcaption>图 1　1.1 全栈分层架构</figcaption></figure>
+<h3 id="12-各层核心组件与源码职责">1.2 各层核心组件与源码职责</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">架构层级</th>
+<th style="text-align:left">核心源码路径（QSSI / 内核）</th>
+<th style="text-align:left">关键类与结构</th>
+<th style="text-align:left">核心职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Java 框架层</strong></td>
+<td style="text-align:left"><code>frameworks/base/core/java/android/os/</code></td>
+<td style="text-align:left"><code>IBinder</code>、<code>Binder</code>、<code>BinderProxy</code>、<code>Parcel</code>、<code>ServiceManager</code></td>
+<td style="text-align:left">向上层应用与系统服务提供跨进程接口、<code>ProxyMap</code> 代理复用、<code>sCache</code> 服务缓存、<code>Observer</code> 监控与大包检查</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>JNI 桥接层</strong></td>
+<td style="text-align:left"><code>frameworks/base/core/jni/android_util_Binder.cpp</code><br/><code>frameworks/base/core/jni/android_os_Parcel.cpp</code></td>
+<td style="text-align:left"><code>JavaBBinder</code>、<code>JavaBBinderHolder</code>、<code>BinderProxyNativeData</code>、<code>signalExceptionForError()</code></td>
+<td style="text-align:left">完成 Java <code>Binder</code>/<code>BinderProxy</code> 与 Native <code>BBinder</code>/<code>BpBinder</code> 的双向映射、死亡/冻结回调桥接及底层错误码到 Java 异常的转换</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Native <code>libbinder</code></strong></td>
+<td style="text-align:left"><code>frameworks/native/libs/binder/</code></td>
+<td style="text-align:left"><code>ProcessState</code>、<code>IPCThreadState</code>、<code>BBinder</code>、<code>BpBinder</code>、<code>Parcel</code>、<code>BackendUnifiedServiceManager</code>、<code>Stability</code>、<code>BinderObserver</code>、<code>RpcSession</code></td>
+<td style="text-align:left">管理 <code>/dev/binder</code> 打开与 <code>mmap</code>、线程池生命周期、<code>BC_*</code>/<code>BR_*</code> 命令编解码、对象扁平化、客户端服务缓存、稳定性分级校验与 RPC 传输扩展</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>服务管理守护进程</strong></td>
+<td style="text-align:left"><code>frameworks/native/cmds/servicemanager/</code></td>
+<td style="text-align:left"><code>main.cpp</code>、<code>ServiceManager</code>、<code>Access</code></td>
+<td style="text-align:left">通过 <code>BINDER_SET_CONTEXT_MGR_EXT</code> 成为 Handle <code>0</code> 上下文管理者，提供服务注册/查询、SELinux 与 VINTF 准入校验及懒加载服务生命周期管理</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>内核 UAPI 契约</strong></td>
+<td style="text-align:left"><code>bionic/libc/kernel/uapi/linux/android/binder.h</code></td>
+<td style="text-align:left"><code>binder_write_read</code>、<code>binder_transaction_data</code>、<code>flat_binder_object</code>、<code>BC_*</code> / <code>BR_*</code></td>
+<td style="text-align:left">定义用户态与内核驱动交互的稳定二进制协议（64 位下 <code>BINDER_CURRENT_PROTOCOL_VERSION = 8</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>内核驱动层</strong></td>
+<td style="text-align:left"><code>drivers/android/{binder.c,binder_alloc.c,binderfs.c}</code></td>
+<td style="text-align:left"><code>binder_proc</code>、<code>binder_thread</code>、<code>binder_node</code>、<code>binder_ref</code>、<code>binder_alloc</code>、<code>binder_buffer</code></td>
+<td style="text-align:left">路由跨进程事务、维护线程栈与优先级继承、执行异步两级队列调度、管理 VMA 物理页按需映射与一次拷贝</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="13-binderfs-与三域隔离">1.3 BinderFS 与三域隔离</h3>
+<p>在 Android 16 的启动脚本 <code>system/core/rootdir/init.rc</code> 中，系统通过挂载 <code>binderfs</code> 动态创建三个逻辑隔离的 Binder 设备节点，并建立 <code>/dev/</code> 下的兼容符号链接：</p>
+<pre><code class="language-text">mkdir /dev/binderfs
+mount binder binder /dev/binderfs stats=global
+symlink /dev/binderfs/binder    /dev/binder
+symlink /dev/binderfs/hwbinder  /dev/hwbinder
+symlink /dev/binderfs/vndbinder /dev/vndbinder
+</code></pre>
+<p>三个 Binder 域各自拥有独立的内核上下文（<code>struct binder_context</code>）与句柄命名空间：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">设备节点</th>
+<th style="text-align:left">对应服务管理器</th>
+<th style="text-align:left">典型使用者</th>
+<th style="text-align:left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>/dev/binder</code></td>
+<td style="text-align:left"><code>/system/bin/servicemanager</code></td>
+<td style="text-align:left">Framework、App、AIDL HAL（System ↔ Vendor）</td>
+<td style="text-align:left"><code>libbinder</code> 默认驱动（非 VNDK）；现代 Stable AIDL HAL 已全面迁移至 <code>/dev/binder</code> 并通过 <code>Stability</code> 区分边界</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>/dev/vndbinder</code></td>
+<td style="text-align:left"><code>/vendor/bin/vndservicemanager</code></td>
+<td style="text-align:left">Vendor 内部原生进程</td>
+<td style="text-align:left"><code>libbinder</code> 在 <code>__ANDROID_VNDK__</code> 宏下默认打开 <code>/dev/vndbinder</code>；仅限 Vendor 分区内部通信</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>/dev/hwbinder</code></td>
+<td style="text-align:left"><code>hwservicemanager</code>（遗留 HIDL）</td>
+<td style="text-align:left">传统 HIDL HAL 与 Framework</td>
+<td style="text-align:left"><code>system/libhwbinder</code> 使用，随 Treble 向 AIDL HAL 演进逐步退场</td>
+</tr>
+</tbody>
+</table></div>
+<p>此外，<code>binderfs</code> 在 <code>/dev/binderfs/features/</code> 暴露驱动能力开关文件，<code>ProcessState::isDriverFeatureEnabled()</code> 在运行时按需探测以下特性：</p>
+<ul>
+<li><code>oneway_spam_detection</code>：内核级异步洪泛检测；</li>
+<li><code>extended_error</code>：通过 <code>BINDER_GET_EXTENDED_ERROR</code> 获取底层真实 errno；</li>
+<li><code>freeze_notification</code>：远程进程冻结/解冻状态变化订阅。</li>
+</ul>
+<p>同时，挂载参数 <code>stats=global</code> 会创建 <code>/dev/binderfs/binder_logs/</code>（含 <code>state</code>、<code>stats</code>、<code>transactions</code>、<code>transaction_log</code>、<code>failed_transaction_log</code> 与 <code>proc/&lt;pid&gt;</code>），为线上故障现场提供内核态观测入口。</p>
+<hr />
+<h2 id="二核心运行时组件与协议状态机">二、核心运行时组件与协议状态机</h2>
+<h3 id="21-processstate进程级驱动初始化与线程池管控">2.1 <code>ProcessState</code>：进程级驱动初始化与线程池管控</h3>
+<p><code>ProcessState</code>（<code>frameworks/native/libs/binder/ProcessState.cpp</code>）以每进程唯一单例（<code>std::call_once</code>）管理本进程与 Binder 驱动的全局连接状态。</p>
+<h4 id="1-驱动打开协议协商与-mmap-精确配置">1. 驱动打开、协议协商与 <code>mmap</code> 精确配置</h4>
+<p>进程首次调用 <code>ProcessState::self()</code> 时执行 <code>open_driver()</code> 与 <code>mmap()</code>：</p>
+<pre><code class="language-cpp">// frameworks/native/libs/binder/ProcessState.cpp
+#define BINDER_VM_SIZE ((1 * 1024 * 1024) - sysconf(_SC_PAGE_SIZE) * 2)
+#define DEFAULT_MAX_BINDER_THREADS 15
+#define DEFAULT_ENABLE_ONEWAY_SPAM_DETECTION 1
+
+// open_driver() 核心步骤：
+// 1. open(driver, O_RDWR | O_CLOEXEC)
+// 2. ioctl(fd, BINDER_VERSION, &amp;vers) -&gt; 严格校验 vers == BINDER_CURRENT_PROTOCOL_VERSION (8)
+// 3. ioctl(fd, BINDER_SET_MAX_THREADS, &amp;maxThreads) -&gt; 默认 15
+// 4. ioctl(fd, BINDER_ENABLE_ONEWAY_SPAM_DETECTION, &amp;enable) -&gt; 默认开启 (1)
+
+// ProcessState 构造函数中建立只读接收映射区：
+mVMStart = mmap(nullptr, BINDER_VM_SIZE, PROT_READ, MAP_PRIVATE | MAP_NORESERVE,
+                opened.get(), 0);
+</code></pre>
+<blockquote class="callout callout-decision">
+<p>关键约束
+<strong>两个常被误记的关键事实</strong>：</p>
+<ol>
+<li><strong>映射大小精确值</strong>：<code>libbinder</code> 申请的接收缓冲区大小是 <code>1 MB - 2 * PAGE_SIZE</code>（4 KB 页系统上为 <strong>1016 KB</strong>，16 KB 页系统上为 <strong>992 KB</strong>），并非泛泛的“1MB–8MB”；内核 <code>binder_alloc_mmap_handler()</code> 对单进程映射上限的硬帽为 <code>SZ_4M</code>（4 MB）。</li>
+<li><strong>只读权限与 <code>fork</code> 禁止</strong>：<code>mmap</code> 权限为 <strong><code>PROT_READ</code></strong>，用户态只允许读取由内核写入的事务数据；<code>ProcessState::init()</code> 注册了 <code>pthread_atfork</code>，子进程 <code>childPostFork()</code> 会立刻 <code>close(mDriverFD)</code> 并置 <code>mForked = true</code>，任何在 <code>fork()</code> 后复用父进程 <code>ProcessState</code> 的调用都会触发 <code>LOG_ALWAYS_FATAL</code>（这正是 Zygote 必须在 <code>fork</code> 之后才在 <code>AppRuntime::onZygoteInit()</code> 中初始化 <code>ProcessState</code> 与线程池的原因）。</li>
+</ol>
+</blockquote>
+<h4 id="2-线程池上限动态扩容与饥饿监控">2. 线程池上限、动态扩容与饥饿监控</h4>
+<p>Binder 线程池采用“<strong>1 个主动启动主池线程 + 按需派生至多 <code>mMaxThreads</code> 个内核请求线程</strong>”的弹性模型：</p>
+<ol>
+<li>
+<p><strong>初始启动</strong>：应用进程在 <code>frameworks/base/cmds/app_process/app_main.cpp</code> 的 <code>onZygoteInit()</code> / <code>onStarted()</code> 中调用 <code>ProcessState::self()-&gt;startThreadPool()</code>，派生首个 <code>PoolThread(isMain = true)</code>，线程命名格式为 <code>&lt;driver&gt;:&lt;pid&gt;_&lt;seq&gt;</code>（如 <code>binder:1234_1</code>），向驱动发送 <code>BC_ENTER_LOOPER</code>。</p>
+</li>
+<li>
+<p><strong>按需动态扩容</strong>：当内核 <code>binder_thread_read()</code> 准备返回用户态时，若同时满足：</p>
+<ul>
+<li><code>proc-&gt;requested_threads == 0</code>（当前没有已在途的扩容请求）；</li>
+<li><code>list_empty(&amp;proc-&gt;waiting_threads)</code>（已无空闲等待线程）；</li>
+<li><code>proc-&gt;requested_threads_started &lt; proc-&gt;max_threads</code>（未达最大派生上限）；</li>
+<li>当前线程已处于 <code>ENTERED</code> 或 <code>REGISTERED</code> 状态；</li>
+</ul>
+<p>内核会在读缓冲头部写入 <code>BR_SPAWN_LOOPER</code>。用户态 <code>IPCThreadState::executeCommand()</code> 收到后调用 <code>ProcessState::spawnPooledThread(false)</code> 创建新 <code>PoolThread(isMain = false)</code>，后者向驱动发送 <code>BC_REGISTER_LOOPER</code> 加入池中。</p>
+</li>
+<li>
+<p><strong>线程总数核算</strong>：</p>
+<ul>
+<li>普通进程：<code>mMaxThreads = 15</code>，加上 <code>startThreadPool()</code> 主动创建的 1 个主池线程，总上限为 <strong><code>1 + 15 = 16</code></strong> 个（若业务主动调用 <code>joinThreadPool()</code> 还会额外增加）。</li>
+<li><code>system_server</code>：<code>frameworks/base/services/java/com/android/server/SystemServer.java</code> 显式设置了 <code>sMaxBinderThreads = 31</code>（<code>BinderInternal.setMaxThreads(31)</code>），故其标准池上限为 <strong><code>1 + 31 = 32</code></strong> 个，并同步调用 <code>BinderInternal.disableBackgroundScheduling(true)</code> 确保系统服务线程默认运行在前台优先级。</li>
+</ul>
+</li>
+<li>
+<p><strong>线程池饥饿告警</strong>：<code>IPCThreadState::getAndExecuteCommand()</code> 在执行每条命令前后原子增减 <code>mProcess-&gt;mExecutingThreadsCount</code>。一旦活跃执行线程数 <code>&gt;= mMaxThreads</code> 并持续超过 <strong>100 ms</strong>，会在退出满载状态时打印错误日志：</p>
+<pre><code class="language-text">binder thread pool (31 threads) starved for 185 ms
+</code></pre>
+</li>
+</ol>
+<h3 id="22-ipcthreadstate线程级通信引擎与协议命令">2.2 <code>IPCThreadState</code>：线程级通信引擎与协议命令</h3>
+<p>每个参与 Binder 通信的线程通过 <code>pthread_getspecific(gTLS)</code> 持有独立的 <code>IPCThreadState</code> 实例（<code>frameworks/native/libs/binder/IPCThreadState.cpp</code>），内部维护：</p>
+<ul>
+<li><code>mOut</code>（初始容量 256 B）：暂存发往内核的 <code>BC_*</code> 命令流；</li>
+<li><code>mIn</code>（初始容量 256 B）：接收内核返回的 <code>BR_*</code> 命令流；</li>
+<li>线程退出清理：通过 <code>pthread_key_create(&amp;gTLS, threadDestructor)</code> 在线程销毁时刷新残留命令并执行 <code>ioctl(mDriverFD, BINDER_THREAD_EXIT, 0)</code> 释放内核 <code>struct binder_thread</code>。</li>
+</ul>
+<p>所有用户态与驱动的交互都收敛到 <code>talkWithDriver(bool doReceive)</code> 中的单次 <code>ioctl(mDriverFD, BINDER_WRITE_READ, &amp;bwr)</code>：当 <code>mIn</code> 仍有未消费字节时仅先本地消化，不贸然发起写操作；收到 <code>-EINTR</code> 时自动重试；写入完成后执行 <code>processPostWriteDerefs()</code> 清理在写缓冲期间临时持有的代理引用。</p>
+<h4 id="核心-bc_--br_-协议命令速查">核心 <code>BC_*</code> / <code>BR_*</code> 协议命令速查</h4>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">类别</th>
+<th style="text-align:left">用户态 → 内核（<code>BC_*</code>）</th>
+<th style="text-align:left">内核 → 用户态（<code>BR_*</code>）</th>
+<th style="text-align:left">核心语义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>事务收发</strong></td>
+<td style="text-align:left"><code>BC_TRANSACTION</code>、<code>BC_REPLY</code><br/><code>BC_TRANSACTION_SG</code>、<code>BC_REPLY_SG</code></td>
+<td style="text-align:left"><code>BR_TRANSACTION</code>、<code>BR_TRANSACTION_SEC_CTX</code><br/><code>BR_REPLY</code>、<code>BR_TRANSACTION_COMPLETE</code></td>
+<td style="text-align:left">发起同步/异步请求与回复；<code>_SG</code> 支持分散-聚集缓冲区；<code>_SEC_CTX</code> 附带调用方 SELinux 上下文</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>缓冲与线程池</strong></td>
+<td style="text-align:left"><code>BC_FREE_BUFFER</code><br/><code>BC_ENTER_LOOPER</code>、<code>BC_REGISTER_LOOPER</code>、<code>BC_EXIT_LOOPER</code></td>
+<td style="text-align:left"><code>BR_SPAWN_LOOPER</code>、<code>BR_FINISHED</code>、<code>BR_NOOP</code></td>
+<td style="text-align:left">归还内核映射缓冲区；声明主池/动态派生线程入池与退池；通知扩容新线程</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>对象引用计数</strong></td>
+<td style="text-align:left"><code>BC_INCREFS</code>、<code>BC_ACQUIRE</code>、<code>BC_RELEASE</code>、<code>BC_DECREFS</code><br/><code>BC_INCREFS_DONE</code>、<code>BC_ACQUIRE_DONE</code></td>
+<td style="text-align:left"><code>BR_INCREFS</code>、<code>BR_ACQUIRE</code>、<code>BR_RELEASE</code>、<code>BR_DECREFS</code></td>
+<td style="text-align:left">维护跨进程 <code>BpBinder</code> → <code>binder_ref</code> → <code>binder_node</code> → <code>BBinder</code> 的弱/强引用计数闭环</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>死亡与冻结通知</strong></td>
+<td style="text-align:left"><code>BC_REQUEST_DEATH_NOTIFICATION</code>、<code>BC_CLEAR_DEATH_NOTIFICATION</code>、<code>BC_DEAD_BINDER_DONE</code><br/><code>BC_REQUEST_FREEZE_NOTIFICATION</code>、<code>BC_CLEAR_FREEZE_NOTIFICATION</code>、<code>BC_FREEZE_NOTIFICATION_DONE</code></td>
+<td style="text-align:left"><code>BR_DEAD_BINDER</code>、<code>BR_CLEAR_DEATH_NOTIFICATION_DONE</code><br/><code>BR_FROZEN_BINDER</code>、<code>BR_CLEAR_FREEZE_NOTIFICATION_DONE</code></td>
+<td style="text-align:left">订阅远端 Binder 宿主进程死亡或冻结/解冻状态变更</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>异常与流控反馈</strong></td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><code>BR_DEAD_REPLY</code>、<code>BR_FAILED_REPLY</code>、<code>BR_FROZEN_REPLY</code><br/><code>BR_ONEWAY_SPAM_SUSPECT</code>、<code>BR_TRANSACTION_PENDING_FROZEN</code></td>
+<td style="text-align:left">反馈目标死亡、事务失败（含缓冲满）、目标已冻结、异步洪泛嫌疑或异步包已暂存等待解冻</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="调用者身份栈与缓冲区早释放优化">调用者身份栈与缓冲区早释放优化</h4>
+<ol>
+<li><strong>调用者身份保存与还原</strong>：处理 <code>BR_TRANSACTION</code> / <code>BR_TRANSACTION_SEC_CTX</code> 时，<code>IPCThreadState::executeCommand()</code> 在栈上保存先前的 <code>mCallingPid</code>、<code>mCallingUid</code>、<code>mCallingSid</code>、<code>mWorkSource</code>、<code>mStrictModePolicy</code>、<code>mServingStackPointer</code> 等上下文，写入新事务的 <code>tr.sender_pid</code> / <code>tr.sender_euid</code> / <code>tr_secctx.secctx</code>，执行完毕后原样恢复，从而天然支持跨进程重入与嵌套调用。
+<ul>
+<li><code>clearCallingIdentity()</code> 将旧身份打包进一个 64 位 <code>token</code>（高 32 位为 <code>callingUid</code>，bit 31 为 <code>callingPid</code> 符号位，bit 30 为 <code>hasExplicitIdentity</code> 标志，低 30 位为 <code>callingPid</code> 其余位），并将当前调用者重置为本进程 PID/UID；但注意 <code>mCallingSid</code> 不会随 <code>restoreCallingIdentity()</code> 还原（设为 <code>nullptr</code>）。</li>
+<li><code>mServingStackPointerGuard</code> 用于防御在非 Binder 事务上下文中误调 <code>getCallingUid()</code> / <code>getCallingPid()</code>。</li>
+</ul>
+</li>
+<li><strong>先释缓冲再发回复（<code>b/238777741</code>）</strong>：在 <code>IPCThreadState::executeCommand()</code> 处理完同步 <code>BR_TRANSACTION</code> 后、调用 <code>sendReply()</code> 之前，代码显式执行：<pre><code class="language-cpp">// frameworks/native/libs/binder/IPCThreadState.cpp
+buffer.setDataSize(0); // 触发 freeBuffer -&gt; 写入 BC_FREE_BUFFER
+status_t error2 = sendReply(reply, (tr.flags &amp; kForwardReplyFlags));
+</code></pre>
+这样 <code>BC_FREE_BUFFER</code> 与 <code>BC_REPLY</code> 会在同一次 <code>ioctl</code> 中按顺序提交给内核，避免客户端被 <code>BR_REPLY</code> 唤醒后立刻发起下一笔请求时，服务端旧请求的接收缓冲尚未释放导致的瞬时空间竞争。</li>
+</ol>
+<h3 id="23-java--jni-桥接机制">2.3 Java / JNI 桥接机制</h3>
+<p>Java 层 <code>android.os.Binder</code>（服务端实体）与 <code>android.os.BinderProxy</code>（客户端代理）均实现 <code>IBinder</code> 接口，通过 <code>frameworks/base/core/jni/android_util_Binder.cpp</code> 与 Native <code>libbinder</code> 无缝衔接：</p>
+<ul>
+<li><strong>Java 服务端实体（<code>Binder</code> ↔ <code>JavaBBinder</code>）</strong>：
+<ul>
+<li>Java <code>Binder</code> 构造时在 Native 创建 <code>JavaBBinderHolder</code>（指针保存在 <code>Binder.mObject</code>），此时并不立即构造 <code>JavaBBinder</code>。</li>
+<li>仅当该 <code>Binder</code> 首次需要跨进程传递、经 <code>ibinderForJavaObject()</code> 转换时，<code>JavaBBinderHolder::get()</code> 才懒创建 <code>JavaBBinder</code>（继承 <code>BBinder</code>，通过 <code>NewGlobalRef</code> 强持有 Java <code>Binder</code> 对象，<code>JavaBBinderHolder</code> 仅以 <code>wp&lt;JavaBBinder&gt;</code> 弱指向它，避免循环引用）。</li>
+<li>收到事务后，调用链为：<code>IPCThreadState::doTransactBinder()</code> → <code>JavaBBinder::onTransact()</code> → <code>Binder.execTransact()</code> → <code>Binder.execTransactInternal()</code> → 业务重写 <code>onTransact()</code>。在 <code>execTransactInternal()</code> 中统一接入了 <code>Trace.TRACE_TAG_AIDL</code> 追踪、<code>BinderInternal.Observer</code>（支撑 <code>BinderCallsStats</code>）、<code>BinderCallHeavyHitterWatcher</code>、<code>AppOpsManager</code> 采集、同步调用未捕获异常写回 <code>reply.writeException(e)</code>，以及超 800 KB 响应包的 <code>checkParcel()</code> 检查。</li>
+</ul>
+</li>
+<li><strong>Java 客户端代理（<code>BpBinder</code> ↔ <code>BinderProxy</code>）</strong>：
+<ul>
+<li><code>javaObjectForIBinder()</code> 收到 Native <code>sp&lt;IBinder&gt;</code> 时，首先通过 <code>val-&gt;checkSubclass(&amp;gBinderOffsets)</code> 判断：若是本进程的 <code>JavaBBinder</code>，直接返回其持有的原 Java <code>Binder</code> 实例（<strong>同进程调用零代理短路</strong>）；否则封装 <code>BinderProxyNativeData</code>（含 <code>sp&lt;IBinder&gt;</code>、<code>DeathRecipientList</code>、<code>FrozenStateChangeCallbackList</code>），调用 <code>BinderProxy.getInstance()</code>。</li>
+<li><code>BinderProxy</code> 内部维护静态哈希表 <code>ProxyMap</code>（256 桶，存 <code>WeakReference&lt;BinderProxy&gt;</code>），以 Native <code>IBinder*</code> 地址为键保证同一远程句柄在 Java 层复用唯一 <code>BinderProxy</code>；原生内存释放交由 <code>NativeAllocationRegistry</code>（估算对象权重 <code>1000 B</code>）托管，且当 <code>ProxyMap</code> 条目数超过 <code>CRASH_AT_SIZE = 25_000</code> 时直接抛出 <code>BinderProxyMapSizeException</code> 防止内存失控。</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h2 id="三服务发现对象传递与生命周期管理">三、服务发现、对象传递与生命周期管理</h2>
+<h3 id="31-servicemanager-与-handle-0-引导机制">3.1 <code>ServiceManager</code> 与 Handle 0 引导机制</h3>
+<p>现代 Android（Android 11 起直至 Android 16）已彻底废弃早期 C 语言版 <code>service_manager.c</code>，改由基于 <code>libbinder</code> 的 C++ 实现 <code>frameworks/native/cmds/servicemanager/</code> 承载：</p>
+<pre><code class="language-cpp">// frameworks/native/cmds/servicemanager/main.cpp（关键路径节选）
+sp&lt;ProcessState&gt; ps = ProcessState::initWithDriver(driver);
+ps-&gt;setThreadPoolMaxThreadCount(0);
+ps-&gt;setCallRestriction(ProcessState::CallRestriction::FATAL_IF_NOT_ONEWAY);
+IPCThreadState::self()-&gt;disableBackgroundScheduling(true);
+
+sp&lt;ServiceManager&gt; manager = sp&lt;ServiceManager&gt;::make(std::make_unique&lt;Access&gt;());
+manager-&gt;setRequestingSid(true);
+IPCThreadState::self()-&gt;setTheContextObject(manager);
+if (!ps-&gt;becomeContextManager()) {
+    LOG(FATAL) &lt;&lt; &quot;Could not become context manager&quot;;
+}
+
+sp&lt;Looper&gt; looper = Looper::prepare(false);
+sp&lt;BinderCallback&gt; binderCallback = BinderCallback::setupTo(looper);
+ClientCallbackCallback::setupTo(looper, manager, binderCallback);
+SetProperty(&quot;servicemanager.ready&quot;, &quot;true&quot;);
+</code></pre>
+<p>这一实现有五个关键工程特征：</p>
+<ol>
+<li><strong>标准 <code>mmap</code> 大小</strong>：直接复用 <code>ProcessState::initWithDriver()</code>，同样映射 <strong><code>BINDER_VM_SIZE</code>（1016 KB / 4 KB 页）</strong>，不再是历史资料中流传的 128 KB。</li>
+<li><strong>单线程事件驱动 + 禁止同步外呼</strong>：<code>setThreadPoolMaxThreadCount(0)</code> 不派生工作线程池，通过 <code>IPCThreadState::setupPolling()</code> 将 Binder FD 接入 <code>Looper</code> <code>epoll</code> 主循环，同时配合 5 秒周期 <code>timerfd</code>（<code>ClientCallbackCallback</code>）轮询内核引用计数（<code>BINDER_GET_NODE_INFO_FOR_REF</code>），驱动懒加载服务（<code>LazyServiceRegistrar</code> / <code>IClientCallback</code>）在无客户端时自动下线；<code>FATAL_IF_NOT_ONEWAY</code> 强制禁止 <code>servicemanager</code> 发起阻塞同步调用，从根源避免环形死锁。</li>
+<li><strong>带安全上下文的 Context Manager 注册</strong>：<code>becomeContextManager()</code> 优先调用 <code>BINDER_SET_CONTEXT_MGR_EXT</code> 并携带 <code>FLAT_BINDER_FLAG_TXN_SECURITY_CTX</code>，使每次发往 Handle <code>0</code> 的请求都附带调用方 SELinux 安全上下文（<code>BR_TRANSACTION_SEC_CTX</code>）。</li>
+<li><strong>严格的注册与查找校验</strong>：<code>ServiceManager::addService()</code> 拒绝普通应用 UID（<code>multiuser_get_app_id(ctx.uid) &gt;= AID_APP</code>）、执行 SELinux <code>canAddService</code> 与 VINTF 声明检查（<code>meetsDeclarationRequirements</code>），并对远程服务自动调用 <code>linkToDeath()</code> 以便服务端崩溃时清理路由表；<code>tryGetBinder()</code> 执行 <code>allowIsolated</code> 与 SELinux <code>canFind</code> 校验，若服务未启动且 <code>startIfNotFound == true</code> 则触发 <code>tryStartService()</code> 拉起懒加载服务。</li>
+<li><strong>Handle 0 客户端引导</strong>：任意进程首次调用 <code>ProcessState::getContextObject()</code> → <code>getStrongProxyForHandle(0)</code> 时，会先向 Handle <code>0</code> 发送一次 <code>PING_TRANSACTION</code> 探活，确认 <code>servicemanager</code> 就绪后才创建 Handle <code>0</code> 对应的 <code>BpBinder</code>。</li>
+</ol>
+<h3 id="32-android-16-客户端服务缓存backendunifiedservicemanager">3.2 Android 16 客户端服务缓存（<code>BackendUnifiedServiceManager</code>）</h3>
+<p>在 Android 16 的 <code>libbinder</code> 中，<code>defaultServiceManager()</code> 不再直接暴露裸 Handle <code>0</code> 代理，而是通过 <code>CppBackendShim</code> 封装了 <strong><code>BackendUnifiedServiceManager</code></strong>（<code>frameworks/native/libs/binder/BackendUnifiedServiceManager.cpp</code>）：</p>
+<figure><img src="/ethenslab/platform/communication/images/binder-m02.svg" alt="3.2 Android 16 客户端服务缓存（BackendUnifiedServiceManager）" /><figcaption>图 2　3.2 Android 16 客户端服务缓存（BackendUnifiedServiceManager）</figcaption></figure>
+<ul>
+<li><strong>自动失效机制（<code>BinderCacheWithInvalidation</code>）</strong>：缓存写入（<code>setItem()</code>）时会对远程 <code>IBinder</code> 注册 <code>BinderInvalidation</code> 死亡回调（<code>linkToDeath</code>）；一旦目标服务崩溃，<code>binderDied()</code> 自动将其从 <code>mCache</code> 中移除，下次查询回退至 <code>servicemanager</code> 重新获取。</li>
+<li><strong>缓存前置条件</strong>：仅当本进程已启动 Binder 线程池（<code>getThreadPoolMaxTotalThreadCount() &gt; 0</code>，确保能接收 <code>BR_DEAD_BINDER</code> 失效通知）且目标服务<strong>不是懒加载服务</strong>（<code>!isServiceLazy</code>，否则长期持有强引用会阻止懒服务按需退出）时才允许缓存。</li>
+<li><strong>Java 层并行缓存</strong>：<code>android.os.ServiceManager</code> 另在进程启动阶段通过静态只读表 <code>sCache</code> 缓存高频系统服务（如 <code>activity</code>、<code>window</code>），实现无锁快速查询。</li>
+<li><strong>统一 RPC 接入</strong>：若 <code>servicemanager</code> 返回 <code>os::Service::Tag::accessor</code>（或本地注入的 <code>AccessorProvider</code>），<code>toBinderService()</code> 自动经 <code>IAccessor::addConnection()</code> 获取 socket FD 并构造 <code>RpcSession</code>，对调用方屏蔽内核 Binder 与跨 VM RPC Binder 的底层差异。</li>
+</ul>
+<h3 id="33-跨进程对象扁平化与转换">3.3 跨进程对象扁平化与转换</h3>
+<p>Binder 能够跨越进程地址空间传递对象引用与文件描述符，核心依赖用户态 <code>Parcel</code>（<code>Parcel.cpp</code>）与内核 <code>binder_transaction()</code> 协同完成的 <strong>Flatten → 内核翻译 → Unflatten</strong> 流水线：</p>
+<ol>
+<li><strong>发送端扁平化（<code>Parcel::flattenBinder()</code>）</strong>：
+<ul>
+<li>写入 <code>flat_binder_object</code> 结构体并把其在数据缓冲区中的偏移量记入 <code>mObjects[]</code>（即 <code>binder_transaction_data.data.ptr.offsets</code>）：
+<ul>
+<li>若为<strong>本地 <code>BBinder</code></strong>：<code>type = BINDER_TYPE_BINDER</code>，<code>binder = local-&gt;getWeakRefs()</code>，<code>cookie = local</code>；<code>flags</code> 携带 <code>FLAT_BINDER_FLAG_ACCEPTS_FDS</code>、按需附加 <code>FLAT_BINDER_FLAG_TXN_SECURITY_CTX</code>、<code>FLAT_BINDER_FLAG_INHERIT_RT</code> 以及最低调度优先级位 <code>schedBits</code>（若未调用 <code>disableBackgroundScheduling(true)</code>，默认编码为 <code>SCHED_NORMAL, nice = 19</code>）。</li>
+<li>若为<strong>远端 <code>BpBinder</code></strong>：<code>type = BINDER_TYPE_HANDLE</code>，<code>handle = proxy-&gt;binderHandle()</code>（若该 <code>BpBinder</code> 属于 RPC Binder，禁止经内核 Binder 转发，直接返回 <code>INVALID_OPERATION</code>）。</li>
+</ul>
+</li>
+<li>紧随其后，<code>finishFlattenBinder()</code> 追加写入一个 4 字节整数表示该 Binder 的 <code>Stability::Level</code>。</li>
+</ul>
+</li>
+<li><strong>内核翻译（<code>binder.c:binder_transaction()</code>）</strong>：
+遍历 <code>offsets</code> 数组，逐一处理对象头类型：
+<ul>
+<li><code>BINDER_TYPE_BINDER</code> → 在发送进程创建/查找 <code>binder_node</code>，在目标进程创建/查找对应 <code>binder_ref</code>（分配新句柄 <code>desc</code>），并将目标缓冲区中的对象改写为 <code>BINDER_TYPE_HANDLE</code>（填入 <code>ref-&gt;data.desc</code>）；</li>
+<li><code>BINDER_TYPE_HANDLE</code> → 若 <code>ref-&gt;node-&gt;proc == target_proc</code>（<strong>代理被传回原宿主进程</strong>），内核直接将其还原为 <code>BINDER_TYPE_BINDER</code>（填入原始 <code>node-&gt;ptr</code> 与 <code>node-&gt;cookie</code>）；否则在目标进程创建指向同一 <code>binder_node</code> 的新 <code>binder_ref</code> 并改写句柄；</li>
+<li><code>BINDER_TYPE_FD</code> / <code>BINDER_TYPE_FDA</code> → 发送阶段仅递增 <code>struct file</code> 引用并挂载到事务的 <code>t-&gt;fd_fixups</code> 链表；等到目标线程在 <code>binder_thread_read()</code> 中读取该事务时，才由 <strong><code>binder_apply_fd_fixups()</code> 在目标进程自身上下文</strong>中调用 <code>get_unused_fd_flags(O_CLOEXEC)</code> 与 <code>fd_install()</code> 安全安装 FD，避免跨进程操作对方文件描述符表引发竞态。</li>
+</ul>
+</li>
+<li><strong>接收端反扁平化（<code>Parcel::unflattenBinder()</code>）</strong>：
+<ul>
+<li><code>BINDER_TYPE_BINDER</code> → 直接还原本地 <code>BBinder*</code>（<code>reinterpret_cast&lt;IBinder*&gt;(flat-&gt;cookie)</code>）；</li>
+<li><code>BINDER_TYPE_HANDLE</code> → 调用 <code>ProcessState::getStrongProxyForHandle(flat-&gt;handle)</code> 查找或创建唯一 <code>BpBinder</code>；</li>
+<li>随后 <code>finishUnflattenBinder()</code> 读出 4 字节稳定性级别并绑定到对象。</li>
+</ul>
+</li>
+</ol>
+<h3 id="34-引用计数死亡通知与-binderproxy-泄漏治理">3.4 引用计数、死亡通知与 BinderProxy 泄漏治理</h3>
+<h4 id="1-bpbinder-跨进程生命周期与引用计数">1. <code>BpBinder</code> 跨进程生命周期与引用计数</h4>
+<p><code>BpBinder</code> 在构造时声明 <code>extendObjectLifetime(OBJECT_LIFETIME_WEAK)</code>，其生命周期与内核 <code>binder_ref</code>、<code>binder_node</code> 严格联动：</p>
+<ul>
+<li><strong>构造</strong>：调用 <code>IPCThreadState::incWeakHandle()</code> 发送 <code>BC_INCREFS</code>；</li>
+<li><strong>首次获得强引用（<code>onFirstRef()</code>）</strong>：发送 <code>BC_ACQUIRE</code>，驱动递增 <code>binder_ref</code> 强引用并按需向服务端发送 <code>BR_ACQUIRE</code>（服务端执行 <code>BBinder::incStrong()</code> 后回 <code>BC_ACQUIRE_DONE</code>）；</li>
+<li><strong>最后一个强引用释放（<code>onLastStrongRef()</code>）</strong>：发送 <code>BC_RELEASE</code>，并自动清理尚未注销的死亡通知（<code>BC_CLEAR_DEATH_NOTIFICATION</code>）与冻结回调（<code>BC_CLEAR_FREEZE_NOTIFICATION</code>）；</li>
+<li><strong>析构（<code>~BpBinder()</code>）</strong>：从 <code>ProcessState::mHandleToObject</code> 摘除句柄表项（<code>expungeHandle()</code>），并发送 <code>BC_DECREFS</code> 释放内核弱引用。</li>
+</ul>
+<h4 id="2-死亡通知linktodeath">2. 死亡通知（<code>linkToDeath</code>）</h4>
+<ol>
+<li>客户端调用 <code>BpBinder::linkToDeath(recipient)</code> → 增加自身弱引用防回调前析构，向驱动发送 <code>BC_REQUEST_DEATH_NOTIFICATION(handle, cookie = BpBinder*)</code> 并立即 <code>flushCommands()</code>；</li>
+<li>服务端进程异常终止或关闭 Binder FD 时，内核清理其所有 <code>binder_node</code>，向所有已注册监听的客户端进程 <code>proc-&gt;todo</code> 投递 <code>BINDER_WORK_DEAD_BINDER</code>；</li>
+<li>客户端工作线程收到 <code>BR_DEAD_BINDER(cookie)</code> → 调用 <code>proxy-&gt;sendObituary()</code> 将 <code>mAlive = 0</code>、逐一触发 <code>DeathRecipient::binderDied()</code> → 回发 <code>BC_DEAD_BINDER_DONE</code> 通知内核释放死亡记录对象。</li>
+</ol>
+<blockquote class="callout callout-note">
+<p>说明
+<code>BpBinder::linkToDeath()</code> 会检查本进程 <code>getThreadPoolMaxTotalThreadCount()</code>，若为 <code>0</code> 将输出告警——因为 <code>BR_DEAD_BINDER</code> 依赖线程池中的监听线程接收派发，没有工作线程就无法及时收到死亡通知。</p>
+</blockquote>
+<h4 id="3-binderproxy-数量水位线与泄漏监控">3. BinderProxy 数量水位线与泄漏监控</h4>
+<p><code>BpBinder</code>（<code>frameworks/native/libs/binder/BpBinder.cpp</code>）内置了按调用方 UID 统计的 BinderProxy 泄漏防线：</p>
+<ul>
+<li><strong>三级水位线</strong>：低水位 <code>sBinderProxyCountLowWatermark = 2000</code>、告警水位 <code>sBinderProxyCountWarningWatermark = 2250</code>、上限水位 <code>sBinderProxyCountHighWatermark = 2500</code>（进程全局总代理数另每逢 <code>5000</code> 的倍数打印 <code>Unexpectedly many live BinderProxies</code> 告警）。</li>
+<li><strong>处置动作</strong>：当某一来源 UID 发送到当前进程（典型如 <code>system_server</code>）的存活 <code>BpBinder</code> 超过 2500 时，触发 AMS 注册的 <code>sLimitCallback(uid)</code> 查杀泄漏进程并请求 GC；若开启节流（<code>sBinderProxyThrottleCreate</code>），在数量回落到 2000 以下前直接拒绝新建代理。</li>
+<li><strong>精细化归因</strong>：在多进程共享同一 UID（如 <code>system</code> UID）的复杂场景下，仅靠 per-UID 计数无法直接区分具体泄漏进程；本平台在 <code>BpBinder</code> 构造/析构路径扩展了基于 <code>(callingPid, trackedUid)</code> 复合键的 <code>sProxyOriginMap</code>（<code>BpBinder::getCountByPid()</code>），可将代理增长精准归因至来源 PID。关于 AMS 侧 BinderProxy 监控与查杀的完整机制，可参见同站专题：<a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder Proxy 限制机制</a>。</li>
+</ul>
+<hr />
+<h2 id="四同步与异步通信模型及线程调度">四、同步与异步通信模型及线程调度</h2>
+<p>Binder 驱动通过 <code>ioctl(BINDER_WRITE_READ)</code> 与用户空间交互，依据事务标志位 <code>TF_ONE_WAY</code> 将通信分为**同步（Synchronous）<strong>与</strong>异步（Asynchronous / Oneway）**两种模式。两者在线程阻塞、优先级继承、队列路径与内存配额上存在本质差异。</p>
+<h3 id="41-同步通信synchronous全流程与优先级继承">4.1 同步通信（Synchronous）全流程与优先级继承</h3>
+<p>同步调用是 Binder 的默认模式：Client 线程发出请求后在内核挂起等待 <code>BR_REPLY</code>，驱动基于 <code>thread-&gt;transaction_stack</code> 追踪任意深度的嵌套调用链（如 A → B → C → A），并实施**优先级继承（Priority Inheritance）**以防止优先级反转。</p>
+<h4 id="同步通信端到端时序">同步通信端到端时序</h4>
+<figure><img src="/ethenslab/platform/communication/images/binder-m03.svg" alt="同步通信端到端时序" /><figcaption>图 3　同步通信端到端时序</figcaption></figure>
+<h4 id="内核调度与优先级继承核心细节">内核调度与优先级继承核心细节</h4>
+<p>结合 <code>drivers/android/binder.c</code> 源码，以下四个调度细节在分析卡顿与优先级反转时尤为关键：</p>
+<ol>
+<li><strong>空闲线程快路径直达 <code>thread-&gt;todo</code> + LIFO 唤醒</strong>：
+<ul>
+<li><code>binder_wait_for_work()</code> 使用 <code>list_add()</code> 将空闲线程头插至 <code>proc-&gt;waiting_threads</code>，而 <code>binder_select_thread_ilocked()</code> 弹出链表首元素（<strong>LIFO 后进先出</strong>），确保优先唤醒最近刚休眠、L1/L2 Cache 最热的线程。</li>
+<li>一旦命中空闲线程 <code>thread</code>，<code>binder_proc_transaction()</code> 会<strong>直接把事务挂入 <code>thread-&gt;todo</code></strong> 并立即执行 <code>binder_transaction_priority()</code>，而<strong>不会经过 <code>proc-&gt;todo</code></strong>；仅当所有池线程均在忙碌时，事务才落入 <code>proc-&gt;todo</code>，由后续第一个空闲出来的线程在 <code>binder_thread_read()</code> 中领取并提权。</li>
+<li>同步唤醒采用 <code>wake_up_interruptible_sync(&amp;thread-&gt;wait)</code>，向调度器暗示当前发送线程即将休眠，鼓励目标线程在同核快速接棒以降低迁移延迟。</li>
+</ul>
+</li>
+<li><strong>延迟 <code>BR_TRANSACTION_COMPLETE</code>（降低上下文切换）</strong>：
+<ul>
+<li>对于同步 <code>BC_TRANSACTION</code>，驱动使用 <code>binder_enqueue_deferred_thread_work_ilocked()</code> 将 <code>BR_TRANSACTION_COMPLETE</code> 延迟投递，避免 Client 线程刚写完请求就立刻切回用户态空转一次，而是直接留在内核进入读等待，让出 CPU 给 Server 尽快处理。</li>
+</ul>
+</li>
+<li><strong>优先级继承的完整仲裁规则（<code>binder_transaction_priority()</code>）</strong>：
+<ul>
+<li>同步事务初始化 <code>t-&gt;priority</code> 为调用方的 <code>(current-&gt;policy, current-&gt;normal_prio)</code>；异步事务初始化为 <code>target_proc-&gt;default_priority</code>。</li>
+<li><strong>实时线程（RT）继承受控</strong>：若调用方是 <code>SCHED_FIFO</code> 或 <code>SCHED_RR</code>，**仅当目标节点标记了 <code>node-&gt;inherit_rt</code>（<code>FLAT_BINDER_FLAG_INHERIT_RT</code>）**时才允许服务端继承 RT 优先级；否则强制降级为 <code>SCHED_NORMAL</code>（<code>nice = 0</code>），防止普通服务被滥用为实时任务抢占系统 CPU。</li>
+<li><strong>节点最低优先级兜底</strong>：无论同步还是异步，最终优先级还会与目标节点的 <code>(node-&gt;sched_policy, node-&gt;min_priority)</code> 比较并取<strong>更高优先级</strong>（内核 <code>prio</code> 数值更小者；数值相等时优先 <code>SCHED_FIFO</code>）。实际调优通过 <code>binder_do_set_priority()</code> 调用 <code>sched_setscheduler_nocheck()</code> 与 <code>set_user_nice()</code> 完成。</li>
+</ul>
+</li>
+<li><strong>嵌套调用的优先级恢复防踩踏</strong>：
+<ul>
+<li>设想 <code>A → B → A</code> 嵌套同步回调场景：当 <code>B</code> 回复 <code>A</code> 准备恢复优先级时，若恰有另一笔嵌套事务再次给 <code>B</code> 设置了新优先级，驱动利用 <code>thread-&gt;prio_lock</code> 与状态机 <code>BINDER_PRIO_PENDING</code> / <code>BINDER_PRIO_ABORT</code> 中止过期的优先级回退，保证正在执行的嵌套事务不会意外掉优先级。</li>
+</ul>
+</li>
+</ol>
+<h3 id="42-异步通信oneway与两级队列串行化机制">4.2 异步通信（Oneway）与两级队列串行化机制</h3>
+<p>在 AIDL 中使用 <code>oneway</code> 关键字或在 <code>transact()</code> 传入 <code>TF_ONE_WAY</code> 即触发异步通信：Client 写入驱动后收到 <code>BR_TRANSACTION_COMPLETE</code>（或 <code>BR_ONEWAY_SPAM_SUSPECT</code> / <code>BR_TRANSACTION_PENDING_FROZEN</code>）即刻返回，不等待服务端执行，也无返回值。</p>
+<p>许多开发者误以为异步调用会被服务端线程池完全并发消费。实际上，从 <code>binder_proc_transaction()</code> 与 <code>binder_free_buf()</code> 源码可知，驱动对异步消息实施<strong>按目标 <code>binder_node</code> 隔离的两级队列串行化策略</strong>：</p>
+<ul>
+<li><strong>不同 Binder 实体 → 并发执行</strong>：发往同一进程内不同 <code>binder_node</code>（如 <code>Node_A</code> 与 <code>Node_B</code>）的异步事务互不阻塞，只要线程池有空闲线程就会并行派发。</li>
+<li><strong>同一 Binder 实体 → 严格串行</strong>：每个 <code>binder_node</code> 维护 <code>has_async_transaction</code> 标志与私有队列 <code>node-&gt;async_todo</code>。同一时刻，一个 <code>binder_node</code> <strong>至多只允许 1 条异步事务</strong>处于“已入 <code>thread-&gt;todo</code> / <code>proc-&gt;todo</code> 或正在服务端执行”的状态；后续到达该节点的异步事务全部暂存于 <code>node-&gt;async_todo</code>，<strong>不唤醒任何新线程</strong>，直到前一条事务执行完毕并发送 <code>BC_FREE_BUFFER</code>，内核才在 <code>binder_free_buf()</code> 中从 <code>node-&gt;async_todo</code> 弹出下一条移入 <code>proc-&gt;todo</code> 并唤醒线程。</li>
+</ul>
+<h4 id="场景演示同节点串行node_avs-跨节点并发node_b">场景演示：同节点串行（<code>Node_A</code>）vs 跨节点并发（<code>Node_B</code>）</h4>
+<p>设 Server 进程内有 <code>Node_A</code> 和 <code>Node_B</code> 两个服务实体，以及两个空闲线程 <code>ST1</code>、<code>ST2</code>。Client 连续发送三条 <code>oneway</code> 事务：</p>
+<ol>
+<li><code>Txn_1 → Node_A</code>：立即选中 <code>ST1</code> 并发执行；</li>
+<li><code>Txn_2 → Node_A</code>：<code>Node_A</code> 忙碌，被扣留在 <code>Node_A-&gt;async_todo</code> 排队；</li>
+<li><code>Txn_3 → Node_B</code>：<code>Node_B</code> 空闲，立即选中 <code>ST2</code> 并发执行；</li>
+<li><code>ST1</code> 处理完 <code>Txn_1</code> 并发送 <code>BC_FREE_BUFFER</code>：驱动顺势将 <code>Txn_2</code> 从 <code>Node_A-&gt;async_todo</code> 推入 <code>proc-&gt;todo</code> 接续执行。</li>
+</ol>
+<figure><img src="/ethenslab/platform/communication/images/binder-m04.svg" alt="场景演示：同节点串行（Node_A）vs 跨节点并发（Node_B）" /><figcaption>图 4　场景演示：同节点串行（Node_A）vs 跨节点并发（Node_B）</figcaption></figure>
+<h4 id="两级队列的核心设计价值">两级队列的核心设计价值</h4>
+<p>引入“进程/线程工作队列（<code>proc-&gt;todo</code> / <code>thread-&gt;todo</code>） + 节点私有队列（<code>node-&gt;async_todo</code>）”的两级结构，本质是在平衡<strong>跨服务并发吞吐</strong>与<strong>单对象严格有序</strong>：</p>
+<ol>
+<li><strong>保证同一 Binder 实体的因果顺序</strong>：例如先发送 <code>show()</code> 再发送 <code>updateContent()</code>，若无 <code>node-&gt;async_todo</code>，两条消息可能被两个线程同时取出并乱序完成，引发状态机错乱或崩溃；两级队列从驱动层物理保证了单 <code>binder_node</code> 的 FIFO 顺序性。</li>
+<li><strong>隔离“邻居噪声”与防止队头阻塞</strong>：若某客户端短时间向 <code>Node_A</code> 倾泻数百条异步消息，仅有第 1 条进入进程派发队列，其余均被收拢在 <code>Node_A-&gt;async_todo</code> 中，最多只占用 1 个工作线程，不会挤占整个线程池，从而保障发往 <code>Node_B</code>（如音频控制、电话事件）的关键消息仍可被其他空闲线程并发响应。</li>
+</ol>
+<p>可将 <code>system_server</code> 类比为<strong>银行大厅</strong>、Binder 线程池类比为<strong>柜员</strong>：<code>proc-&gt;todo</code> 是大厅叫号屏，<code>node-&gt;async_todo</code> 是某位客户手里未办完的一叠单据——银行规定“同一位客户一次只能取一个号、办完一张才能再取下一张号”，因此大客户不会把所有柜台占满，同时自己的一叠单据也严格按顺序办理。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">同步通信（Sync）</th>
+<th style="text-align:left">异步通信（Oneway / <code>TF_ONE_WAY</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>调用方阻塞</strong></td>
+<td style="text-align:left">阻塞等待 <code>BR_REPLY</code></td>
+<td style="text-align:left">写入内核收到 <code>BR_TRANSACTION_COMPLETE</code> 即返回</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>并发模型</strong></td>
+<td style="text-align:left">同一 <code>binder_node</code> 可被多线程并发进入</td>
+<td style="text-align:left">不同 <code>binder_node</code> 并发；<strong>同一 <code>binder_node</code> 严格串行</strong>（退化为单线程吞吐）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>优先级继承</strong></td>
+<td style="text-align:left">继承调用方优先级（RT 需 <code>FLAT_BINDER_FLAG_INHERIT_RT</code>）并与 <code>node-&gt;min_priority</code> 取高</td>
+<td style="text-align:left">不继承调用方优先级，使用 <code>target_proc-&gt;default_priority</code> 与 <code>node-&gt;min_priority</code> 取高</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>缓冲区配额</strong></td>
+<td style="text-align:left">可用整个接收 VMA（默认 <strong>1016 KB</strong>），依赖阻塞形成天然背压</td>
+<td style="text-align:left">严格受限于 <code>free_async_space</code>（VMA 的 <strong>50% = 508 KB</strong>），超限报 <code>-ENOSPC</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>目标进程冻结时</strong></td>
+<td style="text-align:left">立即失败，返回 <code>BR_FROZEN_REPLY</code> → <code>FAILED_TRANSACTION</code></td>
+<td style="text-align:left">暂存目标队列，返回 <code>BR_TRANSACTION_PENDING_FROZEN</code>（支持 <code>TF_UPDATE_TXN</code> 覆盖旧包）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>异常处理</strong></td>
+<td style="text-align:left">Java 侧 <code>RuntimeException</code> / <code>RemoteException</code> 写回 <code>reply</code> 抛给调用方</td>
+<td style="text-align:left">服务端异常无法回传，仅在服务端记录日志后丢弃</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="五内核内存管理与一次拷贝机制">五、内核内存管理与“一次拷贝”机制</h2>
+<p>传统 Linux IPC（如管道、Socket）需要经历“发送方用户态 → 内核缓冲区 → 接收方用户态”<strong>两次数据拷贝</strong>。Binder 借助目标进程只读 <code>mmap</code> 映射与按需物理页安装，将数据搬运缩减为<strong>一次拷贝</strong>。</p>
+<h3 id="51-虚拟地址映射与按需物理页安装">5.1 虚拟地址映射与按需物理页安装</h3>
+<p>在 Linux 6.12 <code>drivers/android/binder_alloc.c</code> 中，内存生命周期分为三个阶段：</p>
+<ol>
+<li><strong>映射建区（<code>binder_mmap()</code> → <code>binder_alloc_mmap_handler()</code>）</strong>：
+<ul>
+<li>进程调用 <code>mmap(nullptr, BINDER_VM_SIZE, PROT_READ, MAP_PRIVATE | MAP_NORESERVE, fd, 0)</code> 时，驱动将有效容量截断至 <code>min(vma_size, SZ_4M)</code>（通常为 <strong>1016 KB</strong>），并在内核分配 <code>pages[]</code> 指针数组（<code>kvcalloc(buffer_size / PAGE_SIZE, ...)</code>）。</li>
+<li>初始化 1 个覆盖整块 VMA 的空闲 <code>struct binder_buffer</code>，插入以块大小排序的红黑树 <code>alloc-&gt;free_buffers</code>，并设置 <code>alloc-&gt;free_async_space = alloc-&gt;buffer_size / 2</code>。</li>
+<li><strong>此时不分配任何物理页，也不建立长期 <code>vmalloc</code> 内核虚拟映射</strong>，避免系统内数百个空闲进程白白消耗内核地址空间与物理 RAM。</li>
+</ul>
+</li>
+<li><strong>缓冲分配与按需装页（<code>binder_alloc_new_buf()</code>）</strong>：
+<ul>
+<li>将 <code>data_size</code>、<code>offsets_size</code>、<code>extra_buffers_size</code>（如 SELinux 安全上下文、SG 扩展缓冲）各自按 <code>sizeof(void *)</code>（64 位下 8 字节）向上对齐求和，记为 <code>size</code>。</li>
+<li>持有 <code>alloc-&gt;mutex</code> 时执行 <code>binder_alloc_new_buf_locked()</code>：
+<ul>
+<li>若为异步事务，先检查 <code>alloc-&gt;free_async_space &lt; size</code>，不足直接返回 <code>-ENOSPC</code>；</li>
+<li>在 <code>alloc-&gt;free_buffers</code> 红黑树中按 <strong>Best-Fit（最佳适配）</strong> 查找最小满足需求的空闲块，过大则切分余量插回空闲树；</li>
+<li>若该区间物理页此前位于全局回收链表 <code>binder_freelist</code>，将其移出 LRU 防止被并发回收；</li>
+<li>将分配块移入 <code>alloc-&gt;allocated_buffers</code> 红黑树；若是异步事务则扣减 <code>alloc-&gt;free_async_space -= size</code> 并执行 Oneway Spam 检测。</li>
+</ul>
+</li>
+<li>释放 <code>alloc-&gt;mutex</code> 后执行 <code>binder_install_buffer_pages()</code>：遍历该段虚拟地址覆盖的每个页槽，若 <code>pages[index]</code> 尚未安装物理页，则调用 <code>alloc_page(GFP_KERNEL | __GFP_HIGHMEM | __GFP_ZERO)</code> 分配物理页，并经 <code>vm_insert_page()</code> 映射入<strong>目标进程的用户态只读 VMA</strong>。</li>
+</ul>
+</li>
+</ol>
+<h3 id="52-一次拷贝数据搬运与-lru-延迟回收">5.2 “一次拷贝”数据搬运与 LRU 延迟回收</h3>
+<figure><img src="/ethenslab/platform/communication/images/binder-m05.svg" alt="5.2 “一次拷贝”数据搬运与 LRU 延迟回收" /><figcaption>图 5　5.2 “一次拷贝”数据搬运与 LRU 延迟回收</figcaption></figure>
+<ol>
+<li><strong>逐页临时映射写入（无长期内核虚址占用）</strong>：
+<code>binder_alloc_copy_user_to_buffer()</code> 无需常驻 <code>vmalloc</code> 内核地址，而是通过 <code>binder_alloc_get_page()</code> 查出目标 <code>struct page *</code>，调用 <code>kmap_local_page(page)</code> 拿到临时内核映射指针，直接执行 <code>copy_from_user()</code> 将 Client 用户态数据一次拷入物理页，随后 <code>kunmap_local()</code> 解除临时映射。因为同一物理页已由 <code>vm_insert_page()</code> 映射在 Server 的 <code>PROT_READ</code> VMA 中，Server 被唤醒后即可直接读取，无需第二次拷贝。</li>
+<li><strong>释放缓冲 ≠ 立刻归还物理页（LRU Shrinker 缓存复用）</strong>：
+Server 发送 <code>BC_FREE_BUFFER</code> 触发 <code>binder_alloc_free_buf()</code> 时：
+<ul>
+<li>若事务设置了 <code>TF_CLEAR_BUF</code>（敏感凭证清理标记），先调用 <code>binder_alloc_clear_buf()</code> 将缓冲内容清零；</li>
+<li>归还异步配额（<code>alloc-&gt;free_async_space += buffer_size</code>），将块放回 <code>free_buffers</code> 红黑树并与前后相邻空闲块合并；</li>
+<li><strong>关键优化</strong>：驱动<strong>不会立刻解除目标进程页表映射或归还物理页</strong>，而是通过 <code>binder_lru_freelist_add()</code> 将已完全空闲的物理页挂入全局 <code>list_lru</code>（<code>binder_freelist</code>）。后续事务复用同一虚拟页区间时，直接命中已有页表映射，省去高频页分配与 TLB 刷新开销。</li>
+<li>仅当系统出现内存压力、内核内存回收触发名为 <strong><code>android-binder</code></strong> 的 shrinker（<code>binder_shrink_scan()</code> → <code>binder_alloc_free_page()</code>）时，才调用 <code>zap_page_range_single()</code> 解除目标进程页表映射并 <code>__free_page()</code> 真正释放物理内存。</li>
+</ul>
+</li>
+</ol>
+<h3 id="53-异步内存配额与-oneway-spam-精准检测">5.3 异步内存配额与 Oneway Spam 精准检测</h3>
+<p>由于异步调用不阻塞发送端，缺少同步调用天然的背压约束，若不加以限制极易耗尽目标进程整个 1016 KB 缓冲区、连带饿死所有关键同步调用。为此驱动在 <code>binder_alloc.c</code> 中实施了<strong>50% 配额隔离 + Oneway Spam 实时抓捕</strong>：</p>
+<ol>
+<li><strong>50% 异步硬配额</strong>：<code>alloc-&gt;free_async_space</code> 初始值为 <code>buffer_size / 2</code>（4 KB 页下为 <strong>508 KB</strong>），所有在途及排队于 <code>node-&gt;async_todo</code> 的异步事务均从该配额扣减，直至目标消费完毕发送 <code>BC_FREE_BUFFER</code> 才归还。剩余 50% 始终保底留给同步事务。</li>
+<li><strong>Oneway Spam 实时检测（<code>debug_low_async_space_locked()</code>）</strong>：
+Android 16 的 <code>ProcessState::open_driver()</code> 默认通过 <code>BINDER_ENABLE_ONEWAY_SPAM_DETECTION</code> 开启该功能，其精确判定阈值如下：
+<ul>
+<li><strong>进入检测水位</strong>：当目标进程剩余异步空间不足异步总配额的 <strong>20%</strong>（即 <code>alloc-&gt;free_async_space &lt; alloc-&gt;buffer_size / 10</code>，约 101.6 KB）时触发扫描；</li>
+<li><strong>抓捕肇事者</strong>：遍历 <code>alloc-&gt;allocated_buffers</code> 统计当前发送进程 <code>current-&gt;tgid</code> 占用的异步事务数与总字节数。若满足以下任一条件即判定为 Spam：
+<ul>
+<li>单个发送进程占用的未释放异步事务数 <strong><code>&gt; 50</code></strong> 个；</li>
+<li>或其占用的异步缓冲总大小 <strong><code>&gt; alloc-&gt;buffer_size / 4</code></strong>（即超过异步总空间的 50%，约 254 KB）。</li>
+</ul>
+</li>
+<li><strong>双向告警反馈</strong>：
+<ul>
+<li>内核态打印 <code>binder_alloc</code> 诊断日志：<code>&quot;&lt;target_pid&gt;: pid &lt;sender_pid&gt; spamming oneway? &lt;N&gt; buffers allocated for a total size of &lt;bytes&gt;&quot;</code>；</li>
+<li>驱动将返回给发送方的完成命令由 <code>BR_TRANSACTION_COMPLETE</code> 替换为 <strong><code>BR_ONEWAY_SPAM_SUSPECT</code></strong>（同时可通过 Generic Netlink 上报）；</li>
+<li>发送方用户态 <code>IPCThreadState::waitForResponse()</code> 捕获 <code>BR_ONEWAY_SPAM_SUSPECT</code> 后，立即打印 <code>&quot;Process seems to be sending too many oneway calls.&quot;</code> 并通过 <code>CallStack::logStack()</code> <strong>直接打出发送方的 Native 调用栈</strong>，极大缩短了跨进程洪泛源头的定位时间。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<hr />
+<h2 id="六android-16-现代演进机制">六、Android 16 现代演进机制</h2>
+<p>除经典的内核 IPC 核心外，Android 16（API 36）的 <code>libbinder</code> 与 Linux 6.12 驱动引入了多项面向省电、分区解耦、可观测性与虚拟化的关键能力。</p>
+<h3 id="61-进程冻结感知与异步事务合并">6.1 进程冻结感知与异步事务合并</h3>
+<p>配合 Android Cached App Freezer，内核驱动原生支持目标进程冻结管控（<code>BINDER_FREEZE</code> / <code>BINDER_GET_FROZEN_INFO</code>）：</p>
+<ol>
+<li><strong>同步拦截与异步暂存</strong>：
+<ul>
+<li><code>ActivityManagerService</code> / <code>CachedAppOptimizer</code> 通过 <code>IPCThreadState::freeze(pid, true, timeout_ms)</code> 下发 <code>BINDER_FREEZE</code>：内核置位 <code>target_proc-&gt;is_frozen = true</code>，等待现有 <code>outstanding_txns</code> 排空（若超时仍有待处理事务则返回 <code>-EAGAIN</code> 并回滚解冻）。</li>
+<li>冻结期间，发往该进程的<strong>同步事务</strong>被直接拒绝，返回 <strong><code>BR_FROZEN_REPLY</code></strong>（用户态映射为 <code>FAILED_TRANSACTION</code>，并记录 <code>proc-&gt;sync_recv = true</code> 供系统判定是否需要解冻或查杀）；<strong>异步事务</strong>则允许进入 <code>node-&gt;async_todo</code> 暂存，返回 <strong><code>BR_TRANSACTION_PENDING_FROZEN</code></strong>。</li>
+</ul>
+</li>
+<li><strong>冻结态异步去重覆盖（<code>TF_UPDATE_TXN</code>）</strong>：
+对于周期性状态广播（如网络状态、屏幕亮度），进程被冻结期间若不断累积旧包，不仅浪费 <code>free_async_space</code>，解冻瞬间还会引发处理风暴。若异步事务携带 <code>TF_UPDATE_TXN</code> 且目标已冻结，<code>binder_proc_transaction()</code> 会调用 <code>binder_find_outdated_transaction_ilocked()</code> 在 <code>node-&gt;async_todo</code> 中找到同类型旧事务，<strong>直接销毁旧包并释放其缓冲区，仅保留最新一帧</strong>。</li>
+<li><strong>冻结状态变更主动订阅（<code>FREEZE_NOTIFICATION</code>）</strong>：
+客户端可调用 <code>IBinder::addFrozenStateChangeCallback()</code> → 发送 <code>BC_REQUEST_FREEZE_NOTIFICATION</code>。当远端宿主进程进入或退出冻结态时，内核主动投递 <code>BR_FROZEN_BINDER</code>（<code>struct binder_frozen_state_info { cookie, is_frozen }</code>），<code>BpBinder::onFrozenStateChanged()</code> 回调业务层暂停推送高频事件，避免无谓积压异步缓冲，处理后回发 <code>BC_FREEZE_NOTIFICATION_DONE</code>。</li>
+</ol>
+<h3 id="62-接口稳定性分级校验stability">6.2 接口稳定性分级校验（<code>Stability</code>）</h3>
+<p>为在 Treble 架构下将 System 与 Vendor 分区之间的 AIDL HAL 契约收敛至同一 <code>/dev/binder</code> 设备，<code>libbinder</code> 实现了编译期标记 + 运行时校验的 <code>Stability</code> 机制（<code>frameworks/native/libs/binder/Stability.cpp</code>）：</p>
+<pre><code class="language-cpp">// frameworks/native/libs/binder/include/binder/Stability.h
+enum Level : int16_t {
+    UNDECLARED = 0,
+    VENDOR     = 0b000011,
+    SYSTEM     = 0b001100,
+    VINTF      = 0b111111, // VINTF 同时包含 SYSTEM 与 VENDOR 位，可跨分区互通
+};
+</code></pre>
+<ul>
+<li>每个 <code>BBinder</code> 在 <code>Parcel::finishFlattenBinder()</code> 序列化时都会附带 4 字节稳定性级别；</li>
+<li>客户端在 <code>BpBinder::transact()</code> 发起任何用户级事务（<code>FIRST_CALL_TRANSACTION .. LAST_CALL_TRANSACTION</code>）前，都会执行位掩码检查 <code>(provided &amp; required) == required</code>：
+<ul>
+<li>System 进程要求至少 <code>SYSTEM</code> 级，Vendor 进程要求至少 <code>VENDOR</code> 级；</li>
+<li>只有声明了 <code>@VintfStability</code>（<code>VINTF = 0b111111</code>）的 Stable AIDL 接口才能合法跨越 System ↔ Vendor 边界；</li>
+<li>若试图在 System 上下文调用未声明 <code>VINTF</code> 的 <code>VENDOR</code> 接口（或反之），<code>BpBinder::transact()</code> 直接在用户态拦截并返回 <code>BAD_TYPE</code>（<code>&quot;Cannot do a user transaction on a vendor stability binder in a system stability context&quot;</code>）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="63-原生可观测性与-rpc-binder-扩展">6.3 原生可观测性与 RPC Binder 扩展</h3>
+<ol>
+<li><strong>Native 侧全链路统计（<code>BinderObserver</code>）</strong>：
+Android 16 在 <code>libbinder</code> 中新增了 <code>BinderObserver</code>（<code>BinderObserver.h/.cpp</code>），与 <code>ProcessState</code> 绑定。每条入站事务在 <code>IPCThreadState::doTransactBinder()</code> 入口与出口分别回调 <code>onBeginTransaction()</code> / <code>onEndTransaction()</code>，通过每线程无锁单生产者单消费者队列（<code>BinderStatsSpscQueue</code>）记录接口描述符、事务码、调用方 UID 与耗时，每隔 <strong>5 秒</strong>（<code>kSendIntervalSec = 5</code>）或队列满时汇总并经 <code>BinderStatsPusher</code> 上报，填补了以往仅有 Java 层 <code>BinderCallsStats</code> 的监控盲区。</li>
+<li><strong>RPC Binder（跨 VM / Socket 统一抽象）</strong>：
+<code>BpBinder</code> 内部句柄已演进为 <code>std::variant&lt;BinderHandle, RpcHandle&gt;</code>，一套 AIDL 接口与 <code>Parcel</code> 序列化逻辑同时支持内核 Binder 驱动与无内核驱动的 <strong>RPC Binder</strong>（<code>RpcSession</code> / <code>RpcServer</code>，底层支持 Unix Domain Socket、<code>AF_VSOCK</code>、TLS 加密通道及 Trusty TIPC），广泛应用于 Android 虚拟化（AVF）与跨虚拟机服务互通。由于走 Socket 存在多次拷贝开销，RPC Binder 在 Android 16 中将单笔事务硬上限设为 <strong><code>kRpcTransactionLimitBytes = 600 KB</code></strong>（<code>Constants.h</code>），超过该规模应改用共享内存或 FD 传递。</li>
+</ol>
+<hr />
+<h2 id="七错误码映射体系与工程排障手册">七、错误码映射体系与工程排障手册</h2>
+<h3 id="71-错误码与大包阈值精确映射">7.1 错误码与大包阈值精确映射</h3>
+<p>在实际开发中，许多疑难问题源于对“内核返回协议 → <code>libbinder</code> 状态码 → Java 异常”映射关系的误判。下面对照 <code>IPCThreadState.cpp</code> 与 <code>android_util_Binder.cpp:signalExceptionForError()</code> 给出精确链路：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">内核返回协议 / 底层错误</th>
+<th style="text-align:left"><code>libbinder</code> 返回值 (<code>status_t</code>)</th>
+<th style="text-align:left">Java 层最终异常 (<code>signalExceptionForError</code>)</th>
+<th style="text-align:left">真实根因与易错陷阱</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>BR_DEAD_REPLY</code></td>
+<td style="text-align:left"><code>DEAD_OBJECT</code> (<code>-EPIPE</code> / <code>-32</code>)</td>
+<td style="text-align:left"><code>DeadObjectException</code></td>
+<td style="text-align:left">目标进程已死、目标线程已死，或 <code>binder_alloc</code> 发现目标 VMA 已销毁（<code>-ESRCH</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>BR_FAILED_REPLY</code></td>
+<td style="text-align:left"><code>FAILED_TRANSACTION</code> (<code>UNKNOWN_ERROR + 2</code>)</td>
+<td style="text-align:left"><strong><code>parcelSize &gt; 200 KB</code> → <code>TransactionTooLargeException</code></strong><br/><strong><code>parcelSize &lt;= 200 KB</code> → <code>DeadObjectException</code>！</strong></td>
+<td style="text-align:left"><strong>最大排障陷阱</strong>：Java JNI 并无独立 <code>TRANSACTION_TOO_LARGE</code> 错误码，而是以 <strong>200 KB 启发式阈值</strong>拆分 <code>FAILED_TRANSACTION</code>！小包遇到目标缓冲区满（<code>-28 ENOSPC</code>）、FD 传递失败、SELinux 拒绝或事务格式错误时，<strong>即使目标进程完全存活，Java 侧也会抛出 <code>DeadObjectException</code></strong>（附提示 <em>&quot;Transaction failed on small parcel; remote process probably died, but this could also be caused by running out of binder buffer space&quot;</em>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>BR_FROZEN_REPLY</code></td>
+<td style="text-align:left"><code>FAILED_TRANSACTION</code> (<code>UNKNOWN_ERROR + 2</code>)</td>
+<td style="text-align:left">同上（小包同样映射为 <code>DeadObjectException</code>！）</td>
+<td style="text-align:left">目标进程被 Freezer 冻结期间收到同步调用，logcat 会先打印 <code>&quot;Transaction failed because process frozen.&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>BR_ONEWAY_SPAM_SUSPECT</code></td>
+<td style="text-align:left"><code>NO_ERROR</code>（不阻断）</td>
+<td style="text-align:left">无异常（打印告警与调用栈）</td>
+<td style="text-align:left">触发 Oneway Spam 预警（目标剩余异步空间 <code>&lt; 10%</code> 且本进程占 <code>&gt; 50</code> 包或 <code>&gt; 25%</code> 总空间），发送方日志打印 <code>&quot;Process seems to be sending too many oneway calls.&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>BR_TRANSACTION_PENDING_FROZEN</code></td>
+<td style="text-align:left"><code>NO_ERROR</code>（不阻断）</td>
+<td style="text-align:left">无异常（打印告警）</td>
+<td style="text-align:left">异步调用发往已冻结进程并已入队暂存，日志打印 <code>&quot;Sending oneway calls to frozen process.&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Stability 校验失败</td>
+<td style="text-align:left"><code>BAD_TYPE</code></td>
+<td style="text-align:left"><code>IllegalArgumentException</code></td>
+<td style="text-align:left">跨 System/Vendor 分区调用了非 <code>VINTF</code> 稳定性的接口</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote class="callout callout-note">
+<p>提示
+<strong>利用 <code>BINDER_GET_EXTENDED_ERROR</code> 看清底层真实 errno</strong>：
+每当 <code>IPCThreadState::waitForResponse()</code> 遇到非 <code>NO_ERROR</code> 退出，都会自动调用 <code>logExtendedError()</code> 向内核查询 <code>BINDER_GET_EXTENDED_ERROR</code>，在 logcat 中输出形如：</p>
+<pre><code class="language-text">Binder transaction failure. id: 48291, cmd: BR_FAILED_REPLY (29201), error: -28 (No space left on device)
+</code></pre>
+<p>排查 <code>FAILED_TRANSACTION</code> 或疑似误报的 <code>DeadObjectException</code> 时，<strong>第一时间检索 <code>Binder transaction failure</code></strong>，可直接区分是 <code>-28 (ENOSPC)</code> 缓冲耗尽、<code>-1 (EPERM)</code> 权限拒绝、<code>-12 (ENOMEM)</code> 内存/FD 不足还是 <code>-22 (EINVAL)</code> 参数非法。</p>
+</blockquote>
+<h4 id="全栈事务大小阈值速查">全栈事务大小阈值速查</h4>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">阈值</th>
+<th style="text-align:left">定义位置</th>
+<th style="text-align:left">触发行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>200 KB</strong></td>
+<td style="text-align:left"><code>android_util_Binder.cpp</code> (<code>signalExceptionForError</code>)</td>
+<td style="text-align:left">仅在 <code>FAILED_TRANSACTION</code> 发生时生效：<code>&gt; 200 KB</code> 抛 <code>TransactionTooLargeException</code>，<code>&lt;= 200 KB</code> 抛 <code>DeadObjectException</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>300 KB</strong></td>
+<td style="text-align:left"><code>Constants.h</code> (<code>kLogTransactionsOverBytes</code>)</td>
+<td style="text-align:left"><code>BpBinder::transact()</code> 与 <code>BBinder::transact()</code> 均打印 <code>Large outgoing/data transaction</code> 警告</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>508 KB</strong>（4 KB 页）</td>
+<td style="text-align:left"><code>binder_alloc.c</code> (<code>buffer_size / 2</code>)</td>
+<td style="text-align:left">单进程所有<strong>在途异步事务总和</strong>硬上限（16 KB 页下为 496 KB）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>600 KB</strong></td>
+<td style="text-align:left"><code>Constants.h</code> (<code>kRpcTransactionLimitBytes</code>)</td>
+<td style="text-align:left">RPC Binder 单笔事务硬上限</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>800 KB</strong></td>
+<td style="text-align:left"><code>Binder.java</code> (<code>checkParcel</code>)</td>
+<td style="text-align:left">Java 侧 <code>BinderProxy.transact()</code> 与 <code>execTransactInternal()</code> 打印 <code>Unreasonably large binder (reply) buffer</code>（当 <code>CHECK_PARCEL_SIZE</code> 开启）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>1016 KB</strong>（4 KB 页）</td>
+<td style="text-align:left"><code>ProcessState.cpp</code> (<code>BINDER_VM_SIZE</code>)</td>
+<td style="text-align:left">单进程<strong>全部在途同步 + 异步事务总和</strong>硬上限（16 KB 页下为 992 KB）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="72-典型故障深度排查路径">7.2 典型故障深度排查路径</h3>
+<h4 id="场景-a异步缓冲区满-28-enospc--spamming-oneway但服务端进程未崩溃">场景 A：异步缓冲区满（<code>-28 ENOSPC</code> / <code>spamming oneway?</code>），但服务端进程未崩溃</h4>
+<p><strong>典型日志</strong>：内核 <code>dmesg</code> 出现 <code>binder_alloc: &lt;server_pid&gt;: pid &lt;client_pid&gt; spamming oneway?</code> 或 <code>binder_alloc_buf size ... failed, no async space left</code>，客户端伴随 <code>Binder transaction failure ... error: -28 (No space left on device)</code>。</p>
+<p><strong>三维度定位逻辑</strong>：</p>
+<ol>
+<li><strong>排查线程池饥饿（Starvation）</strong>：检索服务端日志是否出现 <code>binder thread pool (N threads) starved for ... ms</code>，并抓取服务端堆栈（<code>debuggerd -b &lt;pid&gt;</code> / ANR trace），确认所有 <code>binder:&lt;pid&gt;_*</code> 线程是否都在阻塞等待下游同步 IPC 或重型锁。</li>
+<li><strong>排查内部锁竞争（Lock Contention）</strong>：若目标线程已领到 <code>BR_TRANSACTION</code> 但卡在业务大锁（如 <code>WindowManagerGlobalLock</code>、<code>ActivityManagerService</code> 全局锁），导致事务无法完成并返回 <code>BC_FREE_BUFFER</code>，接收缓冲区将只进不出。</li>
+<li><strong>排查单节点异步串行积压</strong>：结合本文第四章的两级队列机制，即使服务端仍有空闲 Binder 线程，只要发往<strong>同一个 <code>binder_node</code></strong> 的某条异步回调执行缓慢，后续发往该节点的所有异步事务都会滞留在 <code>node-&gt;async_todo</code> 中持续占用 <code>free_async_space</code>，最终压垮整个进程的 508 KB 异步配额。</li>
+</ol>
+<p><strong>治理原则</strong>：拆分大包改用 <code>SharedMemory</code> / <code>Ashmem</code> / <code>ParcelFileDescriptor</code> 传递；客户端对高频状态通知做节流合批（或对冻结感知场景启用 <code>TF_UPDATE_TXN</code>）；服务端严禁在 Binder 线程直接持大锁做耗时 I/O，必要时转投异步 <code>HandlerThread</code> 尽早完成事务释放缓冲。</p>
+<h4 id="场景-b目标进程明明存活java-侧却抛出-deadobjectexception">场景 B：目标进程明明存活，Java 侧却抛出 <code>DeadObjectException</code></h4>
+<p>按以下优先级逐项核查：</p>
+<ol>
+<li>在客户端 logcat 检索 <code>Transaction failed because process frozen</code> 或 <code>Binder transaction failure</code>，确认是否属于 <strong><code>BR_FROZEN_REPLY</code></strong>（对端被 Freezer 冻结期间发起了同步调用）或 <strong><code>-28 ENOSPC</code></strong>（小包撞上已满缓冲区）；</li>
+<li>核查是否伴随 <code>avc: denied</code> SELinux 拒绝日志或目标进程 FD 表耗尽（<code>binder_apply_fd_fixups</code> 返回 <code>-ENOMEM</code> 导致驱动向发送方回复 <code>BR_FAILED_REPLY</code>）；</li>
+<li>核查目标进程是否在传输窗口内发生了极速崩溃重启（比对目标 PID 变化）。</li>
+</ol>
+<h4 id="场景-c常用现场诊断命令清单">场景 C：常用现场诊断命令清单</h4>
+<pre><code class="language-bash"># 1. 查看指定进程的内核态 Binder 线程、节点、引用、事务栈与缓冲分配（含空闲/已用大小）
+adb shell cat /dev/binderfs/binder_logs/proc/&lt;pid&gt;
+
+# 2. 查看内核全局失败事务历史记录（精准保留失败行号、返回命令与底层 errno）
+adb shell cat /dev/binderfs/binder_logs/failed_transaction_log
+
+# 3. 查看内核全局 Binder 统计信息（各 BC_*/BR_* 计数与对象存活量）
+adb shell cat /dev/binderfs/binder_logs/stats
+
+# 4. 查看 system_server Java 侧 Binder 调用频次、耗时与热点调用方
+adb shell dumpsys binder_calls_stats
+
+# 5. 查看当前所有活跃系统服务及所在 PID
+adb shell dumpsys -l
+adb shell service list
+
+# 6. 排查 BinderProxy 泄漏（检查各 UID/进程持有的代理数量）
+adb shell dumpsys activity processes | grep -i -E &quot;proxy|binder&quot;
+</code></pre>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

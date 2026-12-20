@@ -1,0 +1,84 @@
+@startuml
+!theme plain
+
+scale 1024 width
+autonumber
+
+participant "Native Process" as P
+participant "Sigchain / Handler" as SH
+participant "Pseudothread" as PT
+participant "VM Process (Snapshot)" as VM
+participant "crash_dump" as CD
+participant "tombstoned" as T
+participant "ActivityManager" as AMS
+participant "Logcat" as LOG
+
+== 1. 信号捕获与环境隔离 ==
+P -> P: 发生异常 (e.g., SIGSEGV)
+P -> SH: 触发 debuggerd_signal_handler
+activate SH
+
+SH -> SH: pthread_mutex_lock (防并发转储)
+SH -> LOG: log_signal_summary (Fatal signal...)
+
+note right of SH
+  通过 clone(CLONE_VM) 创建伪线程
+  不带 CLONE_FILES，拥有独立 FD 表
+  以应对 EMFILE 导致的资源耗尽
+end note
+SH -> PT: clone()
+activate PT
+SH -> SH: futex_wait (等待 PT 完成)
+
+== 2. 启动调试器与双重握手 ==
+PT -> PT: close(0..1023) 暴力清空 FD
+PT -> PT: Pipe() 创建进程间通信管道
+PT -> CD: execle("/apex/.../crash_dump64")
+activate CD
+
+CD -> P: ptrace(PTRACE_SEIZE) 附着崩溃线程
+CD -> PT: ptrace(PTRACE_SEIZE, PTRACE_O_TRACECLONE) 监控 PT
+CD -> PT: write(pipe, "\1") [握手 1：Ptrace 就绪]
+
+PT -> PT: read(pipe) 阻塞等待
+PT -> VM: create_vm_process (Double-fork)
+activate VM
+note over PT, VM: VM 进程是地址空间的 CoW 镜像\n规避主进程 Mutex 死锁风险
+
+PT -> CD: write(pipe, CrashInfo V4) [握手 2：发送寄存器/元数据]
+deactivate PT
+
+== 3. 资源申请与堆栈回溯 ==
+CD -> CD: ReadCrashInfo (解析管道数据)
+CD -> T: connect_tombstone_server (kDumpRequest)
+activate T
+T -> T: InterceptCheck (检查 AMS 拦截请求)
+T -> T: openat(O_TMPFILE) 分配匿名临时文件
+T --> CD: 返回 Text FD & Proto FD
+deactivate T
+
+CD -> CD: unwinder.Initialize(VM_PID)
+note right of CD: 回溯 VM 进程而非主进程\n彻底解决 dl_lock 竞争导致的挂死
+CD -> CD: Unwind Stack (libunwindstack)
+CD -> T: Write(FDs) 写入磁盘
+CD -> LOG: _LOG (写入 Logcat LOG_ID_CRASH)
+
+== 4. 系统通知与清理 ==
+CD -> AMS: activity_manager_notify (ndebugsocket)
+activate AMS
+AMS --> CD: ACK
+deactivate AMS
+
+CD -> T: notify_completion (kCompletedDump)
+activate T
+T -> T: linkat (原子性重命名临时文件)
+deactivate T
+
+CD -> P: ptrace(DETACH)
+deactivate CD
+
+SH -> SH: resend_signal (rt_tgsigqueueinfo 重发原始信号)
+deactivate SH
+
+P -> P: 内核执行 SIG_DFL，进程彻底终止
+@enduml

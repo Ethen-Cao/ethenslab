@@ -1,0 +1,53 @@
+sequenceDiagram
+    autonumber
+    participant CT as Client 线程
+    participant BD as Kernel Binder 驱动
+    participant PQ as Server 进程队列<br/>(ST->todo / proc->todo)
+    participant NA as Node_A 私有队列<br/>(async_todo)
+    participant ST1 as Server 线程 1 (ST1)
+    participant ST2 as Server 线程 2 (ST2)
+
+    Note over ST1,ST2: Phase 0: ST1、ST2 休眠于各自 &thread->wait，挂载在 proc->waiting_threads
+
+    Note over CT,ST1: Phase 1: Txn_1 -> Node_A（Node_A 空闲，立即唤醒 ST1）
+    CT->>BD: ioctl(BC_TRANSACTION | TF_ONE_WAY, target=Node_A)
+    BD->>BD: Node_A->has_async_transaction == false<br/>置为 true；binder_alloc_new_buf(is_async=1)
+    BD->>BD: binder_select_thread_ilocked() 弹出 ST1
+    BD->>PQ: binder_enqueue_thread_work_ilocked(ST1->todo, Txn_1)
+    BD-->>ST1: wake_up_interruptible(&ST1->wait)
+    BD-->>CT: 返回 BR_TRANSACTION_COMPLETE（Client 立即返回）
+    ST1->>BD: 唤醒读取 ST1->todo
+    BD-->>ST1: 返回 BR_TRANSACTION (Txn_1)
+    Note over ST1: ST1 正在处理 Txn_1 (Node_A)
+
+    Note over CT,NA: Phase 2: Txn_2 -> Node_A（Node_A 忙碌，串行排队）
+    CT->>BD: ioctl(BC_TRANSACTION | TF_ONE_WAY, target=Node_A)
+    BD->>BD: Node_A->has_async_transaction == true<br/>pending_async = true；分配异步缓冲
+    BD->>NA: binder_enqueue_work_ilocked(Node_A->async_todo, Txn_2)<br/>不唤醒任何线程！
+    BD-->>CT: 返回 BR_TRANSACTION_COMPLETE
+
+    Note over CT,ST2: Phase 3: Txn_3 -> Node_B（Node_B 独立，并发唤醒 ST2）
+    CT->>BD: ioctl(BC_TRANSACTION | TF_ONE_WAY, target=Node_B)
+    BD->>BD: Node_B->has_async_transaction == false -> 置为 true<br/>binder_select_thread_ilocked() 弹出 ST2
+    BD->>PQ: binder_enqueue_thread_work_ilocked(ST2->todo, Txn_3)
+    BD-->>ST2: wake_up_interruptible(&ST2->wait)
+    BD-->>CT: 返回 BR_TRANSACTION_COMPLETE
+    ST2->>BD: 唤醒读取 ST2->todo
+    BD-->>ST2: 返回 BR_TRANSACTION (Txn_3)
+    Note over ST2: ST2 并发处理 Txn_3 (Node_B)
+
+    Note over ST1,NA: Phase 4: ST1 完成 Txn_1 并释放缓冲，触发 Txn_2 接力
+    ST1->>BD: ioctl(BC_FREE_BUFFER, Txn_1_buf)
+    BD->>BD: binder_free_buf(): buffer->async_transaction && target_node
+    BD->>NA: binder_dequeue_work_head_ilocked(Node_A->async_todo) 取出 Txn_2
+    alt async_todo 非空（命中 Txn_2）
+        BD->>PQ: binder_enqueue_work_ilocked(proc->todo, Txn_2)
+        BD->>BD: binder_wakeup_proc_ilocked(proc)
+    else async_todo 为空
+        BD->>BD: Node_A->has_async_transaction = false
+    end
+    BD->>BD: binder_alloc_free_buf() 归还 free_async_space
+    ST1->>BD: 下一轮 ioctl(BINDER_WRITE_READ, read)
+    BD->>PQ: 从 proc->todo 出队 Txn_2
+    BD-->>ST1: 返回 BR_TRANSACTION (Txn_2)
+    Note over ST1: ST1 顺序执行 Txn_2 (Node_A)

@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>高通 Meta-Build 的 build.py 任务调度 · 智能座舱工程知识库</title>
+<meta name="description" content="说明构建脚本如何读取 contents.xml、组织工作流并调度实际工具，便于定位打包任务对应的配置。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/build/qualcomm-build-py/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details" open>
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/" aria-current="page">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/selinux-compilation/">Android 16 SELinux 策略编译与启动加载</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#buildpy-技术原理详解">build.py 技术原理详解</a>
+  <ul><li>
+  <a href="#核心定位声明式构建的执行引擎">核心定位：声明式构建的执行引擎</a>
+</li>
+<li>
+  <a href="#1-输入-inputs">1. 输入 (Inputs)</a>
+</li>
+<li>
+  <a href="#2-输出-outputs">2. 输出 (Outputs)</a>
+</li>
+<li>
+  <a href="#3-依赖-dependencies">3. 依赖 (Dependencies)</a>
+</li>
+<li>
+  <a href="#4-具体工作流程">4. 具体工作流程</a>
+</li>
+<li>
+  <a href="#5-流程图-plantuml">5. 流程图 (PlantUML)</a>
+</li>
+<li>
+  <a href="#6-其他关键点">6. 其他关键点</a>
+</li>
+<li>
+  <a href="#总结">总结</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/build/">构建与集成</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+      </nav>
+
+      <h1 id="高通-meta-build-的-buildpy-任务调度" class="doc-title">高通 Meta-Build 的 build.py 任务调度</h1>
+        <p class="doc-lead">说明构建脚本如何读取 contents.xml、组织工作流并调度实际工具，便于定位打包任务对应的配置。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台实现</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-09-22</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<h2 id="buildpy-技术原理详解"><code>build.py</code> 技术原理详解</h2>
+<h3 id="核心定位声明式构建的执行引擎">核心定位：声明式构建的执行引擎</h3>
+<p><code>build.py</code> 脚本是高通平台 Meta-Build 系统的核心<strong>自动化执行引擎</strong>。它本身不包含具体的构建逻辑（如编译哪个文件、打包哪些固件），而是作为一个通用的<strong>任务调度器和执行器</strong>。</p>
+<p>它的核心设计哲学是<strong>声明式驱动</strong>：开发者在 <code>contents.xml</code> 文件中以声明的方式（“我需要什么”）定义好所有的构建需求，而 <code>build.py</code> 脚本则负责读取这份“蓝图”，并将其转化为一系列实际的文件操作和命令执行，最终完成复杂的打包任务。</p>
+<hr />
+<h3 id="1-输入-inputs">1. 输入 (Inputs)</h3>
+<p><code>build.py</code> 的正常运行依赖于以下几类输入：</p>
+<h4 id="主要输入"><strong>主要输入</strong></h4>
+<ul>
+<li><strong><code>contents.xml</code></strong>: 这是最核心的输入，是整个构建过程的<strong>配置清单和指令集</strong>。<code>build.py</code> 的所有行为都由该文件驱动。</li>
+</ul>
+<h4 id="次要输入"><strong>次要输入</strong></h4>
+<ul>
+<li><strong>命令行参数</strong>: 用户在执行脚本时传入的参数，用于控制脚本的行为模式。
+<ul>
+<li><code>--nonhlos</code>, <code>--hlos</code>: 过滤器，让脚本只执行与 NON-HLOS 或 HLOS 相关的任务。</li>
+<li><code>--wflow_filter=&lt;filter_name&gt;</code>: 更精细的过滤器，让脚本只执行 <code>&lt;workflow&gt;</code> 中具有特定 <code>filter</code> 属性的步骤。</li>
+<li><code>--clean</code>: 模式切换，让脚本执行清理任务而非构建任务。</li>
+<li><code>--imf</code>: 模式切换，忽略文件路径验证。</li>
+</ul>
+</li>
+</ul>
+<h4 id="隐式输入"><strong>隐式输入</strong></h4>
+<ul>
+<li><strong>各组件的编译产物</strong>: 脚本运行前，各个独立的软件模块（如 <code>boot_images</code>, <code>tz_images</code>, <code>mpss</code>, <code>apps</code> 等）必须已经完成各自的编译，并将其产物放置在 <code>contents.xml</code> 中指定的路径下。<code>build.py</code> 会去消费这些产物。</li>
+<li><strong>配置文件</strong>: 如 <code>partition_la.xml</code>，它定义了分区布局，是生成 <code>gpt_*.bin</code> 和 <code>rawprogram.xml</code> 的输入源。</li>
+</ul>
+<hr />
+<h3 id="2-输出-outputs">2. 输出 (Outputs)</h3>
+<p>脚本成功执行后，会生成一个结构化、可直接用于刷机的软件包。</p>
+<h4 id="核心产物"><strong>核心产物</strong></h4>
+<ul>
+<li>一个<strong>完整的、按产品风味（Flavor）和存储类型（Storage Type）组织的刷机包</strong>。</li>
+</ul>
+<h4 id="具体文件清单"><strong>具体文件清单</strong></h4>
+<ul>
+<li><strong>刷机指令文件</strong>:
+<ul>
+<li><code>rawprogram*.xml</code>: 核心的 EDL 刷机脚本。</li>
+<li><code>patch*.xml</code>: 动态修补脚本。</li>
+</ul>
+</li>
+<li><strong>分区表文件</strong>:
+<ul>
+<li><code>gpt_*.bin</code>: 二进制的 GUID 分区表文件。</li>
+</ul>
+</li>
+<li><strong>复合固件镜像</strong>:
+<ul>
+<li><code>NON-HLOS.bin</code>: 包含 Modem, aDSP, CDSP, WLAN 等固件的 FAT 格式镜像。</li>
+<li><code>BTFM.bin</code>: 蓝牙固件镜像。</li>
+<li><code>dspso.bin</code>: DSP 动态库镜像。</li>
+</ul>
+</li>
+<li><strong>签名与分割固件</strong>:
+<ul>
+<li><code>multi_image.mbn</code>: 经过安全签名的复合镜像。</li>
+<li><code>pil_split_bins/</code> 目录: 被 <code>pil-splitter.py</code> 分割后的固件，用于运行时加载。</li>
+</ul>
+</li>
+<li><strong>辅助与调试文件</strong>:
+<ul>
+<li><code>Ver_Info.txt</code>: JSON 格式的版本信息文件。</li>
+<li><code>gen_buildflavor.cmm</code>: Trace32 调试器使用的脚本。</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="3-依赖-dependencies">3. 依赖 (Dependencies)</h3>
+<p><code>build.py</code> 的依赖可以分为四类：</p>
+<ul>
+<li><strong>环境依赖</strong>:
+<ul>
+<li>一个能够运行脚本的 <strong>Python 环境</strong>。</li>
+</ul>
+</li>
+<li><strong>文件依赖</strong>:
+<ul>
+<li><strong><code>contents.xml</code></strong> 必须存在且语法正确。</li>
+<li><code>contents.xml</code> 中引用的所有<strong>组件编译产物</strong>和<strong>配置文件</strong>必须存在于正确的路径。</li>
+</ul>
+</li>
+<li><strong>模块依赖</strong>:
+<ul>
+<li>脚本同目录下的 <strong><code>lib/</code> 库</strong>，特别是 <code>meta_lib.py</code>，它提供了读写和解析 <code>contents.xml</code> 的核心功能。</li>
+</ul>
+</li>
+<li><strong>工具依赖</strong>:
+<ul>
+<li><code>contents.xml</code> 的 <code>&lt;workflow&gt;</code> 中调用的所有<strong>外部工具</strong>必须存在，例如：
+<ul>
+<li><code>ptool.py</code> (用于处理分区)</li>
+<li><code>fat_creation.py</code>, <code>fatadd.py</code> (用于创建 FAT 镜像)</li>
+<li><code>pil-splitter.py</code> (用于分割 PIL 固件)</li>
+<li><code>sectools.py</code> (用于安全签名)</li>
+<li><code>checksparse.py</code> (用于处理稀疏镜像)</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="4-具体工作流程">4. 具体工作流程</h3>
+<p><code>build.py</code> 的工作流程严谨而清晰，可以概括为以下几个步骤：</p>
+<ol>
+<li>
+<p><strong>初始化与参数解析</strong>:</p>
+<ul>
+<li>脚本启动，首先使用 Python 的 <code>OptionParser</code> 模块解析用户传入的命令行参数（如 <code>--nonhlos</code>），确定本次运行的模式和过滤器。</li>
+</ul>
+</li>
+<li>
+<p><strong>加载配置清单</strong>:</p>
+<ul>
+<li>调用 <code>lib/meta_lib.py</code> 库，加载并解析 <code>contents.xml</code> 文件，将其内容读入内存，形成一个易于操作的数据对象（<code>mi</code>）。</li>
+</ul>
+</li>
+<li>
+<p><strong>预处理任务</strong>:</p>
+<ul>
+<li>创建输出目录结构（如 <code>bin/8155_la</code>, <code>ufs/8155_la</code>）。</li>
+<li>从 <code>mi</code> 对象中读取所有组件的 <code>build_id</code>，生成 <code>Ver_Info.txt</code> 文件。</li>
+</ul>
+</li>
+<li>
+<p><strong>遍历并执行工作流 (核心)</strong>:</p>
+<ul>
+<li>脚本定位到 <code>contents.xml</code> 中的 <code>&lt;workflow&gt;</code> 标签，并开始遍历其中的每一个 <code>&lt;step&gt;</code>。</li>
+<li><strong>对于每一个 <code>&lt;step&gt;</code></strong>：
+a. <strong>过滤</strong>: 检查该步骤的 <code>filter</code>, <code>flavor</code>, <code>storage_type</code> 等属性是否与用户传入的命令行参数或当前环境匹配。如果不匹配，则跳过此步骤。
+b. <strong>分派</strong>: 根据步骤的 <code>type</code> 属性（<code>exec</code>, <code>copy</code>, <code>delete</code>），决定调用哪个内部处理函数（<code>workflow_exec</code>, <code>workflow_copy</code> 等）。
+c. <strong>执行</strong>: 对应的处理函数会：
+i.  解析 <code>&lt;params&gt;</code> 等标签中的变量（如 <code>@tool_name</code>, <code>@src_file</code>）。
+ii. 准备好完整的命令行指令。
+iii.调用 Python 的 <code>subprocess</code> 模块，执行该指令（例如 <code>python ptool.py -x ...</code>）。</li>
+</ul>
+</li>
+<li>
+<p><strong>后处理与验证</strong>:</p>
+<ul>
+<li>在所有匹配的工作流步骤执行完毕后，脚本会执行一次文件路径验证（除非被 <code>--imf</code> 禁用），确保 <code>contents.xml</code> 中声明的所有最终产物都已成功生成。</li>
+<li>如果验证失败，脚本会报错并以失败状态退出。</li>
+</ul>
+</li>
+</ol>
+<hr />
+<h3 id="5-流程图-plantuml">5. 流程图 (PlantUML)</h3>
+<figure><img src="/ethenslab/assets/diagrams/qualcomm_build.py.svg" alt="高通 Meta-Build 任务调度流程" /><figcaption>图 1　高通 Meta-Build 任务调度流程</figcaption></figure>
+<hr />
+<h3 id="6-其他关键点">6. 其他关键点</h3>
+<h4 id="常用命令行参数"><strong>常用命令行参数</strong></h4>
+<ul>
+<li><code>build.py --nonhlos</code>: 仅打包 <code>NON-HLOS.bin</code> 及相关固件，速度快，常用于底层固件开发。</li>
+<li><code>build.py --hlos</code>: 仅处理 <code>system</code>, <code>userdata</code> 等高层系统的镜像，如进行稀疏镜像转换。</li>
+<li><code>build.py</code>: 不带参数，执行所有工作流步骤，进行一次完整的打包。</li>
+<li><code>build.py --clean</code>: 清理 <code>bin/</code> 和 <code>ufs/</code> 目录中所有生成的文件，用于重新构建。</li>
+</ul>
+<h4 id="如何定制与调试"><strong>如何定制与调试</strong></h4>
+<ul>
+<li><strong>核心原则</strong>: <strong>永远不要直接修改 <code>build.py</code></strong>。它的通用性保证了其稳定性。所有的定制化需求都应该通过修改 <code>contents.xml</code> 来实现。</li>
+<li><strong>添加新固件</strong>: 要将一个新的固件（如 <code>new_fw.bin</code>）打包进 <code>NON-HLOS.bin</code>，只需在 <code>contents.xml</code> 的 <code>&lt;build&gt;</code> 部分添加一个指向该文件的 <code>&lt;file_ref fat_file_*=&quot;true&quot;&gt;</code> 标签即可。</li>
+<li><strong>调试技巧</strong>: 如果某个步骤失败，<code>build.py</code> 的日志会打印出它尝试执行的确切命令行。可以将该命令复制出来手动执行，以排查是工具本身的问题还是参数问题。</li>
+</ul>
+<h3 id="总结">总结</h3>
+<p><code>build.py</code> 是一个设计精良的自动化脚本，它通过将**“做什么”（What）<strong>与</strong>“怎么做”（How）**彻底分离，实现了高度的灵活性和可维护性。开发者通过编写声明式的 <code>contents.xml</code> 来定义需求（What），而 <code>build.py</code> 则负责高效、可靠地执行这些需求（How），最终将复杂的软件组件整合成一个统一、规范的交付产物。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

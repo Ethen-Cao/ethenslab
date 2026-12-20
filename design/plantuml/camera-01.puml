@@ -1,0 +1,68 @@
+@startuml
+!theme plain
+
+autonumber "[0]"
+
+actor "User" as User
+participant "Camera App" as App
+
+box "Java Framework"
+participant "Camera.java (JNI)" as JNI
+participant "AudioService" as AS
+participant "SubscriptionManager" as SubMgr
+end box
+
+box "Native Framework (C++)"
+participant "CameraService" as CS
+participant "AudioPolicyManager" as APM
+participant "AudioFlinger" as AF
+end box
+
+participant "Speaker" as SPK
+
+== 初始化与动态配置评估 ==
+
+-> AS: onConfigurationChanged()
+activate AS
+AS -> AS: readCameraSoundForced()
+activate AS
+
+AS -> SubMgr: getActiveSubscriptionIdList()
+SubMgr --> AS: return 活跃 SIM 卡列表
+AS --> AS: 根据系统属性与 SIM 状态进行综合裁决
+deactivate AS
+
+alt cameraSoundForced == true (强制发声)
+    AS -> AS: 移出静音管控列表并最大化音量
+    AS -> APM: MSG_SET_FORCE_USE (FORCE_SYSTEM_ENFORCED)
+else cameraSoundForced == false (允许静音)
+    AS -> AS: 加入静音管控列表
+    AS -> APM: MSG_SET_FORCE_USE (FORCE_NONE)
+end
+deactivate AS
+
+== UI 状态获取 ==
+
+User -> App: 打开相机设置
+App -> JNI: getCameraInfo()
+JNI -> JNI: property_get("ro.camera.sound.forced")
+JNI --> App: 返回 canDisableShutterSound 状态
+
+== 快门触发与硬件输出 ==
+
+User -> App: 点击快门
+App -> CS: Capture Request
+CS -> CS: playSound(SOUND_SHUTTER)\n强制设为 AUDIO_STREAM_ENFORCED_AUDIBLE
+
+CS -> AF: createTrack & start()
+AF -> APM: 请求路由策略与当前音量
+APM --> AF: 返回 Output 句柄和 Volume
+
+AF -> AF: Tracks.cpp 豁免 Mute 检查\n(发现 ENFORCED_AUDIBLE 流)
+
+alt Volume == 0 (允许静音且当前为静音模式)
+    AF -> SPK: 传输振幅为 0 的静默 PCM 数据
+else Volume > 0 (强制发声或正常音量模式)
+    AF -> SPK: 传输实际音频波形数据
+end
+@enduml

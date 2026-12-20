@@ -1,0 +1,60 @@
+flowchart LR
+    %% 样式定义
+    classDef native fill:#dae8fc,stroke:#333,stroke-width:1px;
+    classDef java fill:#ffe6cc,stroke:#333,stroke-width:1px;
+    classDef a11y fill:#e1d5e7,stroke:#333,stroke-width:1px;
+    classDef jni fill:#f8cecc,stroke:#333,stroke-width:1px;
+
+    subgraph NativeSpace [Native C++ 层 System Server]
+        Reader[InputReader\n驱动读取]:::native
+        Dispatcher[InputDispatcher\n事件分发器]:::native
+        NativeIMS[NativeInputManager]:::native
+    end
+
+    subgraph JNISpace [JNI 跨语言边界]
+        JNI_Filter[JNI: filterInputEvent]:::jni
+        JNI_Inject[JNI: injectInputEvent]:::jni
+    end
+
+    subgraph JavaSpace [Java 框架层 System Server]
+        IMS[InputManagerService]:::java
+        
+        subgraph FilterChain [AccessibilityInputFilter 责任链 EventStreamTransformation]
+            direction TB
+            A11yFilter[AccessibilityInputFilter]:::java
+            Keyboard[KeyboardInterceptor\n按键拦截]:::java
+            TouchExp[TouchExplorer\n触摸与全局手势]:::java
+            Gesture[MagnificationGestureHandler\n屏幕放大]:::java
+            Host[InputFilterHost\n链条终点]:::java
+        end
+        
+        AMS[AccessibilityManagerService]:::java
+    end
+
+    subgraph AppSpace [用户进程域]
+        TargetApp[前台焦点应用]:::a11y
+        A11yService[AccessibilityService\n如 TalkBack, 车机防误触App]:::a11y
+        
+    end
+
+    %% 流程关系
+    Reader -- "1. notifyMotion" --> Dispatcher
+    Dispatcher -- "2. 被锁定并移交" --> NativeIMS
+    NativeIMS -- "3. 跨进程调用" --> JNI_Filter
+    JNI_Filter --> IMS
+    IMS -- "4. 无条件 return false\n(原生分发死亡)" --> NativeIMS
+    NativeIMS -. "断开分发流" .-> Dispatcher
+
+    IMS -- "5. 丢给 Filter 加工链" --> A11yFilter
+    A11yFilter --> Keyboard
+    Keyboard --> TouchExp
+    TouchExp --> Gesture
+    
+    TouchExp -- "6. 广播事件给订阅者" --> AMS
+    AMS -- "7. Binder IPC 实时推送" --> A11yService
+    
+    Gesture -- "8. 判定为正常滑动则放行" --> Host
+    Host -- "9. 携带 FLAG_FILTERED\n强行重注入" --> JNI_Inject
+    JNI_Inject --> NativeIMS
+    NativeIMS -- "10. 变成新克隆事件入队" --> Dispatcher
+    Dispatcher -- "11. 跨进程分发" --> TargetApp

@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>QNX 与 Android 的 Rawdump 采集和存储 · 智能座舱工程知识库</title>
+<meta name="description" content="梳理崩溃前的注册配置、启动固件转储与重启提取过程，说明复用 OTA 存储空间时的避让约束。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/diagnostics/qnx-android-rawdump/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details" open>
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/native-crash-process/">Android 原生崩溃处理与现场采集</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/protolog/">Android ProtoLog 结构化日志机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/pvm-panic-boot-firmware-minidump-rawdump/">SA8797 PVM panic 后的 Minidump 与 rawdump 流程</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-android-rawdump/" aria-current="page">QNX 与 Android 的 Rawdump 采集和存储</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-openwfd-oem-secure-port-analysis/">SA8295P OpenWFD 安全视频输出拦截排查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-ram-dump-analysis/">QNX RAM Dump 实战：现场获取、离线解析与 ASINFO 崩溃分析</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/vmm-ramdump-service/">VMM Ramdump 服务与 GVM 转储归档</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details">
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/monitoring/#kb-hub-children"
+       aria-label="查看运行监控全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details">
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/performance/#kb-hub-children"
+       aria-label="查看性能分析全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details">
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-全系统生命周期与时序总览">1. 全系统生命周期与时序总览</a>
+</li>
+<li>
+  <a href="#2-核心组件架构详解">2. 核心组件架构详解</a>
+</li>
+<li>
+  <a href="#3-存储架构ota-分区复用机制">3. 存储架构：OTA 分区复用机制</a>
+</li>
+<li>
+  <a href="#4-关键路径决策分析">4. 关键路径决策分析</a>
+  <ul><li>
+  <a href="#路径-aguest-vm-crash-在线采集">路径 A：Guest VM Crash (在线采集)</a>
+</li>
+<li>
+  <a href="#路径-bsystem-crash-离线转储">路径 B：System Crash (离线转储)</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-android-侧的避让策略-initmount_otash">5. Android 侧的避让策略 (init.mount_ota.sh)</a>
+</li>
+<li>
+  <a href="#6-debug">6. DEBUG</a>
+  <ul><li>
+  <a href="#方法一触发-android-guest-崩溃-在线采集">方法一：触发 Android Guest 崩溃 (在线采集)</a>
+</li>
+<li>
+  <a href="#方法二触发全系统崩溃-离线-rawdump">方法二：触发全系统崩溃 (离线 Rawdump)</a>
+</li>
+<li>
+  <a href="#如何验证触发成功">如何验证触发成功？</a>
+</li>
+<li>
+  <a href="#总结建议">总结建议</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/diagnostics/qnx-android-rawdump/">QNX 与 Android 的 Rawdump 采集和存储</a>
+      </nav>
+
+      <h1 id="qnx-与-android-的-rawdump-采集和存储" class="doc-title">QNX 与 Android 的 Rawdump 采集和存储</h1>
+        <p class="doc-lead">梳理崩溃前的注册配置、启动固件转储与重启提取过程，说明复用 OTA 存储空间时的避让约束。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">诊断方法</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-08-28</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>本文档基于系统源码（QNX/Android/Bootloader）及实际配置分析，详细阐述了智能座舱系统中的内存转储（Crash Dump）机制。</p>
+<h2 id="1-全系统生命周期与时序总览">1. 全系统生命周期与时序总览</h2>
+<p>此图描述了从系统启动注册、模式配置，到发生崩溃（分两种场景），最后到重启提取的完整闭环流程。</p>
+<figure><img src="/ethenslab/performance-stability/diagnostics/images/qnx-android-rawdump-p01.svg" alt="1. 全系统生命周期与时序总览" /><figcaption>图 1　1. 全系统生命周期与时序总览</figcaption></figure>
+<h2 id="2-核心组件架构详解">2. 核心组件架构详解</h2>
+<p>整个 Rawdump 机制跨越了 Bootloader、Host OS (QNX)、Guest OS (Android) 和 硬件层。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件名称</th>
+<th>运行环境</th>
+<th>核心源码</th>
+<th>职责与作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>SMEM (Shared Memory)</strong></td>
+<td>Hardware</td>
+<td><code>smem_type.h</code></td>
+<td><strong>数据中心</strong><br>存储 ID 为 <code>602</code> 的 Global TOC。它是所有子系统注册内存区域（Region）的共享账本，XBL 和 log_collector 都依据此表工作。</td>
+</tr>
+<tr>
+<td><strong><code>memorydump</code></strong></td>
+<td>QNX Host</td>
+<td><code>ss_minidump_main.c</code></td>
+<td><strong>Host 侧登记处</strong><br>负责维护 Host 侧的 SMEM 表，提供接口供 QNX 驱动注册内存。同时负责向硬件寄存器写入 Magic Cookie (<code>MINI_RAWDUMP</code>)。</td>
+</tr>
+<tr>
+<td><strong><code>vdev-msm</code></strong></td>
+<td>QNX Host</td>
+<td><code>vdev-msm.c</code></td>
+<td><strong>Guest 吹哨人</strong><br>监听 Android 虚拟机的看门狗状态。当 Guest Panic 时，它负责触发在线采集流程 (<code>DCMD_COLLECT_GUEST_MINIDUMP</code>)。</td>
+</tr>
+<tr>
+<td><strong><code>log_collector</code></strong></td>
+<td>QNX Host</td>
+<td><code>log_collect_resmgr.c</code></td>
+<td><strong>搬运工</strong><br>1. <strong>在线模式</strong>：响应 <code>vdev-msm</code> 请求，通过 <code>mmap</code> 读取 Guest 内存并存为文件。<br>2. <strong>离线模式</strong>：系统重启后，检查 Rawdump 分区头，提取 XBL 写入的数据。</td>
+</tr>
+<tr>
+<td><strong>XBL Firmware</strong></td>
+<td>Bootloader</td>
+<td><code>XBLRamDump</code></td>
+<td><strong>离线执行者</strong><br>仅在<strong>全系统重启</strong>（System Crash）时工作。它无视文件系统，直接将物理内存“裸写”到 Rawdump 分区。</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="3-存储架构ota-分区复用机制">3. 存储架构：OTA 分区复用机制</h2>
+<p>系统采用了 <strong>Rawdump 与 OTA 分区复用</strong> 的策略。</p>
+<ul>
+<li><strong>物理层</strong>：QNX 侧存在一个约 <strong>10GB</strong> 的物理分区 <code>/dev/disk/rawdump</code>。</li>
+<li><strong>透传层</strong>：通过 <code>vdev-virtio-blk</code> 将该物理分区透传给 Android 虚拟机。</li>
+<li><strong>Android 侧</strong>：被重命名为 <code>/dev/block/by-name/ota</code>。</li>
+<li><strong>冲突与共存</strong>：</li>
+<li><strong>正常运行</strong>：Android 挂载为 <code>ext4</code> 文件系统，用于存储 OTA 升级包。</li>
+<li><strong>Guest Crash</strong>：<code>log_collector</code> 写入普通文件，<strong>OTA 数据安全</strong>。</li>
+<li><strong>System Crash</strong>：XBL 固件直接覆盖写入，<strong>OTA 文件系统被销毁</strong>。</li>
+</ul>
+<hr />
+<h2 id="4-关键路径决策分析">4. 关键路径决策分析</h2>
+<p>系统在崩溃时会根据情况进入两条不同的路径，这也是排查“OTA 损坏”或“Log 丢失”问题的关键依据。</p>
+<h3 id="路径-aguest-vm-crash-在线采集">路径 A：Guest VM Crash (在线采集)</h3>
+<ul>
+<li><strong>特征</strong>：QNX 不重启，仅 Android 重启。</li>
+<li><strong>流程</strong>：<code>vdev-msm</code> -&gt; <code>log_collector</code> -&gt; <code>mmap</code> -&gt; 写文件 (<code>/var/log/guest_dump.bin</code>)。</li>
+<li><strong>结果</strong>：速度快，保留 OTA 包。</li>
+</ul>
+<h3 id="路径-bsystem-crash-离线转储">路径 B：System Crash (离线转储)</h3>
+<ul>
+<li><strong>特征</strong>：整机黑屏重启，XBL 介入。</li>
+<li><strong>流程</strong>：硬件看门狗复位 -&gt; XBL -&gt; 读取 SMEM -&gt; <strong>覆盖 Rawdump 分区</strong>。</li>
+<li><strong>结果</strong>：速度慢，<strong>销毁 OTA 包</strong>。</li>
+</ul>
+<hr />
+<h2 id="5-android-侧的避让策略-initmount_otash">5. Android 侧的避让策略 (<code>init.mount_ota.sh</code>)</h2>
+<p>为了处理路径 B 带来的分区污染，Android 启动脚本实现了以下逻辑：</p>
+<ol>
+<li><strong>触发</strong>：<code>sys.boot_completed=1</code>（开机完成后）。</li>
+<li><strong>检测</strong>：<code>dd</code> 读取分区头，检查是否存在 <code>Raw_Dmp!</code>。</li>
+<li><strong>避让</strong>：如果发现签名，脚本会循环等待（Time-wait），给 QNX <code>log_collector</code> 提取数据留出时间。</li>
+<li><strong>格式化</strong>：提取完成或等待超时后，强制格式化分区，恢复 OTA 功能。</li>
+</ol>
+<h2 id="6-debug">6. DEBUG</h2>
+<p>手动触发 Ramdump 主要分为两种场景：<strong>触发 Guest（Android）崩溃</strong> 和 <strong>触发全系统（System）崩溃</strong>。</p>
+<p>这两种方式会分别走不同的数据采集路径，你可以根据测试目的选择。</p>
+<h3 id="方法一触发-android-guest-崩溃-在线采集">方法一：触发 Android Guest 崩溃 (在线采集)</h3>
+<p><strong>目的</strong>：测试 <code>vdev-msm</code> -&gt; <code>log_collector</code> -&gt; <code>mmap</code> 的路径。
+<strong>结果</strong>：QNX 不重启，仅 Android 重启。生成的 Dump 文件通常位于 QNX 文件系统中（不破坏 OTA 分区）。</p>
+<h4 id="1-通过-android-shell-最推荐">1. 通过 Android Shell (最推荐)</h4>
+<p>这是最标准的 Linux Kernel Panic 触发方式。</p>
+<ol>
+<li>进入 Android Shell (ADB 或 串口)：</li>
+</ol>
+<pre><code class="language-bash">adb shell
+su
+
+</code></pre>
+<ol start="2">
+<li>开启 SysRq 功能 (如果未开启)：</li>
+</ol>
+<pre><code class="language-bash">echo 1 &gt; /proc/sys/kernel/sysrq
+
+</code></pre>
+<ol start="3">
+<li><strong>触发 Panic</strong>：</li>
+</ol>
+<pre><code class="language-bash">echo c &gt; /proc/sysrq-trigger
+
+</code></pre>
+<p><strong>现象</strong>：</p>
+<ul>
+<li>Android 界面卡死或立即黑屏。</li>
+<li>QNX 串口会打印检测到 Guest 崩溃的日志 (<code>vdev-msm: Guest ... watchdog bite</code> 或类似)。</li>
+<li>Android 随后会自动重启。</li>
+</ul>
+<h4 id="2-通过-qnx-shell-如果-android-已死锁">2. 通过 QNX Shell (如果 Android 已死锁)</h4>
+<p>如果 Android 已经完全无响应（连 adb 都进不去），你可以在 QNX 侧强制杀掉 Android 虚拟机进程来模拟崩溃。</p>
+<ol>
+<li>找到 Android 虚拟机进程 (通常叫 <code>qvm</code> 且参数包含 <code>la</code> 或 <code>android</code>)：</li>
+</ol>
+<pre><code class="language-bash">pidin ar | grep qvm
+
+</code></pre>
+<ol start="2">
+<li><strong>发送信号触发异常</strong>：</li>
+</ol>
+<ul>
+<li>注意：直接 <code>kill</code> 可能只会导致虚拟机退出而不产生 Dump。</li>
+<li>尝试发送 <code>SIGABRT</code> (Signal 6) 或 <code>SIGSEGV</code> (Signal 11)：</li>
+</ul>
+<pre><code class="language-bash"># 假设 PID 为 12345
+slay -s SIGABRT 12345
+
+</code></pre>
+<ul>
+<li><em>注意：这取决于 QNX <code>vdev</code> 驱动如何捕获信号，不如方法 1 可靠。</em></li>
+</ul>
+<hr />
+<h3 id="方法二触发全系统崩溃-离线-rawdump">方法二：触发全系统崩溃 (离线 Rawdump)</h3>
+<p><strong>目的</strong>：测试 XBL 固件 -&gt; 覆盖 Rawdump (OTA) 分区 -&gt; <code>init.mount_ota.sh</code> 恢复的路径。
+<strong>警告</strong>：<strong>此操作会销毁 OTA 分区中的数据！</strong></p>
+<h4 id="1-通过-qnx-shell-设置-dload-模式">1. 通过 QNX Shell 设置 DLOAD 模式</h4>
+<p>我们需要手动设置 Magic Cookie，告诉固件“下次重启时抓 Dump”，然后强制重启。</p>
+<ol>
+<li><strong>设置 Cookie</strong>：
+在 QNX 串口中执行：</li>
+</ol>
+<pre><code class="language-bash"># 写入 mini_rawdump 或 full_rawdump (取决于你们的策略配置)
+echo mini_rawdump &gt; /dev/utils/dload_mode
+
+# 如果没有 /dev/utils/dload_mode，尝试 memorydump 的调试节点
+# (根据 memorydump 源码，可能有特定的 devctl 工具)
+
+</code></pre>
+<ol start="2">
+<li><strong>强制重启</strong>：</li>
+</ol>
+<pre><code class="language-bash">shutdown -S reboot
+
+</code></pre>
+<h4 id="2-物理按键-如果支持">2. 物理按键 (如果支持)</h4>
+<p>很多开发板或量产车机支持组合键触发。</p>
+<ul>
+<li>通常是 <strong>“音量下 + 电源键”</strong> 长按 10秒以上。</li>
+<li>或者在开机状态下长按 <strong>Reset</strong> 键。</li>
+<li>这种硬件复位通常会被 PMIC 捕获，如果配置了 <code>PON_RESIN</code> 触发 Dload，也会进入 XBL Rawdump 流程。</li>
+</ul>
+<hr />
+<h3 id="如何验证触发成功">如何验证触发成功？</h3>
+<h4 id="验证场景-a-android-崩溃">验证场景 A (Android 崩溃)</h4>
+<p>Android 重启后，去 QNX 的存储目录检查：</p>
+<pre><code class="language-bash"># 在 QNX Shell 中
+ls -l /var/log/  # 或者你们配置的 dump 路径
+
+</code></pre>
+<p>看是否有新生成的 <code>guest_dump.bin</code> 或类似文件。</p>
+<h4 id="验证场景-b-全系统崩溃">验证场景 B (全系统崩溃)</h4>
+<p>系统完全重启后，在 <strong>Android 启动过程中</strong>（此时 Android 还未挂载 OTA 分区），在串口观察日志：</p>
+<ol>
+<li><strong>QNX <code>log_collector</code> 日志</strong>：
+应该看到类似 <code>Found Raw_Dmp! signature</code>, <code>Extracting dump...</code> 的打印。</li>
+<li><strong>Android <code>init.mount_ota.sh</code> 日志</strong>：
+应该看到：</li>
+</ol>
+<pre><code class="language-text">ramdump exist
+normal mount, ramdump exist please wait...
+
+</code></pre>
+<p>或者如果 QNX 已经提走了：</p>
+<pre><code class="language-text">mke2fs -t ext4 ...
+mount ota 0
+
+</code></pre>
+<h3 id="总结建议">总结建议</h3>
+<ul>
+<li><strong>日常调试</strong>：使用 <strong><code>echo c &gt; /proc/sysrq-trigger</code></strong>。这是最安全、最快捷的方式，且不破坏 OTA 分区。</li>
+<li><strong>验证 OTA 鲁棒性</strong>：使用 <strong>全系统崩溃</strong> 方法，验证系统重启后 OTA 分区是否能被脚本正确格式化并恢复使用。</li>
+</ul>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

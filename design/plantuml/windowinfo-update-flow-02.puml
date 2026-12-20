@@ -1,0 +1,55 @@
+@startuml
+!theme plain
+
+autonumber
+
+title system_server 阻塞时的 Backpressure 流程
+
+box "SurfaceFlinger"
+    participant "Vsync (~16ms)" as VSYNC
+    participant "WindowInfosListenerInvoker" as Invoker
+end box
+
+box "system_server"
+    participant "Reporter" as Reporter
+end box
+
+== Frame N: 首次发送 ==
+VSYNC -> Invoker: windowInfosChanged(A, forceImmediateCall=false)
+Invoker -> Invoker: mUnackedMessages 为空 → 发送
+Invoker -> Reporter: oneway onWindowInfosChanged(A, reported_msg1)
+note right : 消息 1 进入 system_server binder buffer\n但 system_server 阻塞，Reporter 未被调度
+
+== Frame N+1 (~16ms later): 背压介入 ==
+VSYNC -> Invoker: windowInfosChanged(B, forceImmediateCall=false)
+Invoker -> Invoker: mUnackedMessages = {1} → 非空
+Invoker -> Invoker: mDelayedWindowInfos = B (latest-wins)
+Invoker -> Invoker: mHasDelayedUpdate = true, mDelayedCount = 1
+Invoker -> Invoker: return (不发送)
+
+== Frame N+2: 继续合并 ==
+VSYNC -> Invoker: windowInfosChanged(C, forceImmediateCall=false)
+Invoker -> Invoker: mDelayedWindowInfos = C (覆盖 B)
+Invoker -> Invoker: mDelayedCount = 2
+Invoker -> Invoker: return
+
+== Frame N+3: forceImmediateCall=true (焦点切换) ==
+VSYNC -> Invoker: windowInfosChanged(D, forceImmediateCall=true)
+Invoker -> Invoker: atCapacity = false (1/4)\n→ 背压不生效 → 发送
+Invoker -> Reporter: oneway onWindowInfosChanged(D, reported_msg2)
+
+== (system_server 恢复) ==
+Reporter -> Reporter: 处理 msg1 → A11y → ...
+Reporter -> Invoker: oneway reported_msg1->onWindowInfosReported()
+Invoker -> Invoker: onListenerReported(1, reporter):\n移除 reporter → msg1 还剩 0 listener → erase msg1\n→ mUnackedMessages = {2} → 未空 → 不 flush
+
+Reporter -> Reporter: 处理 msg2 → A11y → ...
+Reporter -> Invoker: oneway reported_msg2->onWindowInfosReported()
+Invoker -> Invoker: onListenerReported(2, reporter):\n移除 reporter → msg2 还剩 0 listener → erase msg2\n→ mUnackedMessages 为空 → mHasDelayedUpdate=true
+
+Invoker -> Invoker: flush delayed: mDelayedWindowInfos (= C, 合并自2帧)
+Invoker -> Reporter: oneway onWindowInfosChanged(C, reported_msg3)
+
+Reporter -> Reporter: 处理 msg3 → A11y 获得最新状态 C
+Reporter -> Invoker: reported_msg3->onWindowInfosReported()
+@enduml

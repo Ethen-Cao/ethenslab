@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    participant DPU as Linux DRM/KMS
+    participant HWC as Composer HAL
+    participant SF as SurfaceFlinger
+    participant LDA as LocalDisplayAdapter
+    participant DMS as DisplayManagerService
+    participant LDM as LogicalDisplayMapper
+    participant WMS as WindowManagerService
+
+    DPU->>HWC: 硬件中断 / uevent
+    HWC->>SF: IComposerCallback::onHotplug(hwDisplayId, Connected)
+    Note over SF: HWComposer 创建 HWC2::Display<br/>构建 Native DisplayDevice 并写入 mDisplays
+    SF->>LDA: DisplayEventReceiver.onHotplug(physicalDisplayId, connected)
+    LDA->>LDA: 创建 LocalDisplayDevice (持有 displayToken)
+    LDA->>DMS: sendDisplayDeviceEventLocked(device, ADDED)
+    DMS->>LDM: onDisplayDeviceAdded(device)
+    Note over LDM: 匹配布局策略，分配逻辑 displayId 与专属 layerStack
+    LDM->>DMS: 创建 LogicalDisplay 实例并触发 ADDED 事件
+    DMS->>SF: SurfaceControl.Transaction<br/>setDisplayLayerStack(token, layerStack)<br/>setDisplayProjection(token, orient, rect...)
+    DMS->>WMS: DisplayManagerInternal.DisplayListener.onDisplayAdded(displayId)
+    WMS->>WMS: 创建 DisplayContent(displayId) 构建独立窗口树
+    DMS->>DMS: 广播 ACTION_DISPLAY_ADDED

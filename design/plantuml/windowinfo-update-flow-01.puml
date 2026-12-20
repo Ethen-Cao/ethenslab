@@ -1,0 +1,62 @@
+@startuml
+!theme plain
+
+autonumber
+scale 1080 width
+title WindowInfos 正常更新流程 (无背压)
+
+box "SurfaceFlinger"
+    participant "updateInputFlinger()" as UIF
+    participant "BackgroundExecutor" as BE
+    participant "WindowInfosListenerInvoker" as Invoker
+end box
+
+box "Kernel"
+    participant "Binder Driver" as Binder
+end box
+
+box "system_server"
+    participant "WindowInfosListenerReporter\n(onWindowInfosChanged)" as Reporter
+end box
+
+box "system_server (Java)"
+    participant "WindowInfosListener\n(JNI → Java)" as JNI
+    participant "AccessibilityWindowsPopulator\n(onWindowInfosChanged)" as A11y
+end box
+
+== 每帧触发 (Vsync, ~16ms) ==
+UIF -> UIF: buildWindowInfos(windowInfos, displayInfos)
+UIF -> BE: sendCallbacks(lambda)
+BE -> Invoker: windowInfosChanged(windowInfos, displayInfos,\n  shouldSync=false, forceImmediateCall=false)
+
+Invoker -> Invoker: lock mMessagesMutex
+Invoker -> Invoker: mUnackedMessages.empty() → 发送
+Invoker -> Invoker: recordMessageLocked(shouldSync=false)
+
+group 快照 listeners
+    Invoker -> Invoker: lock mListenersMutex
+    Invoker -> Invoker: 遍历 mWindowInfosListeners
+    Invoker -> Invoker: unlock mListenersMutex
+end
+
+Invoker -> Invoker: new messageId, UnackedMessage\{shouldSync=false\}
+Invoker -> Invoker: create WindowInfosReportedListener(messageId, listenerBinder)
+Invoker -> Invoker: unlock mMessagesMutex
+
+Invoker -> Binder: listener->onWindowInfosChanged(data, reported) oneway
+Binder -> Reporter: onWindowInfosChanged(windowInfos, displayInfos, reported)
+
+Reporter -> Reporter: lock mListenersMutex\n复制本地 listener 集合
+Reporter -> JNI: listener->onWindowInfosChanged(windowInfos, displayInfos)
+JNI -> A11y: onWindowInfosChanged(windowHandles, displayInfos)
+A11y -> A11y: mHandler.post(→ onWindowInfosChangedInternal)
+JNI <-- A11y: return
+Reporter <-- JNI: return
+
+Reporter -> Binder: reported->onWindowInfosReported() oneway
+
+Binder -> Invoker: onListenerReported(messageId, listener, false)
+Invoker -> Invoker: lock mMessagesMutex\n移除 listener → 消息 fully acked → erase
+Invoker -> Invoker: mUnackedMessages 为空 → 无 delayed → 无 flush
+Invoker -> Invoker: unlock mMessagesMutex
+@enduml

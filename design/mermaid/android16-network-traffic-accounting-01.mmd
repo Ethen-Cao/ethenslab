@@ -1,0 +1,40 @@
+flowchart TB
+    classDef proc fill:#e8f4fd,stroke:#3b82f6,stroke-width:1px,color:#1e3a8a;
+    classDef kern fill:#dcfce7,stroke:#16a34a,stroke-width:1px,color:#14532d;
+    classDef bpf fill:#fef3c7,stroke:#d97706,stroke-width:1px,color:#78350f;
+    classDef fw fill:#ede9fe,stroke:#7c3aed,stroke-width:1px,color:#4c1d95;
+
+    subgraph AppLayer ["用户态业务进程 (无感收发)"]
+        A1["Java App"]:::proc
+        A2["Native Daemon"]:::proc
+        A3["System Service"]:::proc
+    end
+
+    subgraph KernelLayer ["Linux 内核协议栈"]
+        S["Socket / IP 协议栈"]:::kern
+        EG["cgroup_skb egress 钩子"]:::kern
+        IG["cgroup_skb ingress 钩子"]:::kern
+    end
+
+    subgraph MapLayer ["BPF Maps (/sys/fs/bpf/netd_shared/)"]
+        M1["app_uid_stats_map (UID 自开机累计)"]:::bpf
+        M2["stats_map_A / stats_map_B (双缓冲明细)"]:::bpf
+        M3["uid_counterset_map (前后台状态)"]:::bpf
+        M4["cookie_tag_map (Socket Tag 映射)"]:::bpf
+        M5["iface_stats_map (网卡接口累计)"]:::bpf
+    end
+
+    subgraph FrameworkLayer ["Android 管控与服务层"]
+        B1["netbpfload"]:::fw
+        B2["netd / libnetd_updatable"]:::fw
+        B3["NetworkStatsService"]:::fw
+        B4["TrafficStats / NetworkStatsManager / dumpsys"]:::fw
+    end
+
+    A1 & A2 & A3 --> S
+    S --> EG & IG
+    EG & IG -->|"bpf_traffic_account()"| MapLayer
+    B1 -->|"加载 netd.o 并 pin maps"| MapLayer
+    B2 -->|"attach 到 /sys/fs/cgroup"| KernelLayer
+    B3 -->|"A/B 换图 / 读取清空 / 分桶落盘"| MapLayer
+    B3 --> B4

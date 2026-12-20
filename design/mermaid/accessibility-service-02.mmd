@@ -1,0 +1,99 @@
+classDiagram
+    class ViewRootImpl {
+        -IBinder mLeashToken
+        -AccessibilityInteractionConnectionManager mAccessibilityInteractionConnectionManager
+    }
+    class AccessibilityInteractionConnection {
+        +findAccessibilityNodeInfoByAccessibilityId()
+        +findAccessibilityNodeInfosByText()
+        +findFocus()
+        +performAccessibilityAction()
+    }
+    class IAccessibilityInteractionConnection {
+        <<interface>>
+    }
+
+    ViewRootImpl *-- AccessibilityInteractionConnection : 内部实例化与持有
+    AccessibilityInteractionConnection ..|> IAccessibilityInteractionConnection : 实现 (Stub)
+
+    class AccessibilityManager {
+        <<proxy>>
+        +addAccessibilityInteractionConnection()
+        +sendAccessibilityEvent()
+    }
+    class AccessibilityManagerService {
+        +switchUser()
+        +unlockUser()
+        +onUserStateChangedLocked()
+        +updateInputFilter()
+    }
+    class AccessibilityWindowManager {
+        +addAccessibilityInteractionConnection()
+        +getConnectionLocked()
+    }
+    class RemoteAccessibilityConnection {
+        -int mWindowId
+        -int mUid
+        -IAccessibilityInteractionConnection mConnection
+    }
+    class AccessibilityServiceConnection {
+        +bindLocked()
+        +notifyAccessibilityEvent()
+        +notifyMotionEvent()
+        +notifyGesture()
+    }
+    class IAccessibilityServiceConnection {
+        <<interface>>
+        +findAccessibilityNodeInfoByAccessibilityId()
+        +setOnKeyEventResult()
+    }
+
+    ViewRootImpl ..> AccessibilityManager : 跨进程注册窗口与上报事件
+    AccessibilityManager ..> AccessibilityManagerService : IPC (IAccessibilityManager)
+    AccessibilityManagerService --> AccessibilityWindowManager : 委托管理窗口连接
+    AccessibilityWindowManager *-- RemoteAccessibilityConnection : 包装并分配 windowId
+    RemoteAccessibilityConnection --> IAccessibilityInteractionConnection : 持有 TargetApp 查询代理
+    AccessibilityManagerService *-- AccessibilityServiceConnection : 绑定服务时创建并持有
+    AccessibilityServiceConnection ..|> IAccessibilityServiceConnection : 继承 Abstract 基类实现 (Stub)
+
+    class AccessibilityService {
+        +onBind() final
+        +onServiceConnected()
+        +onAccessibilityEvent()
+        +onKeyEvent()
+        +onMotionEvent()
+        +onGesture()
+    }
+    class AccessibilityInteractionClient {
+        <<Singleton>>
+        -SparseArray sConnectionCache
+        -SparseArray mAccessibilityCacheMap
+        +getInstance()
+        +addConnection()
+        +getRootInActiveWindow()
+    }
+    class IAccessibilityServiceClientWrapper {
+        +init()
+        +onAccessibilityEvent()
+        +onKeyEvent()
+        +onMotionEvent()
+        +onGesture()
+    }
+    class IAccessibilityServiceClient {
+        <<interface>>
+    }
+    class IAccessibilityInteractionConnectionCallback {
+        <<interface>>
+        +setFindAccessibilityNodeInfosResult()
+        +setPerformAccessibilityActionResult()
+    }
+
+    AccessibilityService *-- IAccessibilityServiceClientWrapper : onBind 时创建
+    IAccessibilityServiceClientWrapper ..|> IAccessibilityServiceClient : 实现 (oneway Stub)
+    AccessibilityServiceConnection --> IAccessibilityServiceClient : 持有服务的下行回调代理
+
+    AccessibilityService ..> AccessibilityInteractionClient : 主动调用节点 API
+    AccessibilityInteractionClient --> IAccessibilityServiceConnection : 从 sConnectionCache 提取并上行调用
+
+    AccessibilityInteractionClient ..|> IAccessibilityInteractionConnectionCallback : 查询时附带 Callback 实体
+    AccessibilityInteractionConnection ..> IAccessibilityInteractionConnectionCallback : 遍历完成后跨进程异步回传结果

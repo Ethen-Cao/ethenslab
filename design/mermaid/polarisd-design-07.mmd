@@ -1,0 +1,29 @@
+sequenceDiagram
+    participant D as Dispatcher
+    participant BUF as offlineBuffer_
+    participant IO as I/O Thread
+    participant EP as EventPersistence
+    participant AS as AppSession (恢复后)
+
+    Note over D: AppSession 断开, appSink_.lock() 失败
+    D->>BUF: 事件暂存 offlineBuffer_
+
+    Note over BUF: 达到 5000 条 (容量阈值)
+    D->>IO: asyncPersist(移动 buffer)
+    Note over D: Dispatcher 立即继续处理<br/>(不阻塞)
+    IO->>EP: persist(events)
+    EP->>EP: 序列化 → 写入本地文件 (追加)
+
+    Note over BUF: 再次积满 5000 条
+    D->>IO: asyncPersist(移动 buffer)
+    IO->>EP: persist(events) [追加]
+
+    Note over AS: PolarisAgent 恢复, 重新连接
+    AS->>D: 注册为新的 IEventSink
+    D->>IO: asyncLoad()
+    IO->>EP: loadPending()
+    EP-->>IO: 磁盘上的待发送事件
+    IO-->>D: 回调: 事件列表
+    D->>AS: IEventSink::sendEvent(磁盘旧事件)
+    D->>AS: IEventSink::sendEvent(内存缓存事件)
+    D->>AS: IEventSink::sendEvent(新事件)

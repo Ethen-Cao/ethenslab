@@ -1,0 +1,30 @@
+sequenceDiagram
+  autonumber
+  actor Request as "车辆电源策略 / 用户"
+  participant SD as "systemd"
+  participant Unit as "sleep-notify@NAME"
+  participant Notify as "pm-notify"
+  participant Biz as "NAME.sock / pm_monitor"
+  participant HW as "业务回调 / 外部资源"
+  participant Kernel as "systemd-sleep / kernel"
+
+  Note over Biz,HW: 业务进程已调用 pm_register，Socket 和监听线程长期存在
+  Request->>SD: 发起 suspend
+  SD->>Unit: 按 apps/drivers 阶段启动 oneshot
+  Unit->>Notify: ExecStart: NAME pm-enter
+  Notify->>Notify: 读取 /sys/power/mem_sleep
+  Notify->>Biz: connect + send(pm_event)
+  Biz->>HW: pm_enter(mode)，停流并释放资源
+  HW-->>Biz: 成功，return 0
+  Biz-->>Notify: success
+  Notify-->>Unit: exit 0
+  Unit-->>SD: active (exited)，本阶段 ACK
+  SD->>Kernel: 所有必需 notifier 成功，进入 suspend
+  Kernel-->>SD: 系统唤醒
+  SD->>Unit: stop 链，触发 ExecStopPost
+  Unit->>Notify: NAME pm-exit
+  Notify->>Biz: send(pm_event)
+  Biz->>HW: pm_exit(mode)，恢复资源
+  HW-->>Biz: return 0
+  Biz-->>Notify: success
+  Notify-->>Unit: exit 0

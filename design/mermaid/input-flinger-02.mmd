@@ -1,0 +1,82 @@
+sequenceDiagram
+    autonumber
+    participant Kernel as Linux Kernel
+    
+    box LightBlue System Server (InputReader Thread)
+    participant EH as EventHub
+    participant Reader as InputReader
+    participant Mapper as MultiTouch<br>InputMapper
+    participant Chain as Listener Chain<br>(Blocker/Choreo/...)
+    end
+    
+    box LightYellow System Server (InputDispatcher Thread)
+    participant Disp as InputDispatcher
+    end
+    
+    participant App as App Window<br>(UI Thread)
+
+    %% --- 1. 物理层 & 驱动层 ---
+    rect rgb(240, 240, 240)
+    Note over Kernel: 1. 物理层 & 驱动层
+    Kernel ->> Kernel: Interrupt & ISR
+    Kernel ->> EH: 写入 /dev/input/eventX (EV_ABS/SYN)
+    end
+
+    %% --- 2. 读取与解码 ---
+    rect rgb(240, 240, 240)
+    Note over EH, Mapper: 2. 读取与解码 (Reader Thread)
+    EH ->> EH: epoll_wait 唤醒
+    Reader ->> Reader: loopOnce()
+    Reader ->> EH: getEvents()
+    EH -->> Reader: RawEvent;
+    
+    Reader ->> Reader: processEventsLocked()
+    Reader ->> Mapper: process(RawEvent)
+    activate Mapper
+    Mapper ->> Mapper: syncTouch() - 解析 Slot/TrackingID
+    Mapper ->> Mapper: cookPointerData() - 转换坐标
+    Mapper -->> Reader: Cooked Data
+    deactivate Mapper
+    end
+
+    %% --- 3. 责任链处理 ---
+    rect rgb(240, 240, 240)
+    Note over Reader, Chain: 3. 责任链处理 (Reader Thread)
+    Reader ->> Chain: notifyMotion(args)
+    activate Chain
+    Note right of Chain: 依次经过:<br/>1. UnwantedInteractionBlocker<br/>2. PointerChoreographer<br/>3. InputProcessor<br/>4. InputFilter
+    Chain ->> Chain: Apply policy (e.g. palm check)
+    Chain ->> Disp: notifyMotion(args)
+    deactivate Chain
+    end
+
+    %% --- 4. 分发排队 ---
+    rect rgb(240, 240, 240)
+    Note over Chain, Disp: 4. 分发排队 (Reader Thread 交接给 Dispatcher Thread)
+    activate Disp
+    Disp ->> Disp: enqueueInboundEventLocked()
+    Disp ->> Disp: mLooper->wake() // 唤醒分发线程
+    deactivate Disp
+    end
+
+    %% --- 5. 发送给应用 ---
+    rect rgb(240, 240, 240)
+    Note over Disp, App: 5. 命中测试与跨进程发送 (Dispatcher Thread)
+    Disp ->> Disp: dispatchOnce() -> dispatchOnceInnerLocked()
+    Note right of Disp: <br>触摸事件: findTouchedWindowTargets() 查坐标<br>按键事件: findFocusedWindowTargetLocked() 查焦点
+    Disp ->> Disp: 寻找目标 (Hit Testing / Focus)
+    Disp ->> App: publishMotionEvent() <br> (Unix Domain Socket send)
+    end
+
+    %% --- 6. 应用消费 ---
+    rect rgb(240, 240, 240)
+    Note over App: 6. 应用消费与闭环 (App UI Thread)
+    App ->> App: Looper 唤醒读取 Socket
+    App ->> App: InputEventReceiver.dispatchInputEvent()
+    App ->> App: ViewRootImpl.processPointerEvent()
+    App ->> App: Activity.dispatchTouchEvent()
+    App ->> App: finishInputEvent() (App Java API)
+    App -->> Disp: Socket write (FINISHED 信号)
+    Disp ->> Disp: handleReceiveCallback()
+    Disp ->> Disp: finishDispatchCycleLocked() <br> (清除 ANR 倒计时)
+    end

@@ -1,0 +1,35 @@
+@startuml
+!theme plain
+
+hide stereotype
+
+hide footbox
+
+title 软件渲染：写入、提交与复用
+participant "Application\n(CPU)" as App <<ext>>
+box "Screen 渲染接口与资源"
+participant "libscreen.so\n(Client)" as LibScreen
+participant "Window Buffer\n(Memory)" as Buffer
+end box
+participant "Screen Present\n(Display)" as Presentation <<ext>>
+
+autonumber "[00]"
+App -> LibScreen : 查询 RENDER_BUFFERS
+LibScreen --> App : 可渲染 Buffer handles
+App -> LibScreen : 查询 POINTER / STRIDE
+LibScreen --> App : CPU 地址 / 行跨度
+App -> Buffer : 写入本帧像素
+App -> LibScreen : screen_post_window()\nflags = 0
+activate LibScreen
+LibScreen ->> Presentation : 提交窗口内容更新
+par 应用侧推进
+    LibScreen -> LibScreen : 等待满足返回条件\n可用 Buffer / swap interval
+    LibScreen --> App : 返回 0
+    deactivate LibScreen
+    App -> LibScreen : 重新查询 RENDER_BUFFERS
+    LibScreen --> App : 当前可渲染 Buffer handles
+else 消费已提交帧
+    Presentation -> Buffer : 读取像素用于合成 / 显示
+    Presentation -> Presentation : 不再使用时\n释放持有
+end
+@enduml

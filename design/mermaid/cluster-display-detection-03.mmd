@@ -1,0 +1,35 @@
+flowchart TD
+    App["仪表应用 / LVGL<br/>处理车速、挡位等数据"]
+    Source["EGL / GPU 渲染<br/>生成源像素 Buffer"]
+    Weston["Wayland commit<br/>Weston 持有并导入<br/>目标 Surface 的 Buffer"]
+    Layout["IVI 管理位置、显隐和层级<br/>SDM Prepare 选择合成方式"]
+    Overlay["硬件 overlay<br/>使用应用 Buffer"]
+    Compose["GPU 合成<br/>生成新的合成 Buffer"]
+    Submit["SDM Commit<br/>DRM-FE → OpenWFD"]
+    DPU["DPU<br/>取数 / 缩放 / 混合<br/>扫描输出"]
+    Ser["本地串行器<br/>DP 视频输入 / 诊断状态"]
+    Des["屏端解串器<br/>接收并转换视频"]
+    Panel["TCON / 面板<br/>形成可见画面"]
+    Light["背光执行 / 灯串"]
+
+    App --> Source --> Weston --> Layout
+    Layout --> Overlay --> Submit
+    Layout --> Compose --> Submit
+    Submit --> DPU
+    DPU -->|"DP 视频"| Ser
+    Ser -->|"FPD-Link"| Des
+    Des -->|"屏内视频接口"| Panel
+    Light -->|"照明"| Panel
+
+    PA["探针 A · Weston 进程内<br/>源黑内容 / 疑似花屏<br/>布局异常"]
+    PB["探针 B<br/>OpenWFD 服务进程内<br/>视频同步 / 链路状态<br/>锁定寄存器原值"]
+    Health["独立监督进程<br/>探针停滞 / 有效样本缺失"]
+
+    Weston -. "源 fence 就绪后<br/>异步缩采样" .-> PA
+    Layout -. "逐轮独立检查布局" .-> PA
+    Ser -. "I²C 读取状态寄存器" .-> PB
+    PA -. "循环与有效采样时间" .-> Health
+    PB -. "循环与有效采样时间" .-> Health
+
+    classDef probe fill:#e7f3ff,stroke:#2878bd,color:#183b56,stroke-width:2px;
+    class PA,PB probe;

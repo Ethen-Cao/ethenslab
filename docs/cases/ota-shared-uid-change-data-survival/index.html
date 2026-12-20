@@ -1,0 +1,945 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？ · 智能座舱工程知识库</title>
+<meta name="description" content="对照实测记录、包扫描源码和数据目录属主迁移流程，核实系统应用改变共享 UID 后的数据保留条件。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/cases/ota-shared-uid-change-data-survival/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">工程案例</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/" aria-current="true">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details" open>
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/" aria-current="page">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/windowinfo-update-flow/">Android 13 窗口信息更新积压与发送端背压修复</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#背景">背景</a>
+</li>
+<li>
+  <a href="#实测证据先验证再分析">实测证据（先验证再分析）</a>
+</li>
+<li>
+  <a href="#代码执行流程">代码执行流程</a>
+  <ul><li>
+  <a href="#1-开机扫描入口">1. 开机扫描入口</a>
+</li>
+<li>
+  <a href="#2-读取旧配置与新-apk-的-shareduserid">2. 读取旧配置与新 APK 的 sharedUserId</a>
+</li>
+<li>
+  <a href="#3-核心决策scanpackageonlyli-中的静默处理">3. 核心决策：scanPackageOnlyLI 中的静默处理</a>
+</li>
+<li>
+  <a href="#4-分配全新-appid">4. 分配全新 appId</a>
+</li>
+<li>
+  <a href="#5-提交扫描结果">5. 提交扫描结果</a>
+</li>
+<li>
+  <a href="#6-数据目录的命运reconcileappsdata">6. 数据目录的命运：reconcileAppsData</a>
+</li>
+<li>
+  <a href="#旁注prepareappdataleaf-返回的-completablefuture-到底什么时候执行">旁注：prepareAppDataLeaf 返回的 CompletableFuture 到底什么时候执行？</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#两处-b221088088-硬编码汇总">两处 b/221088088 硬编码汇总</a>
+</li>
+<li>
+  <a href="#installd-端的迁移实现chown_app_dir">installd 端的迁移实现：chown_app_dir</a>
+  <ul><li>
+  <a href="#关键设计点">关键设计点</a>
+</li>
+<li>
+  <a href="#那为什么-google-还要从上层再加一道锁">那为什么 Google 还要从上层再加一道锁？</a>
+</li>
+<li>
+  <a href="#回到本文场景迁移成功的执行链">回到本文场景：迁移成功的执行链</a>
+</li>
+<li>
+  <a href="#一句话总结">一句话总结</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#方向对称性regular--system-都一样">方向对称性（regular ↔ system 都一样）</a>
+  <ul><li>
+  <a href="#adding-duplicate-shared-id-1000-的成因">&#34;Adding duplicate shared id: 1000&#34; 的成因</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#结论">结论</a>
+  <ul><li>
+  <a href="#流程对比网络常见说法-vs-实际代码">流程对比：网络常见说法 vs 实际代码</a>
+</li>
+<li>
+  <a href="#时序图">时序图</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#附pms-扫描完整时序图开机阶段全景">附：PMS 扫描完整时序图（开机阶段全景）</a>
+  <ul><li>
+  <a href="#阶段速览">阶段速览</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/cases/">工程案例</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+      </nav>
+
+      <h1 id="ota-后系统应用-shareduserid-变更data-数据是否保留" class="doc-title">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</h1>
+        <p class="doc-lead">对照实测记录、包扫描源码和数据目录属主迁移流程，核实系统应用改变共享 UID 后的数据保留条件。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">实践案例</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-09-28</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<h2 id="背景">背景</h2>
+<p>在 Android 系统 OTA 升级场景中，存在这样一种情况：</p>
+<ul>
+<li><strong>OTA 前</strong>：应用 A 是系统应用，在 <code>AndroidManifest.xml</code> 中声明了 <code>android:sharedUserId=&quot;android.uid.system&quot;</code>，因此运行在 system UID（1000）下。</li>
+<li><strong>OTA 后</strong>：开发人员移除了应用 A 的 <code>sharedUserId</code> 声明（或将其改为普通 UID），使其变为一个普通 appId 的应用。</li>
+</ul>
+<p><strong>核心问题</strong>：OTA 完成后首次开机，应用 A 在 <code>/data/user/0/&lt;packageName&gt;/</code> 下的私有数据还存在吗？</p>
+<p>本文基于 AOSP Android 13（T）架构下 <code>frameworks/base</code> 的实际源码进行分析，并通过实际测试验证结论。</p>
+<blockquote>
+<p><strong>重要结论（先说答案）</strong>：<strong>数据目录实际会丢失</strong>。虽然 PMS 在扫描阶段会保留新的 PackageSetting（包名仍然注册），但由于 Google 通过 <code>ScanResult.java:75</code> 与 <code>Installer.java:275</code> 硬编码 <code>previousAppId = INVALID_UID / 0</code>（见 bug <code>b/221088088</code>），<code>installd</code> 无法得知&quot;旧 UID&quot;，无法对已有目录执行 chown，最终触发 <code>prepareAppDataLeaf</code> 的错误恢复分支：<strong>先 destroy 旧数据，再建空目录</strong>。</p>
+</blockquote>
+<blockquote>
+<p><strong>另一常见误区</strong>：网络上的说法（也常由 LLM 生成）称 PMS 会抛 <code>INSTALL_FAILED_UID_CHANGED</code> 异常，在 catch 中 <code>removePackageLPw</code> → <code>destroyAppDataLIF</code> → 二次扫描。<strong>这与源码不符</strong>。实际逻辑是&quot;静默替换&quot;，见 <code>ScanPackageUtils.java:168-177</code>。</p>
+</blockquote>
+<h2 id="实测证据先验证再分析">实测证据（先验证再分析）</h2>
+<p>写了一个测试 APK <code>com.company.polaris.test</code>：</p>
+<ul>
+<li>第一版：无 <code>sharedUserId</code>（普通 UID），安装并写入数据。</li>
+<li>第二版：加上 <code>android:sharedUserId=&quot;android.uid.system&quot;</code>。</li>
+<li>OTA / 开机后观察数据目录。</li>
+</ul>
+<p>关键日志：</p>
+<pre><code>PackageManager: Package com.company.polaris.test shared user changed from &lt;nothing&gt;
+                to android.uid.system; replacing with new
+PackageManager: Adding duplicate shared id: 1000 name=com.company.polaris.test
+</code></pre>
+<p>同时观察到 <code>/data/user/0/com.company.polaris.test/</code> 中原先写入的数据<strong>不存在了</strong>。</p>
+<ul>
+<li>第一条 WARN 正是下文 <code>ScanPackageUtils.java:168-177</code> 的输出。</li>
+<li>第二条 WARN 来自 <code>AppIdSettingMap.registerExistingAppId()</code>（<code>AppIdSettingMap.java:80</code>）：PMS 尝试把 com.company.polaris.test 以 appId 1000 再次登记为 system 条目时，发现该 appId 已被 SharedUserSetting(&quot;android.uid.system&quot;) 占用，因此拒绝注册。</li>
+<li>方向上虽与&quot;OTA&quot;场景相反（普通 → system），但核心路径一致（下文&quot;对称性&quot;一节）。结论：<strong>任一方向上 sharedUserId 变更，数据目录都不保留。</strong></li>
+</ul>
+<h2 id="代码执行流程">代码执行流程</h2>
+<h3 id="1-开机扫描入口">1. 开机扫描入口</h3>
+<pre><code>PMS 构造函数
+  → InitAppsHelper.initSystemApps()
+    → scanDirTracedLI()                                    [InitAppsHelper.java]
+      → InstallPackageHelper.installPackagesFromDir()      [InstallPackageHelper.java:3460]
+        → addForInitLI(parsedPackage, ...)                 [InstallPackageHelper.java:3522]
+          → scanSystemPackageLI(ParsedPackage, ...)        [InstallPackageHelper.java:3851]
+            → scanPackageNewLI(...)                        [InstallPackageHelper.java:4040]
+              → ScanPackageUtils.scanPackageOnlyLI(...)    [ScanPackageUtils.java:117]
+</code></pre>
+<p><code>InitAppsHelper</code> 遍历 <code>/system/app</code>、<code>/system/priv-app</code> 等分区目录，对每个 APK 调用 <code>installPackagesFromDir</code>，该方法解析 APK 后调用 <code>addForInitLI</code>，进入系统包扫描流程。</p>
+<h3 id="2-读取旧配置与新-apk-的-shareduserid">2. 读取旧配置与新 APK 的 sharedUserId</h3>
+<p><code>scanPackageNewLI()</code> 内部调用 <code>prepareInitialScanRequest()</code> 准备扫描请求：</p>
+<pre><code class="language-java">// InstallPackageHelper.java:3746 - prepareInitialScanRequest()
+
+// 从 packages.xml 获取旧的 PackageSetting（含旧 sharedUserId 关联）
+installedPkgSetting = mPm.mSettings.getPackageLPr(parsedPackage.getPackageName());
+
+// 获取旧的 SharedUserSetting
+if (installedPkgSetting != null) {
+    oldSharedUserSetting = mPm.mSettings.getSharedUserSettingLPr(installedPkgSetting);
+}
+// → oldSharedUserSetting = android.uid.system 对应的 SharedUserSetting
+
+// 判断新 APK 的 sharedUserId
+boolean ignoreSharedUserId = false;
+if (installedPkgSetting == null || !installedPkgSetting.hasSharedUser()) {
+    ignoreSharedUserId = parsedPackage.isLeavingSharedUid();
+}
+// → installedPkgSetting 存在且 hasSharedUser，ignoreSharedUserId = false
+
+if (!ignoreSharedUserId &amp;&amp; parsedPackage.getSharedUserId() != null) {
+    sharedUserSetting = mPm.mSettings.getSharedUserLPw(...);
+} else {
+    sharedUserSetting = null;
+    // → 新 APK 已移除 sharedUserId，走这里
+}
+</code></pre>
+<p>此时状态：</p>
+<ul>
+<li><code>oldSharedUserSetting</code> = system 共享用户 Setting（appId = 1000）</li>
+<li><code>sharedUserSetting</code> = null（新 APK 无 sharedUserId）</li>
+</ul>
+<h3 id="3-核心决策scanpackageonlyli-中的静默处理">3. 核心决策：scanPackageOnlyLI 中的静默处理</h3>
+<p>进入 <code>ScanPackageUtils.scanPackageOnlyLI()</code>，真正的关键判断：</p>
+<pre><code class="language-java">// ScanPackageUtils.java:168-177
+
+if (pkgSetting != null &amp;&amp; oldSharedUserSetting != sharedUserSetting) {
+    PackageManagerService.reportSettingsProblem(Log.WARN,
+            &quot;Package &quot; + parsedPackage.getPackageName() + &quot; shared user changed from &quot;
+                    + (oldSharedUserSetting != null ? oldSharedUserSetting.name : &quot;&lt;nothing&gt;&quot;)
+                    + &quot; to &quot;
+                    + (sharedUserSetting != null ? sharedUserSetting.name : &quot;&lt;nothing&gt;&quot;)
+                    + &quot;; replacing with new&quot;);
+    pkgSetting = null;  // ← 直接置空！当作全新包处理，不抛异常
+}
+</code></pre>
+<p><strong>关键行为</strong>：不抛 <code>INSTALL_FAILED_UID_CHANGED</code>，只输出一条 WARN 日志，然后将 <code>pkgSetting</code> 设为 <code>null</code>，后续走 <code>createNewPackage = true</code> 分支。</p>
+<pre><code class="language-java">// ScanPackageUtils.java:196-218
+final boolean createNewPackage = (pkgSetting == null);  // true
+if (createNewPackage) {
+    pkgSetting = Settings.createNewSetting(parsedPackage.getPackageName(),
+            originalPkgSetting,   // null
+            disabledPkgSetting,   // null（假设从未有 /data 更新）
+            realPkgName,
+            sharedUserSetting,    // null（新包无 sharedUserId）
+            destCodeFile, ...);
+}
+</code></pre>
+<h3 id="4-分配全新-appid">4. 分配全新 appId</h3>
+<p><code>Settings.createNewSetting()</code> 中，由于 <code>sharedUser</code>、<code>originalPkg</code>、<code>disabledPkg</code> 均为 null，新 PackageSetting 的 appId 为 0（未分配）：</p>
+<pre><code class="language-java">// Settings.java:1109-1135
+if (sharedUser != null) {
+    pkgSetting.setAppId(sharedUser.mAppId);
+} else {
+    if (disabledPkg != null) {
+        pkgSetting.setAppId(disabledPkg.getAppId());
+    }
+    // 两者都为 null → appId 保持 0
+}
+</code></pre>
+<p>返回 <code>ScanResult</code> 时，<code>mPreviousAppId</code> 被<strong>硬编码为 <code>INVALID_UID</code></strong>：</p>
+<pre><code class="language-java">// ScanResult.java:73-75
+// Hardcode mPreviousAppId to INVALID_UID (http://b/221088088)
+// This will disable all migration code paths in PMS and PermMS
+mPreviousAppId = Process.INVALID_UID;
+</code></pre>
+<p>因此 <code>ScanResult.needsNewAppId()</code> 永远返回 false。进入 <code>optimisticallyRegisterAppId()</code>：</p>
+<pre><code class="language-java">// InstallPackageHelper.java:3707-3717
+if (!result.mExistingSettingCopied || result.needsNewAppId()) {
+    // !false || false = true
+    return mPm.mSettings.registerAppIdLPw(result.mPkgSetting, result.needsNewAppId());
+}
+</code></pre>
+<pre><code class="language-java">// Settings.java:1302-1318
+if (p.getAppId() == 0 || forceNew) {  // appId == 0 → true
+    p.setAppId(mAppIds.acquireAndRegisterNewAppId(p));  // 分配新 appId，如 10123
+    createdNew = true;
+}
+</code></pre>
+<p><strong>应用 A 获得全新 appId（如 10123），不再是 system UID（1000）。</strong></p>
+<h3 id="5-提交扫描结果">5. 提交扫描结果</h3>
+<p><code>commitReconciledScanResultLocked()</code> 完成提交：</p>
+<pre><code class="language-java">// InstallPackageHelper.java:274-292
+// 清理旧的 SharedUser 关联
+if (requestSharedUserSetting != null
+        &amp;&amp; requestSharedUserSetting != resultSharedUserSetting) {
+    requestSharedUserSetting.removePackage(request.mPkgSetting);   // 从 system 共享用户移除
+    mPm.mSettings.checkAndPruneSharedUserLPw(requestSharedUserSetting, false);
+}
+
+// 使用新 PackageSetting（因为 mExistingSettingCopied = false）
+pkgSetting = result.mPkgSetting;
+
+// 将新 appId 写入 AndroidPackage
+parsedPackage.setUid(pkgSetting.getAppId());   // 如 10123
+
+// commitPackageSettings() → 替换到全局表
+mPm.mSettings.insertPackageSettingLPw(pkgSetting, pkg);
+mPm.mPackages.put(pkg.getPackageName(), pkg);
+</code></pre>
+<p><strong>扫描阶段结束，全程未触及磁盘数据。</strong></p>
+<h3 id="6-数据目录的命运reconcileappsdata">6. 数据目录的命运：reconcileAppsData</h3>
+<pre><code class="language-java">// PackageManagerService.java:2142
+mPrepareAppDataFuture = mAppDataHelper.fixAppsDataOnBoot();
+</code></pre>
+<p><code>fixAppsDataOnBoot()</code> 调用 <code>reconcileAppsDataLI()</code>，分两步处理。</p>
+<p><strong>步骤 A：校验现有数据目录</strong></p>
+<pre><code class="language-java">// AppDataHelper.java:400-414
+for (File file : files) {
+    final String packageName = file.getName();
+    try {
+        assertPackageStorageValid(snapshot, volumeUuid, packageName, userId);
+    } catch (PackageManagerException e) {
+        logCriticalInfo(Log.WARN, &quot;Destroying &quot; + file + &quot; due to: &quot; + e);
+        mInstaller.destroyAppData(volumeUuid, packageName, userId,
+                StorageManager.FLAG_STORAGE_CE, 0);
+    }
+}
+</code></pre>
+<p><code>assertPackageStorageValid()</code> 只校验包名注册、volumeUuid、isInstalled。<strong>应用 A 的 PackageSetting 已替换为新的（包名未变），校验全部通过。所以数据目录此时不会被删。</strong></p>
+<p><strong>步骤 B：用新 UID 准备数据目录 —— 真正决定数据存亡的地方</strong></p>
+<pre><code class="language-java">// AppDataHelper.java:196-237
+final int appId = UserHandle.getAppId(pkg.getUid());        // 新 appId（如 10123）
+final CreateAppDataArgs args = Installer.buildCreateAppDataArgs(
+        volumeUuid, packageName, userId, flags, appId, seInfo, targetSdkVersion, usesSdk);
+args.previousAppId = previousAppId;   // 传入值来自 ScanResult.mPreviousAppId = INVALID_UID
+                                      // 但……见下文 Installer.java
+</code></pre>
+<p>随后 <code>Installer.createAppData()</code> 会做一次<strong>关键的再硬编码</strong>：</p>
+<pre><code class="language-java">// Installer.java:275-276
+public CreateAppDataResult createAppData(CreateAppDataArgs args) throws InstallerException {
+    // Hardcode previousAppId to 0 to disable any data migration (http://b/221088088)
+    args.previousAppId = 0;
+    ...
+}
+</code></pre>
+<p><strong>即便上游传入了合理的旧 appId，这里也会被强制清零。</strong><code>installd</code> 收到 <code>create_app_data(args)</code> 后：</p>
+<ol>
+<li>发现 <code>/data/user/0/&lt;packageName&gt;/</code> 已存在，owner 是 UID 1000（system）</li>
+<li>新请求的 UID 是 10123，但 <code>args.previousAppId == 0</code>（INVALID）</li>
+<li><code>installd</code> 里的 <code>fs_prepare_dir_strict</code> 对 UID 做严格校验：既不匹配新 UID，也没有有效的&quot;旧 UID 提示&quot;可参考用来迁移 → <strong>失败</strong></li>
+<li>错误返回到 <code>prepareAppDataLeaf</code> 的 <code>whenComplete</code> 回调：</li>
+</ol>
+<pre><code class="language-java">// AppDataHelper.java:225-238
+return batch.createAppData(args).whenComplete((ceDataInode, e) -&gt; {
+    if (e != null) {
+        logCriticalInfo(Log.WARN, &quot;Failed to create app data for &quot; + packageName
+                + &quot;, but trying to recover: &quot; + e);
+        destroyAppDataLeafLIF(pkg, userId, flags);              // ← 删除旧数据
+        ceDataInode = mInstaller.createAppData(args).ceDataInode; // 重建空目录
+    }
+});
+</code></pre>
+<p>→ 数据被销毁并以新 appId 重建一个空目录。</p>
+<p>这就是为什么实测中 <code>com.company.polaris.test</code> 的数据&quot;没有迁移&quot;。Google 在 <code>b/221088088</code> 中主动关闭了 chown 式迁移路径，<strong>sharedUserId 变更场景的数据保留只能靠应用自己做备份。</strong></p>
+<h3 id="旁注prepareappdataleaf-返回的-completablefuture-到底什么时候执行">旁注：<code>prepareAppDataLeaf</code> 返回的 <code>CompletableFuture</code> 到底什么时候执行？</h3>
+<p>读上面这段代码很容易产生疑问：<code>batch.createAppData(args).whenComplete((ceDataInode, e) -&gt; {...})</code> —— 这个 <code>whenComplete</code> 里的回调究竟在什么线程、什么时机被触发？同样地，<code>prepareAppDataAndMigrate</code> 里那个 <code>prepareAppData(...).thenRun(() -&gt; {...})</code> 又是何时执行的？理解清楚 <strong><code>Installer.Batch</code> 的攒批 + 延迟兑现</strong> 模型后，这条链路才不会让人困惑。</p>
+<p><strong>关键事实 1：<code>batch.createAppData(args)</code> 不调 installd，只发一张&quot;取货单&quot;</strong></p>
+<p><code>Installer.Batch.createAppData(args)</code> 内部仅做三件事：</p>
+<pre><code class="language-java">// Installer.java:368-376
+public synchronized CompletableFuture&lt;Long&gt; createAppData(CreateAppDataArgs args) {
+    if (mExecuted) throw new IllegalStateException();
+    final CompletableFuture&lt;Long&gt; future = new CompletableFuture&lt;&gt;();
+    mArgs.add(args);            // 攒到批的参数列表
+    mFutures.add(future);       // 攒到批的 future 列表
+    return future;              // 立即返回这张&quot;取货单&quot;
+}
+</code></pre>
+<p>调用瞬间立即返回。此时这个 <code>CompletableFuture</code> 处于 <strong>未完成（incomplete）</strong> 状态，挂在它上面的 <code>whenComplete</code> / <code>thenRun</code> <strong>完全不会执行</strong>，只是把回调登记到 future 内部的回调链表里。</p>
+<p><strong>关键事实 2：<code>Installer.Batch.execute(installer)</code> 才真正调 installd 并兑现 future</strong></p>
+<p>在 <code>reconcileAppsDataLI</code> / <code>fixAppsDataOnBoot</code> 把所有包都调用过 <code>prepareAppDataAndMigrate</code>、攒齐一整批之后，外层会执行 <code>executeBatchLI(batch)</code>，进而调用 <code>Batch.execute</code>：</p>
+<pre><code class="language-java">// Installer.java:385-408
+public synchronized void execute(Installer installer) throws InstallerException {
+    if (mExecuted) throw new IllegalStateException();
+    mExecuted = true;
+    final int size = mArgs.size();
+    for (int i = 0; i &lt; size; i += CREATE_APP_DATA_BATCH_SIZE) {  // 256 一组
+        final CreateAppDataArgs[] args = ...;                      // 切片
+        final CreateAppDataResult[] results = installer.createAppDataBatched(args);  // ← 同步 binder 到 installd
+        for (int j = 0; j &lt; args.length; j++) {
+            final CreateAppDataResult result = results[j];
+            final CompletableFuture&lt;Long&gt; future = mFutures.get(i + j);
+            if (result.exceptionCode == 0) {
+                future.complete(result.ceDataInode);               // ← 兑现成功
+            } else {
+                future.completeExceptionally(
+                        new InstallerException(result.exceptionMessage));   // ← 兑现失败
+            }
+        }
+    }
+}
+</code></pre>
+<p><code>installer.createAppDataBatched</code> 是<strong>同步阻塞</strong>的 binder 调用，installd 处理完一整片返回。然后<strong>这一片所有 future 在 <code>execute</code> 调用线程上、按顺序、同步地</strong> <code>complete(...)</code> 或 <code>completeExceptionally(...)</code>。</p>
+<p><strong>关键事实 3：<code>whenComplete</code> / <code>thenRun</code> 不切线程</strong></p>
+<p><code>CompletableFuture</code> 的 stage 方法名带 <code>Async</code> 后缀的（如 <code>whenCompleteAsync</code>、<code>thenRunAsync</code>）才会切线程到 ForkJoinPool 或指定 Executor；不带 <code>Async</code> 后缀的版本，<strong>回调直接在触发 <code>complete()</code> 的线程上同步执行</strong>。</p>
+<p>代码里用的是 <code>whenComplete(BiConsumer)</code> 和 <code>thenRun(Runnable)</code> —— 都没带 Async。所以：</p>
+<pre><code>executeBatchLI 调用线程
+  └─ batch.execute(installer)
+        └─ installer.createAppDataBatched(...)         ← 同步等 installd 返回
+        └─ for each future:
+              future.complete(ceDataInode)
+                 ├─ 触发 prepareAppDataLeaf 注册的 whenComplete 回调
+                 │     ├─ 写 ceDataInode 回 PackageSetting
+                 │     ├─ prepareAppProfiles
+                 │     ├─ prepareAppDataContentsLeafLIF
+                 │     └─ 失败时：destroyAppDataLeafLIF + 同步重试 mInstaller.createAppData
+                 └─ whenComplete 完成后，触发 prepareAppDataAndMigrate 注册的 thenRun 回调
+                       └─ 若 maybeMigrateAppDataLIF 成功，再开新 batch 跑一遍 prepareAppData
+</code></pre>
+<p><strong>所以整条链的实际执行时序是这样的</strong>（以 <code>fixAppsDataOnBoot</code> 为例）：</p>
+<pre><code>T1  for (PackageStateInternal ps : packages) {
+T2      prepareAppDataAndMigrate(batch, ps.getPkg(), userId, flags, migrate);
+        // ↑ 内部只是给 batch 攒 args + 在返回的 future 上挂 whenComplete 和 thenRun
+        // ↑ 此时未触达 installd，回调全部待命
+T3  }
+T4  executeBatchLI(batch);
+        // ↑ batch.execute 同步调 installd
+        // ↑ installd 返回后，逐个 future.complete(...)
+        // ↑ 在 executeBatchLI 这同一个调用线程上，串行触发：
+        //     - 每个 future 的 whenComplete（写 inode、prepareAppProfiles、symlink）
+        //     - 然后每个 future 的 thenRun（CE↔DE 搬迁，仅非 FBE 系统包）
+T5  // executeBatchLI 返回时，所有 whenComplete/thenRun 都已经跑完
+</code></pre>
+<p><strong>为什么这样设计？</strong></p>
+<p>PMS 启动期需要给上千个系统包都建数据目录，如果每个包都同步 binder 调一次 installd，开销巨大。<code>Installer.Batch</code> 把它们 <strong>攒成 256 一片打包发</strong>，再用 <code>CompletableFuture</code> 把&quot;成功后该做什么&quot;（写 inode、做 SELinux、搬 CE↔DE）以<strong>回调</strong>的方式延迟挂在每个包对应的 future 上，等批量结果回来后逐个触发。</p>
+<blockquote>
+<p><strong>小结</strong>：<code>prepareAppDataLeaf</code> 返回的 <code>CompletableFuture</code> 在 <code>prepareAppDataAndMigrate</code> 调用时<strong>根本还没执行</strong>，它只是一张延迟兑现的取货单；<code>whenComplete</code> 和 <code>thenRun</code> 里的回调全部排队等 <code>executeBatchLI(batch)</code> 触发后，<strong>在同一个线程上同步、按 future 顺序</strong> 跑完。整段代码看似异步风格，实际是<strong>同步批处理 + 同步回调</strong>——并没有真的发生跨线程异步。理解了这一点，第 4 步里&quot;恢复路径&quot;为什么能直接 <code>mInstaller.createAppData(args)</code> 同步重试、并把 <code>ceDataInode</code> 写回闭包外的局部变量，也就顺理成章了。</p>
+</blockquote>
+<h2 id="两处-b221088088-硬编码汇总">两处 b/221088088 硬编码汇总</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>位置</th>
+<th>关键代码</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ScanResult.java:73-75</code></td>
+<td><code>mPreviousAppId = Process.INVALID_UID;</code></td>
+<td>禁用 PMS / PermMS 内的 UID 迁移代码路径</td>
+</tr>
+<tr>
+<td><code>Installer.java:275-276</code></td>
+<td><code>args.previousAppId = 0;</code></td>
+<td>禁用 <code>installd</code> 的数据迁移；<code>create_app_data</code> 因此不会尝试旧 UID → 新 UID 的 chown</td>
+</tr>
+</tbody>
+</table></div>
+<p>两处注释都引用同一个 bug 号 <code>b/221088088</code>——这是 Google 有意为之，统一关闭了 UID 迁移能力。</p>
+<h2 id="installd-端的迁移实现chown_app_dir">installd 端的迁移实现：<code>chown_app_dir</code></h2>
+<p>上一节讲的是 PMS Java 层把 <code>previousAppId</code> 强制清零，<strong>禁用了</strong>对 installd 迁移路径的调用。但很多读者会自然产生一个反向疑问：<strong>如果不关，installd 端真要做迁移时，它具体怎么干？为什么 Google 还要从上层再加一道锁？</strong></p>
+<p>答案藏在 <code>frameworks/native/cmds/installd</code> 里的这段 C++ 代码：</p>
+<pre><code class="language-cpp">static bool chown_app_dir(const std::string&amp; path,
+                          uid_t uid,            // 新 uid，例如 10123
+                          uid_t previousUid,    // 旧 uid，例如 1000 (system)
+                          gid_t cacheGid) {     // cache 子树要落到的 gid
+    FTS* fts;
+    char *argv[] = { (char*) path.c_str(), nullptr };
+    if (!(fts = fts_open(argv, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nullptr))) {
+        return false;
+    }
+    for (FTSENT* p; (p = fts_read(fts)) != nullptr;) {
+        // 给 cache / code_cache 子树打标记
+        if (p-&gt;fts_info == FTS_D &amp;&amp; p-&gt;fts_level == 1
+            &amp;&amp; (strcmp(p-&gt;fts_name, &quot;cache&quot;) == 0
+                || strcmp(p-&gt;fts_name, &quot;code_cache&quot;) == 0)) {
+            p-&gt;fts_number = 1;
+        } else {
+            p-&gt;fts_number = p-&gt;fts_parent-&gt;fts_number;
+        }
+
+        switch (p-&gt;fts_info) {
+        case FTS_D:
+        case FTS_F:
+        case FTS_SL:
+        case FTS_SLNONE:
+            if (p-&gt;fts_statp-&gt;st_uid == previousUid) {
+                if (lchown(p-&gt;fts_path, uid,
+                           p-&gt;fts_number ? cacheGid : uid) != 0) {
+                    PLOG(WARNING) &lt;&lt; &quot;Failed to lchown &quot; &lt;&lt; p-&gt;fts_path;
+                }
+            } else {
+                LOG(WARNING) &lt;&lt; &quot;Ignoring &quot; &lt;&lt; p-&gt;fts_path &lt;&lt; &quot; with unexpected UID &quot;
+                        &lt;&lt; p-&gt;fts_statp-&gt;st_uid &lt;&lt; &quot; instead of &quot; &lt;&lt; previousUid;
+            }
+            break;
+        }
+    }
+    fts_close(fts);
+    return true;
+}
+</code></pre>
+<p>它就是 installd 处理 <code>create_app_data(... previousAppId &gt; 0 ...)</code> 时调用的迁移函数 —— 对某 app 的数据目录做一次&quot;递归 chown 旧 UID → 新 UID&quot;。</p>
+<h3 id="关键设计点">关键设计点</h3>
+<h4 id="1-fts_open-的防身三件套">1. <code>fts_open</code> 的&quot;防身三件套&quot;</h4>
+<pre><code class="language-cpp">fts_open(argv, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nullptr);
+</code></pre>
+<p>这三个 flag 是 <code>b/221088088</code> 加固的核心，缺一不可：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>flag</th>
+<th>作用</th>
+<th>防什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FTS_PHYSICAL</code></td>
+<td>用 <code>lstat</code> 而非 <code>stat</code> 取节点信息——看到 symlink <strong>本身</strong>而不是 target</td>
+<td>防&quot;跟着 symlink 走出目录树&quot;，配合下面的 <code>lchown</code> 形成完整闭环</td>
+</tr>
+<tr>
+<td><code>FTS_NOCHDIR</code></td>
+<td>遍历过程不 <code>chdir</code> 进子目录，所有路径用绝对路径解析</td>
+<td>防&quot;目录被竞态改名劫持 cwd&quot; 的 TOCTOU</td>
+</tr>
+<tr>
+<td><code>FTS_XDEV</code></td>
+<td>不跨越文件系统边界</td>
+<td>防 mount point 被引到别的卷上</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="2-fts_number-给-cache-子树打标记">2. <code>fts_number</code> 给 cache 子树打标记</h4>
+<pre><code class="language-cpp">if (p-&gt;fts_info == FTS_D &amp;&amp; p-&gt;fts_level == 1
+    &amp;&amp; (strcmp(p-&gt;fts_name, &quot;cache&quot;) == 0
+        || strcmp(p-&gt;fts_name, &quot;code_cache&quot;) == 0)) {
+    p-&gt;fts_number = 1;
+} else {
+    p-&gt;fts_number = p-&gt;fts_parent-&gt;fts_number;
+}
+</code></pre>
+<p><code>fts_number</code> 是 FTS 留给调用方使用的&quot;自定义标签&quot;字段。算法很简单：第 1 层下面叫 <code>cache</code> / <code>code_cache</code> 的目录自身打 1，其它节点继承父节点的标记。效果是<strong>遍历到的每个节点都知道自己是不是处在 <code>cache/</code> 或 <code>code_cache/</code> 子树之中</strong>——后面 chown 时 cache 子树下的文件 gid 用 <code>cacheGid</code>（<code>AID_CACHE</code>），其它子树文件 gid 用 uid 自己。Android 用独立的 cache gid 是为了让系统在存储紧张时按 gid 批量清理缓存，迁移时必须把这个语义一起保住。</p>
+<h4 id="3-owner-严格校验--lchown双重防御-symlink-攻击">3. owner 严格校验 + <code>lchown</code>：双重防御 symlink 攻击</h4>
+<pre><code class="language-cpp">if (p-&gt;fts_statp-&gt;st_uid == previousUid) {
+    if (lchown(p-&gt;fts_path, uid, p-&gt;fts_number ? cacheGid : uid) != 0) {
+        PLOG(WARNING) &lt;&lt; &quot;Failed to lchown &quot; &lt;&lt; p-&gt;fts_path;
+    }
+} else {
+    LOG(WARNING) &lt;&lt; &quot;Ignoring &quot; &lt;&lt; p-&gt;fts_path &lt;&lt; &quot; with unexpected UID &quot;
+            &lt;&lt; p-&gt;fts_statp-&gt;st_uid &lt;&lt; &quot; instead of &quot; &lt;&lt; previousUid;
+}
+</code></pre>
+<ul>
+<li><strong>owner 校验</strong>：只有 owner 真的是 <code>previousUid</code>（如 1000）的条目才会被 chown；别的 UID 持有的文件被显式跳过并 WARN。这一条堵死了&quot;恶意创建一个属于其他 UID 的文件，骗 installd 把它 chown 给攻击者&quot;的攻击路径。</li>
+<li><strong><code>lchown</code> 而不是 <code>chown</code></strong>：
+<ul>
+<li><code>chown</code> 跟随 symlink → 修改 link 指向<strong>目标</strong>的 owner（target 可能在目录树外，比如 <code>/data/system/packages.xml</code>）；</li>
+<li><code>lchown</code> 修改 <strong>symlink 本身</strong>的 owner → 即便目录里有恶意 symlink 指向系统敏感文件，也只是把 link 自身的 owner 改了，不会动到目标。</li>
+<li>配合上面的 <code>FTS_PHYSICAL</code>（取 lstat 信息、不跟随 symlink 进入子树），形成完整的&quot;不跟随&quot;闭环。</li>
+</ul>
+</li>
+</ul>
+<h4 id="4-失败处理单文件失败不中断">4. 失败处理：单文件失败不中断</h4>
+<p><code>lchown</code> 失败只 <code>PLOG(WARNING)</code>，<strong>不中断遍历也不让函数返回 false</strong>——单个文件 chown 失败不让整次迁移失败，避免一个坏文件把整个 app 数据目录卡住。</p>
+<h3 id="那为什么-google-还要从上层再加一道锁">那为什么 Google 还要从上层再加一道锁？</h3>
+<p><code>chown_app_dir</code> 已经有 FTS 三件套 + owner 校验 + <code>lchown</code> 这四道防线，看起来防护不薄。Google 仍然在 PMS Java 层 hardcode <code>previousAppId=0</code>，是出于<strong>纵深防御</strong>：</p>
+<ul>
+<li>C 代码的 <code>fts_open</code> flags 是配置项，将来某次重构、某次 vendor patch 不小心把 <code>FTS_PHYSICAL</code> 漏掉一次，就会出现可被利用的洞；</li>
+<li>&quot;owner 校验&quot; 假设 <code>lstat</code> 拿到的 UID 是可信的，而历史上有过 racy lookup 配合目录改名能绕过这种检查的案例；</li>
+<li>上层 hardcode 是<strong>额外一层</strong>——只要 Java 层永远把 0 传下来，下层不管有什么 bug，迁移分支根本不会被触发，攻击面整体消失。</li>
+</ul>
+<p>这种&quot;下层有防护、上层仍然禁用&quot;的设计正是 <code>b/221088088</code> 加固的精髓：<strong>两层防线都失守才会出事</strong>。</p>
+<h3 id="回到本文场景迁移成功的执行链">回到本文场景：迁移成功的执行链</h3>
+<p>如果（假设性地）有一天 Google 解除了 PMS Java 层的 hardcode，本场景下迁移会这样发生：</p>
+<pre><code>PMS Java 层：
+  ScanPackageUtils → previousAppId = 1000
+  AppDataHelper   → args.previousAppId = 1000
+  Installer        → 不再清零（假设）
+              ↓ binder
+installd::createAppData：
+  detect previousAppId != 0 → 走迁移分支
+  chown_app_dir(&quot;/data/data/com.mega.map&quot;,
+                /*uid=*/10123,
+                /*previousUid=*/1000,
+                /*cacheGid=*/AID_CACHE)
+              ↓
+  fts 递归遍历 com.mega.map 数据目录：
+    - 是 1000 持有的文件 → lchown 到 10123（cache 子树用 AID_CACHE）
+    - 不是 1000 持有的 → 跳过 + WARN
+              ↓
+  返回 success → batch future.complete(ceDataInode)
+              ↓
+  AppDataHelper 不进 destroy 恢复路径
+              ↓
+  数据保留 ✓
+</code></pre>
+<p>但<strong>当下源码上</strong>，<code>Installer.java:275-276</code> 那行 <code>args.previousAppId = 0;</code> 把 <code>previousAppId</code> 在送达 installd 之前就清零了，installd 看到的永远是 0，永远不会进迁移分支，永远不会调到 <code>chown_app_dir</code>。所以这个看起来很完整的实现，<strong>目前其实是死代码</strong>——本文实测中迁移失败、数据被毁，根因正在于此。</p>
+<h3 id="一句话总结">一句话总结</h3>
+<p><code>chown_app_dir</code> 是 installd 端&quot;递归把旧 UID 持有的文件 chown 到新 UID&quot;的实现，靠 <strong>FTS_PHYSICAL + FTS_XDEV + FTS_NOCHDIR + lchown + owner 校验</strong> 这五道防线抵御 symlink 攻击；它本身能力完备，但被 PMS Java 层的 <code>previousAppId = 0</code> 硬编码完全绕开，作为 <code>b/221088088</code> 纵深防御的下层兜底而存在。</p>
+<h2 id="方向对称性regular--system-都一样">方向对称性（regular ↔ system 都一样）</h2>
+<p><code>ScanPackageUtils.java:168-177</code> 的条件是 <code>oldSharedUserSetting != sharedUserSetting</code>，对两侧完全对称：</p>
+<ul>
+<li><strong>OTA：system → regular</strong><br />
+<code>oldSharedUserSetting = system(1000)</code>, <code>sharedUserSetting = null</code> → 条件成立。</li>
+<li><strong>OTA：regular → system</strong>（实测方向）<br />
+<code>oldSharedUserSetting = null</code>, <code>sharedUserSetting = system(1000)</code> → 条件成立。</li>
+</ul>
+<p>两侧都会走相同的 <code>pkgSetting = null</code> + <code>createNewPackage = true</code> + <code>previousAppId=0</code> 硬编码路径，<strong>数据都不会迁移</strong>。</p>
+<h3 id="adding-duplicate-shared-id-1000-的成因">&quot;Adding duplicate shared id: 1000&quot; 的成因</h3>
+<p>实测日志中除了&quot;shared user changed&quot;之外，还看到：</p>
+<pre><code>PackageManager: Adding duplicate shared id: 1000 name=com.company.polaris.test
+</code></pre>
+<p>这来自 <code>AppIdSettingMap.registerExistingAppId()</code>：</p>
+<pre><code class="language-java">// AppIdSettingMap.java:78-83
+if (mSystemSettings.get(appId) != null) {
+    PackageManagerService.reportSettingsProblem(Log.WARN,
+            &quot;Adding duplicate shared id: &quot; + appId + &quot; name=&quot; + name);
+    return false;
+}
+</code></pre>
+<p><strong>触发路径</strong>：regular → system 场景下，PMS 走 <code>createNewPackage = true</code> 分支，<code>sharedUserSetting = system(appId=1000)</code>，新 PackageSetting 想以 appId=1000 登记；但 appId=1000 这格早就被 SharedUserSetting(&quot;android.uid.system&quot;) 占着，因此登记失败并打印 WARN。登记失败并不阻塞流程——<code>sharedUser.addPackage(pkgSetting)</code> 的关联仍会建立，但它不改变数据迁移被硬编码关闭的事实。</p>
+<h2 id="结论">结论</h2>
+<ol>
+<li><strong>sharedUserId 变更场景下，/data 数据默认不保留。</strong> 原因不是扫描阶段的逻辑（扫描阶段只是替换 PackageSetting、保留数据目录），而是 <code>Installer.createAppData</code> 里硬编码 <code>args.previousAppId = 0</code> 导致 <code>installd</code> 迁移失败，进而触发 <code>prepareAppDataLeaf</code> 的恢复路径 destroy → recreate。</li>
+<li><strong>方向对称</strong>：system → regular、regular → system 走的是同一段代码，数据都丢。</li>
+<li><strong>网络/LLM 常见说法（抛 <code>INSTALL_FAILED_UID_CHANGED</code> → catch → destroyAppDataLIF → 二次扫描）与实际代码不符</strong>。真实实现是&quot;静默替换&quot;，见 <code>ScanPackageUtils.scanPackageOnlyLI</code> line 168-177。</li>
+<li><strong>缓解策略</strong>：应用若对数据持久化有要求，应避免变更 <code>sharedUserId</code>；必须变更时，需在应用层实现导出 / 导入，或改用 <code>android:sharedUserMaxSdkVersion</code> 机制（但这主要用于&quot;从老版本脱离 sharedUser&quot;，且受同一套 b/221088088 硬编码影响）。</li>
+</ol>
+<h3 id="流程对比网络常见说法-vs-实际代码">流程对比：网络常见说法 vs 实际代码</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>网络常见说法</th>
+<th>实际代码（本仓库）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>触发机制</td>
+<td>抛 <code>INSTALL_FAILED_UID_CHANGED</code> 异常</td>
+<td><code>pkgSetting = null</code>，静默处理（<code>ScanPackageUtils.java:176</code>）</td>
+</tr>
+<tr>
+<td>旧配置清理</td>
+<td><code>Settings.removePackageLPw()</code> 显式移除</td>
+<td><code>insertPackageSettingLPw()</code> 直接替换（<code>InstallPackageHelper.java:476</code>）</td>
+</tr>
+<tr>
+<td>数据清理时机</td>
+<td><code>destroyAppDataLIF()</code> 在扫描阶段主动清除</td>
+<td>扫描阶段不清除；由 <code>reconcileAppsData</code> → <code>prepareAppData</code> → installd 失败 → 恢复路径间接销毁</td>
+</tr>
+<tr>
+<td>数据能否保留</td>
+<td>描述为&quot;数据被清除&quot;</td>
+<td>实测为&quot;数据被清除&quot;，但路径不同；根因是 <code>Installer.java:275</code> 的 <code>previousAppId=0</code> 硬编码</td>
+</tr>
+<tr>
+<td>二次扫描</td>
+<td>catch 块中再次 <code>scanPackageNewLI</code></td>
+<td>无二次扫描</td>
+</tr>
+<tr>
+<td>关键代码位置</td>
+<td><code>scanSystemPackageLI</code> 的 catch 块</td>
+<td><code>ScanPackageUtils.scanPackageOnlyLI()</code> line 168-177 + <code>Installer.java</code> line 275-276</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="时序图">时序图</h3>
+<h4 id="阶段一开机扫描扫描阶段不触及磁盘数据">阶段一：开机扫描（扫描阶段不触及磁盘数据）</h4>
+<figure><img src="/ethenslab/cases/images/ota-shared-uid-change-data-survival-m01.svg" alt="阶段一：开机扫描（扫描阶段不触及磁盘数据）" /><figcaption>图 1　阶段一：开机扫描（扫描阶段不触及磁盘数据）</figcaption></figure>
+<h4 id="阶段二数据目录处理reconcileappsdata-真正决定数据存亡">阶段二：数据目录处理（reconcileAppsData）—— 真正决定数据存亡</h4>
+<figure><img src="/ethenslab/cases/images/ota-shared-uid-change-data-survival-m02.svg" alt="阶段二：数据目录处理（reconcileAppsData）—— 真正决定数据存亡" /><figcaption>图 2　阶段二：数据目录处理（reconcileAppsData）—— 真正决定数据存亡</figcaption></figure>
+<h2 id="附pms-扫描完整时序图开机阶段全景">附：PMS 扫描完整时序图（开机阶段全景）</h2>
+<p>前面两张时序图分别聚焦&quot;sharedUserId 变更分支&quot;与&quot;数据目录处理&quot;，下图把 PMS 从 <code>SystemServer.startBootstrapServices</code> 起、到放开 <code>PHASE_THIRD_PARTY_APPS_CAN_START</code> 为止的完整扫描+准备链路按阶段串起来，便于理解前文重点环节在整体启动流程中的位置。</p>
+<figure><img src="/ethenslab/cases/images/ota-shared-uid-change-data-survival-m03.svg" alt="附：PMS 扫描完整时序图（开机阶段全景）" /><figcaption>图 3　附：PMS 扫描完整时序图（开机阶段全景）</figcaption></figure>
+<h3 id="阶段速览">阶段速览</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>关键动作</th>
+<th>与本文 sharedUserId 变更场景的关系</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0 加载持久化</td>
+<td>读 <code>packages.xml</code>，恢复旧 <code>PackageSetting</code> / <code>SharedUserSetting</code> / <code>mAppIds</code></td>
+<td>提供&quot;旧 sharedUserId / 旧 appId&quot;判定依据</td>
+</tr>
+<tr>
+<td>1 APEX</td>
+<td>扫描 APEX 模块</td>
+<td>与本场景无直接关联</td>
+</tr>
+<tr>
+<td>2 系统包扫描</td>
+<td><code>addForInitLI</code> → <code>scanPackageOnlyLI</code> → <code>registerAppIdLPw</code> → <code>commit</code></td>
+<td><strong>核心决策点</strong>：静默 <code>pkgSetting = null</code> + 分配新 appId（详见阶段一时序图）</td>
+</tr>
+<tr>
+<td>3 消失系统包处理</td>
+<td>标记/移除 OTA 后被删除的 system app</td>
+<td>决定其数据是否将在 reconcile 中被销毁</td>
+</tr>
+<tr>
+<td>4 /data/app 扫描</td>
+<td>第三方包走相同 scan 流程</td>
+<td>与本场景无直接关联</td>
+</tr>
+<tr>
+<td>5 权限/Settings 收尾</td>
+<td><code>updateAllPermissions</code> + <code>writeLPr</code></td>
+<td>新 appId 的权限重算并落盘</td>
+</tr>
+<tr>
+<td>6 数据准备</td>
+<td><code>fixAppsDataOnBoot</code> 同步 core + 异步 deferred</td>
+<td><strong>数据存亡裁决发生地</strong>（<code>previousAppId=0</code> 硬编码导致 destroy；详见阶段二时序图）</td>
+</tr>
+<tr>
+<td>7 启动屏障</td>
+<td><code>waitForAppDataPrepared</code> + <code>PHASE_THIRD_PARTY_APPS_CAN_START</code></td>
+<td>保证应用进程不在数据未就位时被拉起</td>
+</tr>
+</tbody>
+</table></div>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

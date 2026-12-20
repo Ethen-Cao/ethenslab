@@ -1,0 +1,1409 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android dumpsys procstats 统计原理与解读 · 智能座舱工程知识库</title>
+<meta name="description" content="说明如何读取进程在不同屏幕和内存状态下的累计时长与内存样本，区分历史统计和瞬时占用。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/tools/procstats/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">工具与自动化</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/" aria-current="true">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details" open>
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/" aria-current="page">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/repo-basics/">使用 Repo 管理多仓库代码树</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/trace-cmd/">Linux trace-cmd 原理与分析技巧</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/vscode-aosp/">使用 VS Code 搭建 AOSP 源码阅读环境</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/winscope/">Android Winscope：工作原理、编译、运行与部署</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-procstats-在系统中的位置">1. procstats 在系统中的位置</a>
+  <ul><li>
+  <a href="#11-服务注册与调用链">1.1 服务注册与调用链</a>
+</li>
+<li>
+  <a href="#12-它解决什么问题">1.2 它解决什么问题</a>
+</li>
+<li>
+  <a href="#13-与其它工具的分工">1.3 与其它工具的分工</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#2-数据模型一本-128-个桶的时间账本">2. 数据模型：一本 128 个桶的时间账本</a>
+  <ul><li>
+  <a href="#21-三个维度与桶的编码">2.1 三个维度与桶的编码</a>
+</li>
+<li>
+  <a href="#22-16-个进程状态">2.2 16 个进程状态</a>
+</li>
+<li>
+  <a href="#23-对象关系">2.3 对象关系</a>
+</li>
+<li>
+  <a href="#24-稀疏表怎么存">2.4 稀疏表怎么存</a>
+</li>
+<li>
+  <a href="#25-pssussrss-怎么合并">2.5 PSS/USS/RSS 怎么合并</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-采集机制">3. 采集机制</a>
+  <ul><li>
+  <a href="#31-状态时长事件驱动">3.1 状态时长：事件驱动</a>
+</li>
+<li>
+  <a href="#32-内存档位与屏幕状态">3.2 内存档位与屏幕状态</a>
+</li>
+<li>
+  <a href="#33-pss-采样节拍">3.3 PSS 采样节拍</a>
+</li>
+<li>
+  <a href="#34-系统内存与碎片">3.4 系统内存与碎片</a>
+</li>
+<li>
+  <a href="#35-服务与关联">3.5 服务与关联</a>
+</li>
+<li>
+  <a href="#36-frozen-状态">3.6 Frozen 状态</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-持久化与提交">4. 持久化与提交</a>
+  <ul><li>
+  <a href="#41-内存快照--parcel">4.1 内存快照 → Parcel</a>
+</li>
+<li>
+  <a href="#42-30-分钟写3-小时提交">4.2 30 分钟写、3 小时提交</a>
+</li>
+<li>
+  <a href="#43-文件命名与保留策略">4.3 文件命名与保留策略</a>
+</li>
+<li>
+  <a href="#44-重启关机与属性变化">4.4 重启、关机与属性变化</a>
+</li>
+<li>
+  <a href="#45-读取与聚合">4.5 读取与聚合</a>
+</li>
+<li>
+  <a href="#46-statsd-通道">4.6 statsd 通道</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-dumpsys-输出怎么读">5. dumpsys 输出怎么读</a>
+  <ul><li>
+  <a href="#51-默认输出结构">5.1 默认输出结构</a>
+</li>
+<li>
+  <a href="#52-进程摘要行">5.2 进程摘要行</a>
+</li>
+<li>
+  <a href="#53-run-time-stats--memory-usage--pss-collection-stats">5.3 Run time Stats / Memory usage / PSS collection stats</a>
+</li>
+<li>
+  <a href="#54---details----full-details">5.4 --details / --full-details</a>
+</li>
+<li>
+  <a href="#55---proto----checkin----csv">5.5 --proto / --checkin / --csv</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-使用技巧">6. 使用技巧</a>
+  <ul><li>
+  <a href="#61-快速体检">6.1 快速体检</a>
+</li>
+<li>
+  <a href="#62-单应用定位">6.2 单应用定位</a>
+</li>
+<li>
+  <a href="#63-趋势对比">6.3 趋势对比</a>
+</li>
+<li>
+  <a href="#64-导出-csv">6.4 导出 CSV</a>
+</li>
+<li>
+  <a href="#65-查看历史提交">6.5 查看历史提交</a>
+</li>
+<li>
+  <a href="#66-数据口径与坑">6.6 数据口径与坑</a>
+</li>
+<li>
+  <a href="#67-让数据立刻落盘">6.7 让数据立刻落盘</a>
+</li>
+<li>
+  <a href="#68-高频采样做短时实验">6.8 高频采样做短时实验</a>
+</li>
+<li>
+  <a href="#69-长期监控">6.9 长期监控</a>
+</li>
+<li>
+  <a href="#610-车载-8397-场景建议">6.10 车载 8397 场景建议</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-局限">7. 局限</a>
+</li>
+<li>
+  <a href="#8-源码索引">8. 源码索引</a>
+</li>
+<li>
+  <a href="#9-一句话总结">9. 一句话总结</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/tools/">工具与自动化</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+      </nav>
+
+      <h1 id="android-dumpsys-procstats-统计原理与解读" class="doc-title">Android dumpsys procstats 统计原理与解读</h1>
+        <p class="doc-lead">说明如何读取进程在不同屏幕和内存状态下的累计时长与内存样本，区分历史统计和瞬时占用。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">工具指南</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-11-13</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p><code>dumpsys procstats</code> 是 system_server 里 <code>ProcessStatsService</code> 的调试入口（binder 服务名就是 <code>procstats</code>）。它不抓 trace、也不做瞬时快照，而是把每个应用进程在“进程状态 × 内存档位 × 屏幕状态”下的运行时长，以及 PSS/USS/RSS 采样，累计成一组固定大小的“时间账本”，周期性落盘到 <code>/data/system/procstats/</code>。</p>
+<p>本文基于 8397 QSSI 源码（<code>qssi/frameworks/base</code>，Android 16 / SDK 36）走读；文中的输出样例仅用于展示格式，字段定义和行为以 8397 源码为准。结论先行：</p>
+<ol>
+<li><strong>事件驱动记时长</strong>：进程状态时长由 AMS 的 OOM adj 计算流程驱动，状态一变就结算上一段时长，不记录逐次事件。</li>
+<li><strong>固定桶模型</strong>：16 个进程状态 × 8 个“内存档位+屏幕状态” = 128 个桶，每个桶只存累计时长和 PSS 统计量，存储量与运行时长无关。</li>
+<li><strong>分级采样 PSS</strong>：按进程状态决定采样间隔（Top 1 分钟、Cached 10 分钟、最长 1 小时），不是持续采集。</li>
+<li><strong>3 小时一个周期</strong>：约 30 分钟增量写盘，约 3 小时提交一次并开新周期，最多保留 8 个历史文件，因此默认能回看的历史约 24 小时。</li>
+<li><strong>百分比不是 CPU</strong>：<code>TOTAL: 100%</code> 表示该进程在该状态上占了整个统计窗口的墙钟时间，不是 CPU 占用率；多个进程可以同时 100%。</li>
+</ol>
+<hr />
+<h2 id="1-procstats-在系统中的位置">1. procstats 在系统中的位置</h2>
+<h3 id="11-服务注册与调用链">1.1 服务注册与调用链</h3>
+<p>AMS 启动时会创建 <code>ProcessStatsService</code>，并把它注册为 binder 服务 <code>procstats</code>：</p>
+<ul>
+<li><code>ActivityManagerService.setSystemProcess()</code>：
+<code>ServiceManager.addService(ProcessStats.SERVICE_NAME, mProcessStats)</code>（<code>ActivityManagerService.java:1972</code>）</li>
+<li>服务名常量：<code>ProcessStats.SERVICE_NAME = &quot;procstats&quot;</code>（<code>ProcessStats.java:70</code>）</li>
+<li>数据目录：<code>new ProcessStatsService(this, new File(systemDir, &quot;procstats&quot;))</code>，<code>systemDir</code> 来自 <code>SystemServiceManager.ensureSystemDir()</code>，实际为 <code>/data/system/procstats</code>（<code>ActivityManagerService.java:2524-2531</code>）</li>
+</ul>
+<p><code>dumpsys procstats</code> 走的是 <code>Binder.dump()</code>，最终进入 <code>ProcessStatsService.dump()</code>（<code>ProcessStatsService.java:930</code>）。除此之外，还有几条消费通道：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>消费方</th>
+<th>入口</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dumpsys procstats</code></td>
+<td><code>ProcessStatsService.dump()</code></td>
+<td>文本 / CSV / checkin / proto</td>
+</tr>
+<tr>
+<td>设置 → 开发者选项 → 内存使用情况</td>
+<td><code>IProcessStats.getStatsOverTime()</code>（<code>packages/apps/Settings/.../ProcStatsData.java</code>）</td>
+<td>3h/6h/12h/24h 内存视图</td>
+</tr>
+<tr>
+<td>statsd</td>
+<td><code>IProcessStats.getCommittedStatsMerged()</code>（<code>StatsPullAtomService.java:3251-3290</code>）</td>
+<td>周期拉取已提交数据，产出 <code>PROC_STATS</code> 等 atom</td>
+</tr>
+<tr>
+<td>system_server 内部</td>
+<td><code>ProcessStatsInternal.getUidProcStateStatsOverTime()</code></td>
+<td>按 UID 汇总状态时长</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>IProcessStats.aidl</code> 暴露的接口不多，核心是 <code>getCurrentStats()</code>、<code>getStatsOverTime(minTime)</code>、<code>getCommittedStatsMerged()</code>、<code>getCurrentMemoryState()</code> 和 <code>getMinAssociationDumpDuration()</code>。数据读写接口要求 <code>PACKAGE_USAGE_STATS</code> 权限；<code>getCurrentMemoryState()</code> 和 <code>getMinAssociationDumpDuration()</code> 不设该限制。</p>
+<h3 id="12-它解决什么问题">1.2 它解决什么问题</h3>
+<p>Android 里常见的几个问题：</p>
+<ul>
+<li>某个应用是不是长期赖在后台？</li>
+<li>它大部分时间处在 Top、Service 还是 Cached？</li>
+<li>同一版本在 3 小时和 24 小时窗口里的 PSS 是否持续上涨？</li>
+<li>是谁把它拉起来的（谁 bind 了它的 Service/Provider）？</li>
+<li>系统内存紧张时，各类进程分别占了多少内存？</li>
+</ul>
+<p>这些问题都需要“跨小时、按状态、按进程”的账本，而不是某一刻的 <code>meminfo</code>。procstats 就是这本账。它的代价是精度粗：只有累计时长和采样统计，没有时间线顺序。</p>
+<h3 id="13-与其它工具的分工">1.3 与其它工具的分工</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>工具</th>
+<th>回答的问题</th>
+<th>时间尺度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dumpsys procstats</code></td>
+<td>谁在什么状态待了多久、PSS 趋势如何</td>
+<td>小时～天</td>
+</tr>
+<tr>
+<td><code>dumpsys meminfo</code></td>
+<td>此刻内存具体花在哪</td>
+<td>瞬时</td>
+</tr>
+<tr>
+<td><code>dumpsys cpuinfo</code> / <code>top</code></td>
+<td>此刻谁在耗 CPU</td>
+<td>秒～分钟</td>
+</tr>
+<tr>
+<td><code>dumpsys batterystats</code></td>
+<td>UID 的功耗、CPU、唤醒账</td>
+<td>小时</td>
+</tr>
+<tr>
+<td>Perfetto / trace</td>
+<td>精确的调度、锁、唤醒时序</td>
+<td>毫秒～秒</td>
+</tr>
+<tr>
+<td>lmkd 日志</td>
+<td>内存压力与杀进程事件</td>
+<td>事件级</td>
+</tr>
+</tbody>
+</table></div>
+<p>procstats 擅长“定位嫌疑对象”，不擅长“解释某一刻为什么卡”。定位到嫌疑进程后，再上 meminfo、Perfetto 或 lmkd。</p>
+<hr />
+<h2 id="2-数据模型一本-128-个桶的时间账本">2. 数据模型：一本 128 个桶的时间账本</h2>
+<h3 id="21-三个维度与桶的编码">2.1 三个维度与桶的编码</h3>
+<p>procstats 把“进程在什么状态下运行”拆成三个维度：</p>
+<ul>
+<li><strong>进程状态</strong>：<code>STATE_*</code>，16 档（<code>ProcessStats.java:81-98</code>）</li>
+<li><strong>内存档位</strong>：<code>ADJ_MEM_FACTOR_NORMAL/MODERATE/LOW/CRITICAL</code>，4 档（<code>ProcessStats.java:131-135</code>）</li>
+<li><strong>屏幕状态</strong>：<code>ADJ_SCREEN_OFF/ADJ_SCREEN_ON</code>（<code>ProcessStats.java:137-139</code>）</li>
+</ul>
+<p>编码方式是相加后乘状态数：</p>
+<pre><code>bucket = (screenState + memFactor) * STATE_COUNT + procState
+</code></pre>
+<p>屏幕打开时 <code>screenState = ADJ_SCREEN_ON = 4</code>，所以“屏幕 + 内存”共有 <code>ADJ_COUNT = 8</code> 种组合；再乘 16 个进程状态，共 <strong>128 个桶</strong>。<code>ProcessState.dumpProcessState()</code> 里就是按这个公式取桶的（<code>ProcessState.java:987</code>）。</p>
+<figure><img src="/ethenslab/tools/images/procstats-m01.svg" alt="2.1 三个维度与桶的编码" /><figcaption>图 1　2.1 三个维度与桶的编码</figcaption></figure>
+<h3 id="22-16-个进程状态">2.2 16 个进程状态</h3>
+<p><code>STATE_*</code> 不是直接照搬 <code>ActivityManager.PROCESS_STATE_*</code>，而是做了归并。映射表在 <code>ProcessState.java:84-105</code>（<code>PROCESS_STATE_TO_STATE</code>）。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>值</th>
+<th>常量</th>
+<th>dump 标签</th>
+<th>CSV 名</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td><code>STATE_PERSISTENT</code></td>
+<td><code>Persistent</code></td>
+<td><code>pers</code></td>
+<td>常驻进程（含 PERSISTENT_UI）</td>
+</tr>
+<tr>
+<td>1</td>
+<td><code>STATE_TOP</code></td>
+<td><code>Top</code></td>
+<td><code>top</code></td>
+<td>前台顶层（含 TOP_SLEEPING）</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>STATE_BOUND_TOP</code></td>
+<td><code>Bnd Top</code></td>
+<td><code>btop</code></td>
+<td>被 Top 进程绑定</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>STATE_FGS</code></td>
+<td><code>Fgs</code></td>
+<td><code>fgs</code></td>
+<td>前台服务</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>STATE_BOUND_FGS</code></td>
+<td><code>Bnd Fgs</code></td>
+<td><code>bfgs</code></td>
+<td>被前台服务绑定</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>STATE_IMPORTANT_FOREGROUND</code></td>
+<td><code>Imp Fg</code></td>
+<td><code>impfg</code></td>
+<td>重要前台</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>STATE_IMPORTANT_BACKGROUND</code></td>
+<td><code>Imp Bg</code></td>
+<td><code>impbg</code></td>
+<td>重要后台（含 TRANSIENT_BACKGROUND）</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>STATE_BACKUP</code></td>
+<td><code>Backup</code></td>
+<td><code>backup</code></td>
+<td>备份</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>STATE_SERVICE</code></td>
+<td><code>Service</code></td>
+<td><code>service</code></td>
+<td>后台服务</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>STATE_SERVICE_RESTARTING</code></td>
+<td><code>Service Rs</code></td>
+<td><code>service-rs</code></td>
+<td>有启动服务但进程当前不在运行</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>STATE_RECEIVER</code></td>
+<td><code>Receiver</code></td>
+<td><code>receiver</code></td>
+<td>广播接收</td>
+</tr>
+<tr>
+<td>11</td>
+<td><code>STATE_HEAVY_WEIGHT</code></td>
+<td><code>Heavy Wgt</code></td>
+<td><code>heavy</code></td>
+<td>重量级后台</td>
+</tr>
+<tr>
+<td>12</td>
+<td><code>STATE_HOME</code></td>
+<td><code>(Home)</code></td>
+<td><code>home</code></td>
+<td>Home 进程</td>
+</tr>
+<tr>
+<td>13</td>
+<td><code>STATE_LAST_ACTIVITY</code></td>
+<td><code>(Last Act)</code></td>
+<td><code>lastact</code></td>
+<td>上一个 Activity</td>
+</tr>
+<tr>
+<td>14</td>
+<td><code>STATE_CACHED</code></td>
+<td><code>(Cached)</code></td>
+<td><code>cached</code></td>
+<td>缓存（含 CACHED_ACTIVITY/CLIENT/RECENT/EMPTY）</td>
+</tr>
+<tr>
+<td>15</td>
+<td><code>STATE_FROZEN</code></td>
+<td><code>Frozen</code></td>
+<td><code>frzn</code></td>
+<td>被 Cached App Freezer 冻结</td>
+</tr>
+</tbody>
+</table></div>
+<p>两个容易误读的点：</p>
+<ul>
+<li><code>PROCESS_STATE_TOP_SLEEPING</code> 被并入 <code>Top</code>，所以“Top 100%”不一定代表屏幕亮着一直在前台。</li>
+<li><code>CACHED_*</code> 四种状态全部并入 <code>Cached</code>，无法从 procstats 区分“缓存 Activity”与“空进程”。</li>
+</ul>
+<h3 id="23-对象关系">2.3 对象关系</h3>
+<p><code>ProcessStats</code> 是根对象，挂了三张主表（<code>ProcessStats.java:202-253</code>）：</p>
+<figure><img src="/ethenslab/tools/images/procstats-m02.svg" alt="ProcessStats 内包与进程的索引和对象关系" /><figcaption>图 2　ProcessStats 内包与进程的索引和对象关系</figcaption></figure>
+<p>几个关键设计：</p>
+<ul>
+<li><strong><code>ProcessState</code> 按 (processName, uid) 建</strong>，不按包名。一个进程宿主多个包时，会有一个“common process”加若干“per-package clone”；dump 里显示为 <code>(multi, N entries)</code>，单包进程显示 <code>(unique, N entries)</code>。</li>
+<li><strong><code>PackageState</code> 按 (package, uid, versionCode) 建</strong>。应用升级后版本号变化，历史会分成不同条目，不会混在一起。所以 dump 行尾的 <code>/ v34</code> 不是装饰，是统计分组键。</li>
+<li><strong><code>UidState</code> 取该 UID 下所有进程里“最好”的状态</strong>（数值最小），用于 <code>--section uid</code> 和 <code>getUidProcStateStatsOverTime()</code>（<code>UidState.java:89-107</code>）。</li>
+<li><strong><code>ServiceState</code> / <code>AssociationState</code></strong> 分别记服务组件的 started/bound/executing 次数与时长，以及“谁把谁拉起来/保活”的关联来源。</li>
+</ul>
+<h3 id="24-稀疏表怎么存">2.4 稀疏表怎么存</h3>
+<p>每个 <code>ProcessState</code> 有两张逻辑表：</p>
+<ul>
+<li><code>DurationsTable</code>：每个桶 1 个 long，累计运行时长</li>
+<li><code>PssTable</code>：每个桶 10 个 long，依次是采样次数、PSS min/avg/max、USS min/avg/max、RSS min/avg/max（<code>ProcessStats.java:100-110</code>）</li>
+</ul>
+<p>底层都放在 <code>SparseMappingTable</code> 里：按 4096 个 long 一块申请数组，key 里同时编码“第几块 + 块内偏移”（<code>SparseMappingTable.java:50</code>）。这样空桶不占空间，128 个桶也不会为每个进程都开满数组。</p>
+<h3 id="25-pssussrss-怎么合并">2.5 PSS/USS/RSS 怎么合并</h3>
+<p><code>PssTable.mergeStats()</code> 不是简单算术平均，而是维护 <code>count / min / avg / max</code>：</p>
+<ul>
+<li><code>min = min(oldMin, newPss)</code></li>
+<li><code>max = max(oldMax, newPss)</code></li>
+<li><code>avg = (oldAvg × oldCount + newPss × newCount) / (oldCount + newCount)</code></li>
+</ul>
+<p>因此 dump 里的 <code>min-avg-max</code> 是<strong>采样统计</strong>，不是瞬时峰值，也不是时间加权峰值。<code>over N</code> 是这个状态桶累计的采样次数。</p>
+<p><code>ProcessState.addPss()</code> 还有一个 30 秒去重：同一 combined state 下，<code>always=false</code> 的重复查询会被丢弃（<code>ProcessState.java:626-633</code>）。AMS 内部采样通常传 <code>always=true</code>，所以这条主要影响外部主动查询。</p>
+<hr />
+<h2 id="3-采集机制">3. 采集机制</h2>
+<h3 id="31-状态时长事件驱动">3.1 状态时长：事件驱动</h3>
+<p>进程状态不是定时轮询的，而是挂在 AMS 的 OOM adj 计算流程上。一次状态变化的主路径：</p>
+<figure><img src="/ethenslab/tools/images/procstats-m03.svg" alt="3.1 状态时长：事件驱动" /><figcaption>图 3　3.1 状态时长：事件驱动</figcaption></figure>
+<p>关键代码：</p>
+<ul>
+<li>OOM adj 中状态变化后调用 <code>setProcessTrackerStateLOSP()</code>（<code>OomAdjuster.java:2243-2249</code>，<code>ActivityManagerService.java:15491-15494</code>）</li>
+<li><code>ProcessProfileRecord.setProcessTrackerState()</code> 过滤 <code>PROCESS_STATE_NONEXISTENT</code> 后转给 <code>ProcessState.setState()</code>（<code>ProcessProfileRecord.java:540-554</code>）</li>
+<li><code>ProcessState.setState()</code> 做 20 档到 16 档的映射，并加上内存档位偏移（<code>ProcessState.java:456-465</code>）</li>
+<li><code>setCombinedStateIdv()</code> 结算旧状态时长、更新 <code>UidState</code>（<code>ProcessState.java:490-514</code>）</li>
+<li><code>commitStateTime()</code> 把 <code>now - mStartTime</code> 累加进 <code>DurationsTable</code>（<code>ProcessState.java:520-536</code>）</li>
+</ul>
+<p>这条路径决定了 procstats 的粒度：状态切换只在 OOM adj 流程里被捕获，累计时长则在下一次状态切换、写盘或 dump 时按 <code>now</code> 结算。因此它适合小时级统计，不适合毫秒级时序分析。设备完全空闲时，写盘/commit 可能推迟，但已经发生的状态切换不会丢失。</p>
+<p>时间基准是 <code>SystemClock.uptimeMillis()</code>，即<strong>深度睡眠/STR 期间不计时</strong>。统计周期同时还记录了 <code>elapsedRealtime</code> 的起止（<code>ProcessStatsService.java:289-290</code>），两者之差就是挂起时间。<code>--details</code> 输出里的 <code>Total uptime</code> 与 <code>Total elapsed time</code> 就是这两个口径。</p>
+<h3 id="32-内存档位与屏幕状态">3.2 内存档位与屏幕状态</h3>
+<p>内存档位由 <code>AppProfiler.updateLowMemStateLSP()</code> 计算（<code>AppProfiler.java:1343-1370</code>）：</p>
+<ul>
+<li>如果内核支持 PSI 且 <code>LowMemDetector</code> 可用，直接用 <code>/proc/pressure/memory</code> 的压力等级；</li>
+<li>否则退化为按 cached/empty 进程数对照 <code>TRIM_CRITICAL_THRESHOLD</code> / <code>TRIM_LOW_THRESHOLD</code> 分档；</li>
+<li>允许档位“变好”，但变差要满足 <code>mAllowLowerMemLevel</code> 且进程总数下降，避免抖动（<code>AppProfiler.java:1384-1390</code>）。</li>
+</ul>
+<p>算出的 <code>memFactor</code> 会传给 <code>ProcessStatsService.setMemFactorLocked()</code>（<code>ProcessStatsService.java:184-220</code>）：</p>
+<ul>
+<li>屏幕亮着时 <code>memFactor += ADJ_SCREEN_ON</code>（即 +4）；</li>
+<li>结算上一段 <code>mMemFactorDurations</code>，切换当前档位；</li>
+<li>同步更新所有 <code>ServiceState</code> 的内存档位。</li>
+</ul>
+<p>屏幕状态来自 <code>mAtmInternal.isSleeping()</code> 的反面。CTS/调试可以用 <code>--pretend-screen-on/off</code> 注入，但它只影响下一次 <code>setMemFactorLocked()</code> 之后的记账，不会改写历史数据。</p>
+<p><code>mMemFactorDurations</code> 是所有百分比的分母。<code>Run time Stats:</code> 里打印的就是这 8 个档位的累计时长。</p>
+<h3 id="33-pss-采样节拍">3.3 PSS 采样节拍</h3>
+<p>PSS 由 <code>AppProfiler</code> 在后台线程按需采集，不是每秒轮询。采样间隔由 <code>ProcessList.computeNextPssTime()</code> 决定（<code>ProcessList.java:1511-1544</code>），核心逻辑：</p>
+<ol>
+<li>把 <code>ActivityManager.PROCESS_STATE_*</code> 归并成 5 类内存状态：persistent / top / important / service / cached（<code>ProcessList.java:1381-1402</code>）。</li>
+<li>区分“首次进入该状态”和“同状态保持”，选不同的间隔表。</li>
+<li>同状态重复采样时，间隔按 1.5 倍递增，最长 60 分钟（<code>PSS_MAX_INTERVAL</code>）。</li>
+<li>还要满足距状态变化的最小安全时间（<code>PSS_MIN_TIME_FROM_STATE_CHANGE = 15s</code>，测试模式 10s）。</li>
+</ol>
+<p>关键的间隔值（<code>ProcessList.java:1320-1362</code>）：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>状态类</th>
+<th>首次（亮屏）</th>
+<th>同状态（亮屏）</th>
+<th>首次（息屏）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Persistent</td>
+<td>30s</td>
+<td>10min</td>
+<td>1min</td>
+</tr>
+<tr>
+<td>Top</td>
+<td>10s</td>
+<td>1min</td>
+<td>20s</td>
+</tr>
+<tr>
+<td>Important / Background</td>
+<td>20s</td>
+<td>10min</td>
+<td>30s</td>
+</tr>
+<tr>
+<td>Service</td>
+<td>20s</td>
+<td>5min</td>
+<td>30s</td>
+</tr>
+<tr>
+<td>Cached</td>
+<td>20s</td>
+<td>10min</td>
+<td>1min</td>
+</tr>
+</tbody>
+</table></div>
+<p>另外还有两条兜底：</p>
+<ul>
+<li><code>PSS_ALL_INTERVAL = 20min</code> 是常规全量扫描的最小间隔；commit、开机完成后和测试模式会以 <code>always=true</code> 强制触发，不受此限制（<code>AppProfiler.java:1258-1298</code>）。</li>
+<li>每次 commit 后调用 <code>scheduleRequestPssAllProcs(true, false)</code>，让新周期一开始就有全量 PSS 基线（<code>ProcessStatsService.java:298-326</code>）。</li>
+</ul>
+<p>单次采样通过 <code>Debug.getPss(pid, ...)</code> 读取 smaps，拿到 PSS/USS/RSS（部分平台还有 swapPss）。采样成本不低，所以：</p>
+<ul>
+<li>冻结进程只采一次 PSS，之后跳过（<code>ProcessCachedOptimizerRecord.skipPSSCollectionBecauseFrozen()</code>）；</li>
+<li><code>APP_PROFILER_PSS_PROFILING_DISABLED</code> 打开时会关闭 PSS 采集；</li>
+<li><code>PSS collection stats:</code> 段会打印各类采样次数和累计耗时，可用来判断数据质量和开销。</li>
+</ul>
+<h3 id="34-系统内存与碎片">3.4 系统内存与碎片</h3>
+<p>系统级内存通过 <code>ProcessStatsService.addSysMemUsageLocked()</code> 写入（<code>ProcessStatsService.java:228-231</code>），数据来自 <code>MemInfoReader</code>：</p>
+<ul>
+<li>Cached</li>
+<li>Free</li>
+<li>ZRam</li>
+<li>Kernel</li>
+<li>Native（非应用进程的 RSS 总和）</li>
+</ul>
+<p>每个内存档位桶维护 min/avg/max 和样本数（<code>SysMemUsageTable</code>）。dump 的 <code>Memory usage:</code> 段就是按时间加权平均算出来的。</p>
+<p>另外，每次 reset 会解析 <code>/proc/pagetypeinfo</code>，记录各 node/zone/页类型的可用页数（<code>ProcessStats.java:685-717</code>）。这就是 <code>--details</code> / <code>-a</code> 末尾的 <code>Available pages by page size:</code>，用于观察内存碎片，不是进程级数据。</p>
+<h3 id="35-服务与关联">3.5 服务与关联</h3>
+<ul>
+<li><strong>Service</strong>：<code>ServiceState</code> 按包 + 组件名记录 started / bound / executing 的次数和时长。<code>--details</code> 里的 <code>Svc ...</code> 段就是它。</li>
+<li><strong>Association</strong>：<code>AssociationState</code> 记录“谁在依赖这个进程/组件”。例如应用 A bind 了应用 B 的 Service，B 的 dump 里会出现 <code>&lt;- A</code> 的来源行，包含 total/active 次数和时长。</li>
+<li>关联统计在每轮 OOM adj 计算结束后统一更新：<code>updateTrackingAssociationsLocked(mAdjSeq, nowUptime)</code>（<code>OomAdjuster.java:930-933</code>，<code>ProcessStats.java:1519-1563</code>）。</li>
+<li>写入 statsd 时还有最短时长门槛 <code>MIN_ASSOC_LOG_DURATION</code>，默认 5 分钟（<code>ActivityManagerConstants.java:1030</code>，<code>ProcessStatsService.java:699-702</code>）。</li>
+</ul>
+<p>这部分对“后台保活/互相拉起”排查很有用，但默认 summary 不显示，需要 <code>--details</code> 或 <code>--full-details</code>。</p>
+<h3 id="36-frozen-状态">3.6 Frozen 状态</h3>
+<p>在 8397 这一版（Android 16）中，Cached App Freezer 冻结的进程会单独记到 <code>STATE_FROZEN</code>：</p>
+<ul>
+<li><code>ProcessProfileRecord.onProcessFrozen()</code> / <code>onProcessUnfrozen()</code> 转发给 <code>ProcessState</code>（<code>ProcessProfileRecord.java:241-260</code>）</li>
+<li><code>ProcessState.onProcessFrozen()</code> 保存原状态，改成 <code>STATE_FROZEN + memFactor × 16</code>（<code>ProcessState.java:430-446</code>）</li>
+<li>dump 的 summary 不打印 Frozen，且 <code>TOTAL</code> 只统计非 Cached 状态（<code>NON_CACHED_PROC_STATES</code>，<code>ProcessStats.java:156-161</code>），所以纯 Frozen/Cached 进程默认不可见。</li>
+</ul>
+<hr />
+<h2 id="4-持久化与提交">4. 持久化与提交</h2>
+<h3 id="41-内存快照--parcel">4.1 内存快照 → Parcel</h3>
+<p>落盘不是 protobuf，而是 <strong>Parcel 序列化后的原始字节</strong>：</p>
+<ul>
+<li><code>ProcessStats.writeToParcel()</code> 先写魔数 <code>0x50535454</code>、<code>PARCEL_VERSION = 41</code>、各维度计数（<code>ProcessStats.java:862-871</code>）</li>
+<li>然后把所有正在运行的进程时长结算到 <code>now</code>（<code>commitStateTime(now)</code>）</li>
+<li>再写时间周期、PSS 计数、系统内存、UID、进程、包、服务、关联、碎片信息</li>
+<li>写入时用 <code>AtomicFile.startWrite()/finishWrite()</code>，失败走 <code>failWrite()</code>（<code>ProcessStatsService.java:349-383</code>）</li>
+</ul>
+<p>因此：</p>
+<ul>
+<li><code>.bin</code> 文件不能直接用 <code>protoc</code> 解；<code>--proto</code> 是 dump 时<strong>现场转换</strong>成 protobuf。</li>
+<li>跨 <code>PARCEL_VERSION</code> 的文件会被判定为 <code>bad version</code> 并忽略。OTA 或框架大版本变化后，旧文件读不出来是正常现象。</li>
+<li><code>AtomicFile</code> 通过 <code>.bak</code> 做崩溃恢复；正常提交后 <code>.bak</code> 会被清理，写入中断不会留下半个文件。</li>
+</ul>
+<h3 id="42-30-分钟写3-小时提交">4.2 30 分钟写、3 小时提交</h3>
+<p>两个常量决定节奏（<code>ProcessStats.java:74-79</code>）：</p>
+<ul>
+<li><code>COMMIT_PERIOD = 3h</code></li>
+<li><code>COMMIT_UPTIME_PERIOD = 1h</code></li>
+<li>另外 <code>ProcessStatsService.WRITE_PERIOD = 30min</code>（<code>ProcessStatsService.java:75</code>）</li>
+</ul>
+<p>触发点在每轮 OOM adj 计算的收尾（<code>OomAdjuster.java:924-933</code>）：</p>
+<pre><code>if (now &gt; mLastWriteTime + 30min) {
+    if (elapsedRealtime &gt; periodStart + 3h &amp;&amp;
+        uptimeMillis &gt; periodStartUptime + 1h) {
+        mCommitPending = true;
+    }
+    writeStateAsync();
+}
+</code></pre>
+<p><code>writeStateLocked()</code> 的行为（<code>ProcessStatsService.java:283-317</code>）：</p>
+<ol>
+<li>在 <code>mLock</code> 内、<code>mPendingWriteLock</code> 下把当前状态序列化成一个 <code>Parcel</code> 快照；</li>
+<li>如果是 commit：置 <code>FLAG_COMPLETE</code>、<code>resetSafely()</code>、切换到新周期文件、请求全量 PSS；</li>
+<li>非同步写交给 <code>BackgroundThread</code>，同步写（shutdown / <code>--write</code> / <code>--commit</code>）直接落盘。</li>
+</ol>
+<p>两个实现层面的注意点：</p>
+<ul>
+<li><strong>序列化在 <code>mLock</code> 内完成</strong>。统计对象很大时，commit 会让 AMS 的状态更新短暂等待；真正的文件 I/O 才在后台线程。</li>
+<li><strong>触发依赖 OOM adj 活动</strong>，没有独立的定时器。设备完全空闲时，写盘和 commit 都可能推迟，周期会超过 3 小时。</li>
+</ul>
+<h3 id="43-文件命名与保留策略">4.3 文件命名与保留策略</h3>
+<ul>
+<li>目录：<code>/data/system/procstats/</code></li>
+<li>前缀：<code>state-v2-</code></li>
+<li>文件名：<code>state-v2-&lt;yyyy-MM-dd-HH-mm-ss&gt;.bin</code>，时间是周期开始时刻（<code>ProcessStatsService.java:72-73, 329-338</code>）</li>
+<li>当前周期的文件会被反复重写（每次约 30 分钟）；commit 后新周期用一个新文件</li>
+<li>已提交文件带 <code>FLAG_COMPLETE</code>，dump 里显示 <code>(complete)</code></li>
+<li>最多保留 <code>MAX_HISTORIC_STATES = 8</code> 个历史文件（<code>ProcessStatsService.java:71, 484-502</code>）</li>
+<li><code>--checkin</code> 后文件改名为 <code>.bin.ci</code>，表示已 checkin；checkin 时默认跳过 <code>.ci</code>，但文件不会立即删除，等后续 trim</li>
+</ul>
+<p>按 3 小时一个 commit 计算，8 个文件大约覆盖 24 小时。这就是 <code>AGGREGATED OVER LAST 24 HOURS:</code> 的由来，也是 Settings 里最长只给 24 小时的原因（<code>ProcessStatsBase.sDurations</code> 为 3h/6h/12h/24h）。</p>
+<p>设备实测的形态（8 个历史文件 + 1 个当前文件，时间戳做抽象）：</p>
+<pre><code>state-v2-&lt;T-24h&gt;.bin   ← 最旧，索引 0
+state-v2-&lt;T-21h&gt;.bin   ← 索引 1
+...
+state-v2-&lt;T-3h&gt;.bin    ← 最新已提交，索引 7
+state-v2-&lt;T&gt;.bin       ← 当前周期（部分数据）
+</code></pre>
+<h3 id="44-重启关机与属性变化">4.4 重启、关机与属性变化</h3>
+<ul>
+<li><strong>开机不恢复当前周期</strong>：<code>ProcessStatsService</code> 构造函数只创建新的 <code>ProcessStats(true)</code> 并指向新文件，不读取上次的当前文件（<code>ProcessStatsService.java:124-143</code>）。上次的 <code>.bin</code> 会作为历史文件参与 <code>getStatsOverTime()</code> 聚合。</li>
+<li><strong>正常关机</strong>：<code>shutdown()</code> 置 <code>FLAG_SHUTDOWN</code> 并同步写盘（<code>ProcessStatsService.java:252-259</code>），dump 里显示 <code>(shutdown)</code>。</li>
+<li><strong>异常重启</strong>：上次的当前文件仍是 partial 状态，下次聚合时会被当作历史文件读入，<code>period</code> 行显示 <code>partial</code>。</li>
+<li><strong>运行时库变化</strong>：<code>persist.sys.dalvik.vm.lib.2</code> 变化会触发 <code>FLAG_SYSPROPS</code> 写盘（<code>ProcessStatsService.java:132-142</code>，<code>ProcessStats.java:661-672</code>）。</li>
+</ul>
+<h3 id="45-读取与聚合">4.5 读取与聚合</h3>
+<p><code>getStatsOverTime(minTime)</code>（<code>ProcessStatsService.java:726-796</code>）的逻辑：</p>
+<ol>
+<li>先序列化当前周期；</li>
+<li>如果当前周期时长 &lt; <code>minTime</code>，从最新的历史文件开始，向前逐个读取并 <code>ProcessStats.add()</code>；</li>
+<li>直到累计时长够 <code>minTime</code> 或文件耗尽；</li>
+<li>通过 pipe 把合并后的 <code>Parcel</code> 返回。</li>
+</ol>
+<p><code>ProcessStats.add()</code>（<code>ProcessStats.java:294-423</code>）会：</p>
+<ul>
+<li>按 (package, uid, version) 合并包状态；</li>
+<li>按 (processName, uid) 合并进程状态；</li>
+<li>累加 128 个桶的时长；</li>
+<li>合并 PSS 表（保留 min/avg/max 语义）；</li>
+<li>合并系统内存表；</li>
+<li>累加各周期时长到 <code>mTimePeriodEndRealtime/Uptime</code>；</li>
+<li>累加 <code>mNumAggregated</code>。</li>
+</ul>
+<p><code>--hours N</code> 请求的窗口是 <code>N × 3600 × 1000 - COMMIT_PERIOD/2</code>，即扣掉 1.5 小时（<code>ProcessStatsService.java:862-866</code>）。这是为了补偿 commit 的批量延迟，避免“要 3 小时却只拿到 2 小时”。</p>
+<p>由于只有 8 个历史文件，<code>--hours 48</code> 不会报错，只会把现有文件全部聚合后返回，实际窗口仍是约 24～27 小时。看输出时要以 <code>Run time Stats</code> 里的实际 <code>TOTAL</code> 为准，而不是标题里的小时数。</p>
+<h3 id="46-statsd-通道">4.6 statsd 通道</h3>
+<p>statsd 通过 <code>StatsPullAtomService.getStatsFromProcessStatsService()</code> 拉取：</p>
+<ul>
+<li>调用 <code>getCommittedStatsMerged(lastHighWaterMark, REPORT_ALL, true, null, procStats)</code>（<code>StatsPullAtomService.java:3251-3290</code>）</li>
+<li>只读取 high-water mark 之后的新 commit 文件，避免重复上报</li>
+<li>合并结果通过 <code>ProcessStats.dumpAggregatedProtoForStatsd()</code> 转成 statsd 的 proto shard</li>
+<li>high-water mark 以文件形式保存在 <code>StatsPullAtomService</code> 自己的目录里，文件名带 atom tag</li>
+</ul>
+<p>这条通道和 <code>dumpsys</code> 无关，但解释了为什么 procstats 的 commit 文件不能随便删：删了会导致 statsd 少一段数据。</p>
+<hr />
+<h2 id="5-dumpsys-输出怎么读">5. dumpsys 输出怎么读</h2>
+<h3 id="51-默认输出结构">5.1 默认输出结构</h3>
+<p>不带参数时，输出固定三段（<code>ProcessStatsService.java:1357-1380</code>）：</p>
+<pre><code>CURRENT STATS:
+  ... 当前周期摘要 ...
+Run time Stats:
+Memory usage:
+PSS collection stats:
+
+AGGREGATED OVER LAST 24 HOURS:
+  ... 24 小时聚合摘要 ...
+Run time Stats:
+Memory usage:
+PSS collection stats:
+
+AGGREGATED OVER LAST 3 HOURS:
+  ... 3 小时聚合摘要 ...
+</code></pre>
+<p>每一段的结构是：</p>
+<ol>
+<li>进程摘要行（按非 Cached 状态的总时长排序）；</li>
+<li><code>Run time Stats:</code> 屏幕/内存档位时长；</li>
+<li><code>Memory usage:</code> 时间加权内存构成；</li>
+<li><code>PSS collection stats:</code> 采样次数与耗时。</li>
+</ol>
+<p>常用变体：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>命令</th>
+<th>输出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--current</code></td>
+<td>只输出 CURRENT STATS</td>
+</tr>
+<tr>
+<td><code>--hours N</code></td>
+<td>只输出 <code>AGGREGATED OVER LAST N HOURS</code>（会覆盖 <code>--current</code>）</td>
+</tr>
+<tr>
+<td><code>--last N</code></td>
+<td>只输出某个已提交文件</td>
+</tr>
+<tr>
+<td><code>--details</code></td>
+<td>当前 + 24h + 3h，每段带 Per-Package Stats 和 Process summary</td>
+</tr>
+<tr>
+<td><code>--full-details</code></td>
+<td>每段带完整按状态/PSS 明细，末尾只留 totals</td>
+</tr>
+<tr>
+<td><code>-a</code></td>
+<td>完整明细 + 最近 <code>--max</code> 个已提交文件 + internal state + 碎片信息</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="52-进程摘要行">5.2 进程摘要行</h3>
+<p>典型行：</p>
+<pre><code>* com.android.systemui / u0a221 / v34:
+       TOTAL: 100% (168MB-176MB-189MB/127MB-135MB-148MB/266MB-272MB-285MB over 3)
+    Persistent: 100% (168MB-176MB-189MB/127MB-135MB-148MB/266MB-272MB-285MB over 3)
+</code></pre>
+<p>字段含义：</p>
+<ul>
+<li><code>* process / uid / vN</code>：进程名、UID（<code>u0a221</code> 表示用户 0、应用 UID 221）、版本号；</li>
+<li><code>TOTAL: 100%</code>：该进程在<strong>非 Cached/Frozen 状态</strong>下的累计时长 / 整个统计窗口时长；</li>
+<li>括号内三段：<code>PSS min-avg-max / USS min-avg-max / RSS min-avg-max</code>；</li>
+<li><code>over 3</code>：该状态桶累计的 PSS 采样次数，不是小时数。</li>
+</ul>
+<p>几个重要口径：</p>
+<ul>
+<li>百分比是<strong>墙钟时间占比</strong>，不是 CPU 使用率。多个进程可以同时 100%。</li>
+<li><code>TOTAL</code> 只算 <code>NON_CACHED_PROC_STATES</code>（<code>ProcessStats.java:156-161</code>），所以纯 Home/Cached/Frozen 的进程默认不出现。</li>
+<li>只有时长占比 ≥ 0.005% 或有过 PSS 采样的状态才会打印（<code>ProcessState.java:1127</code>）。</li>
+<li>如果百分比前出现 <code>*</code>，表示该子项时间超过了传入的总时间（聚合边界情况，见 <code>ProcessStats.java:2700-2703</code>）。</li>
+</ul>
+<h3 id="53-run-time-stats--memory-usage--pss-collection-stats">5.3 Run time Stats / Memory usage / PSS collection stats</h3>
+<p><code>Run time Stats:</code> 是屏幕/内存档位的累计时长，<code>(running)</code> 表示当前仍在这个档位：</p>
+<pre><code>Run time Stats:
+   SOn/Norm: +2h38m34s957ms (running)
+      TOTAL: +2h38m34s957ms
+</code></pre>
+<p><code>Memory usage:</code> 是按状态的时间加权平均 PSS，加上系统内存项：</p>
+<pre><code>Memory usage:
+  Kernel : 512MB (8 samples)
+  Native : 618MB (8 samples)
+  Persist: 443MB (60 samples)
+  Top: 348MB (6 samples)
+  ...
+  Cached: 268MB (31 samples)
+  Cached : 1.0GB (8 samples)
+  Free   : 86MB (8 samples)
+  Z-Ram  : 605MB (8 samples)
+  TOTAL  : 4.8GB
+</code></pre>
+<p>注意：</p>
+<ul>
+<li>这是<strong>时间加权平均</strong>，不是当前占用；</li>
+<li><code>Persist/Top/.../Cached:</code> 是进程 PSS 按状态归集；<code>Cached :/Free/Z-Ram</code> 是系统级内存。两者不是严格的加总关系，注意 <code>Cached</code> 与 <code>Cached </code>（带空格）是两类不同数据；</li>
+<li><code>(N samples)</code> 是该类别的样本数，样本太少时数值只能做趋势参考。</li>
+</ul>
+<p><code>PSS collection stats:</code> 暴露采样开销：</p>
+<pre><code>PSS collection stats:
+  Internal Single: 116x over +1s180ms
+  Internal All Procs (Memory Change): 0x over 0
+  Internal All Procs (Polling): 42x over +416ms
+  External: 0x over 0
+  External Slow: 0x over 0
+</code></pre>
+<p>如果 <code>Internal Single</code> 次数异常高、耗时很长，说明系统在频繁做单进程 PSS，可能与频繁状态变化或调试命令有关。</p>
+<h3 id="54---details----full-details">5.4 --details / --full-details</h3>
+<p><code>--details</code> 会多出：</p>
+<ul>
+<li>段首的 <code>Start time</code>、<code>Total uptime</code>、<code>Total elapsed time</code>、<code>partial/complete/shutdown/sysprops</code>、<code>Aggregated over</code></li>
+<li><code>System memory usage:</code></li>
+<li><code>Per-Package Stats:</code></li>
+</ul>
+<p>典型片段：</p>
+<pre><code>Per-Package Stats:
+  * com.google.android.ext.services / u0a236 / v340818020:
+      * Prc com.google.android.ext.services / u0a236 / v340818020:
+             TOTAL: 100% (...)
+           Bnd Fgs: 100% (...)
+      * Svc android.ext.services.storage.CacheQuotaServiceImpl:
+        Process: com.google.android.ext.services
+            Running count 1 / time 0.00%
+            Bound count 1 / time 0.00%
+            Executing count 2 / time 0.00%
+      * Asc android.ext.services.autofill.InlineSuggestionRenderServiceImpl:
+        Process: com.google.android.ext.services
+        Total count 1: time 100%
+        &lt;- system/1000 (android):
+             Total count 1: time 100% (running)
+</code></pre>
+<p>读法：</p>
+<ul>
+<li><code>Prc</code>：该包下的进程摘要（<code>--full-details</code> 下会展开成完整状态明细）；</li>
+<li><code>Svc</code>：服务组件的 started/bound/executing 次数与时间占比；</li>
+<li><code>Asc</code>：关联来源，<code>&lt;- source</code> 表示谁在依赖它；</li>
+<li><code>Process ... (multi, N entries)</code>：多包共享进程；<code>(unique, N entries)</code>：单包进程；</li>
+<li><code>Total uptime</code> 与 <code>Total elapsed time</code> 的差值就是 STR/深度睡眠时间。</li>
+</ul>
+<p><code>--full-details</code> 不再打印全局 <code>Process summary</code>，而是在每个包下打印完整的状态明细和 PSS 行，适合精确定位某个状态的内存。输出会很大，建议配合包名过滤。</p>
+<h3 id="55---proto----checkin----csv">5.5 --proto / --checkin / --csv</h3>
+<p><strong>proto（推荐给工具链）</strong></p>
+<pre><code class="language-bash">adb exec-out dumpsys procstats --proto &gt; procstats.pb
+</code></pre>
+<p>输出固定三段（<code>ProcessStatsService.java:1402-1421</code>）：</p>
+<ul>
+<li><code>procstats_now</code></li>
+<li><code>procstats_over_3hrs</code></li>
+<li><code>procstats_over_24hrs</code></li>
+</ul>
+<p>schema 在 <code>frameworks/base/core/proto/android/service/procstats.proto</code>，根消息是 <code>android.service.procstats.ProcessStatsServiceDumpProto</code>。每一段是 <code>ProcessStatsSectionProto</code>，包含起止 realtime/uptime、runtime、status、可用页、<code>process_stats</code>、<code>package_stats</code>。</p>
+<p>没有 schema 时可以先用 <code>protoc --decode_raw</code> 看结构；注意用 <code>adb exec-out</code>，不要用 <code>adb shell ... &gt;</code>，否则二进制可能被换行转换破坏。</p>
+<p><strong>checkin（给批处理）</strong></p>
+<ul>
+<li><code>-c</code>：只把当前周期按 checkin 行格式打印，不碰历史文件；</li>
+<li><code>--checkin</code>：打印所有未 checkin 的已提交文件，打印后把文件改名为 <code>.ci</code>。</li>
+</ul>
+<p>checkin 行格式（<code>ProcessStats.java:2144-2265</code>）：</p>
+<pre><code>vers,5
+period,2026-11-13-15-02-55,1542764552,1552398030,partial
+config,libart.so
+pkgproc,&lt;pkg&gt;,&lt;uid&gt;,&lt;vers&gt;,&lt;proc&gt;,&lt;tag&gt;:&lt;duration&gt;
+pkgpss,&lt;pkg&gt;,&lt;uid&gt;,&lt;vers&gt;,&lt;proc&gt;,&lt;tag&gt;:&lt;count&gt;:&lt;pssMin&gt;:&lt;pssAvg&gt;:&lt;pssMax&gt;:&lt;ussMin&gt;:...
+pkgrun,...
+pkgsvc-run / pkgsvc-bound / pkgsvc-exec
+proc,...
+total,&lt;adj tag&gt;:&lt;duration&gt;,...
+sysmemusage,...
+weights,...
+</code></pre>
+<p><code>--checkin</code> 有副作用：文件会被改名，后续 checkin 不再输出。生产环境不要随手执行。</p>
+<p><strong>CSV（给表格）</strong></p>
+<pre><code class="language-bash">adb exec-out dumpsys procstats --csv \
+  --csv-mem norm,mod,low,crit \
+  --csv-proc top,fgs,service,cached \
+  &gt; procstats.csv
+</code></pre>
+<p>特点：</p>
+<ul>
+<li>只统计<strong>当前周期</strong>，不能按 <code>--hours</code> 聚合；</li>
+<li>制表符分隔（<code>DumpUtils.CSV_SEP = &quot;\t&quot;</code>）；</li>
+<li>列名是 <code>&lt;screen&gt;-&lt;mem&gt;-&lt;procstate&gt;</code>，例如 <code>norm-top</code>、<code>crit-cached</code>；</li>
+<li>值是毫秒；</li>
+<li><code>,</code> 表示拆列，<code>+</code> 表示合并求和。例如 <code>--csv-screen on+off</code> 会把屏幕开关合并成一列；</li>
+<li><strong>默认只统计 <code>crit</code>（Critical）内存档位</strong>（<code>ProcessStatsService.java:971</code>）。如果设备从未进入 Critical，输出只有表头。这是最常见的“CSV 没数据”原因。</li>
+</ul>
+<p><code>--csv-proc</code> 的合法名字以 <code>DumpUtils.STATE_NAMES_CSV</code> 为准（<code>DumpUtils.java:110-126</code>）：<code>pers,top,btop,bfgs,fgs,impfg,impbg,backup,service,service-rs,receiver,heavy,home,lastact,cached,frzn</code>。帮助文本里的 <code>fore/vis/precept/prev</code> 是旧名字，传进去会报 <code>invalid word</code>。</p>
+<hr />
+<h2 id="6-使用技巧">6. 使用技巧</h2>
+<h3 id="61-快速体检">6.1 快速体检</h3>
+<pre><code class="language-bash">adb shell dumpsys procstats --current
+</code></pre>
+<p>看三件事：</p>
+<ol>
+<li>哪些进程 <code>TOTAL</code> 接近 100% 且状态是 <code>Persistent/Top/Service</code>——常驻嫌疑；</li>
+<li>哪些进程 PSS <code>max</code> 远高于 <code>avg</code>——可能有峰值或采样噪声；</li>
+<li><code>PSS collection stats</code> 的采样次数是否正常。</li>
+</ol>
+<p>只想看当前还活着的进程：</p>
+<pre><code class="language-bash">adb shell dumpsys procstats --current --active
+</code></pre>
+<h3 id="62-单应用定位">6.2 单应用定位</h3>
+<pre><code class="language-bash">adb shell dumpsys procstats --details --current com.example.app
+</code></pre>
+<p>包名参数会自动打开 details 模式（<code>ProcessStatsService.java:1169-1177</code>），所以等价于 <code>--details</code> 加包名过滤。重点看：</p>
+<ul>
+<li><code>Prc</code> 行：应用在 Top/Service/Cached 各占多久；</li>
+<li><code>Svc</code> 行：哪个服务在跑、是 started 还是 bound；</li>
+<li><code>Asc</code> 行：谁 bind 了它（<code>&lt;-</code> 来源）；</li>
+<li>PSS <code>min-avg-max</code>：是否持续爬升。</li>
+</ul>
+<p>如果只想看 3 小时窗口：</p>
+<pre><code class="language-bash">adb shell dumpsys procstats --hours 3 --details com.example.app
+</code></pre>
+<p>注意 <code>--hours</code> 和 <code>--current</code> 同时出现时，<code>--hours</code> 优先，<code>--current</code> 被忽略（<code>ProcessStatsService.java:1185-1233</code>）。</p>
+<h3 id="63-趋势对比">6.3 趋势对比</h3>
+<pre><code class="language-bash">adb shell dumpsys procstats --hours 3
+adb shell dumpsys procstats --hours 24
+</code></pre>
+<p>对比同一进程在两个窗口的：</p>
+<ul>
+<li><code>TOTAL</code> 百分比：是否长期常驻；</li>
+<li>状态分布：Top/Service/Cached 的占比变化；</li>
+<li>PSS <code>avg/max</code>：是否随时间上涨；</li>
+<li><code>over N</code>：采样数是否足够支撑结论。</li>
+</ul>
+<p><code>--hours 24</code> 请求的是 22.5 小时（扣 1.5 小时 commit 余量），实际能拿到约 24 小时。<code>--hours 48</code> 不会报错，但最多还是约 24～27 小时。</p>
+<h3 id="64-导出-csv">6.4 导出 CSV</h3>
+<p>默认 CSV 只统计 Critical 内存，车机通常长期处于 Normal，所以经常只有表头。正确姿势：</p>
+<pre><code class="language-bash">adb exec-out dumpsys procstats --csv \
+  --csv-mem norm,mod,low,crit \
+  --csv-proc top,fgs,service,cached \
+  &gt; procstats.csv
+</code></pre>
+<p>如果要按屏幕状态拆列：</p>
+<pre><code class="language-bash">adb exec-out dumpsys procstats --csv \
+  --csv-screen on,off \
+  --csv-mem norm,mod,low,crit \
+  --csv-proc top,fgs,service,cached \
+  &gt; procstats.csv
+</code></pre>
+<p>如果要把屏幕状态合并：</p>
+<pre><code class="language-bash">--csv-screen on+off
+</code></pre>
+<p>CSV 只有当前周期。要 24 小时数据，用 <code>--proto</code> 或 <code>--checkin</code>，或者定时抓取后自己合并。</p>
+<h3 id="65-查看历史提交">6.5 查看历史提交</h3>
+<pre><code class="language-bash">adb shell dumpsys procstats --last 7
+</code></pre>
+<p>索引是按时间升序排列的文件下标，<strong>0 是最旧</strong>。但 <code>--last 0</code> 不会进入历史分支（代码要求 <code>lastIndex &gt; 0</code>），所以 0 实际不可达；<code>--last 1</code> 是第二旧的文件，不是最新的。</p>
+<p>要按时间顺序看最近几个提交，用：</p>
+<pre><code class="language-bash">adb shell dumpsys procstats -a --max 3
+</code></pre>
+<p><code>-a</code> 会打印最近 <code>--max</code> 个（默认 2 个）已提交文件，再打印当前周期。这是最实用的“回看最近几个 3 小时周期”的方式。</p>
+<h3 id="66-数据口径与坑">6.6 数据口径与坑</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>坑</th>
+<th>说明</th>
+<th>规避</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>百分比当 CPU</td>
+<td>百分比是墙钟时间占比，不是 CPU</td>
+<td>CPU 用 <code>dumpsys cpuinfo</code> / <code>top</code></td>
+</tr>
+<tr>
+<td><code>over N</code> 当小时</td>
+<td>N 是 PSS 采样次数</td>
+<td>看 <code>Run time Stats</code> 的实际时长</td>
+</tr>
+<tr>
+<td>默认摘要看不到 Cached</td>
+<td><code>TOTAL</code> 只算非 Cached/Frozen</td>
+<td>用 <code>--csv --csv-proc cached,frzn</code> 或 <code>--full-details</code></td>
+</tr>
+<tr>
+<td>默认 CSV 为空</td>
+<td>只统计 Critical 内存</td>
+<td>显式传 <code>--csv-mem norm,mod,low,crit</code></td>
+</tr>
+<tr>
+<td><code>--csv-proc</code> 报 invalid word</td>
+<td>帮助文本用了旧状态名</td>
+<td>用 <code>DumpUtils.STATE_NAMES_CSV</code> 里的名字</td>
+</tr>
+<tr>
+<td><code>--last 1</code> 不是最新</td>
+<td>索引从最旧开始，且 0 不可达</td>
+<td>用 <code>-a --max 1</code> 看最新提交</td>
+</tr>
+<tr>
+<td><code>--hours 48</code> 没数据</td>
+<td>只保留 8 个历史文件</td>
+<td>定期导出，或接受约 24 小时窗口</td>
+</tr>
+<tr>
+<td><code>--reset</code> 无效</td>
+<td>8397 这一版只在帮助里出现，解析器没有该分支</td>
+<td>用 <code>--commit</code>（落盘后重置）或 <code>--clear</code>（全删）</td>
+</tr>
+<tr>
+<td><code>--start-testing</code> 清空统计</td>
+<td>帮助文本说会清空，实际只开高频采样</td>
+<td>需要清空时单独执行 <code>--clear</code></td>
+</tr>
+<tr>
+<td><code>--checkin</code> 会改名</td>
+<td>文件变成 <code>.ci</code>，后续 checkin 不再输出</td>
+<td>只读场景用 <code>--last</code> 或 <code>--proto</code></td>
+</tr>
+<tr>
+<td><code>--proto</code> 被换行破坏</td>
+<td><code>adb shell ... &gt;</code> 可能做 CRLF 转换</td>
+<td>用 <code>adb exec-out</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="67-让数据立刻落盘">6.7 让数据立刻落盘</h3>
+<ul>
+<li><code>--commit</code>：把当前周期标记为 complete，同步写盘并重置，随后开新周期。适合“现在就要一份完整快照”。</li>
+<li><code>--write</code>：把当前内存数据写盘，不主动重置；如果恰好到了提交点，会顺带完成一次 commit。</li>
+<li><code>--clear</code>：删除当前和历史全部数据。会丢历史，慎用。</li>
+<li><code>--read</code>：用当前周期文件覆盖内存中的统计。一般只在调试/测试时用。</li>
+</ul>
+<p><code>--commit</code> 会触发一次全进程 PSS 采样（<code>scheduleRequestPssAllProcs(true, false)</code>），在繁忙车机上会有短暂 CPU/IO 开销，不要高频循环执行。</p>
+<h3 id="68-高频采样做短时实验">6.8 高频采样做短时实验</h3>
+<p>默认 PSS 间隔是分钟级，抓短时峰值不够。测试模式会把间隔降到 3～15 秒（<code>ProcessList.java:1338-1365</code>）：</p>
+<pre><code class="language-bash">adb shell dumpsys procstats --start-testing
+# 复现问题
+adb shell dumpsys procstats --current --details
+adb shell dumpsys procstats --stop-testing
+</code></pre>
+<p>注意：</p>
+<ul>
+<li><code>--start-testing</code> 实际只调用 <code>AppProfiler.setTestPssMode(true)</code>，并不会像帮助文本说的那样清空统计（<code>ProcessStatsService.java:1136-1143</code>）；</li>
+<li>测试模式只存在于内存，重启后失效；</li>
+<li>高频采样有明显开销，只适合短时间实验。</li>
+</ul>
+<h3 id="69-长期监控">6.9 长期监控</h3>
+<p>procstats 自己只保留约 24 小时，长期监控要靠外部采集：</p>
+<pre><code class="language-bash"># 每 3 小时抓一次 proto（建议用脚本 + 时间戳命名）
+adb exec-out dumpsys procstats --proto &gt; procstats_$(date +%Y%m%d_%H%M).pb
+</code></pre>
+<p>或者：</p>
+<pre><code class="language-bash"># 定期提交，再抓最新一个已提交周期 + 当前周期
+adb shell dumpsys procstats --commit
+adb shell dumpsys procstats -a --max 1
+</code></pre>
+<p>如果设备有 root，也可以直接拉 <code>/data/system/procstats/</code> 下的 <code>.bin</code>，但要注意 <code>PARCEL_VERSION</code> 必须与解析工具一致。更稳妥的方式是用 <code>--proto</code>，它的 schema 是稳定的。</p>
+<h3 id="610-车载-8397-场景建议">6.10 车载 8397 场景建议</h3>
+<ul>
+<li><strong>常电、多天运行</strong>：内存账本每 3 小时滚动一次，最多 8 份。做泄漏复现时，务必定时导出，否则问题发生 24 小时后证据已经被 trim 掉。</li>
+<li><strong>STR 挂起</strong>：procstats 的时长基于 <code>uptimeMillis</code>，STR 期间不计时；<code>--details</code> 里 <code>Total uptime</code> 与 <code>Total elapsed time</code> 的差值就是挂起时长。判断“睡了一夜后内存上涨”时，要区分“运行时长”与“墙钟时间”。</li>
+<li><strong>内存档位长期 Normal</strong>：默认 CSV 只统计 Critical，车机上大概率没有数据。导出时必须显式指定 <code>--csv-mem norm,mod,low,crit</code>。</li>
+<li><strong>多屏/多用户</strong>：procstats 的屏幕维度只有 on/off，没有具体 display；多用户通过 UID（<code>u0aXXX</code> / <code>u10aXXX</code>）和包名区分。</li>
+<li><strong>开机基线</strong>：开机后先抓一次 <code>--hours 3</code>，稳定运行后再抓 <code>--hours 24</code>，对比同一进程同一版本的 PSS <code>avg/max</code> 和状态占比。若 <code>avg</code> 持续上涨且状态长期是 Service/Cached，结合 <code>dumpsys meminfo</code> 和 lmkd 日志排查泄漏或保活。</li>
+<li><strong>后台保活</strong>：用 <code>--details &lt;pkg&gt;</code> 看 <code>Svc</code> 的 started/bound 次数和 <code>Asc &lt;-</code> 来源，定位是谁在 bind、谁在发广播。</li>
+<li><strong>性能影响</strong>：<code>dumpsys procstats</code> 的 CURRENT 段在 <code>mLock</code> 内格式化并写 pipe，输出很大时会短暂阻塞 AMS 状态更新；生产车机上避免高频、超大输出（如 <code>-a</code>）的轮询。</li>
+</ul>
+<hr />
+<h2 id="7-局限">7. 局限</h2>
+<ol>
+<li><strong>不是时间线</strong>：只保留累计时长，丢失状态切换顺序和精确时刻。</li>
+<li><strong>写盘/提交依赖 OOM adj 活动</strong>：没有独立定时器，设备完全空闲时写盘和 commit 会推迟，历史周期可能超过 3 小时。</li>
+<li><strong>PSS 是稀疏采样</strong>：<code>min/avg/max</code> 受采样间隔影响，短时峰值可能漏掉。</li>
+<li><strong>只覆盖 AMS 管理的进程</strong>：init 启动的原生守护进程、内核线程、部分 HAL 进程不在账本里。</li>
+<li><strong>历史窗口短</strong>：8 个 commit 文件，约 24 小时；依赖外部定期导出。</li>
+<li><strong>格式不稳定</strong>：<code>.bin</code> 是 Parcel，<code>PARCEL_VERSION</code> 变化后旧文件不可读。</li>
+<li><strong>dump 有开销</strong>：序列化和文本格式化会占用 <code>mLock</code>，大输出可能影响 system_server。</li>
+</ol>
+<hr />
+<h2 id="8-源码索引">8. 源码索引</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>主题</th>
+<th>文件</th>
+<th>关键位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>服务注册 / 数据目录</td>
+<td><code>services/core/java/com/android/server/am/ActivityManagerService.java</code></td>
+<td>1972、2524-2531</td>
+</tr>
+<tr>
+<td>服务实现 / dump / 写盘</td>
+<td><code>services/core/java/com/android/server/am/ProcessStatsService.java</code></td>
+<td>62、71-75、124-143、239-250、283-383、484-502、930-1435</td>
+</tr>
+<tr>
+<td>数据模型 / 序列化 / dump</td>
+<td><code>core/java/com/android/internal/app/procstats/ProcessStats.java</code></td>
+<td>70-200、294-423、862-1023、1059-1130、1594-1977、2098-2265、2308-2390</td>
+</tr>
+<tr>
+<td>单进程状态 / PSS</td>
+<td><code>core/java/com/android/internal/app/procstats/ProcessState.java</code></td>
+<td>84-105、430-536、601-656、925-1141</td>
+</tr>
+<tr>
+<td>UID 聚合</td>
+<td><code>core/java/com/android/internal/app/procstats/UidState.java</code></td>
+<td>89-180</td>
+</tr>
+<tr>
+<td>服务 / 关联</td>
+<td><code>core/java/com/android/internal/app/procstats/ServiceState.java</code>、<code>AssociationState.java</code></td>
+<td>全文件</td>
+</tr>
+<tr>
+<td>dump 格式化 / CSV 名</td>
+<td><code>core/java/com/android/internal/app/procstats/DumpUtils.java</code></td>
+<td>62-235、376-497</td>
+</tr>
+<tr>
+<td>稀疏表</td>
+<td><code>core/java/com/android/internal/app/procstats/SparseMappingTable.java</code></td>
+<td>46-52、113-170</td>
+</tr>
+<tr>
+<td>状态喂入</td>
+<td><code>services/core/java/com/android/server/am/OomAdjuster.java</code></td>
+<td>924-933、2243-2249</td>
+</tr>
+<tr>
+<td>进程记录</td>
+<td><code>services/core/java/com/android/server/am/ProcessProfileRecord.java</code></td>
+<td>241-330、515-554</td>
+</tr>
+<tr>
+<td>内存档位</td>
+<td><code>services/core/java/com/android/server/am/AppProfiler.java</code></td>
+<td>1258-1298、1343-1408</td>
+</tr>
+<tr>
+<td>PSS 节拍</td>
+<td><code>services/core/java/com/android/server/am/ProcessList.java</code></td>
+<td>1308-1450、1511-1544</td>
+</tr>
+<tr>
+<td>关联时长门槛</td>
+<td><code>services/core/java/com/android/server/am/ActivityManagerConstants.java</code></td>
+<td>1030、2185-2187</td>
+</tr>
+<tr>
+<td>proto 定义</td>
+<td><code>core/proto/android/service/procstats.proto</code></td>
+<td>32-317</td>
+</tr>
+<tr>
+<td>statsd 拉取</td>
+<td><code>services/core/java/com/android/server/stats/pull/StatsPullAtomService.java</code></td>
+<td>3251-3353</td>
+</tr>
+<tr>
+<td>Settings 消费</td>
+<td><code>packages/apps/Settings/src/com/android/settings/applications/ProcStatsData.java</code></td>
+<td>64-83、338-339</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="9-一句话总结">9. 一句话总结</h2>
+<p>procstats 是一本按“进程状态 × 内存档位 × 屏幕状态”记账的低开销时间账本：状态时长来自 AMS 的 OOM adj 事件，PSS 来自按状态分级的稀疏采样，数据每 3 小时提交一次、只保留 8 份；<code>dumpsys procstats</code> 则把这本账按当前 / 3 小时 / 24 小时三种口径，翻译成人能读或机器能吃的格式。用它的关键不是背参数，而是记住三个口径：<strong>时间占比、采样次数、保留窗口</strong>。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

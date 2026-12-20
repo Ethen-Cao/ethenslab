@@ -1,0 +1,68 @@
+sequenceDiagram
+    autonumber
+    
+    box LightYellow System Server
+    participant Disp as InputDispatcher
+    participant Tracker as LatencyTracker
+    participant Aggregator as LatencyAggregator
+    end
+    
+    box LightBlue App Process (JNI & UI)
+    participant Receiver as NativeInput<br>EventReceiver
+    participant UI as ViewRootImpl<br>(UI Thread)
+    end
+    
+    box LightGreen App Process (Render)
+    participant HWUI as HWUI /<br>RenderThread
+    end
+    
+    participant SF as SurfaceFlinger
+    participant StatsD as StatsD 服务
+
+    %% --- 1. 事件分发与 ANR 倒计时 ---
+    rect rgb(240, 240, 240)
+    Note over Disp, Receiver: 1. 事件分发与 ANR 防线
+    Disp ->> Disp: 开启 5s ANR 倒计时
+    Disp ->> Receiver: Socket write (MotionEvent)
+    Receiver ->> UI: JNI call: dispatchInputEvent()
+    UI ->> UI: 遍历 View 树 (onTouchEvent等)
+    UI -->> Receiver: JNI call: finishInputEvent(handled)
+    Receiver ->> Disp: Socket write (Type::FINISHED)
+    Disp ->> Disp: handleReceiveCallback()
+    Note right of Disp: 调用 finishDispatchCycleLocked()<br>撤销 5s ANR 倒计时
+    end
+
+    %% --- 2. 渲染流水线与送显 (Present) ---
+    rect rgb(240, 240, 240)
+    Note over UI, SF: 2. 渲染流水线与送显 (Present)
+    UI ->> HWUI: Choreographer::doFrame() 提交渲染树
+    HWUI ->> HWUI: GPU 光栅化绘制 (GpuCompletedTime)
+    HWUI ->> SF: 提交 Graphic Buffer (queueBuffer)
+    SF -->> HWUI: Vsync 通知物理屏幕已送显 (PresentTime)
+    end
+
+    %% --- 3. Timeline 延迟信号回传 ---
+    rect rgb(240, 240, 240)
+    Note over Disp, HWUI: 3. Timeline 延迟信号回传
+    HWUI ->> Receiver: InputFrameMetricsObserver::notify()
+    Note right of Receiver: 提取 inputEventId,<br>gpuCompletedTime, presentTime
+    Receiver ->> Receiver: enqueueTimeline()
+    Receiver ->> Disp: Socket write (Type::TIMELINE)
+    Disp ->> Disp: handleReceiveCallback()
+    Disp ->> Tracker: trackGraphicsLatency()
+    Note right of Tracker: 保存 PresentTime，完善当前事件的 Timeline
+    end
+
+    %% --- 4. 结算与埋点上报 (由下一个事件驱动) ---
+    rect rgb(240, 240, 240)
+    Note over Disp, StatsD: 4. 结算与埋点上报 (由下一个新事件驱动)
+    Disp ->> Tracker: 收到下一个新事件: notifyMotion() / notifyKey() -> trackListener()
+    Tracker ->> Tracker: reportAndPruneMatureRecords()
+    Note right of Tracker: 检查老事件的 Timeline 是否成熟(已收集齐全或超时)
+    Tracker ->> Aggregator: processTimeline()
+    Aggregator ->> Aggregator: processStatistics()<br>计算并记录 7 段切片耗时
+    Aggregator ->> Aggregator: processSlowEvent()<br>检查端到端延迟是否超标
+    opt 超过 sSlowEventThreshold 且满足汇报间隔
+        Aggregator ->> StatsD: stats_write(SLOW_INPUT_EVENT_REPORTED)
+    end
+    end

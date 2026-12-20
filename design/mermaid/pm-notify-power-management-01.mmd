@@ -1,0 +1,55 @@
+flowchart LR
+  subgraph EXT["外部电源请求"]
+    VEH["车辆电源策略 / 电源键"]
+    LOGIND["systemd-logind / systemctl suspend"]
+    VEH --> LOGIND
+  end
+
+  subgraph SD["systemd 电源事务"]
+    TARGETS["sleep-bounds → sleep-apps<br/>→ sleep-drivers → sleep.target"]
+    UNIT["sleep-notify@NAME.service<br/>Type=oneshot"]
+    ROLLBACK["trigger-resume / failure-resume"]
+    LOGIND --> TARGETS
+    TARGETS --> UNIT
+    ROLLBACK -->|"停止 sleep-bounds"| TARGETS
+  end
+
+  subgraph TX["通知发起端"]
+    NOTIFY["pm-notify NAME<br/>pm-enter / pm-exit"]
+    PMSERVER["libpm-server"]
+    MODE["/sys/power/mem_sleep"]
+    NOTIFY --> PMSERVER
+    MODE -.->|"deep / s2idle"| PMSERVER
+  end
+
+  subgraph IPC["本地 IPC"]
+    TMPFILES["systemd-tmpfiles"]
+    DIR["/run/qcom_pm"]
+    SOCK["NAME.sock<br/>AF_UNIX SOCK_STREAM"]
+    TMPFILES -->|"创建目录"| DIR
+    DIR -.->|"pathname 所在目录"| SOCK
+  end
+
+  subgraph BIZ["长期运行的业务进程"]
+    REGISTER["pm_register(NAME, ops, ctxt)"]
+    MONITOR["libpm-client<br/>pm_monitor 线程"]
+    CALLBACK["pm_enter / pm_exit 回调"]
+    REGISTER --> MONITOR --> CALLBACK
+  end
+
+  subgraph DOWN["外部资源"]
+    KDRV["Linux 内核驱动"]
+    REMOTE["DSP / MCU / GVM 后端"]
+    HW["时钟、电源域和硬件"]
+    KDRV --> HW
+    REMOTE --> HW
+  end
+
+  UNIT -->|"ExecStart / ExecStopPost"| NOTIFY
+  PMSERVER <-->|"pm_event / success / failed"| SOCK
+  REGISTER -->|"bind / listen"| SOCK
+  SOCK --- MONITOR
+  CALLBACK --> KDRV
+  CALLBACK --> REMOTE
+  UNIT -->|"退出状态成为 dependency 结果"| TARGETS
+  TARGETS -->|"全部阶段通过"| KSUSP["systemd-sleep / Linux kernel suspend"]

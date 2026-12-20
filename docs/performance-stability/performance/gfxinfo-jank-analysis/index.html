@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>如何分析 dumpsys gfxinfo 卡顿数据 · 智能座舱工程知识库</title>
+<meta name="description" content="对照真实输出中的分位数、直方图与卡顿计数，解释中位帧耗时较低时卡顿占比仍可能很高的原因。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/performance/gfxinfo-jank-analysis/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details">
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/diagnostics/#kb-hub-children"
+       aria-label="查看故障诊断全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details">
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/monitoring/#kb-hub-children"
+       aria-label="查看运行监控全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/gfxinfo-jank-analysis/" aria-current="page">如何分析 dumpsys gfxinfo 卡顿数据</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/io-monitor/">Linux 块设备与 UFS 分区的 I/O 监控指标</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details">
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-样本数据">1. 样本数据</a>
+</li>
+<li>
+  <a href="#2-分位数percentile到底是什么">2. 分位数（Percentile）到底是什么</a>
+</li>
+<li>
+  <a href="#3-反直觉现象p5015ms-为什么还是-97-jank">3. 反直觉现象：P50=15ms 为什么还是 97% Jank</a>
+  <ul><li>
+  <a href="#31-渲染流水线的预算切分">3.1 渲染流水线的预算切分</a>
+</li>
+<li>
+  <a href="#32-janky-frames--frame-deadline-missed">3.2 Janky frames == Frame deadline missed</a>
+</li>
+<li>
+  <a href="#33-用接力赛直观理解">3.3 用「接力赛」直观理解</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-histogram-告诉你什么">4. HISTOGRAM 告诉你什么</a>
+</li>
+<li>
+  <a href="#5-归因字段怎么读">5. 归因字段怎么读</a>
+</li>
+<li>
+  <a href="#6-综合诊断结论">6. 综合诊断结论</a>
+</li>
+<li>
+  <a href="#7-下一步排查工具链">7. 下一步排查工具链</a>
+  <ul><li>
+  <a href="#71-量化合成器延迟">7.1 量化合成器延迟</a>
+</li>
+<li>
+  <a href="#72-可视化-overdraw-与-dirty-region">7.2 可视化 overdraw 与 dirty region</a>
+</li>
+<li>
+  <a href="#73-perfetto--systrace-抓帧级-trace">7.3 Perfetto / Systrace 抓帧级 trace</a>
+</li>
+<li>
+  <a href="#74-gpu-profiling可选">7.4 GPU profiling（可选）</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#8-速查表">8. 速查表</a>
+</li>
+<li>
+  <a href="#9-关键陷阱">9. 关键陷阱</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/performance/gfxinfo-jank-analysis/">如何分析 dumpsys gfxinfo 卡顿数据</a>
+      </nav>
+
+      <h1 id="如何分析-dumpsys-gfxinfo-卡顿数据" class="doc-title">如何分析 dumpsys gfxinfo 卡顿数据</h1>
+        <p class="doc-lead">对照真实输出中的分位数、直方图与卡顿计数，解释中位帧耗时较低时卡顿占比仍可能很高的原因。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">诊断方法</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-09-29</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p><code>adb shell dumpsys gfxinfo &lt;package&gt;</code> 是 Android 分析 UI 卡顿的第一手数据来源。它输出的统计看起来简单，但里面埋了不少反直觉的坑 —— 最典型的就是「P50=15ms 明明在 16.67ms 帧预算之内，为什么 Janky frames 却高达 97%」。本文用一个真实 Launcher 样本，把这些字段逐一拆开。</p>
+<h2 id="1-样本数据">1. 样本数据</h2>
+<p>以下是 <code>dumpsys gfxinfo com.company.cockpit.launcher</code> 的一段实测输出（节选）：</p>
+<pre><code>UID: 1000
+Package: com.company.cockpit.launcher
+Total frames rendered: 29205
+Janky frames: 28441 (97.38%)
+50th percentile: 15ms
+90th percentile: 16ms
+95th percentile: 17ms
+99th percentile: 18ms
+Number Missed Vsync: 2
+Number High input latency: 17
+Number Slow UI thread: 2
+Number Slow bitmap uploads: 0
+Number Slow issue draw commands: 28355
+Number Frame deadline missed: 28441
+HISTOGRAM: ... 14ms=9672 15ms=10787 16ms=3795 17ms=1125 18ms=560 ...
+</code></pre>
+<p>从表面看：</p>
+<ul>
+<li>总帧数 29205，卡顿帧 28441，<strong>卡顿率 97.38%</strong></li>
+<li>但分位数全部压在 15-18ms 之间，看起来「没有长帧」</li>
+<li>唯一异常的归因是 <code>Slow issue draw commands: 28355</code>（与 Janky frames 几乎 1:1 对应）</li>
+</ul>
+<h2 id="2-分位数percentile到底是什么">2. 分位数（Percentile）到底是什么</h2>
+<p><code>50th / 90th / 95th / 99th percentile</code> 是对<strong>每帧耗时分布</strong>的分位统计，而不是平均值：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>分位数</th>
+<th>含义</th>
+<th>本例取值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P50</td>
+<td>50% 的帧耗时 ≤ 该值（中位数）</td>
+<td>15ms</td>
+</tr>
+<tr>
+<td>P90</td>
+<td>90% 的帧耗时 ≤ 该值，只有 10% 的帧更差</td>
+<td>16ms</td>
+</tr>
+<tr>
+<td>P95</td>
+<td>95% 的帧耗时 ≤ 该值，只有 5% 的帧更差</td>
+<td>17ms</td>
+</tr>
+<tr>
+<td>P99</td>
+<td>99% 的帧耗时 ≤ 该值，只有 1% 的帧更差</td>
+<td>18ms</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么用分位数而不是平均值？</strong></p>
+<p>平均值会被极少数的离群帧严重拉偏 —— 只要有一两帧 650ms 的冻屏，平均数就失去参考意义。分位数能更真实地反映「绝大多数用户实际感受到的体验」，同时 P99/P99.9 又能单独暴露长尾问题。</p>
+<p>记住这个阅读顺序：</p>
+<ul>
+<li><strong>P50 → 典型帧耗时</strong></li>
+<li><strong>P90/P95 → 日常最差体验</strong></li>
+<li><strong>P99 → 长尾 / 冻屏风险</strong></li>
+</ul>
+<h2 id="3-反直觉现象p5015ms-为什么还是-97-jank">3. 反直觉现象：P50=15ms 为什么还是 97% Jank</h2>
+<p>60Hz 屏的 vsync 周期是 16.67ms，P50=15ms 听起来「刚好卡在预算内」，怎么会 97% 都被判为 jank？</p>
+<p>根本原因在于 <strong>Android 的 jank 判定规则不是「帧总耗时 &gt; 16.67ms」，而是「是否错过了 deadline」</strong>。</p>
+<h3 id="31-渲染流水线的预算切分">3.1 渲染流水线的预算切分</h3>
+<p>一个 vsync 周期里，<strong>不是整个 16.67ms 都给 App 渲染</strong>。它要在整条流水线上分摊：</p>
+<pre><code>App UI 线程  →  RenderThread  →  SurfaceFlinger 合成  →  扫描输出显示
+     (a)             (b)                 (c)                (d)
+</code></pre>
+<p>SurfaceFlinger 必须在下一个 vsync 到来之前拿到合成好的 buffer，所以留给 App 侧（a+b）的<strong>实际预算通常只有 ~11-13ms</strong>，剩下 3-5ms 必须留给合成器和扫描输出。</p>
+<h3 id="32-janky-frames--frame-deadline-missed">3.2 Janky frames == Frame deadline missed</h3>
+<p>样本里这两个字段的值完全相等（都是 28441）：</p>
+<pre><code>Janky frames: 28441 (97.38%)
+Number Frame deadline missed: 28441
+</code></pre>
+<p>这不是巧合 —— <code>Janky frames</code> 在 gfxinfo 里的定义就是「错过了预期 present 时间的帧」。错过 deadline ≠ 总耗时 &gt; 一个完整 vsync，只要 App 侧那一棒跑超了分配给它的那部分预算，就算没满 16.67ms 也会被判 jank。</p>
+<h3 id="33-用接力赛直观理解">3.3 用「接力赛」直观理解</h3>
+<p>把一帧渲染想象成 4 x 4ms 的接力：</p>
+<ul>
+<li>你第一棒（UI+RenderThread）跑了 15ms</li>
+<li>合成器需要你在 ~11ms 内交棒</li>
+<li>虽然你总耗时还没满 16.67ms，但<strong>下一棒已经被迫迟到</strong></li>
+<li>这一帧就会被标记成 jank</li>
+</ul>
+<p>这就是本例 97% 卡顿帧的真相：<strong>不是偶发长帧，而是持续超预算</strong>。</p>
+<h2 id="4-histogram-告诉你什么">4. HISTOGRAM 告诉你什么</h2>
+<p>HISTOGRAM 列出每个毫秒桶里有多少帧，信息密度比分位数更大：</p>
+<pre><code>... 12ms=368 13ms=2627 14ms=9672 15ms=10787 16ms=3795 17ms=1125 18ms=560 ...
+</code></pre>
+<p>本例 <strong>14-16ms 三个桶合计约 24254 帧（~83%）</strong>，典型的「vsync 边缘对齐」形态：</p>
+<ul>
+<li>系统在等 vsync 信号释放下一帧，大量帧会「对齐」到 vsync 周期边缘</li>
+<li>长尾极短（P99=18ms），没有灾难性长帧</li>
+<li>同时 HISTOGRAM 末尾还有 <code>650ms=1</code> 级别的离群点 —— 这是真正需要单独追查的冻屏</li>
+</ul>
+<p><strong>看 HISTOGRAM 的三个切入点：</strong></p>
+<ol>
+<li><strong>主峰位置</strong>：落在 8-10ms 说明管线健康，落在 14-16ms 是边缘踩线，落在 &gt;16ms 是直接掉帧</li>
+<li><strong>长尾分布</strong>：关注 &gt;32ms 的桶，这是用户会主观感知到「一顿」的帧</li>
+<li><strong>离群点</strong>：&gt;100ms 的单帧都要单独排查，往往对应 ANR、GC、磁盘同步等阻塞事件</li>
+</ol>
+<h2 id="5-归因字段怎么读">5. 归因字段怎么读</h2>
+<p>gfxinfo 会把 jank 进一步拆成几个 Number 字段，<strong>这些字段不互斥，一帧可以命中多个桶</strong>，但通过对比可以快速定位瓶颈环节：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>触发条件</th>
+<th>常见根因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Number Missed Vsync</code></td>
+<td>UI 线程没赶上 vsync 触发点</td>
+<td>主线程阻塞、消息泵堆积</td>
+</tr>
+<tr>
+<td><code>Number High input latency</code></td>
+<td>输入事件从到达到被处理的延迟过大</td>
+<td>输入分发链路慢、焦点窗口切换开销</td>
+</tr>
+<tr>
+<td><code>Number Slow UI thread</code></td>
+<td>UI 线程本身 <code>doFrame</code> 太慢</td>
+<td>复杂布局 measure/layout、过度绘制</td>
+</tr>
+<tr>
+<td><code>Number Slow bitmap uploads</code></td>
+<td>位图上传 GPU 纹理太慢</td>
+<td>大图、频繁纹理重建、texture cache 抖动</td>
+</tr>
+<tr>
+<td><code>Number Slow issue draw commands</code></td>
+<td>RenderThread 下发 GPU 命令太慢</td>
+<td>display list 过大、overdraw、复杂 shader</td>
+</tr>
+<tr>
+<td><code>Number Frame deadline missed</code></td>
+<td>总 deadline 未达成（几乎等同于 Janky frames）</td>
+<td>上面任何一个子项累加的结果</td>
+</tr>
+</tbody>
+</table></div>
+<p>本例中 <code>Slow issue draw commands = 28355</code>，和 Janky frames 28441 几乎 1:1，说明瓶颈<strong>集中在 RenderThread 的 GPU 命令下发阶段</strong>。UI 线程本身（Slow UI thread = 2）和位图上传（Slow bitmap uploads = 0）都是健康的，问题不在 measure/layout，也不在纹理管理。</p>
+<h2 id="6-综合诊断结论">6. 综合诊断结论</h2>
+<p>把上面所有观察串起来：</p>
+<ul>
+<li><strong>不是偶发掉帧</strong>：P99=18ms，长尾极短，没有剧烈抖动</li>
+<li><strong>而是系统性踩线</strong>：P50=15ms 持续逼近预算上限，97% 的帧都错过 deadline</li>
+<li><strong>归因明确</strong>：<code>Slow issue draw commands</code> 独占绝大多数 jank（28355/28441 ≈ 99.7%）</li>
+</ul>
+<p>一句话描述：<strong>Launcher 的每一帧 RenderThread 在 GPU 命令下发阶段都跑超了分配给 App 的那段预算，虽然没满一个完整 vsync，但挤压了合成器的时间窗口，触发系统性 jank</strong>。</p>
+<h2 id="7-下一步排查工具链">7. 下一步排查工具链</h2>
+<p>gfxinfo 只能告诉你「哪一棒有问题」，不能告诉你「哪一行代码有问题」。进一步定位需要配合其他工具：</p>
+<h3 id="71-量化合成器延迟">7.1 量化合成器延迟</h3>
+<pre><code class="language-bash">adb shell dumpsys SurfaceFlinger --latency &lt;window_name&gt;
+</code></pre>
+<p>输出 128 帧的 <code>desiredPresentTime / actualPresentTime / frameReadyTime</code>，可以精确看到每一棒在流水线上的实际耗时，印证 gfxinfo 的归因。</p>
+<h3 id="72-可视化-overdraw-与-dirty-region">7.2 可视化 overdraw 与 dirty region</h3>
+<pre><code class="language-bash">adb shell setprop debug.hwui.overdraw show
+adb shell setprop debug.hwui.show_dirty_regions true
+</code></pre>
+<p>开启后屏幕会用颜色叠加显示过度绘制（overdraw）和脏区范围。如果 Slow issue draw commands 高，绝大多数情况是 overdraw 超过 3x 或无效重绘全屏。</p>
+<h3 id="73-perfetto--systrace-抓帧级-trace">7.3 Perfetto / Systrace 抓帧级 trace</h3>
+<pre><code class="language-bash">adb shell perfetto -o /data/misc/perfetto-traces/trace -t 10s \
+    -b 32mb sched freq gfx view wm am input
+</code></pre>
+<p>抓一段 10 秒的 trace，导入 ui.perfetto.dev，在 RenderThread 的 <code>DrawFrame</code> slice 里逐帧展开 GPU 命令，找到耗时最长的那个 <code>issueDraw</code> 调用点。这是从 gfxinfo 的「统计归因」走到「代码级根因」的最关键一步。</p>
+<h3 id="74-gpu-profiling可选">7.4 GPU profiling（可选）</h3>
+<pre><code class="language-bash">adb shell setprop debug.hwui.profile true
+</code></pre>
+<p>会在屏幕底部绘制每帧的 GPU 耗时条形图，绿色是 measure/layout、蓝色是 draw、红色是 GPU execute。可用于现场快速判断瓶颈在 CPU 端还是 GPU 端。</p>
+<h2 id="8-速查表">8. 速查表</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>最可能的根因</th>
+<th>下一步工具</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P50 &lt; 10ms, Jank &lt; 5%</td>
+<td>健康</td>
+<td>—</td>
+</tr>
+<tr>
+<td>P50=14-16ms, Jank &gt; 80%</td>
+<td>系统性踩线，Slow issue draw 归因主导</td>
+<td>overdraw 检查 + Perfetto</td>
+</tr>
+<tr>
+<td>P50 正常但 P99 &gt; 100ms</td>
+<td>长尾冻屏（GC / IO / ANR）</td>
+<td>Systrace 看主线程阻塞</td>
+</tr>
+<tr>
+<td>Slow UI thread 占多数</td>
+<td>measure/layout 过重或主线程 IO</td>
+<td>TraceView / Perfetto CPU</td>
+</tr>
+<tr>
+<td>Missed Vsync 占多数</td>
+<td>Choreographer 消息堆积</td>
+<td>主线程消息泵 trace</td>
+</tr>
+<tr>
+<td>Slow bitmap uploads 占多数</td>
+<td>大图 / 纹理抖动</td>
+<td>HWUI texture cache dump</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="9-关键陷阱">9. 关键陷阱</h2>
+<p>最后回到本文开头那个问题 —— <strong>分位数看起来健康时，绝对不能直接下结论说「流畅」</strong>。一定要同时看：</p>
+<ol>
+<li><code>Janky frames</code> 百分比（最终结论指标）</li>
+<li><code>Number Frame deadline missed</code> 与 Janky frames 的一致性（确认 jank 定义）</li>
+<li>具体的 <code>Number Slow *</code> 归因字段（定位瓶颈环节）</li>
+<li><code>HISTOGRAM</code> 的主峰位置（验证是否贴着 vsync 边缘）</li>
+</ol>
+<p>只看 P50/P90 会让你错过「<strong>看似流畅但持续卡顿</strong>」这类最隐蔽也最常见的性能病 —— 它不会在任何单帧上显得特别糟糕，但用户长时间使用会觉得「就是不跟手」。这类问题在车机 Launcher、桌面启动器、全局动画密集的 UI 上尤其常见。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

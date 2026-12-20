@@ -1,0 +1,38 @@
+sequenceDiagram
+    autonumber
+    participant ID as InputDispatcher<br/>(Native)
+    participant NIM as NativeInputManager<br/>(JNI)
+    participant IMS as InputManagerService<br/>(Java)
+    participant AIF as AccessibilityInputFilter<br/>(Java / InputFilter.H)
+    participant Chain as EventStreamTransformation<br/>(TouchExplorer / Magnification 等)
+    participant AMS as AccessibilityManagerService<br/>(Java)
+
+    rect rgb(240, 248, 255)
+    Note over ID, AIF: 1. Native 拦截与异步解耦入队
+    ID->>NIM: filterInputEvent(event, policyFlags)
+    NIM->>IMS: JNI: filterInputEvent(event, policyFlags)
+    IMS->>AIF: oneway filterInputEvent() -> 投递 MSG_INPUT_EVENT
+    IMS-->>NIM: 立即返回 false
+    NIM-->>ID: 返回 false (InputDispatcher 放弃本次常规分发)
+    end
+
+    rect rgb(245, 255, 245)
+    Note over AIF, Chain: 2. Handler 异步准入检查与责任链分发
+    AIF->>AIF: handleMessage(MSG_INPUT_EVENT) -> onInputEvent()
+    AIF->>AIF: 多设备互斥校验 & onInputEventInternal()
+    AIF->>Chain: handleMotionEvent() / processKeyEvent()
+    end
+
+    rect rgb(255, 250, 240)
+    Note over ID, AMS: 3 & 4. 责任链处理决策分支
+    alt 路径 A：命中无障碍手势 / 被拦截监听消费 (Swallow)
+        Chain->>AMS: onGesture() / notifyKeyEvent() / sendMotionEventToListeningServices()
+        AMS->>AMS: 跨进程通知对应的 AccessibilityService
+    else 路径 B：放行、坐标矩阵变换或动作转化后注回系统 (Pass-through / Transform)
+        Chain->>AIF: 末端节点回调 AccessibilityInputFilter.onMotionEvent/onKeyEvent
+        AIF->>IMS: super.sendInputEvent() -> InputFilterHost.sendInputEvent()
+        IMS->>NIM: injectInputEvent(event, ..., policyFlags | FLAG_FILTERED)
+        NIM->>ID: JNI 重新注入 InputDispatcher
+        Note right of ID: 携带 FLAG_FILTERED 跳过二次过滤，<br/>正常派发至前台 App Window
+    end
+    end

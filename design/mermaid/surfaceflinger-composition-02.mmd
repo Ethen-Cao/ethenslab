@@ -1,0 +1,51 @@
+graph TD
+    %% 外部输入
+    subgraph Inputs [输入信号]
+        HWC_Vsync[HWC VSYNC 信号]
+        Touch[Input 触摸事件]
+        Layers[Layer 更新频率]
+        Power[电源/热状态]
+    end
+
+    %% Scheduler 核心
+    subgraph Scheduler_Core [Scheduler]
+        direction TB
+        
+        VsyncModulator[VsyncModulator<br/>相位控制]
+        LayerHistory[LayerHistory<br/>FPS检测]
+        Policy[RefreshRate Policy<br/>策略决策]
+        
+        subgraph Timers [状态机定时器]
+            IdleTimer[Idle Timer]
+            TouchTimer[Touch Timer]
+        end
+        
+        Pacesetter[Pacesetter Logic<br/>多屏领跑机制]
+    end
+
+    %% 输出分发
+    subgraph EventThreads [VSYNC 分发]
+        AppET[EventThread App<br/>Cycle::Render]
+        SfET[EventThread SF<br/>Cycle::LastComposite]
+    end
+
+    %% 最终输出
+    subgraph Outputs [输出动作]
+        Choreographer[App Choreographer]
+        SF_Main[SF Main Thread]
+        HWC_Config[HWC Config/Mode<br/>切帧率]
+    end
+
+    %% 连线
+    HWC_Vsync --> Scheduler_Core
+    Touch --> TouchTimer
+    Layers --> LayerHistory
+    
+    Scheduler_Core --> AppET
+    Scheduler_Core --> SfET
+    
+    AppET --> Choreographer
+    SfET --> SF_Main
+    
+    Policy --> HWC_Config
+

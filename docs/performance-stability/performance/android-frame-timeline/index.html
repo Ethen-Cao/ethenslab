@@ -1,0 +1,1212 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>用 Perfetto 追踪 Android 单帧渲染与显示 · 智能座舱工程知识库</title>
+<meta name="description" content="沿真实帧的时间线区分 CPU 提交、GPU 渲染、缓冲区流转和屏幕显示，帮助判断等待发生的位置。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/performance/android-frame-timeline/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details">
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/diagnostics/#kb-hub-children"
+       aria-label="查看故障诊断全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details">
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/monitoring/#kb-hub-children"
+       aria-label="查看运行监控全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/" aria-current="page">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/gfxinfo-jank-analysis/">如何分析 dumpsys gfxinfo 卡顿数据</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/io-monitor/">Linux 块设备与 UFS 分区的 I/O 监控指标</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details">
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-本文分析的真实帧">1. 本文分析的真实帧</a>
+</li>
+<li>
+  <a href="#2-先建立正确的心智模型">2. 先建立正确的心智模型</a>
+</li>
+<li>
+  <a href="#3-有哪些参与者">3. 有哪些参与者</a>
+  <ul><li>
+  <a href="#31-进程线程和硬件">3.1 进程、线程和硬件</a>
+</li>
+<li>
+  <a href="#32-hwc-是否一定是独立进程">3.2 HWC 是否一定是独立进程</a>
+</li>
+<li>
+  <a href="#33-bufferqueue-的生产者和消费者">3.3 BufferQueue 的生产者和消费者</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-一帧从哪里开始">4. 一帧从哪里开始</a>
+</li>
+<li>
+  <a href="#5-目标帧的完整时序">5. 目标帧的完整时序</a>
+</li>
+<li>
+  <a href="#6-drawframes-20205096-逐步拆解">6. DrawFrames 20205096 逐步拆解</a>
+  <ul><li>
+  <a href="#61-一级步骤">6.1 一级步骤</a>
+</li>
+<li>
+  <a href="#62-query查询-surface-状态">6.2 query：查询 Surface 状态</a>
+</li>
+<li>
+  <a href="#63-syncframestate把-ui-状态同步给-renderthread">6.3 syncFrameState：把 UI 状态同步给 RenderThread</a>
+</li>
+<li>
+  <a href="#64-dequeuebuffer为什么等待了-925-ms">6.4 dequeueBuffer：为什么等待了 9.25 ms</a>
+</li>
+<li>
+  <a href="#65-skia-onprepare-与-onexecute">6.5 Skia onPrepare 与 onExecute</a>
+</li>
+<li>
+  <a href="#66-queuesubmitcpu-把工作交给-gpu">6.6 QueueSubmit：CPU 把工作交给 GPU</a>
+</li>
+<li>
+  <a href="#67-drawing真正组织本帧内容">6.7 Drawing：真正组织本帧内容</a>
+</li>
+<li>
+  <a href="#68-常见-skia-gpu-操作名">6.8 常见 Skia GPU 操作名</a>
+</li>
+<li>
+  <a href="#69-flush-layers-与-flush-commands">6.9 flush layers 与 flush commands</a>
+</li>
+<li>
+  <a href="#610-最终-queuebuffer">6.10 最终 queueBuffer</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-buffer-离开-app-后发生什么">7. buffer 离开 App 后发生什么</a>
+</li>
+<li>
+  <a href="#8-哪些是-cpu哪些是-gpu">8. 哪些是 CPU，哪些是 GPU</a>
+  <ul><li>
+  <a href="#81-明确运行在-cpu-上的工作">8.1 明确运行在 CPU 上的工作</a>
+</li>
+<li>
+  <a href="#82-明确运行在-gpu-上的工作">8.2 明确运行在 GPU 上的工作</a>
+</li>
+<li>
+  <a href="#83-不属于-cpu-或-gpu-通用计算的部分">8.3 不属于 CPU 或 GPU 通用计算的部分</a>
+</li>
+<li>
+  <a href="#84-等待-gpu时-cpu-在做什么">8.4 “等待 GPU”时 CPU 在做什么</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#9-如何正确阅读-perfetto-中的耗时">9. 如何正确阅读 Perfetto 中的耗时</a>
+  <ul><li>
+  <a href="#91-墙钟时间不等于-cpu-时间">9.1 墙钟时间不等于 CPU 时间</a>
+</li>
+<li>
+  <a href="#92-父子-slice-不能相加">9.2 父子 slice 不能相加</a>
+</li>
+<li>
+  <a href="#93-cpu-提交时间不等于-gpu-执行时间">9.3 CPU 提交时间不等于 GPU 执行时间</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#10-这一帧应该怎样继续定位">10. 这一帧应该怎样继续定位</a>
+</li>
+<li>
+  <a href="#11-本例最终结论">11. 本例最终结论</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+      </nav>
+
+      <h1 id="用-perfetto-追踪-android-单帧渲染与显示" class="doc-title">用 Perfetto 追踪 Android 单帧渲染与显示</h1>
+        <p class="doc-lead">沿真实帧的时间线区分 CPU 提交、GPU 渲染、缓冲区流转和屏幕显示，帮助判断等待发生的位置。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">诊断方法</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-07-17</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>本文用一条真实的 Perfetto Trace，解释 Android 应用的一帧是怎样从 <code>DrawFrames</code> 变成屏幕上的像素的。文章面向刚接触 Android 图形系统的读者，重点回答以下问题：</p>
+<ul>
+<li><code>DrawFrames</code> 里的方法分别在做什么？</li>
+<li>哪些代码运行在 CPU 上，哪些工作交给 GPU？</li>
+<li>App、SurfaceFlinger、HWC 和显示硬件之间是什么关系？</li>
+<li>为什么一个 11.115 ms 的 <code>DrawFrames</code>，真正占用 CPU 的时间只有约 1.842 ms？</li>
+<li>为什么 <code>dequeueBuffer</code> 很慢，却不一定代表 App 绘制很慢？</li>
+</ul>
+<h2 id="1-本文分析的真实帧">1. 本文分析的真实帧</h2>
+<p>数据来自 <code>20260717_094759_trace_1.perfetto</code> 中的：</p>
+<pre><code class="language-text">DrawFrames 20205096
+</code></pre>
+<p>目标帧的基本信息如下：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App 进程</td>
+<td><code>com.voyah.cockpit.vehiclesettings</code>，PID 4270</td>
+</tr>
+<tr>
+<td>执行线程</td>
+<td><code>RenderThread</code>，TID 11120</td>
+</tr>
+<tr>
+<td>Vsync ID</td>
+<td><code>20205096</code></td>
+</tr>
+<tr>
+<td>Frame Number</td>
+<td><code>3794</code></td>
+</tr>
+<tr>
+<td>绘制区域</td>
+<td><code>3190 × 1626</code></td>
+</tr>
+<tr>
+<td><code>DrawFrames</code> 墙钟耗时</td>
+<td><strong>11.115313 ms</strong></td>
+</tr>
+<tr>
+<td>CPU 实际运行时间</td>
+<td><strong>1.842084 ms</strong></td>
+</tr>
+<tr>
+<td>睡眠等待时间</td>
+<td><strong>9.164322 ms</strong></td>
+</tr>
+<tr>
+<td>Runnable 等待调度时间</td>
+<td><strong>0.108907 ms</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>先给出结论：</p>
+<blockquote>
+<p>这一帧的主要耗时不是 CPU 绘制，也不能直接归因于 GPU；RenderThread 有 9 ms 以上在等待 BufferQueue 释放一个可用 buffer。真正的 CPU 运行时间只有约 1.842 ms。</p>
+</blockquote>
+<h2 id="2-先建立正确的心智模型">2. 先建立正确的心智模型</h2>
+<p>初学者很容易把 Android 绘制理解成“App 调用 GPU，然后 GPU 把内容画到屏幕”。实际过程多了一条非常重要的缓冲区流水线：</p>
+<figure><img src="/ethenslab/performance-stability/performance/images/android-frame-timeline-m01.svg" alt="2. 先建立正确的心智模型" /><figcaption>图 1　2. 先建立正确的心智模型</figcaption></figure>
+<p>这里要记住三件事：</p>
+<ol>
+<li><strong>App 通常不直接画到屏幕</strong>。App 画入一个 <code>GraphicBuffer</code>，再把 buffer 交给 SurfaceFlinger。</li>
+<li><strong>CPU 提交 GPU 命令和 GPU 执行命令不是一回事</strong>。<code>QueueSubmit</code> 是 CPU 侧提交；命令提交后，GPU 可以异步执行。</li>
+<li><strong>屏幕显示不只涉及 GPU</strong>。SurfaceFlinger 和 HWC 可能让显示控制器直接扫描某些 Layer；只有需要 Client Composition 时，SurfaceFlinger 才使用 GPU 合成这些 Layer。</li>
+</ol>
+<h2 id="3-有哪些参与者">3. 有哪些参与者</h2>
+<h3 id="31-进程线程和硬件">3.1 进程、线程和硬件</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>参与者</th>
+<th>所在位置</th>
+<th>本帧中的职责</th>
+<th>主要运行位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>UI Thread</td>
+<td>App 进程</td>
+<td>响应 Vsync、执行动画和布局、更新 RenderNode/DisplayList</td>
+<td>CPU</td>
+</tr>
+<tr>
+<td>RenderThread</td>
+<td>App 进程</td>
+<td>同步渲染状态、取得 buffer、让 Skia 生成 GPU 命令、提交最终 buffer</td>
+<td>CPU</td>
+</tr>
+<tr>
+<td>BLASTBufferQueue / BufferQueue 客户端</td>
+<td>App 图形栈及相关库</td>
+<td>管理 App Surface 的 buffer 状态和 frame transaction</td>
+<td>CPU + 内核同步机制</td>
+</tr>
+<tr>
+<td><code>surfaceflinger</code></td>
+<td>SurfaceFlinger 系统进程</td>
+<td>收集所有 Layer、锁存 buffer、决定本轮合成和显示内容</td>
+<td>CPU；必要时调用 GPU</td>
+</tr>
+<tr>
+<td>Composer HAL / HWC</td>
+<td>实现依设备而异</td>
+<td>判断 Layer 走硬件平面还是 Client Composition，执行 present</td>
+<td>CPU 控制硬件</td>
+</tr>
+<tr>
+<td>GPU 驱动</td>
+<td>内核及用户态驱动</td>
+<td>接收 Vulkan/GL 命令、管理显存、同步和 fence</td>
+<td>CPU 驱动代码 + GPU</td>
+</tr>
+<tr>
+<td>GPU</td>
+<td>硬件</td>
+<td>执行 Skia/Vulkan 生成的顶点、片元、纹理等命令</td>
+<td>GPU</td>
+</tr>
+<tr>
+<td>Display Controller</td>
+<td>显示硬件</td>
+<td>按 HWC 配置读取 buffer，并按时序扫描到屏幕</td>
+<td>专用显示硬件，不是 GPU</td>
+</tr>
+<tr>
+<td>Panel</td>
+<td>屏幕硬件</td>
+<td>将扫描出的像素信号真正显示出来</td>
+<td>显示硬件</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>system_server</code> 中的 WindowManagerService、DisplayManagerService 负责窗口、Surface 和显示设备的生命周期管理，但正常情况下不会在每一帧的 App <code>DrawFrames</code> 热路径上执行全部工作。</p>
+<h3 id="32-hwc-是否一定是独立进程">3.2 HWC 是否一定是独立进程</h3>
+<p>不一定。HWC 是 Hardware Composer HAL 的概念和接口。根据 Android 版本及厂商实现，它可能通过 Binder 与独立的 Composer HAL 服务交互，也可能表现为 SurfaceFlinger 调用相关库。分析 Perfetto 时应以设备实际出现的进程和线程为准，不要把“HWC”机械地等同于某一个固定进程名。</p>
+<h3 id="33-bufferqueue-的生产者和消费者">3.3 BufferQueue 的生产者和消费者</h3>
+<p>对 App 的 Surface 来说，可以先用下面的简化模型理解：</p>
+<ul>
+<li><strong>生产者 Producer</strong>：App RenderThread，通过 <code>dequeueBuffer</code> 取得 buffer，绘制后通过 <code>queueBuffer</code> 交还。</li>
+<li><strong>消费者 Consumer</strong>：现代 Android 通常通过 BLASTBufferQueue 把新 buffer 组织成 SurfaceControl Transaction，最终由 SurfaceFlinger 锁存和显示。</li>
+</ul>
+<p>在现代 BLAST 架构下，回调和 buffer 获取可能发生在 App 侧 BLAST 代码中，因此看到 <code>BLAST Consumer</code> 不等于“这段代码一定运行在 SurfaceFlinger 进程”。判断执行位置必须同时查看 Perfetto 的进程和线程轨道。</p>
+<h2 id="4-一帧从哪里开始">4. 一帧从哪里开始</h2>
+<p>严格来说，<code>DrawFrames</code> 不是一帧的最早起点。它前面还有 Vsync 和 UI Thread 阶段：</p>
+<ol>
+<li>屏幕刷新节奏产生 Vsync。</li>
+<li>App 收到对应的 frame callback。</li>
+<li>UI Thread 执行动画、输入处理、布局和绘制遍历。</li>
+<li>UI Thread 更新 RenderNode 和 DisplayList，并把渲染任务交给 RenderThread。</li>
+<li>RenderThread 进入本文看到的 <code>DrawFrames 20205096</code>。</li>
+</ol>
+<p>本文 trace 中目标 slice 位于 RenderThread，所以 11.115313 ms <strong>不等于整帧从 Vsync 到上屏的总延迟</strong>，也不包含 SurfaceFlinger 后续合成和面板扫描的全部时间。</p>
+<h2 id="5-目标帧的完整时序">5. 目标帧的完整时序</h2>
+<p>下面的时序图同时展示了目标 <code>DrawFrames</code> 内部的真实耗时，以及 buffer 离开 App 以后通常还会发生的流程。</p>
+<figure><img src="/ethenslab/performance-stability/performance/images/android-frame-timeline-m02.svg" alt="5. 目标帧的完整时序" /><figcaption>图 2　5. 目标帧的完整时序</figcaption></figure>
+<p>图中 <code>HWC → SurfaceFlinger → BLAST</code> 的 release 路径是帮助初学者理解所有权归还的逻辑简图。实际设备上，release fence、Transaction 回调和 BufferQueue 状态更新可能通过 Binder、共享内存、内核 sync fence 及 App 侧 BLAST 回调共同完成。</p>
+<h2 id="6-drawframes-20205096-逐步拆解">6. <code>DrawFrames 20205096</code> 逐步拆解</h2>
+<h3 id="61-一级步骤">6.1 一级步骤</h3>
+<p>下表按真实执行顺序排列。总耗时是 Perfetto slice 的墙钟时间；自身耗时是扣除直接子 slice 后的时间。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th style="text-align:right">调用次数</th>
+<th style="text-align:right">总耗时</th>
+<th style="text-align:right">自身耗时</th>
+<th style="text-align:right">占 <code>DrawFrames</code></th>
+<th>在哪里做</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>query</code></td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">0.005053 ms</td>
+<td style="text-align:right">0.003803 ms</td>
+<td style="text-align:right">0.05%</td>
+<td>CPU</td>
+</tr>
+<tr>
+<td><code>syncFrameState</code></td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0.227083 ms</td>
+<td style="text-align:right">0.005103 ms</td>
+<td style="text-align:right">2.04%</td>
+<td>CPU</td>
+</tr>
+<tr>
+<td><code>dequeueBuffer - ...BLAST Consumer</code></td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0.000521 ms</td>
+<td style="text-align:right">0.000521 ms</td>
+<td style="text-align:right">&lt;0.01%</td>
+<td>CPU 打点</td>
+</tr>
+<tr>
+<td><code>dequeueBuffer</code></td>
+<td style="text-align:right">1</td>
+<td style="text-align:right"><strong>9.255677 ms</strong></td>
+<td style="text-align:right">0.005885 ms</td>
+<td style="text-align:right"><strong>83.27%</strong></td>
+<td>CPU 发起，随后睡眠等待</td>
+</tr>
+<tr>
+<td><code>Trace HWC release fence</code></td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0.006979 ms</td>
+<td style="text-align:right">0.006979 ms</td>
+<td style="text-align:right">0.06%</td>
+<td>CPU 记录 fence</td>
+</tr>
+<tr>
+<td><code>OpsTask::onPrepare</code></td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">0.001979 ms</td>
+<td style="text-align:right">0.001979 ms</td>
+<td style="text-align:right">0.02%</td>
+<td>CPU</td>
+</tr>
+<tr>
+<td><code>OpsTask::onExecute</code></td>
+<td style="text-align:right">3</td>
+<td style="text-align:right">0.076146 ms</td>
+<td style="text-align:right">0.076146 ms</td>
+<td style="text-align:right">0.69%</td>
+<td>CPU 生成/编码 GPU 命令</td>
+</tr>
+<tr>
+<td><code>QueueSubmit</code></td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0.223229 ms</td>
+<td style="text-align:right">0.223229 ms</td>
+<td style="text-align:right">2.01%</td>
+<td>CPU 调用 Vulkan 驱动</td>
+</tr>
+<tr>
+<td><code>Drawing 0,0–3190,1626</code></td>
+<td style="text-align:right">1</td>
+<td style="text-align:right"><strong>1.182708 ms</strong></td>
+<td style="text-align:right">0.306509 ms</td>
+<td style="text-align:right"><strong>10.64%</strong></td>
+<td>CPU 组织绘制并提交 GPU 工作</td>
+</tr>
+<tr>
+<td>未被子 slice 覆盖的间隙</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">0.135938 ms</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">1.22%</td>
+<td>CPU 代码、调度边界或未打点逻辑</td>
+</tr>
+</tbody>
+</table></div>
+<p>这些一级子项合计 10.979375 ms，再加上 0.135938 ms 未打点间隙，等于 <code>DrawFrames</code> 的 11.115313 ms。</p>
+<h3 id="62-query查询-surface-状态">6.2 <code>query</code>：查询 Surface 状态</h3>
+<p>三个一级 <code>query</code> 分别耗时：</p>
+<pre><code class="language-text">0.002448 ms
+0.001615 ms
+0.000990 ms
+</code></pre>
+<p>它们代表渲染管线向 Surface/NativeWindow 查询状态。因为 trace 名称没有记录 query opcode，不能仅凭 <code>query</code> 判断是在查询宽高、格式、变换还是其他属性。它们总共只有 0.005053 ms，不是性能问题。</p>
+<h3 id="63-syncframestate把-ui-状态同步给-renderthread">6.3 <code>syncFrameState</code>：把 UI 状态同步给 RenderThread</h3>
+<p><code>syncFrameState</code> 总耗时 <strong>0.227083 ms</strong>，其中：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>子方法</th>
+<th style="text-align:right">耗时</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>prepareTree</code></td>
+<td style="text-align:right">0.221980 ms</td>
+<td>遍历 RenderNode 树、同步属性、处理动画和 Layer 更新</td>
+</tr>
+<tr>
+<td><code>syncFrameState</code> 自身</td>
+<td style="text-align:right">0.005103 ms</td>
+<td>同步流程的其他控制逻辑</td>
+</tr>
+</tbody>
+</table></div>
+<p>Android HWUI 采用 UI Thread 与 RenderThread 分工：UI Thread 描述“画什么”，RenderThread 决定怎样把这些描述转换为实际 GPU 工作。<code>prepareTree</code> 就是两者状态交接的重要阶段。</p>
+<h3 id="64-dequeuebuffer为什么等待了-925-ms">6.4 <code>dequeueBuffer</code>：为什么等待了 9.25 ms</h3>
+<p>RenderThread 在画一帧之前，必须先取得一个可以写入的 GraphicBuffer。调用关系如下：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>调用层级</th>
+<th style="text-align:right">总耗时</th>
+<th style="text-align:right">自身耗时</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>dequeueBuffer</code></td>
+<td style="text-align:right"><strong>9.255677 ms</strong></td>
+<td style="text-align:right">0.005885 ms</td>
+<td>请求一个可写 buffer</td>
+</tr>
+<tr>
+<td>└ <code>waitForBufferRelease</code></td>
+<td style="text-align:right"><strong>9.247500 ms</strong></td>
+<td style="text-align:right"><strong>9.216458 ms</strong></td>
+<td>没有空闲 buffer，等待旧 buffer 被释放</td>
+</tr>
+<tr>
+<td>└ <code>releaseBufferCallback frame=3791</code></td>
+<td style="text-align:right">0.031042 ms</td>
+<td style="text-align:right">0.001407 ms</td>
+<td>收到旧 buffer 的释放回调</td>
+</tr>
+<tr>
+<td>└ <code>releaseBufferCallbackLocked</code></td>
+<td style="text-align:right">0.029635 ms</td>
+<td style="text-align:right">0.004374 ms</td>
+<td>持锁更新 BufferQueue 状态</td>
+</tr>
+<tr>
+<td>└ <code>releaseBuffer frame=3791</code></td>
+<td style="text-align:right">0.025261 ms</td>
+<td style="text-align:right">0.008386 ms</td>
+<td>释放 frame 3791 使用的 buffer</td>
+</tr>
+<tr>
+<td>├ <code>wait</code> ×2</td>
+<td style="text-align:right">0.003646 ms</td>
+<td style="text-align:right">0.003646 ms</td>
+<td>检查或等待同步 fence</td>
+</tr>
+<tr>
+<td>└ <code>releaseBuffer</code></td>
+<td style="text-align:right">0.013229 ms</td>
+<td style="text-align:right">0.012708 ms</td>
+<td>将 buffer 放回可用集合</td>
+</tr>
+<tr>
+<td>└ <code>addAndGetFrameTimestamps</code></td>
+<td style="text-align:right">0.001771 ms</td>
+<td style="text-align:right">0.001771 ms</td>
+<td>更新并查询帧时间戳</td>
+</tr>
+</tbody>
+</table></div>
+<p>这段时间不是在循环消耗 CPU。线程调度状态证明：RenderThread 在目标 <code>DrawFrames</code> 中有 <strong>9.164322 ms 处于可中断睡眠状态 <code>S</code></strong>。</p>
+<h4 id="buffer-为什么会不够用">Buffer 为什么会不够用</h4>
+<p>可以把 BufferQueue 想象成餐厅里的有限餐盘：</p>
+<figure><img src="/ethenslab/performance-stability/performance/images/android-frame-timeline-m03.svg" alt="Buffer 为什么会不够用" /><figcaption>图 3　Buffer 为什么会不够用</figcaption></figure>
+<p>如果已有 buffer 分别处在 GPU 渲染、SurfaceFlinger 持有、HWC 显示或等待 release fence 的状态，App 就没有空闲 buffer 可取，只能睡眠。常见原因包括：</p>
+<ul>
+<li>前序帧 GPU 执行时间过长；</li>
+<li>SurfaceFlinger 没有及时锁存或合成；</li>
+<li>HWC/显示控制器尚未释放正在扫描的 buffer；</li>
+<li>App 生产帧的速度短时间内超过显示消费速度；</li>
+<li>BufferQueue 可用 buffer 数量或最大 acquired 数量受限；</li>
+<li>release fence 较晚才 signal；</li>
+<li>SurfaceFlinger、Composer HAL 或相关线程发生调度延迟。</li>
+</ul>
+<p>本帧能够确定的是“等待 frame 3791 释放后才取得 buffer”。只分析 App 的 <code>DrawFrames</code> 子树，还不能唯一确定 frame 3791 为什么释放得晚；需要继续关联 SurfaceFlinger、HWC、GPU 和 fence 轨道。</p>
+<h3 id="65-skia-onprepare-与-onexecute">6.5 Skia <code>onPrepare</code> 与 <code>onExecute</code></h3>
+<p>HWUI 使用 Skia Ganesh GPU 后端。可以把它理解成两个阶段：</p>
+<ul>
+<li><code>OpsTask::onPrepare</code>：CPU 准备纹理、顶点数据、pipeline 和资源引用。</li>
+<li><code>OpsTask::onExecute</code>：CPU 把 Skia 的绘制操作编码成 Vulkan command buffer。</li>
+</ul>
+<p>这里的 <code>onExecute</code> 仍主要是 <strong>CPU 在生成 GPU 指令</strong>，不是 GPU 已经花同样长的时间完成了绘制。</p>
+<p>三个一级 <code>onExecute</code> 分别耗时 0.044531、0.018646 和 0.012969 ms，合计 0.076146 ms；三个一级 <code>onPrepare</code> 合计只有 0.001979 ms。</p>
+<h3 id="66-queuesubmitcpu-把工作交给-gpu">6.6 <code>QueueSubmit</code>：CPU 把工作交给 GPU</h3>
+<p>一级 <code>QueueSubmit</code> 耗时 <strong>0.223229 ms</strong>。它表示 CPU 进入 Vulkan/用户态驱动并提交 command buffer 的时间。</p>
+<figure><img src="/ethenslab/performance-stability/performance/images/android-frame-timeline-m04.svg" alt="6.6 QueueSubmit：CPU 把工作交给 GPU" /><figcaption>图 4　6.6 QueueSubmit：CPU 把工作交给 GPU</figcaption></figure>
+<p>因此不能把 0.223229 ms 当作 GPU 执行时间。GPU 可能在 <code>QueueSubmit</code> 返回后继续运行，并通过 fence 与 CPU、BufferQueue 和 SurfaceFlinger 同步。</p>
+<h3 id="67-drawing真正组织本帧内容">6.7 <code>Drawing</code>：真正组织本帧内容</h3>
+<p><code>Drawing 0.00 0.00 3190.00 1626.00</code> 总耗时 <strong>1.182708 ms</strong>，内部如下：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>子步骤</th>
+<th style="text-align:right">总耗时</th>
+<th style="text-align:right">自身耗时</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第一个 <code>drawLayer [AnimatorImageView]</code></td>
+<td style="text-align:right">0.187136 ms</td>
+<td style="text-align:right">0.064219 ms</td>
+<td>绘制第一个 51×51 动画图层</td>
+</tr>
+<tr>
+<td>├ <code>VectorDrawable repaint</code></td>
+<td style="text-align:right">0.082604 ms</td>
+<td style="text-align:right">0.082604 ms</td>
+<td>重新栅格化矢量图</td>
+</tr>
+<tr>
+<td>└ <code>Texture upload</code></td>
+<td style="text-align:right">0.040313 ms</td>
+<td style="text-align:right">0.040313 ms</td>
+<td>上传为 GPU 纹理</td>
+</tr>
+<tr>
+<td>第二个 <code>drawLayer [AnimatorImageView]</code></td>
+<td style="text-align:right">0.070416 ms</td>
+<td style="text-align:right">0.021562 ms</td>
+<td>绘制第二个 51×51 动画图层</td>
+</tr>
+<tr>
+<td>├ <code>VectorDrawable repaint</code></td>
+<td style="text-align:right">0.040625 ms</td>
+<td style="text-align:right">0.040625 ms</td>
+<td>重新生成矢量图内容</td>
+</tr>
+<tr>
+<td>└ <code>Texture upload</code></td>
+<td style="text-align:right">0.008229 ms</td>
+<td style="text-align:right">0.008229 ms</td>
+<td>上传纹理</td>
+</tr>
+<tr>
+<td><code>drawLayer [LottieAnimationView]</code></td>
+<td style="text-align:right">0.042240 ms</td>
+<td style="text-align:right">0.042240 ms</td>
+<td>绘制 42×42 Lottie 图层</td>
+</tr>
+<tr>
+<td><code>flush layers</code></td>
+<td style="text-align:right">0.231146 ms</td>
+<td style="text-align:right">0.085468 ms</td>
+<td>刷新离屏 Layer 的 GPU 操作</td>
+</tr>
+<tr>
+<td><code>alpha caused saveLayer</code></td>
+<td style="text-align:right">0.000729 ms</td>
+<td style="text-align:right">0.000729 ms</td>
+<td>因整体透明度创建临时离屏 Layer</td>
+</tr>
+<tr>
+<td><code>flush commands</code></td>
+<td style="text-align:right">0.192865 ms</td>
+<td style="text-align:right">0.001354 ms</td>
+<td>完成最终一批 Vulkan 命令</td>
+</tr>
+<tr>
+<td><code>frameTimelineInfo</code></td>
+<td style="text-align:right">0.004480 ms</td>
+<td style="text-align:right">0.001251 ms</td>
+<td>给 frame 3794 设置 Vsync ID 20205096</td>
+</tr>
+<tr>
+<td><code>setSurfaceDamage</code></td>
+<td style="text-align:right">0.001197 ms</td>
+<td style="text-align:right">0.001197 ms</td>
+<td>告诉消费者本帧哪些区域发生变化</td>
+</tr>
+<tr>
+<td><code>queueBuffer</code></td>
+<td style="text-align:right">0.137188 ms</td>
+<td style="text-align:right">0.021095 ms</td>
+<td>把完成的 buffer 交给 BLAST/BufferQueue</td>
+</tr>
+<tr>
+<td><code>reportMetricsWithPresentTime</code></td>
+<td style="text-align:right">0.003802 ms</td>
+<td style="text-align:right">0.002917 ms</td>
+<td>更新帧展示时间与渲染指标</td>
+</tr>
+<tr>
+<td><code>dumpingMemoryStatistics</code></td>
+<td style="text-align:right">0.005000 ms</td>
+<td style="text-align:right">0.005000 ms</td>
+<td>执行渲染内存统计相关逻辑</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Drawing</code> 自身未由更深子 slice 覆盖的部分为 0.306509 ms，包括遍历、状态切换和其他未单独打点的渲染逻辑。</p>
+<h3 id="68-常见-skia-gpu-操作名">6.8 常见 Skia GPU 操作名</h3>
+<p>本帧中可以看到以下 Skia Ganesh 操作：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>操作名</th>
+<th style="text-align:right">次数</th>
+<th style="text-align:right">slice 合计时间</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FillRectOp</code></td>
+<td style="text-align:right">10</td>
+<td style="text-align:right">0.046875 ms</td>
+<td>填充普通矩形</td>
+</tr>
+<tr>
+<td><code>TextureOp</code></td>
+<td style="text-align:right">10</td>
+<td style="text-align:right">0.041717 ms</td>
+<td>绘制或采样纹理</td>
+</tr>
+<tr>
+<td><code>CircularRRectOp</code></td>
+<td style="text-align:right">6</td>
+<td style="text-align:right">0.032916 ms</td>
+<td>绘制圆形或圆角矩形</td>
+</tr>
+<tr>
+<td><code>AtlasTextOp</code></td>
+<td style="text-align:right">8</td>
+<td style="text-align:right">0.027500 ms</td>
+<td>从字形 atlas 绘制文字</td>
+</tr>
+<tr>
+<td><code>PathStencilCoverOp</code></td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">0.017604 ms</td>
+<td>使用 stencil-and-cover 绘制路径</td>
+</tr>
+<tr>
+<td><code>FillRRectOp</code></td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">0.013282 ms</td>
+<td>填充圆角矩形</td>
+</tr>
+<tr>
+<td><code>DrawAtlasPathOp</code></td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">0.008542 ms</td>
+<td>使用 atlas 中缓存的数据绘制路径</td>
+</tr>
+</tbody>
+</table></div>
+<p>这些 slice 表示 CPU 侧准备或编码对应 GPU 操作的范围，不应直接解释成 GPU 硬件执行耗时。</p>
+<h3 id="69-flush-layers-与-flush-commands">6.9 <code>flush layers</code> 与 <code>flush commands</code></h3>
+<p><code>flush layers</code> 总耗时 0.231146 ms，主要包含：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>内部操作</th>
+<th style="text-align:right">次数</th>
+<th style="text-align:right">合计耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OpsTask::onPrepare</code></td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">0.025990 ms</td>
+</tr>
+<tr>
+<td><code>OpsTask::onExecute</code></td>
+<td style="text-align:right">4</td>
+<td style="text-align:right">0.106667 ms</td>
+</tr>
+<tr>
+<td><code>QueueSubmit</code></td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">0.013021 ms</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>flush commands</code> 总耗时 0.192865 ms，其中 <code>Vulkan finish frame</code> 为 0.191511 ms：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>内部操作</th>
+<th style="text-align:right">耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OpsTask::onPrepare</code></td>
+<td style="text-align:right">0.037448 ms</td>
+</tr>
+<tr>
+<td><code>OpsTask::onExecute</code></td>
+<td style="text-align:right">0.098698 ms</td>
+</tr>
+<tr>
+<td><code>QueueSubmit</code></td>
+<td style="text-align:right">0.011146 ms</td>
+</tr>
+<tr>
+<td>其他控制和未单独打点逻辑</td>
+<td style="text-align:right">0.044219 ms</td>
+</tr>
+</tbody>
+</table></div>
+<p>这说明最终命令刷新本身很轻，不是 11 ms 的主要来源。</p>
+<h3 id="610-最终-queuebuffer">6.10 最终 <code>queueBuffer</code></h3>
+<p>绘制完成后，App 必须把 buffer 交出去：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>调用</th>
+<th style="text-align:right">耗时</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>外层 <code>queueBuffer</code></td>
+<td style="text-align:right">0.137188 ms</td>
+<td>App/NativeWindow 提交 buffer</td>
+</tr>
+<tr>
+<td><code>applyGrallocMetadataLocked</code></td>
+<td style="text-align:right">0.009896 ms</td>
+<td>写入 gralloc metadata，如色彩空间等</td>
+</tr>
+<tr>
+<td>内层 <code>queueBuffer</code></td>
+<td style="text-align:right">0.100416 ms</td>
+<td>更新 BufferQueue/BLAST 状态</td>
+</tr>
+<tr>
+<td>├ <code>addAndGetFrameTimestamps</code></td>
+<td style="text-align:right">0.018854 ms</td>
+<td>更新并读取 frame timestamp</td>
+</tr>
+<tr>
+<td>└ <code>onFrameAvailable</code></td>
+<td style="text-align:right">0.072187 ms</td>
+<td>通知 BLAST 有新帧到达</td>
+</tr>
+<tr>
+<td>├ <code>acquireBuffer</code></td>
+<td style="text-align:right">0.003489 ms</td>
+<td>获取新到达的 buffer</td>
+</tr>
+<tr>
+<td>└ <code>acquireNextBufferLocked frame=3794</code></td>
+<td style="text-align:right">0.064739 ms</td>
+<td>选取 frame 3794</td>
+</tr>
+<tr>
+<td><code>Trace GPU completion fence</code></td>
+<td style="text-align:right">0.005781 ms</td>
+<td>记录 GPU completion fence</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>frameTimelineInfo</code> 把 <code>frameNumber=3794</code> 和 <code>vsyncId=20205096</code> 关联起来。这个 Vsync ID 是跨 App、SurfaceFlinger 和 FrameTimeline 分析同一帧的重要钥匙。</p>
+<h2 id="7-buffer-离开-app-后发生什么">7. buffer 离开 App 后发生什么</h2>
+<p>App 的 <code>DrawFrames</code> 在 <code>queueBuffer</code> 后接近结束，但一帧还没有真正显示：</p>
+<ol>
+<li>BLASTBufferQueue 将新 buffer 和 SurfaceControl 状态组织成 Transaction。</li>
+<li>Transaction 异步发送给 SurfaceFlinger。</li>
+<li>SurfaceFlinger 在合适的 Vsync 周期锁存新 buffer。</li>
+<li>SurfaceFlinger 收集屏幕上所有可见 Layer。</li>
+<li>HWC <code>validate</code> 判断每个 Layer 的合成方式：
+<ul>
+<li>Device Composition：显示硬件平面直接处理；</li>
+<li>Client Composition：SurfaceFlinger 通过 RenderEngine/GPU 合成；</li>
+<li>设备还可能支持 Cursor、Solid Color 等其他类型。</li>
+</ul>
+</li>
+<li>SurfaceFlinger/HWC 调用 <code>present</code>。</li>
+<li>Display Controller 按扫描时序读取最终 buffer。</li>
+<li>面板显示像素。</li>
+<li>旧 buffer 不再被显示硬件使用后，release fence signal，buffer 才能重新回到 App。</li>
+</ol>
+<p>这也解释了本例为什么会出现循环依赖感：当前帧 3794 想开始绘制，却必须先等前面的 frame 3791 释放其 buffer。</p>
+<h2 id="8-哪些是-cpu哪些是-gpu">8. 哪些是 CPU，哪些是 GPU</h2>
+<h3 id="81-明确运行在-cpu-上的工作">8.1 明确运行在 CPU 上的工作</h3>
+<ul>
+<li>UI Thread 的动画、布局和 DisplayList 构建；</li>
+<li>RenderThread 的 <code>syncFrameState</code>、<code>prepareTree</code>；</li>
+<li><code>dequeueBuffer</code> 和 <code>queueBuffer</code> 的控制逻辑；</li>
+<li>Skia <code>onPrepare</code>、<code>onExecute</code> 的大部分命令构建工作；</li>
+<li>Vulkan API 和用户态驱动的命令提交部分；</li>
+<li>SurfaceFlinger 的 Layer 遍历、锁存和合成策略选择；</li>
+<li>HWC HAL 的策略和硬件配置代码；</li>
+<li>Binder、BufferQueue 状态管理以及 fence 管理代码。</li>
+</ul>
+<h3 id="82-明确运行在-gpu-上的工作">8.2 明确运行在 GPU 上的工作</h3>
+<ul>
+<li>执行 Vulkan/GL command buffer；</li>
+<li>纹理采样与缩放；</li>
+<li>路径、矩形、圆角和文字的实际栅格化；</li>
+<li>alpha blending；</li>
+<li>SurfaceFlinger 选择 Client Composition 时的多 Layer 合成。</li>
+</ul>
+<h3 id="83-不属于-cpu-或-gpu-通用计算的部分">8.3 不属于 CPU 或 GPU 通用计算的部分</h3>
+<ul>
+<li>Display Controller 扫描 buffer；</li>
+<li>硬件 overlay/plane 合成；</li>
+<li>屏幕面板刷新；</li>
+<li>某些 DMA、内存控制器及显示处理单元的工作。</li>
+</ul>
+<h3 id="84-等待-gpu时-cpu-在做什么">8.4 “等待 GPU”时 CPU 在做什么</h3>
+<p>CPU 线程等待 fence 时通常会睡眠，不会持续占用一个 CPU 核。Perfetto 中如果一个长 slice 对应线程状态 <code>S</code>，说明它大部分时间在阻塞等待；如果对应 <code>Running</code>，才表示确实在 CPU 上执行。</p>
+<p>本例正是如此：<code>dequeueBuffer</code> 的 9.255677 ms 中，绝大部分是睡眠等待 buffer，而不是 CPU 忙了 9 ms。</p>
+<h2 id="9-如何正确阅读-perfetto-中的耗时">9. 如何正确阅读 Perfetto 中的耗时</h2>
+<h3 id="91-墙钟时间不等于-cpu-时间">9.1 墙钟时间不等于 CPU 时间</h3>
+<p>一个 slice 从开始到结束的时间包括：</p>
+<pre><code class="language-text">墙钟时间 = CPU Running + Runnable 排队 + Sleep/Blocked 等待
+</code></pre>
+<p>本帧恰好满足：</p>
+<pre><code class="language-text">11.115313 ms
+= 1.842084 ms Running
++ 0.108907 ms Runnable
++ 9.164322 ms Sleeping
+</code></pre>
+<h3 id="92-父子-slice-不能相加">9.2 父子 slice 不能相加</h3>
+<p><code>dequeueBuffer</code> 的 9.255677 ms 已经包含 <code>waitForBufferRelease</code> 的 9.247500 ms。如果把二者相加，会重复计算。</p>
+<p>同理，<code>Drawing</code> 已经包含 <code>drawLayer</code>、<code>flush commands</code> 和 <code>queueBuffer</code>。分析时应区分：</p>
+<ul>
+<li><strong>Inclusive/总耗时</strong>：包括子方法；</li>
+<li><strong>Self/自身耗时</strong>：扣除直接子方法。</li>
+</ul>
+<h3 id="93-cpu-提交时间不等于-gpu-执行时间">9.3 CPU 提交时间不等于 GPU 执行时间</h3>
+<p><code>QueueSubmit</code> 只说明 CPU 花多长时间把工作交给驱动。要判断 GPU 是否慢，需要查看：</p>
+<ul>
+<li>GPU queue/slice 轨道；</li>
+<li>GPU completion fence；</li>
+<li>Vulkan/GL driver events；</li>
+<li>FrameTimeline 中 App 和 SurfaceFlinger 的 deadline；</li>
+<li>是否存在 HWC release fence 延迟。</li>
+</ul>
+<h2 id="10-这一帧应该怎样继续定位">10. 这一帧应该怎样继续定位</h2>
+<p>目前已经确定直接瓶颈为 <code>waitForBufferRelease</code>，下一步应该沿着“谁迟迟没有归还 buffer”继续排查，而不是优先优化 51×51 的 VectorDrawable。</p>
+<p>建议按以下顺序关联 Perfetto：</p>
+<ol>
+<li>用 <code>vsyncId=20205096</code> 找到 App FrameTimeline 和 SurfaceFlinger FrameTimeline。</li>
+<li>查看 frame 3791、3792、3793 的 GPU completion 与 present/release fence。</li>
+<li>查看 SurfaceFlinger 主线程、RenderEngine 和相关 Binder 线程是否发生调度延迟。</li>
+<li>查看 Composer HAL/HWC 轨道是否有较长的 <code>validate</code>、<code>present</code> 或 fence 等待。</li>
+<li>查看 GPU 是否在前序帧上长时间繁忙。</li>
+<li>检查 BufferQueue 中 dequeued、queued、acquired buffer 数量是否触顶。</li>
+<li>对照屏幕刷新周期判断 buffer 释放是否只是正常跨 Vsync，还是已经错过 deadline。</li>
+</ol>
+<p>可以用下面的判断树快速分类：</p>
+<figure><img src="/ethenslab/performance-stability/performance/images/android-frame-timeline-m05.svg" alt="10. 这一帧应该怎样继续定位" /><figcaption>图 5　10. 这一帧应该怎样继续定位</figcaption></figure>
+<h2 id="11-本例最终结论">11. 本例最终结论</h2>
+<ol>
+<li><code>DrawFrames 20205096</code> 墙钟耗时为 <strong>11.115313 ms</strong>。</li>
+<li>RenderThread 实际在 CPU 上运行约 <strong>1.842084 ms</strong>，CPU 工作量并不重。</li>
+<li>最大耗时是 <code>dequeueBuffer</code> 的 <strong>9.255677 ms</strong>，其中 <code>waitForBufferRelease</code> 为 <strong>9.247500 ms</strong>。</li>
+<li>RenderThread 有 <strong>9.164322 ms</strong> 处于睡眠，说明它在等 buffer，而不是忙于计算。</li>
+<li>真正的 <code>Drawing</code> 只有 <strong>1.182708 ms</strong>；Skia 准备、纹理上传、图层绘制和提交都比较轻。</li>
+<li><code>QueueSubmit</code> 是 CPU 提交 GPU 命令的时间，不能当成 GPU 执行时间。</li>
+<li>App <code>queueBuffer</code> 后，SurfaceFlinger、HWC、Display Controller 仍需完成锁存、合成、present 和扫描，像素才真正出现在屏幕上。</li>
+<li>后续应重点追踪 frame 3791 的 release 路径，以及 SurfaceFlinger、HWC 和 GPU fence，而不是先优化 App 的绘制指令。</li>
+</ol>
+<p>理解这一帧最关键的一句话是：</p>
+<blockquote>
+<p>Android 图形性能问题不只是“CPU 画得慢”或“GPU 跑得慢”；很多卡顿发生在 App、BufferQueue、SurfaceFlinger、HWC 和显示硬件组成的生产者—消费者流水线中。</p>
+</blockquote>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

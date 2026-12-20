@@ -1,0 +1,31 @@
+flowchart LR
+    Source["外部视频源<br/>摄像头采集与视频编码"]
+
+    subgraph PVM["Linux PVM"]
+        direction TB
+        Rx["v4q_be_server / v4q_RTSP<br/>RTSP 会话、RTP 接收与码流组帧"]
+        Client["vidc_Decode / libvidc_client<br/>解码会话与输入输出缓冲区"]
+        Core["videoCore / VIDC<br/>驱动、视频固件与硬件解码"]
+        Adapt["图像布局适配<br/>按需转换或复制"]
+        Shared["导入的共享图像缓冲区<br/>PVM 写入解码后的图像"]
+        Rx -->|压缩数据| Client
+        Client -->|提交输入与接收完成事件| Core
+        Core -->|解码输出| Adapt
+        Adapt --> Shared
+    end
+
+    subgraph GVM["Android GVM"]
+        direction TB
+        Proxy["ais_v4l2_proxy_qcc6<br/>缓冲区导出与帧事件桥接"]
+        V4L["AIS V4L2 Loopback<br/>虚拟 Camera 节点"]
+        EVS["V4Q EVS HAL → EVS Manager"]
+        Car["CarService EVS → CarEvsManager<br/>HardwareBuffer 句柄交付"]
+        App["电子后视镜应用<br/>裁剪、方向变换、布局与渲染"]
+        Proxy -->|帧索引入队| V4L
+        V4L -->|取帧| EVS
+        EVS --> Car --> App
+    end
+
+    Source -->|RTSP / RTP| PVM
+    PVM -->|HAB：共享图像与帧通知| GVM
+    GVM --> Display["Android 显示栈<br/>平台显示后端与屏幕"]

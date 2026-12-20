@@ -1,0 +1,34 @@
+sequenceDiagram
+    autonumber
+    participant View as View / ViewRootImpl<br/>(Target App)
+    participant AM as AccessibilityManager<br/>(Target App)
+    participant AMS as AccessibilityManagerService<br/>(System Server)
+    participant ASC as AbstractAccessibilityServiceConnection<br/>(System Server)
+    participant Wrapper as IAccessibilityServiceClientWrapper<br/>(Service Process)
+    participant AS as AccessibilityService<br/>(主线程)
+
+    rect rgb(240, 248, 255)
+    Note over View, AMS: 1. 目标应用主动构建并上报事件
+    View->>View: 状态变更 (如 performClick / scroll / focus)
+    View->>View: sendAccessibilityEvent(eventType)
+    View->>AM: 填充包名、类名、sourceNodeId 等快照字段
+    AM->>AMS: IPC: sendAccessibilityEvent(event, userId)
+    end
+
+    rect rgb(255, 250, 240)
+    Note over AMS, ASC: 2. AMS 过滤、缓存一致性判定与节流排队
+    AMS->>AMS: 补充 windowId，通知内部模块并遍历当前用户 mBoundServices
+    AMS->>ASC: notifyAccessibilityEvent(event)
+    ASC->>ASC: clientWantsEventLocked(event) &<br/>requiredForCacheConsistency 校验
+    ASC->>ASC: 按 mNotificationTimeout 进行同类事件合并与延迟投递
+    end
+
+    rect rgb(245, 255, 245)
+    Note over ASC, AS: 3. 下行推送、节点缓存刷新与业务回调
+    ASC->>Wrapper: oneway IPC: onAccessibilityEvent(event, serviceWantsEvent)
+    Wrapper->>Wrapper: MainExecutor 切回主线程
+    Wrapper->>Wrapper: AccessibilityInteractionClient.onAccessibilityEvent()<br/>刷新/失效本地 AccessibilityCache
+    opt serviceWantsEvent == true
+        Wrapper->>AS: 回调开发者覆写的 onAccessibilityEvent(event)
+    end
+    end

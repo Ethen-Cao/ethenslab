@@ -1,0 +1,29 @@
+flowchart TD
+    classDef sysjava fill:#ffe6cc,stroke:#333,stroke-width:1px;
+    classDef ams fill:#d5e8d4,stroke:#333,stroke-width:1px;
+    classDef handler fill:#dae8fc,stroke:#333,stroke-width:1px;
+    classDef inject fill:#ffcccc,stroke:#333,stroke-width:2px,stroke-dasharray: 5 5;
+    classDef check fill:#f9f2f4,stroke:#666,stroke-width:1px,stroke-dasharray: 5 5;
+
+    subgraph FilterBase ["AccessibilityInputFilter 准入判断阶段"]
+        direction TB
+        Input["JNI: filterInputEvent -> MSG_INPUT_EVENT"]:::sysjava --> Check1{"多设备互斥校验<br/>shouldProcessMultiDeviceEvent"}:::check
+        Check1 -- "非活跃设备插队 MOVE/UP" --> Drop(("直接丢弃"))
+        Check1 -- "通过 (或合成 CANCEL 切换设备)" --> Check2{"处理链、FLAG_PASS_TO_USER<br/>与 EventStreamState 校验"}:::check
+        Check2 -- "无需处理" --> Super["super.onInputEvent<br/>直接放行重注入"]:::sysjava
+        Check2 -- "需处理 MotionEvent" --> Clone["MotionEvent.obtain<br/>克隆事件进入 Display 责任链"]:::ams
+    end
+
+    subgraph FilterChain ["EventStreamTransformation 运动事件责任链"]
+        direction TB
+        Clone --> InjectorNode["MotionEventInjector<br/>(模拟手势注入器)"]:::handler
+        InjectorNode --> MagNode["MagnificationGestureHandler<br/>(屏幕放大镜)"]:::handler
+        MagNode -- "命中三击/缩放手势" --> SwallowMag(("吞没并缩放画布"))
+        MagNode -- "普通触摸 (若放大则逆矩阵换算坐标)" --> GenMotion["GenericMotionEventInterceptor<br/>(按需拦截指定输入源)"]:::handler
+        GenMotion -- "放行" --> ExpNode["TouchExplorer<br/>(触摸浏览 / 手势识别)"]:::handler
+        ExpNode -- "命中语义手势 / 悬停探索" --> SwallowExp(("消费并上报 AMS"))
+        ExpNode -- "双击转化 / 双指透传 / 普通放行" --> AutoNode["AutoclickController<br/>(鼠标驻留自动点击)"]:::handler
+        AutoNode -- "到达链尾 AccessibilityInputFilter" --> Sink["InputFilterHost.sendInputEvent"]:::inject
+    end
+
+    Sink -- "JNI: injectInputEvent(..., FLAG_FILTERED)" --> Dispatcher["InputDispatcher<br/>正常分发给前台 App Window"]:::sysjava

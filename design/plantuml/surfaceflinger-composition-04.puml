@@ -1,0 +1,47 @@
+@startuml
+!theme plain
+
+hide empty members
+
+package "Physical RAM (Shared Memory)" {
+    class "App Buffer Memory" as SharedMemApp {
+        [ 像素数据 R,G,B,A... ]
+        (由 App GPU 写入)
+    }
+
+    class "SF Output Memory" as SharedMemSF {
+        [ 合成后的像素数据 ]
+        (由 SF GPU 写入)
+    }
+}
+
+package "App Process" {
+    class "App BufferQueue" as AppBQ
+    AppBQ -down-> SharedMemApp : 1. 持有句柄\n(Producer)
+}
+
+package "SurfaceFlinger Process" {
+    class "Layer" as Layer
+    class "RenderEngine" as RE
+    class "FramebufferSurface" as FBS
+
+    Layer -down-> SharedMemApp : 2. 接收句柄\n(Consumer/Wrapper)
+
+    RE -down-> SharedMemApp : 3. 绑定为纹理(Texture)\n(Input Source)
+    RE -down-> SharedMemSF : 4. 绑定为渲染目标(Target)\n(Output Destination)
+
+    FBS -down-> SharedMemSF : 5. 持有句柄\n(Consumer)
+}
+
+package "HWC / Display Hardware" {
+    class "Display Controller" as HWC
+    HWC -up-> SharedMemSF : 6. 读取显示\n(Scanout)
+}
+
+note left of SharedMemApp
+    核心真相：
+    数据一直躺在 RAM 里。
+    跨进程传递的只是指向
+    这块 RAM 的文件描述符 (fd)。
+end note
+@enduml

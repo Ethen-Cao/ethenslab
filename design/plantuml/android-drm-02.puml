@@ -1,0 +1,43 @@
+@startuml
+!theme plain
+
+hide footbox
+autonumber "[00]"
+title Widevine L1：会话、按需配置与许可证
+
+participant "播放器 App" as App
+participant "MediaDrm / DRM HAL\nWidevine CDM" as DRM
+participant "Provisioning Server" as Prov
+participant "License Proxy / Service" as Lic
+
+== 会话与按需配置 ==
+App -> DRM: new MediaDrm(WIDEVINE_UUID)
+App -> DRM: openSession()
+opt 需要配置凭据
+  DRM --> App: NotProvisionedException
+  App -> DRM: getProvisionRequest()
+  DRM --> App: 不透明 provisioning 请求
+  App -> Prov: HTTPS 提交请求
+  Prov --> App: provisioning 响应
+  App -> DRM: provideProvisionResponse()
+  DRM -> DRM: 校验并应用设备凭据
+  App -> DRM: 重试 openSession()
+end
+DRM --> App: sessionId
+
+== 许可证获取与加载 ==
+App -> App: 获取 initData
+App -> DRM: getKeyRequest(sessionId, initData...)
+DRM -> DRM: 生成许可证请求 (由可信层介入)
+DRM --> App: KeyRequest (不透明 Challenge)
+App -> Lic: HTTPS 提交 Challenge
+Lic -> Lic: 校验并签发许可证
+Lic --> App: 许可证响应
+App -> DRM: provideKeyResponse()
+DRM -> DRM: CDM 解析结构\nTEE 验证并加载内容密钥
+par API 异步回调
+  DRM --> App: streaming: 成功状态返回
+else 独立密钥状态事件
+  DRM ->> App: OnKeyStatusChangeListener
+end
+@enduml

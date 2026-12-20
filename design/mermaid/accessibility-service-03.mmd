@@ -1,0 +1,40 @@
+sequenceDiagram
+    autonumber
+    participant Trigger as Settings / System API
+    participant Setting as Settings.Secure
+    participant AMS as AccessibilityManagerService
+    participant ASC as AccessibilityServiceConnection
+    participant ActMS as ActivityManagerService
+    participant AS as AccessibilityService<br/>(Service 进程)
+    participant AIC as AccessibilityInteractionClient
+
+    rect rgb(240, 248, 255)
+    Note over Trigger, AMS: 1. 开启服务与用户状态变更
+    Trigger->>Setting: 写入 ENABLED_ACCESSIBILITY_SERVICES
+    Setting-->>AMS: ContentObserver 监听到配置变更
+    AMS->>AMS: readEnabledAccessibilityServicesLocked()<br/>& onUserStateChangedLocked()
+    end
+
+    rect rgb(255, 250, 240)
+    Note over AMS, ActMS: 2. 实例化连接并发起跨进程绑定
+    AMS->>ASC: updateServicesLocked() -> 创建 ASC 并调用 bindLocked()
+    ASC->>ActMS: Context.bindServiceAsUser(intent, flags, userHandle)
+    ActMS->>AS: 跨进程拉起目标进程并创建 Service 实例
+    end
+
+    rect rgb(245, 255, 245)
+    Note over ActMS, AS: 3. 建立下行通道 (System -> Service)
+    AS->>AS: 执行 final onBind(Intent)
+    AS->>AS: 实例化 IAccessibilityServiceClientWrapper
+    AS-->>ActMS: 返回 IBinder (IAccessibilityServiceClient)
+    ActMS-->>ASC: onServiceConnected(componentName, service)
+    end
+
+    rect rgb(255, 245, 245)
+    Note over ASC, AIC: 4. 双向握手：注入上行通道与主线程初始化
+    ASC->>AS: oneway init(IAccessibilityServiceConnection, connectionId, windowToken)
+    Note right of ASC: 将 AMS 侧的上行通道句柄与 connectionId 传给 App
+    AS->>AIC: MainExecutor 切主线程:<br/>addConnection(connectionId, connection, initializeCache=true)
+    AS->>AS: 保存 mConnectionId 与 mWindowToken
+    AS->>AS: dispatchServiceConnected() -> 回调开发者 onServiceConnected()
+    end

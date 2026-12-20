@@ -1,0 +1,14 @@
+flowchart TD
+    P["skb 进入 cgroup_skb 钩子"] --> UID["bpf_get_socket_uid(skb)"]
+    UID --> TAG{"命中 cookie_tag_map?"}
+    TAG -- "是" --> TK["取 utag->uid 与 utag->tag"]
+    TAG -- "否" --> SU["uid = sock_uid, tag = 0"]
+    TK & SU --> SPEC["修正无主 skb / DNS 代发归属"]
+    SPEC --> DIR{"传输方向"}
+    DIR -- "egress" --> CLAT{"命中 CLAT 或策略 DROP?"}
+    CLAT -- "是" --> SKIP["直接返回，不计入流量"]
+    CLAT -- "否" --> GSO["按 MTU 1500 折算 GSO/TSO 分段"]
+    GSO --> ACC["原子累加 txPackets / txBytes"]
+    DIR -- "ingress (先计后判)" --> GSO2["按 MTU 1500 折算 GSO/GRO 分段"]
+    GSO2 --> ACC2["原子累加 rxPackets / rxBytes"]
+    ACC & ACC2 --> MAP["更新当前活跃 stats_map_A/B 与 app_uid_stats_map"]

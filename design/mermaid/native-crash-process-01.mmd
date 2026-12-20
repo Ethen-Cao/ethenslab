@@ -1,0 +1,28 @@
+graph LR
+    subgraph "Native Process (Crasher)"
+        SC[libsigchain.so]
+        DH[libdebuggerd_handler.so]
+        PT[Pseudothread]
+        VM[VM Process / Snapshot]
+    end
+
+    subgraph "Debuggerd Daemon System"
+        CD[crash_dump64/32]
+        T[tombstoned]
+    end
+
+    subgraph "System Services"
+        LOG[logd / kmsg]
+        AMS[ActivityManagerService]
+    end
+
+    DH -- "linker_debuggerd_init" --> L[Linker]
+    SC -- "special_handler" --> DH
+    DH -- "clone(no CLONE_FILES)" --> PT
+    PT -- "exec" --> CD
+    CD -- "ptrace(SEIZE/INTERRUPT)" --> Crasher
+    PT -- "double-fork" --> VM
+    CD -- "ptrace(read memory)" --> VM
+    CD -- "kDumpRequest" --> T
+    T -- "InterceptCheck" --> CD
+    CD -- "ndebugsocket" --> AMS

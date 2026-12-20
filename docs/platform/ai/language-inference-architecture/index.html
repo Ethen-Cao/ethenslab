@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>车载语音推理的特征提取与运行时架构 · 智能座舱工程知识库</title>
+<meta name="description" content="从 PCM 音频提取声学特征，追踪算法封装库和运行时如何调用硬件完成语音识别或关键词检测。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/ai/language-inference-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details" open>
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/" aria-current="page">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-什么是语言推理">1. 什么是“语言推理”</a>
+</li>
+<li>
+  <a href="#2-端到端架构">2. 端到端架构</a>
+  <ul><li>
+  <a href="#21-进程内与进程外边界">2.1 进程内与进程外边界</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-输入输出和数据形状">3. 输入、输出和数据形状</a>
+  <ul><li>
+  <a href="#31-对外输入">3.1 对外输入</a>
+</li>
+<li>
+  <a href="#32-内部张量">3.2 内部张量</a>
+</li>
+<li>
+  <a href="#33-对外输出">3.3 对外输出</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-pcm-到特征fbank--mel-的工作原理">4. PCM 到特征：Fbank / Mel 的工作原理</a>
+  <ul><li>
+  <a href="#41-为什么不能直接把-pcm-喂给大多数声学模型">4.1 为什么不能直接把 PCM 喂给大多数声学模型</a>
+</li>
+<li>
+  <a href="#42-标准处理链">4.2 标准处理链</a>
+</li>
+<li>
+  <a href="#43-fbank-模块的工程职责">4.3 Fbank 模块的工程职责</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-manager分帧缓存组-chunk-和调度">5. Manager：分帧、缓存、组 chunk 和调度</a>
+  <ul><li>
+  <a href="#51-为什么需要-manager">5.1 为什么需要 Manager</a>
+</li>
+<li>
+  <a href="#52-典型工作循环">5.2 典型工作循环</a>
+</li>
+<li>
+  <a href="#53-缓存的含义">5.3 缓存的含义</a>
+</li>
+<li>
+  <a href="#54-组-batch在流式语音中的实际含义">5.4 “组 batch”在流式语音中的实际含义</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-模型适配层qnnasrmodel-与-onnxasrmodel">6. 模型适配层：QnnAsrModel 与 OnnxAsrModel</a>
+  <ul><li>
+  <a href="#61-qnn-路径">6.1 QNN 路径</a>
+</li>
+<li>
+  <a href="#62-onnx-runtime-路径">6.2 ONNX Runtime 路径</a>
+</li>
+<li>
+  <a href="#63-两条路径为什么要共享上层协议">6.3 两条路径为什么要共享上层协议</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-组件图以-so-为基本单元">7. 组件图：以 .so 为基本单元</a>
+  <ul><li>
+  <a href="#71-so-责任表">7.1 .so 责任表</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#8-一次-chunk-的完整执行时序">8. 一次 chunk 的完整执行时序</a>
+</li>
+<li>
+  <a href="#9-生命周期与资源边界">9. 生命周期与资源边界</a>
+</li>
+<li>
+  <a href="#10-性能并发和可靠性">10. 性能、并发和可靠性</a>
+  <ul><li>
+  <a href="#101-延迟组成">10.1 延迟组成</a>
+</li>
+<li>
+  <a href="#102-背压与丢帧">10.2 背压与丢帧</a>
+</li>
+<li>
+  <a href="#103-线程数量不等于-npu-负载">10.3 线程数量不等于 NPU 负载</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#11-如何设计可观测性">11. 如何设计可观测性</a>
+</li>
+<li>
+  <a href="#12-常见误区">12. 常见误区</a>
+  <ul><li>
+  <a href="#误区一fbank-是模型">误区一：Fbank 是模型</a>
+</li>
+<li>
+  <a href="#误区二qnn-是一种模型格式">误区二：QNN 是一种模型格式</a>
+</li>
+<li>
+  <a href="#误区三onnx-runtime-只能跑-cpu">误区三：ONNX Runtime 只能跑 CPU</a>
+</li>
+<li>
+  <a href="#误区四libqnnhtpv81stubso-就是-npu-驱动">误区四：libQnnHtpV81Stub.so 就是 NPU 驱动</a>
+</li>
+<li>
+  <a href="#误区五结果-tensor-就是最终文本">误区五：结果 tensor 就是最终文本</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#13-小结">13. 小结</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/ai/">端侧 AI</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+      </nav>
+
+      <h1 id="车载语音推理的特征提取与运行时架构" class="doc-title">车载语音推理的特征提取与运行时架构</h1>
+        <p class="doc-lead">从 PCM 音频提取声学特征，追踪算法封装库和运行时如何调用硬件完成语音识别或关键词检测。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-08-19</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<blockquote>
+<p>本文从通用架构出发，解释车载语音系统如何把 PCM 音频转换为模型输出，以及应用、算法封装库、推理运行时和 NPU/DSP 之间如何协作。文中的 <code>libasr_inference.so</code>、QNN 和 FastRPC 用作典型实现，不依赖某一次故障或某一个产品版本。</p>
+</blockquote>
+<h2 id="1-什么是语言推理">1. 什么是“语言推理”</h2>
+<p>本文所说的语言推理，主要指<strong>语音语言链路的在线推理</strong>，即对连续音频进行特征提取、神经网络执行和结果输出。它通常包含以下任务：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>任务</th>
+<th>输入</th>
+<th>典型输出</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ASR（自动语音识别）</td>
+<td>PCM 音频</td>
+<td>字符/词的概率、token、文本</td>
+<td>将语音转换成文字</td>
+</tr>
+<tr>
+<td>KWS（关键词唤醒）</td>
+<td>PCM 音频</td>
+<td>唤醒分数、是否命中</td>
+<td>低延迟、持续运行</td>
+</tr>
+<tr>
+<td>VAD（语音活动检测）</td>
+<td>PCM 音频</td>
+<td>speech/non-speech</td>
+<td>判断当前是否有人说话</td>
+</tr>
+<tr>
+<td>说话人/声学分类</td>
+<td>PCM 或声学特征</td>
+<td>embedding、类别分数</td>
+<td>例如说话人确认、场景识别</td>
+</tr>
+<tr>
+<td>NLU/对话模型</td>
+<td>文本或 token</td>
+<td>意图、槽位、回复 token</td>
+<td>一般位于 ASR 之后，可能使用 CPU、GPU 或 NPU</td>
+</tr>
+</tbody>
+</table></div>
+<p>训练阶段产生模型参数；推理阶段只执行已经训练好的图。一个完整的“语音推理”系统不只有神经网络，还包括音频缓冲、Fbank/Mel 特征、分块调度、缓存管理、后处理和结果队列。</p>
+<p>本文重点是 ASR/KWS 这类<strong>连续流式推理</strong>。它与一次性输入一段文本的 LLM 推理在数据形态上不同，但都遵循“准备输入 → 调度模型 → 读取输出”的基本模式。</p>
+<h2 id="2-端到端架构">2. 端到端架构</h2>
+<p>一次推理可以概括为：</p>
+<pre><code class="language-text">麦克风/音频 HAL
+    ↓ PCM 帧
+VoiceService / SDK
+    ↓ C API
+libasr_inference.so
+    ├─ FeaturePipeline / Fbank：PCM → 声学特征
+    ├─ Manager：分帧、缓存、组 chunk、维护 cache
+    └─ QnnAsrModel 或 OnnxAsrModel：调度模型
+          ├─ QNN → HTP/NPU
+          └─ ONNX Runtime → CPU（或其他 ORT EP）
+    ↓ tensor / InferenceChunk / score
+上层解码器、唤醒状态机或对话业务
+</code></pre>
+<p>下图把“算法封装库”和“运行时 <code>.so</code>”分开。实线表示主要数据流，虚线表示动态加载或控制关系。</p>
+<figure><img src="/ethenslab/platform/ai/images/language-inference-architecture-m01.svg" alt="语音识别服务、推理库与 HTP 后端的集成架构" /><figcaption>图 1　语音识别服务、推理库与 HTP 后端的集成架构</figcaption></figure>
+<h3 id="21-进程内与进程外边界">2.1 进程内与进程外边界</h3>
+<ul>
+<li><code>libasr_inference.so</code>、<code>libonnxruntime.so</code>、<code>libQnnHtp.so</code> 等通常运行在 Android 语音进程的用户态地址空间内。</li>
+<li>QNN 的 HTP 后端会通过 <code>libQnnHtpV81Stub.so</code> 和 <code>libcdsprpc.so</code> 发起远端调用；真正的 HTP 图执行发生在 DSP/NPU 一侧。</li>
+<li><code>libQnnHtpV81Stub.so</code> 是通信桩，不等同于模型本身；它负责把主机侧 QNN 调用转成 FastRPC 请求。</li>
+<li>DSP 侧的 skeleton/远端运行库是部署产物的一部分，常见名称包括 <code>libQnnHtpV81Skel.so</code> 或同类 HTP 远端库，具体名称取决于 QNN/SoC 版本。</li>
+<li>ONNX Runtime 路径可以完全在进程内执行，也可以通过 Execution Provider（EP）转到其他加速器；因此“使用 ONNX 模型”不等于“只能使用 CPU”。</li>
+</ul>
+<h2 id="3-输入输出和数据形状">3. 输入、输出和数据形状</h2>
+<h3 id="31-对外输入">3.1 对外输入</h3>
+<p>典型的 <code>libasr_inference.so</code> 接口可分为三类：</p>
+<ol>
+<li><strong>初始化参数</strong>：模型目录、配置文件、运行设备、通道数、队列或回调配置。</li>
+<li><strong>音频输入</strong>：连续的 PCM 音频块。常见接口形态是 <code>const int16_t*</code> 加字节数；字节数除以 2 得到采样点数。实际采样率、声道布局和量化格式以产品接口契约为准。</li>
+<li><strong>控制输入</strong>：reset、mute/unmute、reload/clear QNN，以及表示一段输入结束的 flush/end 标志。</li>
+</ol>
+<p>接口层传入的是原始音频，QNN/ONNX Runtime 接收到的却通常不是 PCM，而是已经整理好的浮点特征张量和增量推理所需的 cache 张量。</p>
+<h3 id="32-内部张量">3.2 内部张量</h3>
+<p>一个流式声学模型的输入通常包含：</p>
+<ul>
+<li>当前 chunk 的 Fbank/Log-Mel 特征：形状可抽象为 <code>[T, F]</code> 或 <code>[B, T, F]</code>；</li>
+<li>左侧上下文、右侧 look-ahead（如果模型需要）；</li>
+<li>encoder cache、attention cache、CNN cache 等增量状态；</li>
+<li>可选的 mask、长度、有效帧数和 profile 参数。</li>
+</ul>
+<p>这里的 <code>B</code> 不一定代表多个用户。很多流式系统的 <code>B=1</code>，而“组 batch”实际是在时间维度上把连续若干帧组成一个 chunk。</p>
+<h3 id="33-对外输出">3.3 对外输出</h3>
+<p>推理库常见的输出是：</p>
+<ul>
+<li>encoder embedding 或中间特征；</li>
+<li>CTC logits/probability、分类 score、VAD/KWS 分数；</li>
+<li>携带时间戳、序号、有效长度和状态的 <code>InferenceChunk</code>；</li>
+<li>通过 <code>queue_pop</code>、回调或类似接口交给上层的结果。</li>
+</ul>
+<p>“浮点 tensor”与“最终文字”是两个不同层次。最终文字通常还需要 CTC beam search、token 解码、词典、标点、语义解析或对话状态机；如果库只暴露 tensor/score 队列，就不能把它直接称为文本识别器。</p>
+<h2 id="4-pcm-到特征fbank--mel-的工作原理">4. PCM 到特征：Fbank / Mel 的工作原理</h2>
+<h3 id="41-为什么不能直接把-pcm-喂给大多数声学模型">4.1 为什么不能直接把 PCM 喂给大多数声学模型</h3>
+<p>PCM 是按时间均匀采样的波形，采样点之间高度相关。声学模型更容易在短时频谱上学习共振峰、能量和频带变化，因此通常先把音频变换为短时频域特征。</p>
+<h3 id="42-标准处理链">4.2 标准处理链</h3>
+<p>对采样率为 <code>Fs</code> 的 PCM 流，Fbank 通常执行以下步骤：</p>
+<ol>
+<li><strong>预加重（可选）</strong>：增强高频成分。</li>
+<li><strong>分帧</strong>：使用长度为 <code>N</code> 的窗口，每隔 <code>H</code> 个采样点产生一帧。相邻帧重叠，以避免语音过渡丢失。</li>
+<li><strong>加窗</strong>：常见是 Hann/Hamming 窗，降低 FFT 截断造成的频谱泄漏。</li>
+<li><strong>FFT</strong>：得到每帧的功率谱或幅度谱。</li>
+<li><strong>Mel 滤波器组</strong>：用一组在 Mel 频率尺度上分布的三角滤波器，汇总相邻频带能量。</li>
+<li><strong>取对数</strong>：得到 Log-Mel/Fbank 能量，压缩动态范围，使乘性声学变化更接近加性变化。</li>
+<li><strong>归一化（可选）</strong>：做 CMVN、均值方差归一化或模型指定的量化前处理。</li>
+</ol>
+<p>可以把一帧的核心计算写成：</p>
+<pre><code class="language-text">power[k] = |FFT(windowed_frame)[k]|²
+mel[m]   = Σk filter[m][k] × power[k]
+fbank[m] = log(max(mel[m], ε))
+</code></pre>
+<p>最终形成时间序列 <code>X = [x₀, x₁, …, xₜ]</code>，其中每个 <code>xₜ</code> 是一个 Fbank/Mel 向量。帧长、帧移、Mel 滤波器数量、频率范围和归一化方式必须与训练配置一致；“16 kHz、25 ms、10 ms、80 维”只是常见示例，不应作为所有产品的固定值。</p>
+<h3 id="43-fbank-模块的工程职责">4.3 Fbank 模块的工程职责</h3>
+<p>Fbank 不只是数学函数，还要处理：</p>
+<ul>
+<li>PCM 半帧、跨 <code>push_data</code> 调用的残留样本；</li>
+<li>输入结束时的尾帧和 padding；</li>
+<li>多通道或指定声道选择；</li>
+<li>环形缓冲区、内存复用和线程安全；</li>
+<li>特征帧的时间戳与序号。</li>
+</ul>
+<p>因此，日志中出现“已经收到音频”并不代表模型已经收到一批完整特征；中间还可能缺少足够样本来形成下一帧或下一 chunk。</p>
+<h2 id="5-manager分帧缓存组-chunk-和调度">5. Manager：分帧、缓存、组 chunk 和调度</h2>
+<h3 id="51-为什么需要-manager">5.1 为什么需要 Manager</h3>
+<p>模型一般不会对每一个 10 ms 的 Fbank 帧单独发起一次远端调用。这样会产生过多调用开销，也不利于利用矩阵计算单元。Manager 将连续特征组织成模型所需的输入窗口，并协调执行线程与结果队列。</p>
+<h3 id="52-典型工作循环">5.2 典型工作循环</h3>
+<figure><img src="/ethenslab/platform/ai/images/language-inference-architecture-m02.svg" alt="PCM 音频生成特征帧并按块组装推理输入的流程" /><figcaption>图 2　PCM 音频生成特征帧并按块组装推理输入的流程</figcaption></figure>
+<h3 id="53-缓存的含义">5.3 缓存的含义</h3>
+<p>流式模型的 cache 是<strong>模型状态</strong>，不是普通的音频缓存。例如：</p>
+<ul>
+<li><code>left context</code>：当前 chunk 左侧仍需看到的历史特征；</li>
+<li><code>right context/look-ahead</code>：为了提升边界判断而延迟使用的未来帧；</li>
+<li><code>attention cache</code>：Transformer 类模型已经计算过的 K/V；</li>
+<li><code>CNN cache</code>：卷积模型前一块的边界特征；</li>
+<li><code>encoder cache</code>：编码器跨 chunk 保存的中间状态。</li>
+</ul>
+<p>reset 时必须清空这些状态，否则上一段语音可能污染下一段语音的首个 chunk。</p>
+<h3 id="54-组-batch在流式语音中的实际含义">5.4 “组 batch”在流式语音中的实际含义</h3>
+<p>工程文档中的 batch 可能有三种含义：</p>
+<ol>
+<li><strong>时间 batch/chunk</strong>：把连续 <code>T</code> 帧组成一次模型调用，最常见。</li>
+<li><strong>多路 batch</strong>：将多个通道、会话或请求合并成 <code>B&gt;1</code> 的一次调用。</li>
+<li><strong>硬件执行 batch</strong>：QNN/HTP 内部为了调度而形成的执行批次。</li>
+</ol>
+<p>判断一个系统使用哪一种 batch，应该看 tensor 的 <code>B/T</code> 维度、队列设计和模型签名，而不能只看日志里的“batch”字样。</p>
+<h2 id="6-模型适配层qnnasrmodel-与-onnxasrmodel">6. 模型适配层：QnnAsrModel 与 OnnxAsrModel</h2>
+<h3 id="61-qnn-路径">6.1 QNN 路径</h3>
+<p><code>QnnAsrModel</code> 通常负责把语音模型的输入输出映射到 QNN graph：</p>
+<ol>
+<li>加载已转换的 QNN 模型二进制或 graph 配置；</li>
+<li>创建 QNN backend、device、context 和 graph；</li>
+<li>分配 tensor、signal、profile 和 execution environment；</li>
+<li>将 Manager 生成的特征/cache 绑定到输入 tensor；</li>
+<li>调用 graph execute，等待完成信号；</li>
+<li>读取输出 tensor，并把新 cache 交回 Manager。</li>
+</ol>
+<p>QNN 的优势是可以使用 Qualcomm HTP/NPU 的专用算子和量化路径。代价是需要匹配 QNN SDK、SoC HTP 版本、远端运行库和设备权限。</p>
+<h3 id="62-onnx-runtime-路径">6.2 ONNX Runtime 路径</h3>
+<p><code>OnnxAsrModel</code> 通过 <code>libonnxruntime.so</code> 创建 session，加载 ONNX 图并执行：</p>
+<ol>
+<li>创建 <code>OrtEnv</code>、<code>OrtSessionOptions</code> 和 session；</li>
+<li>选择 CPU EP 或其他可用的 Execution Provider；</li>
+<li>将 Fbank/cache 包装为 OrtValue；</li>
+<li>调用 <code>Run</code>，取回 logits、embedding 和新状态；</li>
+<li>按与 QNN 路径相同的输出协议交给 Manager。</li>
+</ol>
+<p>ONNX Runtime 是图执行框架，不是某一种硬件。若没有配置加速 EP，模型会在 CPU 上运行；如果配置了 QNN EP、NNAPI EP 或其他 EP，则部分或全部算子可能转到加速器。</p>
+<h3 id="63-两条路径为什么要共享上层协议">6.3 两条路径为什么要共享上层协议</h3>
+<p>为了支持回退和 A/B 测试，业务层通常不应该感知底层是 QNN 还是 ONNX Runtime。两条路径应尽量保持以下协议一致：</p>
+<ul>
+<li>输入特征维度、数据类型和 layout；</li>
+<li>chunk 大小、cache 的语义和 reset 行为；</li>
+<li>输出 tensor 名称、shape、有效帧数和时间戳；</li>
+<li>错误码、超时和资源释放语义。</li>
+</ul>
+<p>否则“切换到 CPU”只会变成重新实现一套业务流程，而不是可靠的运行时回退。</p>
+<h2 id="7-组件图以-so-为基本单元">7. 组件图：以 <code>.so</code> 为基本单元</h2>
+<p>下面的关系图强调的是动态库职责，而不是源码类名。一个产品可能把多个算法类静态链接进同一个 <code>.so</code>，因此 <code>FeaturePipeline</code>、<code>Fbank</code>、<code>Manager</code> 和 <code>QnnAsrModel</code> 不一定各自对应一个独立文件。</p>
+<figure><img src="/ethenslab/platform/ai/images/language-inference-architecture-m03.svg" alt="7. 组件图：以 .so 为基本单元" /><figcaption>图 3　7. 组件图：以 .so 为基本单元</figcaption></figure>
+<h3 id="71-so-责任表">7.1 <code>.so</code> 责任表</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th><code>.so</code></th>
+<th>所在侧</th>
+<th>主要职责</th>
+<th>是否等同于模型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>libasr_inference.so</code></td>
+<td>语音进程</td>
+<td>对外 API、音频/特征管线、Manager、QNN/ORT 适配</td>
+<td>否，通常包含业务编排和模型适配</td>
+</tr>
+<tr>
+<td><code>libonnxruntime.so</code></td>
+<td>语音进程</td>
+<td>ONNX 图加载、算子执行、EP 调度</td>
+<td>否，是运行时</td>
+</tr>
+<tr>
+<td><code>libQnnSystem.so</code></td>
+<td>主机侧</td>
+<td>QNN 系统接口、模型二进制和运行时元数据</td>
+<td>否，是 QNN 系统组件</td>
+</tr>
+<tr>
+<td><code>libQnnHtp.so</code></td>
+<td>主机侧</td>
+<td>HTP backend、graph/context/device 管理</td>
+<td>否，是硬件后端</td>
+</tr>
+<tr>
+<td><code>libQnnHtpV81Stub.so</code></td>
+<td>主机侧</td>
+<td>HTP 远端调用的 stub、参数封送</td>
+<td>否，是通信桩</td>
+</tr>
+<tr>
+<td><code>libcdsprpc.so</code></td>
+<td>主机侧</td>
+<td>FastRPC 句柄、invoke、设备 ioctl、signal/回调</td>
+<td>否，是 RPC 传输库</td>
+</tr>
+<tr>
+<td><code>libQnnHtpV81Skel.so</code> 等</td>
+<td>DSP 侧</td>
+<td>远端 skeleton/服务实现</td>
+<td>否，是远端运行库</td>
+</tr>
+<tr>
+<td><code>libcodetransfor.so</code></td>
+<td>产品辅助模块</td>
+<td>模型转换、解密或格式适配（取决于集成）</td>
+<td>否</td>
+</tr>
+</tbody>
+</table></div>
+<p>QNN 库经常由 <code>dlopen()</code> 动态加载，而不是出现在 <code>libasr_inference.so</code> 的静态依赖表中。因此，检查 <code>DT_NEEDED</code> 只能看到编译时依赖，不能据此断言进程没有使用 QNN。</p>
+<h2 id="8-一次-chunk-的完整执行时序">8. 一次 chunk 的完整执行时序</h2>
+<figure><img src="/ethenslab/platform/ai/images/language-inference-architecture-m04.svg" alt="8. 一次 chunk 的完整执行时序" /><figcaption>图 4　8. 一次 chunk 的完整执行时序</figcaption></figure>
+<p>这里有两个容易混淆的时间点：</p>
+<ul>
+<li><code>push_data</code> 返回，只说明音频块被接口接受，不一定说明模型已经执行；</li>
+<li><code>queue_pop</code> 或 callback 返回，才表示某个 chunk 的结果已经完成。中间可能经历特征累积、等待右上下文、线程调度和硬件执行。</li>
+</ul>
+<h2 id="9-生命周期与资源边界">9. 生命周期与资源边界</h2>
+<p>一个健壮的推理实例通常经历以下状态：</p>
+<pre><code class="language-text">创建
+  → init 配置与线程
+  → load 模型 / 创建 runtime session
+  → prepare graph / 分配 tensor、signal、cache
+  → warmup（可选）
+  → running：持续接收 PCM、执行 chunk、产出结果
+  → reset：清空音频与模型状态，保留 session
+  → reload/mute（可选）
+  → stop：停止接收新输入，排空在途任务
+  → release：释放 graph、context、session 和底层设备资源
+</code></pre>
+<p>释放阶段至少要区分三类资源：</p>
+<ol>
+<li><strong>业务资源</strong>：输入/输出队列、回调对象、工作线程；</li>
+<li><strong>模型资源</strong>：tensor、cache、profile、graph、context、session；</li>
+<li><strong>设备/通信资源</strong>：FastRPC handle、signal、远端 context、HTP backend。</li>
+</ol>
+<p>停止流程的通用原则是：先禁止新任务进入，再等待在途任务和回调完成，最后释放运行时和设备资源。不能只释放用户态对象而让仍在执行的远端调用继续引用它们；同样，不能在工作线程仍可能访问 runtime 时提前卸载对应 <code>.so</code>。</p>
+<h2 id="10-性能并发和可靠性">10. 性能、并发和可靠性</h2>
+<h3 id="101-延迟组成">10.1 延迟组成</h3>
+<p>流式语音的端到端延迟可以拆成：</p>
+<pre><code class="language-text">端到端延迟
+≈ 等待足够音频形成一帧/chunk
+ + Manager 排队
+ + 特征与 tensor 准备
+ + runtime 调度
+ + NPU/CPU 执行
+ + callback/队列传递
+ + 解码与业务处理
+</code></pre>
+<p>减小 chunk 会降低等待时间，但增加调用次数和边界开销；增大 chunk 能提升吞吐，却可能增加首字延迟。工程上需要同时观察 p50、p95/p99 延迟和持续吞吐。</p>
+<h3 id="102-背压与丢帧">10.2 背压与丢帧</h3>
+<p>当音频生产速度大于推理消费速度时，系统必须明确处理策略：</p>
+<ul>
+<li>阻塞 <code>push_data</code>，让上游自然限速；</li>
+<li>扩大队列，换取短时突发能力；</li>
+<li>丢弃过期 chunk，只保留最新音频；</li>
+<li>降级到 CPU 或较小模型；</li>
+<li>触发 reset/restart。</li>
+</ul>
+<p>没有明确背压策略时，队列会把问题隐藏起来，最终表现为“音频还在输入，但结果越来越晚”。</p>
+<h3 id="103-线程数量不等于-npu-负载">10.3 线程数量不等于 NPU 负载</h3>
+<p>FastRPC 进程中的 listener、notification、signal/callback 和 invoke 线程承担不同职责。线程数只能说明通信基础设施和并发模型，不能直接证明有多少个 graph 在 NPU 上同时执行。判断硬件负载应结合：</p>
+<ul>
+<li>invoke 的输入/输出和 graph 名称；</li>
+<li>每次调用的开始/完成时间；</li>
+<li>QNN profile 或硬件计数器；</li>
+<li>设备节点、domain/NSP 映射；</li>
+<li>队列深度和在途请求数。</li>
+</ul>
+<h2 id="11-如何设计可观测性">11. 如何设计可观测性</h2>
+<p>建议每个 chunk 贯穿记录同一个 <code>request_id</code> 或 <code>frame_seq</code>，至少包含：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>建议记录</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>音频入口</td>
+<td>channel、字节数、采样点数、时间戳、end/flush 标志</td>
+</tr>
+<tr>
+<td>特征阶段</td>
+<td>产生帧数、首帧/末帧序号、Fbank 维度、处理耗时</td>
+</tr>
+<tr>
+<td>Manager</td>
+<td>输入队列深度、chunk 序号、context/cache 版本、等待耗时</td>
+</tr>
+<tr>
+<td>Runtime</td>
+<td>backend、EP、graph、设备/domain、invoke 开始/结束</td>
+</tr>
+<tr>
+<td>结果阶段</td>
+<td>输出 shape、有效帧数、queue 入队/出队时间、解码耗时</td>
+</tr>
+<tr>
+<td>生命周期</td>
+<td>init/reset/reload/stop/release 的状态转换和错误码</td>
+</tr>
+</tbody>
+</table></div>
+<p>出现延迟或无结果时，应先区分问题在哪一段：</p>
+<pre><code class="language-text">没有 PCM
+  → 没有完整特征帧
+  → Manager 未达到 chunk 条件
+  → 已提交但 runtime 未完成
+  → 已完成但结果队列未消费
+  → 已有 tensor 但解码/业务未推进
+</code></pre>
+<p>这种分段定位比只搜索“模型失败”或“硬件 hang”更可靠。</p>
+<h2 id="12-常见误区">12. 常见误区</h2>
+<h3 id="误区一fbank-是模型">误区一：Fbank 是模型</h3>
+<p>Fbank 是确定性的声学特征提取步骤，模型从 Fbank 开始处理。更换 Fbank 参数会改变模型输入分布，即使神经网络文件没有变化，也可能导致识别率下降。</p>
+<h3 id="误区二qnn-是一种模型格式">误区二：QNN 是一种模型格式</h3>
+<p>QNN 是 Qualcomm 的神经网络运行时/API 和后端体系。模型可能来自 ONNX、TensorFlow 等格式，经过转换后由 QNN backend 执行。</p>
+<h3 id="误区三onnx-runtime-只能跑-cpu">误区三：ONNX Runtime 只能跑 CPU</h3>
+<p>ONNX Runtime 通过 EP 选择执行后端。没有配置加速 EP 时通常走 CPU；配置了 QNN、NNAPI 等 EP 时可以使用加速器。</p>
+<h3 id="误区四libqnnhtpv81stubso-就是-npu-驱动">误区四：<code>libQnnHtpV81Stub.so</code> 就是 NPU 驱动</h3>
+<p>Stub 只是远端调用桩；它还要经过 <code>libcdsprpc.so</code>、FastRPC 设备和远端运行库，最终才到达 HTP/NSP。驱动、通信库、后端和模型图是不同层次。</p>
+<h3 id="误区五结果-tensor-就是最终文本">误区五：结果 tensor 就是最终文本</h3>
+<p>ASR 模型输出通常是 logits、概率或 embedding。文本还需要 token 解码、语言模型、标点和业务状态机。</p>
+<h2 id="13-小结">13. 小结</h2>
+<p>语言推理框架可以压缩成五层：</p>
+<ol>
+<li><strong>输入层</strong>：采集 PCM，定义采样率、格式、通道和时间戳；</li>
+<li><strong>特征层</strong>：Fbank/Mel 把波形转换成模型可用的时频特征；</li>
+<li><strong>编排层</strong>：Manager 负责 chunk、context、cache、队列和背压；</li>
+<li><strong>运行时层</strong>：QNN 或 ONNX Runtime 把张量交给 HTP/NPU、CPU 或其他 EP；</li>
+<li><strong>业务层</strong>：解码、唤醒、意图识别和对话状态机消费模型输出。</li>
+</ol>
+<p>理解这五层及其边界，就能回答三个最重要的问题：数据目前在哪里、谁负责调度下一步、结果以什么协议返回。<code>.so</code> 文件只是这些边界在部署包中的具体载体；真正需要跟踪的是它们之间的数据、控制和生命周期关系。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

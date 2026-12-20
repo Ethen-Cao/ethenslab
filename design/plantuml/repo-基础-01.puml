@@ -1,0 +1,24 @@
+@startuml
+!theme plain
+
+actor Dev as Dev
+rectangle "repo 工具\n(本地)" as Repo
+database ".repo/\n(manifest & 元数据)" as Meta
+
+cloud "Manifest 仓库\n(一棵树中的 /.../manifest)" as ManRepo
+cloud "Gerrit / Git 托管入口\n(fetch base)" as Gerrit
+
+rectangle "子项目 Git 仓库 N 个\n(一棵树中的 /.../platform/... 等)" as Projects
+
+Dev --> Repo : repo init -u <manifest_repo_url>\n-b <manifest_branch>\n-m <manifest.xml>
+Repo --> ManRepo : git clone/fetch manifest 仓库
+Repo --> Meta : 生成 .repo/manifest.xml\n保存 manifests/ 元数据
+
+Dev --> Repo : repo sync
+Repo --> Meta : 解析 manifest.xml\n计算每个 project 的 URL=fetch base + name
+Repo --> Gerrit : 并行 git fetch/checkout (N 次)
+Gerrit --> Projects : 权限控制 + refs 提供
+Repo --> Dev : 本地工作区形成完整工程树
+
+Dev --> Gerrit : git push refs/for/<branch>\n(发起评审)
+@enduml

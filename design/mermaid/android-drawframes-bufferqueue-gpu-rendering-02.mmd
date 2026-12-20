@@ -1,0 +1,72 @@
+sequenceDiagram
+    autonumber
+    participant VS as Vsync / Scheduler
+    box App 进程 com.voyah.cockpit.vehiclesettings
+        participant UI as UI Thread - CPU
+        participant RT as RenderThread - CPU
+        participant BLAST as BLAST / BufferQueue - CPU
+    end
+    participant DRV as Vulkan / GPU Driver - CPU
+    participant GPU as GPU Hardware
+    box SurfaceFlinger 进程
+        participant SF as SurfaceFlinger - CPU
+        participant RE as RenderEngine - CPU/GPU
+    end
+    participant HWC as Composer HAL / HWC
+    participant DISP as Display Controller / Panel
+
+    VS-->>UI: Vsync 20205096
+    UI->>UI: [CPU] 动画、布局、更新 DisplayList
+    UI->>RT: 提交本帧渲染任务
+    activate RT
+
+    rect rgb(219, 234, 254)
+        RT->>RT: [CPU] syncFrameState 0.227083 ms
+    end
+
+    RT->>BLAST: [CPU] dequeueBuffer
+    activate BLAST
+    BLAST-->>RT: 暂无可复用 buffer
+
+    rect rgb(254, 243, 199)
+        Note over RT,BLAST: [等待] waitForBufferRelease 9.247500 ms<br/>RenderThread 睡眠 9.164322 ms，不占用 CPU
+        HWC-->>SF: 前序帧 release fence 完成
+        SF-->>BLAST: 释放旧 buffer / frame 3791
+        BLAST-->>RT: buffer 可用
+    end
+    deactivate BLAST
+
+    rect rgb(219, 234, 254)
+        RT->>RT: [CPU] Skia OpsTask prepare / execute
+        RT->>DRV: [CPU] QueueSubmit 0.223229 ms
+    end
+    DRV-->>GPU: 提交 Vulkan command buffer
+
+    par GPU 异步执行
+        rect rgb(220, 252, 231)
+            GPU->>GPU: [GPU] 执行纹理、路径、文字和矩形绘制
+            GPU-->>DRV: completion fence
+        end
+    and RenderThread 继续组织本帧
+        rect rgb(219, 234, 254)
+            RT->>RT: [CPU] Drawing 1.182708 ms
+            RT->>RT: 绘制 AnimatorImageView / Lottie Layer
+            RT->>RT: flush layers / flush commands
+            RT->>BLAST: queueBuffer 0.137188 ms
+        end
+    end
+
+    BLAST-->>SF: 异步 Transaction + frame 3794 + acquire fence
+    deactivate RT
+
+    SF->>SF: [CPU] 锁存 Layer、选择合成策略
+    alt HWC 可直接合成 Layer
+        SF->>HWC: validate / present
+    else 需要 Client Composition
+        SF->>RE: [CPU] 生成合成任务
+        RE->>GPU: [GPU] 合成多个 Layer 到目标 buffer
+        GPU-->>RE: 合成完成 fence
+        SF->>HWC: present 合成结果和硬件 Layer
+    end
+    HWC->>DISP: 配置硬件平面并提交显示
+    DISP->>DISP: 扫描 buffer 到面板

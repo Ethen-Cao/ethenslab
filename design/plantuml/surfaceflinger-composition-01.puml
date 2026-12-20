@@ -1,0 +1,94 @@
+@startuml
+!theme plain
+
+hide empty members
+
+package "SurfaceFlinger Core" {
+    class SurfaceFlinger {
+        - mLayers : List<sp<Layer>>
+        + createBufferStateLayer()
+    }
+
+    class Layer {
+        - mDrawingState : State
+        - mBufferInfo : BufferInfo
+        - mLayerFEs : vector<pair<TraversalPath, sp<LayerFE>>>
+        + setBuffer()
+        + latchBufferImpl()
+        + getCompositionEngineLayerFE()
+    }
+
+    class "Layer::State" as LayerState {
+        + buffer : shared_ptr<ExternalTexture>
+        + geometry : Rect/FloatRect
+        + dataspace : Dataspace
+    }
+}
+
+package "CompositionEngine" {
+
+    interface LayerFE {
+        + prepareClientComposition()
+        + onPreComposition()
+        + getCompositionState()
+    }
+
+    class "LayerFE (Impl)" as LayerFEImpl {
+        - mSnapshot : LayerFECompositionState
+        - mExternalTexture : shared_ptr<ExternalTexture>
+        + prepareBufferStateClientComposition()
+        + prepareShadowClientComposition()
+    }
+
+    class Output {
+        - mOutputLayers : List<OutputLayer>
+        + collectVisibleLayers()
+        + updateCompositionState()
+    }
+
+    class OutputLayer {
+        - mLayerFE : sp<LayerFE>
+        - mState : OutputLayerCompositionState
+        - mHwc : optional<HWC2::Layer>
+        + updateCompositionState()
+        + writeStateToHWC()
+        + getOutput()
+    }
+
+    struct LayerSettings {
+        + source : PixelSource
+        + geometry : Geometry
+        + alpha : float
+        + bufferId : uint64_t
+    }
+}
+
+package "RenderEngine Layer" {
+    struct "LayerSettings" as RELayerSettings
+    class RenderEngine {
+        + drawLayers(std::vector<const LayerSettings*>& layers)
+    }
+
+    RenderEngine --> RELayerSettings:use
+}
+
+package "Hardware" {
+    class "HWC2::Layer" as HwcLayer
+}
+
+SurfaceFlinger "1" o-- "*" Layer : 管理
+
+Layer *-- LayerState
+
+Layer *-- LayerFE : 创建 & 持有\n(1:N, 对应不同遍历路径)
+LayerFE <|-- LayerFEImpl : 实现
+
+Output "1" *-- "*" OutputLayer : 拥有 (按显示屏)
+
+OutputLayer --> LayerFE : 引用 (获取数据)
+
+OutputLayer --> HwcLayer : 包装硬件层
+
+LayerFEImpl ..> LayerSettings : 生成 (prepareClientComposition)
+LayerSettings --|> RELayerSettings : 继承/兼容
+@enduml

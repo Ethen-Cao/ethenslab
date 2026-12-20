@@ -1,0 +1,66 @@
+sequenceDiagram
+    autonumber
+    
+    box LightCyan InputReader Thread (Native)
+    participant Reader as InputReader
+    end
+    
+    box LightYellow System Server (Dispatcher Thread)
+    participant Disp as InputDispatcher
+    participant Monitor as Gesture Monitor<br>(SPY Window / WMS)
+    end
+    
+    box LightPink App Process (UI Thread)
+    participant App as 前台焦点 App
+    end
+    
+    participant Latency as LatencyTracker
+
+    %% --- 1. 硬件入口与入队 ---
+    Note over Reader, Disp: 1. 硬件入口与合规的延迟追踪
+    Reader ->> Disp: notifyMotion(args)
+    Note right of Disp: 此时无全局 InputFilter 拦截
+    Disp ->> Disp: mLock.lock()
+    Disp ->> Latency: trackListener(args)
+    Note right of Latency: 成功记录原始 eventTime，开始端到端性能统计
+    Disp ->> Disp: enqueueInboundEventLocked()
+    Disp ->> Disp: mLooper->wake()
+    Disp ->> Disp: mLock.unlock()
+
+    %% --- 2. 穿透式命中测试 (Hit Testing) ---
+    rect rgb(240, 240, 240)
+    Note over Disp, App: 2. 穿透式的 SPY Window 命中测试
+    Disp ->> Disp: dispatchOnceInnerLocked()
+    Disp ->> Disp: findTouchedSpyWindowsAt()
+    Note right of Disp: 从上至下遍历，命中 SPY 属性的手势监视窗口，<br>将其加入 target 列表，但【继续向下查找】
+    Disp ->> Disp: 命中下层非 SPY 属性的前台实体窗口，<br>作为主 target 加入列表
+    end
+
+    %% --- 3. 并发派发与应用消费 ---
+    rect rgb(230, 255, 230)
+    Note over Disp, App: 3. 并发派发机制
+    Disp ->> Monitor: Socket send: publishMotionEvent()
+    Disp ->> App: Socket send: publishMotionEvent()
+    Note over Monitor, App: 此时，系统手势监听器与前台应用【同时】收到触摸事件
+    
+    Monitor ->> Monitor: 判定手势轨迹 (如边缘滑入)<br>SystemGesturesPointerEventListener
+    App ->> App: 开始滑动处理 (如列表滚动)<br>onTouchEvent()
+    end
+
+    %% --- 4. 手势截胡 (Pilfer Pointers) ---
+    rect rgb(255, 240, 240)
+    Note over Monitor, App: 4. 合法的事件竞争与剥夺 (Pilfering)
+    alt 系统手势成立 (System Gesture Detected)
+        Monitor ->> Disp: Binder: pilferPointers(inputChannelToken)
+        Note right of Disp: 收到系统剥夺请求，中止其余接收者的分发
+        Disp ->> App: 强行发送 ACTION_CANCEL 事件
+        Note right of App: App 列表停止滚动，放弃当前手势上下文
+        App -->> Disp: Socket: FINISHED
+        Monitor -->> Disp: Socket: FINISHED (手势执行完毕)
+    else 非系统手势 (Normal App Touch)
+        Monitor -->> Disp: Socket: FINISHED (不关心该事件)
+        App ->> App: 继续执行常规滑动与渲染 UI
+        App -->> Disp: Socket: FINISHED
+        App -->> Disp: Socket: TIMELINE (正常触发跟手性监控)
+    end
+    end

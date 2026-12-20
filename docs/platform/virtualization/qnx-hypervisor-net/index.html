@@ -1,0 +1,1003 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>QNX-Android IVI 架构中的 virtio-net 通信 · 智能座舱工程知识库</title>
+<meta name="description" content="沿发送与接收两个方向追踪 Android 应用、虚拟网卡、QNX 主机和 T-Box 之间的网络数据流。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/virtualization/qnx-hypervisor-net/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details" open>
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+  <details class="nav-details">
+    <summary aria-label="Gunyah VMM 服务子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-boot-lifecycle/">VMM 虚拟机启动与生命周期管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-service-architecture/">VMM Service 架构总览</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-service-configuration/">VMM Service 配置机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/vmm/#kb-hub-children"
+       aria-label="查看Gunyah VMM 服务全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-vidc-architecture/">SA8397 Gunyah 的 VIDC 编解码架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-virtio-blk/">Gunyah Virtio-blk 虚拟块设备机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/hab-communication-mechanism/">HAB 通信机制与原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/qnx-hypervisor-net/" aria-current="page">QNX-Android IVI 架构中的 virtio-net 通信</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/sa8397-hab-service-development/">SA8397 HAB 通信机制与服务开发</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-概述">1. 概述</a>
+</li>
+<li>
+  <a href="#2-整体架构总览">2. 整体架构总览</a>
+</li>
+<li>
+  <a href="#3-关键组件角色">3. 关键组件角色</a>
+  <ul><li>
+  <a href="#31-android-guest-侧">3.1 Android guest 侧</a>
+</li>
+<li>
+  <a href="#32-virtqueue--shared-memoryvirtioqueue">3.2 virtqueue / shared memory（virtioqueue）</a>
+</li>
+<li>
+  <a href="#33-hypervisor截获-kick触发-vm-exit">3.3 Hypervisor：截获 kick，触发 VM Exit</a>
+</li>
+<li>
+  <a href="#34-qvm-process-与-vdev-virtio-net">3.4 qvm process 与 vdev-virtio-net</a>
+</li>
+<li>
+  <a href="#35-qnx-hostio-pktvdevpeerbridgevlaneth-driver">3.5 QNX Host：io-pkt、vdevpeer、bridge/VLAN、eth driver</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-发送路径android--qnx--t-box">4. 发送路径：Android → QNX → T-Box</a>
+  <ul><li>
+  <a href="#41-android-guest-内部">4.1 Android guest 内部</a>
+</li>
+<li>
+  <a href="#42-hypervisor--qvm--vdev-virtio-net">4.2 Hypervisor / qvm / vdev-virtio-net</a>
+</li>
+<li>
+  <a href="#43-vdev-virtio-net--vdevpeer--io-pkt--t-box">4.3 vdev-virtio-net → vdevpeer → io-pkt → T-Box</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-接收路径t-box--qnx--android简述">5. 接收路径：T-Box → QNX → Android（简述）</a>
+</li>
+<li>
+  <a href="#6-设备节点与配置示例">6. 设备节点与配置示例</a>
+</li>
+<li>
+  <a href="#7-总结与调试建议">7. 总结与调试建议</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/virtualization/qnx-hypervisor-net/">QNX-Android IVI 架构中的 virtio-net 通信</a>
+      </nav>
+
+      <h1 id="qnx-android-ivi-架构中的-virtio-net-通信" class="doc-title">QNX-Android IVI 架构中的 virtio-net 通信</h1>
+        <p class="doc-lead">沿发送与接收两个方向追踪 Android 应用、虚拟网卡、QNX 主机和 T-Box 之间的网络数据流。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台实现</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-11-15</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>本文基于一张 QNX Host + Android guest + Hypervisor + T-Box 的 virtio-net 架构图整理而成，图中展示了从 Android App 到车外 T-Box 的完整网络路径。</p>
+<p><img src="/ethenslab/assets/images/virtio-net.drawio.png" alt="Android、QNX 和 T-Box 之间的虚拟网络通路" /></p>
+<hr />
+<h2 id="1-概述">1. 概述</h2>
+<p>在典型的 QNX-Android 车机（IVI）架构中：</p>
+<ul>
+<li><strong>Android guest</strong> 负责 UI、应用、车载 App；</li>
+<li><strong>QNX Host</strong> 作为宿主 OS，负责底层驱动、网络、网关逻辑等；</li>
+<li>两者之间通过 <strong>QNX Hypervisor</strong> 实现虚拟化隔离；</li>
+<li><strong>virtio-net</strong> 提供了一条高性能的“虚拟网线”，把 Android guest 的网络栈接入 QNX Host 的网络栈，再通过物理网卡连到车外 <strong>T-Box / 外部网络</strong>。</li>
+</ul>
+<hr />
+<h2 id="2-整体架构总览">2. 整体架构总览</h2>
+<p>按图的布局，从右到左是：</p>
+<ul>
+<li><strong>Android guest</strong></li>
+<li><strong>Hypervisor（在底部，负责虚拟化）</strong></li>
+<li><strong>QNX Host（包含 io-pkt / qvm / 驱动等）</strong></li>
+<li><strong>T-Box / 外部网络</strong></li>
+</ul>
+<p>自顶向下的数据路径（单向发送）可以概括为：</p>
+<blockquote>
+<p>Android App
+→ Java 网络库
+→ libc
+→ Linux 网络协议栈
+→ virtio-net 驱动
+→ virtqueue / shared memory
+→ qvm process 中的 vdev-virtio-net
+→ QNX Host io-pkt 中的 vdevpeer
+→ bridge / route / VLAN
+→ 物理网卡驱动
+→ T-Box / 外部网络</p>
+</blockquote>
+<p>下面分模块拆开说明。</p>
+<hr />
+<h2 id="3-关键组件角色">3. 关键组件角色</h2>
+<h3 id="31-android-guest-侧">3.1 Android guest 侧</h3>
+<p>图右侧的 Android guest 中，自上而下是：</p>
+<ol>
+<li>
+<p><strong>Android App</strong></p>
+<ul>
+<li>普通应用，发起 HTTP/HTTPS 请求。</li>
+</ul>
+</li>
+<li>
+<p><strong>Java 网络库（Java网络库）</strong></p>
+<ul>
+<li>如 OkHttp、HttpURLConnection 等；</li>
+<li>负责 HTTP 协议、TLS 握手、证书校验等。</li>
+</ul>
+</li>
+<li>
+<p><strong>libc（Bionic）</strong></p>
+<ul>
+<li>提供 <code>socket() / connect() / send() / recv()</code> 等系统调用封装；</li>
+<li>Java 层最终会落到这些 syscall 上。</li>
+</ul>
+</li>
+<li>
+<p><strong>Linux 网络协议栈（linux 网络协议栈）</strong></p>
+<ul>
+<li>Android guest 内核中的 TCP/IP 栈；</li>
+<li>负责三次握手、重传、路由、拥塞控制等；</li>
+<li>根据路由表选择出口网卡（这里是 virtio-net 对应的 <code>eth0</code>）。</li>
+</ul>
+</li>
+<li>
+<p><strong>virtio-net 驱动（virtio-net驱动）</strong></p>
+<ul>
+<li>
+<p>Linux 内核的 virtio 网卡前端驱动 <code>virtio_net</code>；</p>
+</li>
+<li>
+<p>在内核视角，这就是一块网卡；</p>
+</li>
+<li>
+<p>向下不直接操作真实硬件，而是：</p>
+<ul>
+<li>把待发送的数据写入 <strong>virtqueue（环形队列）</strong>；</li>
+<li>写 virtio 设备 MMIO 寄存器触发 <strong>kick</strong> 通知。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<hr />
+<h3 id="32-virtqueue--shared-memoryvirtioqueue">3.2 virtqueue / shared memory（virtioqueue）</h3>
+<p>图中标记为 <strong>“virtioqueue（share memory）”</strong> 的方框是 Android guest 与 vdev-virtio-net 之间共享的数据结构：</p>
+<ul>
+<li>
+<p>本质是 <strong>共享内存中的环形队列（ring buffer）</strong>；</p>
+</li>
+<li>
+<p>包含：</p>
+<ul>
+<li><strong>desc table</strong>：每个条目描述一块 guest buffer（addr、len、flags、next）；</li>
+<li><strong>avail ring</strong>：guest 写入，告诉设备“这些 desc 已经准备好可用了”；</li>
+<li><strong>used ring</strong>：设备（vdev）写入，告诉 guest “这些 desc 已经处理完了”。</li>
+</ul>
+</li>
+</ul>
+<p>virtio-net 驱动做两件事：</p>
+<ol>
+<li><strong>写数据</strong>：把 skb 对应的 buffer 地址写到 desc table，更新 avail ring；</li>
+<li><strong>发事件（kick）</strong>：向 virtio 设备 MMIO 地址写 QueueNotify 寄存器，告知某个队列有新数据。</li>
+</ol>
+<hr />
+<h3 id="33-hypervisor截获-kick触发-vm-exit">3.3 Hypervisor：截获 kick，触发 VM Exit</h3>
+<p>图底部的 <strong>Hypervisor</strong> 条代表虚拟化层，它并不直接画出太多细节，但有两点非常关键：</p>
+<ol>
+<li>
+<p><strong>虚拟设备 MMIO 区域映射</strong></p>
+<ul>
+<li>virtio-net 的寄存器（包括 QueueNotify）映射在某一块 guest 物理地址区（例如 <code>loc 0x1b018000</code>，具体取决于配置）；</li>
+<li>这块地址在二级页表中被标记为“由 Hypervisor 接管”的设备区域。</li>
+</ul>
+</li>
+<li>
+<p><strong>截获 kick 事件</strong></p>
+<ul>
+<li>
+<p>当 guest 对虚拟设备 MMIO 地址做写操作（kick）时，硬件触发 <strong>guest exit（VM exit）</strong>；</p>
+</li>
+<li>
+<p>Hypervisor 收到 exit 事件，可得知：</p>
+<ul>
+<li>访问的地址；</li>
+<li>写入的值（通常是某个 queue index）；</li>
+</ul>
+</li>
+<li>
+<p>然后 Hypervisor 让 qvm 的 vCPU 线程从 “run” 系统调用返回，把 exit 信息交给 qvm。</p>
+</li>
+</ul>
+</li>
+</ol>
+<p>图中有一条从 <strong>virtio-net驱动 → Hypervisor</strong> 的连线标注为 <code>kick</code>，以及一个说明框：“Hypervisor 截获 guest 对 loc 等 MMIO 区域的访问：触发 guest exit，携带访问地址/数据”。</p>
+<hr />
+<h3 id="34-qvm-process-与-vdev-virtio-net">3.4 qvm process 与 vdev-virtio-net</h3>
+<p>图左中部有一个 <strong>“qvm process”</strong> 方框，内部包含 <strong>“vdev-virtio-net”</strong> 组件：</p>
+<ul>
+<li>
+<p><strong>qvm</strong> 是运行在 <strong>QNX Host 上的用户态进程</strong>：</p>
+<ul>
+<li>创建/管理 VM；</li>
+<li>运行各 vCPU 线程；</li>
+<li>加载各种 vdev 插件（包括 virtio-net 对应的 <code>vdev-virtio-net</code>）。</li>
+</ul>
+</li>
+<li>
+<p><strong>vdev-virtio-net</strong> 是一个设备后端模块，职责包括：</p>
+<ul>
+<li>
+<p>初始化 virtio-net 设备（配置队列、feature 协商等）；</p>
+</li>
+<li>
+<p>在 <strong>kick 事件</strong> 到来时处理 virtqueue：</p>
+<ol>
+<li>根据队列号（queue_id）找到对应 TX/RX virtqueue；</li>
+<li>扫描 avail ring 找到新 desc；</li>
+<li>使用与 guest 共享的地址空间访问 buffer（直接访问 guest memory）；</li>
+<li>通过 iov/memcpy 读取或写入以太帧数据；</li>
+<li>将帧转发给下一层（vdevpeer / io-pkt）或从下一层接收帧写入 RX virtqueue。</li>
+</ol>
+</li>
+</ul>
+</li>
+</ul>
+<p>图中的说明框对 vdev-virtio-net 的处理流程有详细文字注释：</p>
+<blockquote>
+<ol>
+<li>根据 queue_id 找到 TX virtqueue</li>
+<li>扫描 avail ring 找新 desc</li>
+<li>通过共享地址空间访问 guest buffer</li>
+<li>用 iov/memcpy 取出以太帧数据</li>
+<li>交给 vdevpeer / io-pkt</li>
+</ol>
+</blockquote>
+<hr />
+<h3 id="35-qnx-hostio-pktvdevpeerbridgevlaneth-driver">3.5 QNX Host：io-pkt、vdevpeer、bridge/VLAN、eth driver</h3>
+<p>图左侧的 <strong>QNX Host</strong> 方框内部又包含一个 <strong>io-pkt</strong> 子框，其内有：</p>
+<ol>
+<li>
+<p><strong>vdevpeer</strong></p>
+<ul>
+<li>一个 QNX 网络驱动模块（例如 <code>devnp-vdevpeer-net.so</code>）；</li>
+<li>一侧通过 <code>/dev/vdevpeer/vp_la</code> 与 vdev-virtio-net peer 相连；</li>
+<li>在 io-pkt 中表现为一个虚拟网卡接口（例如 <code>vp_la</code>）。</li>
+</ul>
+</li>
+<li>
+<p><strong>bridge / route / VLAN</strong></p>
+<ul>
+<li>
+<p>io-pkt 中的桥接、路由、VLAN 逻辑；</p>
+</li>
+<li>
+<p>可以把 <code>vp_la</code> 接入：</p>
+<ul>
+<li>L2 bridge（与物理网卡或 VLAN 接口桥接）；</li>
+<li>L3 路由/NAT；</li>
+<li>不同 VLAN（例如外部交换机的 VLAN10/VLAN20）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>eth driver</strong></p>
+<ul>
+<li>QNX 物理网卡驱动（如 <code>devnp-em.so</code> 等）；</li>
+<li>对应物理 <code>eth0</code> / <code>em0</code> 接口；</li>
+<li>最终把以太帧从真实物理口发出去，连到 <strong>T-Box</strong>。</li>
+</ul>
+</li>
+</ol>
+<p>最左边是一个单独的 <strong>T-Box</strong> 方框，表示车外/远端设备。</p>
+<hr />
+<h2 id="4-发送路径android--qnx--t-box">4. 发送路径：Android → QNX → T-Box</h2>
+<p>结合图，发包路径可以拆解为：</p>
+<h3 id="41-android-guest-内部">4.1 Android guest 内部</h3>
+<ol>
+<li>
+<p><strong>App → Java 网络库 → libc</strong></p>
+<ul>
+<li>App 发出 HTTP/HTTPS 请求；</li>
+<li>Java 网络库对接 libc，发起 <code>socket()</code>、<code>connect()</code>、<code>send()</code> 等系统调用。</li>
+</ul>
+</li>
+<li>
+<p><strong>libc → Linux 网络协议栈</strong></p>
+<ul>
+<li>内核 TCP/IP 栈根据路由判断出口网卡为 virtio-net（如 <code>eth0</code>）；</li>
+<li>生成 TCP 段、IP 包。</li>
+</ul>
+</li>
+<li>
+<p><strong>Linux 协议栈 → virtio-net 驱动</strong></p>
+<ul>
+<li>内核把 skb 交给 virtio-net；</li>
+<li>virtio-net 将数据描述为若干 buffer（可能是一段或 scatter-gather）。</li>
+</ul>
+</li>
+<li>
+<p><strong>virtio-net → virtqueue / shared memory</strong></p>
+<ul>
+<li>把每个 buffer 的 guest 物理地址写入 <strong>desc table</strong>；</li>
+<li>在 <strong>avail ring</strong> 填入对应的 desc index；</li>
+<li>然后向 virtio QueueNotify MMIO 寄存器写入队列号，触发 <strong>kick</strong>。</li>
+</ul>
+</li>
+</ol>
+<h3 id="42-hypervisor--qvm--vdev-virtio-net">4.2 Hypervisor / qvm / vdev-virtio-net</h3>
+<ol start="5">
+<li>
+<p><strong>kick → Hypervisor → guest exit</strong></p>
+<ul>
+<li>guest 对 <code>loc</code> 对应的 virtio MMIO 地址写操作；</li>
+<li>Hypervisor 捕获该 MMIO 写，触发 guest exit；</li>
+<li>exit 信息中包含访问地址和写入的队列号。</li>
+</ul>
+</li>
+<li>
+<p><strong>guest exit → qvm vCPU 线程返回</strong></p>
+<ul>
+<li>qvm vCPU 线程原本阻塞在 “run” 系统调用中；</li>
+<li>有 guest exit 时返回，带出 exit 信息。</li>
+</ul>
+</li>
+<li>
+<p><strong>qvm → vdev-virtio-net</strong></p>
+<ul>
+<li>
+<p>qvm 解析 exit 原因，识别这是 virtio-net 的 QueueNotify；</p>
+</li>
+<li>
+<p>调用 vdev-virtio-net 的处理函数：</p>
+<ul>
+<li>找到对应 TX virtqueue；</li>
+<li>读取 avail ring 新增的 desc；</li>
+<li>通过共享地址空间访问 guest buffer，把帧数据取出来。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<h3 id="43-vdev-virtio-net--vdevpeer--io-pkt--t-box">4.3 vdev-virtio-net → vdevpeer → io-pkt → T-Box</h3>
+<ol start="8">
+<li>
+<p><strong>vdev-virtio-net → vdevpeer（/dev/vdevpeer/vp_la）</strong></p>
+<ul>
+<li>vdev-virtio-net 将帧写入 vdevpeer；</li>
+<li>在 io-pkt 看来，这就是虚拟网卡 <code>vp_la</code> 收到了一个以太帧。</li>
+</ul>
+</li>
+<li>
+<p><strong>vdevpeer → bridge / route / VLAN</strong></p>
+<ul>
+<li>
+<p>如果配置为 bridge：</p>
+<ul>
+<li><code>vp_la</code> 加入某个 bridge，与物理网卡或 VLAN 接口桥接；</li>
+</ul>
+</li>
+<li>
+<p>如果配置为路由/NAT：</p>
+<ul>
+<li><code>vp_la</code> 属于一个内部网段，由 QNX 做三层转发；</li>
+</ul>
+</li>
+<li>
+<p>如果配置 VLAN：</p>
+<ul>
+<li><code>vp_la</code> 对接 <code>vlan10</code>/<code>vlan20</code> 等接口，接到车内交换机对应的 VLAN。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>bridge / VLAN → eth driver → T-Box</strong></p>
+<ul>
+<li>经过 bridge / VLAN 选择，帧被交给对应物理网卡接口（如 <code>em0</code>）；</li>
+<li>物理驱动发送帧到线缆/PHY；</li>
+<li>T-Box 或外部网络设备收到该包。</li>
+</ul>
+</li>
+</ol>
+<hr />
+<h2 id="5-接收路径t-box--qnx--android简述">5. 接收路径：T-Box → QNX → Android（简述）</h2>
+<p>接收方向与发送方向对称：</p>
+<ol>
+<li>
+<p><strong>T-Box / 外部设备 → 物理网卡 (eth driver)</strong></p>
+<ul>
+<li>物理网卡驱动收到以太帧，交给 io-pkt。</li>
+</ul>
+</li>
+<li>
+<p><strong>eth driver → bridge / route / VLAN → vdevpeer(vp_la)</strong></p>
+<ul>
+<li>根据 bridge / VLAN / 路由策略把帧转发到 <code>vp_la</code>。</li>
+</ul>
+</li>
+<li>
+<p><strong>vdevpeer → vdev-virtio-net</strong></p>
+<ul>
+<li>
+<p>vdevpeer 把帧交给 vdev-virtio-net；</p>
+</li>
+<li>
+<p>vdev-virtio-net 找到对应的 RX virtqueue：</p>
+<ul>
+<li>从 RX 队列取一个 guest 预先提供的 buffer desc；</li>
+<li>把帧写入该 buffer；</li>
+<li>在 used ring 标记完成。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>vdev-virtio-net → virtqueue → virtio-net 驱动</strong></p>
+<ul>
+<li>vdev 更新 used ring 并触发虚拟中断；</li>
+<li>guest 内核的 virtio-net 驱动通过中断/轮询发现 RX 队列有新包；</li>
+<li>将该 buffer 封装为 skb，交给 Linux 协议栈。</li>
+</ul>
+</li>
+<li>
+<p><strong>Linux 协议栈 → libc → Java 网络库 → App</strong></p>
+<ul>
+<li>内核 TCP/IP 处理 ACK、重组等；</li>
+<li>上交到 socket 层，libc <code>recv()</code> 返回；</li>
+<li>Java 网络库拿到数据，解析 HTTP/TLS；</li>
+<li>App 得到响应。</li>
+</ul>
+</li>
+</ol>
+<hr />
+<h2 id="6-设备节点与配置示例">6. 设备节点与配置示例</h2>
+<p>图中的设计隐含了一些关键设备节点及其关系：</p>
+<ul>
+<li>
+<p><strong>guest 侧 vdev 节点</strong>：</p>
+<ul>
+<li><code>/dev/qvm/la/la_to_host</code></li>
+<li>由 VM 配置中的 <code>system la</code> + <code>name la_to_host</code> 决定；</li>
+</ul>
+</li>
+<li>
+<p><strong>host 侧 peer 节点</strong>：</p>
+<ul>
+<li><code>/dev/vdevpeer/vp_la</code></li>
+<li>由 <code>devnp-vdevpeer-net.so</code> 或 <code>mods-vdevpeer-net</code> 驱动创建；</li>
+</ul>
+</li>
+<li>
+<p>两者通过 <code>mount -T io-pkt</code> 或 <code>vpctl</code> 等命令进行绑定，最终在 io-pkt 中形成一个网卡接口 <code>vp_la</code>。</p>
+</li>
+</ul>
+<p>典型示意（伪代码）：</p>
+<pre><code class="language-sh"># 在 QNX Host 上加载 vdevpeer-net 驱动并绑定 virtio-net vdev
+mount -T io-pkt \
+  -o peer=/dev/qvm/la/la_to_host,bind=/dev/vdevpeer/vp_la,mac=02:df:53:00:00:01 \
+  /lib/dll/devnp-vdevpeer-net.so
+
+# 之后你就可以看到并配置 vp_la 网卡
+ifconfig vp_la up
+# 再把 vp_la 加入 bridge / VLAN 等
+</code></pre>
+<hr />
+<h2 id="7-总结与调试建议">7. 总结与调试建议</h2>
+<p>通过这套 virtio-net 通道：</p>
+<ul>
+<li>
+<p>Android guest 拥有了 <strong>和物理网卡无关</strong>、但性能接近直连的虚拟网卡；</p>
+</li>
+<li>
+<p>QNX Host 则掌握了整个网络出口：</p>
+<ul>
+<li>可以在 bridge / VLAN 处分流到不同车内网络；</li>
+<li>可以做 NAT / 防火墙 / QoS；</li>
+<li>也可以根据 <code>vp_la</code> 等接口做精细监控。</li>
+</ul>
+</li>
+</ul>
+<p>排查问题时：</p>
+<ul>
+<li>
+<p><strong>Android 侧</strong>：看 <code>ip addr</code> / <code>ip route</code> / <code>tcpdump -i eth0</code>（若支持）；</p>
+</li>
+<li>
+<p><strong>QNX Host 侧</strong>：看 <code>ifconfig vp_la</code> / <code>ifconfig bridgeX</code> / <code>ifconfig eth0</code> 的 RX/TX 计数，必要时抓包；</p>
+</li>
+<li>
+<p>若怀疑 virtio/kick 机制异常，可以关注：</p>
+<ul>
+<li>guest 是否频繁触发 VM exit；</li>
+<li>vdev-virtio-net 是否正确消费 virtqueue；</li>
+<li>vdevpeer 与 io-pkt 是否正常工作（包是否到达 <code>vp_la</code>）。</li>
+</ul>
+</li>
+</ul>
+<p>这套 virtio-net 架构是 QNX-Android IVI 系统中最关键的“网络桥”，理解本文描述的路径，有助于在设计 VLAN 分流、应用分网卡（Android 内按 UID 分配 Network）、排查偶发断网等问题时，更有把握地定位到哪一层出了问题。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

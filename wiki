@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""智能座舱工程知识库 · 写作预览、校验、构建和发布"""
+
+import argparse
+import errno
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+from contextlib import contextmanager
+from xml.etree.ElementTree import ParseError
+
+ROOT = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "builder"))
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    serve = commands.add_parser("serve", help="预览草稿和正文，保存后自动重建并刷新")
+    serve.add_argument("--port", type=int, default=8000, help="本机端口，默认 8000")
+    build = commands.add_parser("build", help="同步插图，生成本机正式站 build/site 和 GitHub Pages 的 docs/")
+    build.add_argument("--preview", action="store_true", help="含草稿，输出到 build/preview")
+    check = commands.add_parser("check", help="只读核对文档、目录索引、图表、链接和两种站点")
+    check.add_argument("--full", action="store_true", help="离线重绘全部受管理插图并逐字节比对")
+    publish = commands.add_parser("publish", help="在当前 master 提交源码、工具、docs/ 和其他未忽略的变更并推送")
+    mode = publish.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="离线生成并检查发布包，不访问 GitHub")
+    mode.add_argument("--yes", "-y", action="store_true", help="已确认发布范围，跳过终端确认")
+    return parser.parse_args()
+
+
+@contextmanager
+def building():
+    # A watch rebuild and a manual build may both update the managed SVGs.
+    fd = os.open(ROOT, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def site(*args):
+    cmd = [sys.executable, "-B", str(ROOT / "builder/kb_build.py"), *args]
+    sys.stdout.flush()
+    if subprocess.run(cmd, cwd=ROOT).returncode:
+        raise ValueError("构建器检查失败，请修复上方错误")
+
+
+def build(preview):
+    import sync_diagrams
+    with building():
+        sync_diagrams.sync(if_needed=True)
+        if preview:
+            site("build", "--preview")
+        else:
+            release()
+
+
+def release(*, publishing=False, dry_run=False):
+    import pages
+    import serve
+    inputs = serve.input_state()
+    if publishing:
+        validate()
+    if not dry_run:
+        site("build")
+    version = pages.build(dry_run=dry_run)
+    if inputs != serve.input_state():
+        raise ValueError("构建期间源文件发生变化，请重新构建后再提交")
+    return version
+
+
+def validate():
+    from content import Content
+    # The website replaces local README lists with generated cards. Check those
+    # lists separately, including the local Markdown of unpublished articles.
+    source = Content(ROOT / "kb-source", "", True, False, keep_indexes=True)
+    source.load(check_format=True)
+    print(f"Markdown 格式和本地目录通过 · {len(source.docs)} 份文档", flush=True)
+    site("check", "--preview")
+
+
+def main(args):
+    import pages
+    import release_sources
+    import serve
+    import sync_diagrams
+
+    if args.command == "serve":
+        if not 0 <= args.port <= 65535:
+            raise ValueError("端口应在 0 到 65535 之间")
+        serve.watch_preview(lambda: build(True), args.port)
+    elif args.command == "build":
+        build(args.preview)
+    elif args.command == "check":
+        with building():
+            sync_diagrams.sync(check=args.full, verify_only=not args.full)
+            validate()
+            site("check")
+            release_sources.public_files(ROOT)
+    else:
+        if not args.dry_run:
+            if not args.yes and not sys.stdin.isatty():
+                raise ValueError("非交互环境可运行 ./wiki publish --dry-run，确认后用 ./wiki publish --yes")
+            pages.check_branch()
+            pages.destination()
+        with building():
+            sync_diagrams.sync(if_needed=True)
+            version = release(publishing=True, dry_run=args.dry_run)
+            if args.dry_run:
+                print("离线演练通过，未更新 docs/，未提交或推送。")
+                return
+            revision = pages.push_site(version, assume_yes=args.yes)
+        if revision:
+            pages.wait_for_site(version, revision)
+
+
+if __name__ == "__main__":
+    try:
+        main(arguments())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except ModuleNotFoundError as exc:
+        sys.exit(f"{exc}。请安装依赖：python3 -m pip install -r builder/requirements.txt")
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            sys.exit("本机端口已占用。可复用已运行的服务，或执行 ./wiki serve --port 8002")
+        sys.exit(f"wiki 失败：{exc}")
+    except EOFError:
+        sys.exit("未收到发布确认，已取消。")
+    except (ValueError, RuntimeError, ParseError) as exc:
+        sys.exit(f"wiki 失败：{exc}")

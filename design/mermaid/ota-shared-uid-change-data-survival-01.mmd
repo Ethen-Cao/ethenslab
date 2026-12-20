@@ -1,0 +1,59 @@
+sequenceDiagram
+    participant Init as InitAppsHelper
+    participant IPH as InstallPackageHelper
+    participant SPU as ScanPackageUtils
+    participant Settings as Settings
+    participant AppIds as AppIdManager
+
+    Init->>IPH: scanDirTracedLI(/system/app)
+    IPH->>IPH: installPackagesFromDir 遍历目录<br>解析每个 APK
+
+    Note over IPH: 对每个 APK 调用 addForInitLI()
+
+    IPH->>IPH: addForInitLI(parsedPackage)
+    IPH->>IPH: scanSystemPackageLI(ParsedPackage<br>parseFlags, scanFlags, user)
+
+    rect rgb(240, 248, 255)
+        Note over IPH,Settings: scanPackageNewLI 调用 prepareInitialScanRequest
+        IPH->>Settings: getPackageLPr(packageName)
+        Settings-->>IPH: installedPkgSetting<br>(旧 PackageSetting 关联 android.uid.system)
+        IPH->>Settings: getSharedUserSettingLPr(installedPkgSetting)
+        Settings-->>IPH: oldSharedUserSetting = system(appId=1000)
+        Note over IPH: 新 APK 无 sharedUserId<br>sharedUserSetting = null
+    end
+
+    rect rgb(255, 245, 238)
+        Note over IPH,SPU: scanPackageOnlyLI 核心决策点
+        IPH->>SPU: scanPackageOnlyLI(request)
+        Note over SPU: pkgSetting != null<br>AND oldSharedUserSetting != sharedUserSetting<br>条件成立
+        SPU->>SPU: reportSettingsProblem WARN
+        Note over SPU: shared user changed from system to nothing<br>replacing with new
+        SPU->>SPU: pkgSetting = null<br>createNewPackage = true
+
+        SPU->>Settings: createNewSetting(packageName<br>originalPkg=null, disabledPkg=null<br>sharedUser=null)
+        Note over Settings: sharedUser=null disabledPkg=null<br>新 PackageSetting 的 appId = 0
+        Settings-->>SPU: 新 PackageSetting(appId=0)
+
+        SPU-->>IPH: ScanResult(existingSettingCopied=false<br>previousAppId=INVALID_UID 硬编码 b/221088088)
+    end
+
+    rect rgb(245, 255, 245)
+        Note over IPH,AppIds: addForInitLI 后续 分配新 appId 并提交
+        IPH->>IPH: optimisticallyRegisterAppId(scanResult)
+        Note over IPH: !existingSettingCopied = true 进入
+        IPH->>Settings: registerAppIdLPw(pkgSetting, forceNew=false)
+        Note over Settings: appId == 0<br>acquireAndRegisterNewAppId()
+        Settings->>AppIds: acquireAndRegisterNewAppId(pkgSetting)
+        AppIds-->>Settings: 新 appId = 10123
+        Settings-->>IPH: createdNew = true
+
+        IPH->>IPH: commitReconciledScanResultLocked()
+        Note over IPH: requestSharedUserSetting(system)<br>不等于 resultSharedUserSetting(null)
+        IPH->>Settings: requestSharedUserSetting.removePackage(旧 pkgSetting)
+        IPH->>Settings: checkAndPruneSharedUserLPw()
+        Note over IPH: pkgSetting = result.mPkgSetting 新 setting
+        IPH->>IPH: parsedPackage.setUid(10123)
+        IPH->>IPH: commitPackageSettings()
+        IPH->>Settings: insertPackageSettingLPw(新 pkgSetting, pkg)
+        Note over Settings: mPackages.put(packageName, pkg)<br>新 setting 替换旧 setting
+    end

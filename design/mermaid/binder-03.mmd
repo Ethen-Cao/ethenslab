@@ -1,0 +1,40 @@
+sequenceDiagram
+    autonumber
+    participant CT as Client 线程<br/>(IPCThreadState)
+    participant BD as Kernel Binder 驱动<br/>(binder.c)
+    participant Q as Server 队列<br/>(ST->todo / proc->todo)
+    participant ST as Server 线程<br/>(PoolThread)
+
+    Note over ST,BD: Phase 0: Server 线程入池等待（挂入 proc->waiting_threads 头部，LIFO）
+    ST->>BD: ioctl(BINDER_WRITE_READ, read)
+    BD->>BD: binder_thread_read() -> binder_wait_for_work()<br/>prepare_to_wait(&ST->wait, INTERRUPTIBLE|FREEZABLE) + schedule()
+
+    Note over CT,BD: Phase 1: Client 发起同步事务 (BC_TRANSACTION)
+    CT->>BD: IPCThreadState::transact()<br/>ioctl(BC_TRANSACTION, handle, flags=TF_ACCEPT_FDS)
+    BD->>BD: binder_transaction():<br/>1. 定位 target_node & target_proc<br/>2. binder_alloc_new_buf() 分配缓冲并一次拷贝<br/>3. 延迟投递 BR_TRANSACTION_COMPLETE<br/>4. 压栈 thread->transaction_stack = t
+    BD->>BD: binder_proc_transaction():<br/>尝试 binder_select_thread_ilocked(proc) 从 waiting_threads 弹出 ST
+    alt 存在空闲线程 ST（常规快路径）
+        BD->>ST: binder_transaction_priority(ST, t, node)<br/>提升 ST 优先级并保存 saved_priority
+        BD->>Q: binder_enqueue_thread_work_ilocked(ST->todo, t)
+        BD-->>ST: wake_up_interruptible_sync(&ST->wait)
+    else 全部线程忙碌（排队路径）
+        BD->>Q: binder_enqueue_work_ilocked(proc->todo, t)
+    end
+    Note over CT,BD: Client 进入 binder_thread_read()<br/>在 &CT->wait 上阻塞等待 BR_REPLY
+
+    Note over ST,BD: Phase 2: Server 唤醒并执行业务逻辑
+    ST->>BD: 从 schedule() 唤醒，继续 binder_thread_read()
+    BD->>Q: 优先从 ST->todo（若空则从 proc->todo）出队 t
+    BD->>BD: 若此前未提权则执行 binder_transaction_priority()<br/>执行 binder_apply_fd_fixups()，压栈 ST->transaction_stack
+    BD-->>ST: 返回 BR_TRANSACTION (或 BR_TRANSACTION_SEC_CTX)
+    Note over ST: 以继承后的高优先级执行<br/>BBinder::transact() / Java onTransact()
+
+    Note over ST,BD: Phase 3: 先释放接收缓冲，再发送回复
+    ST->>ST: buffer.setDataSize(0) 写入 BC_FREE_BUFFER<br/>sendReply() 写入 BC_REPLY
+    ST->>BD: ioctl(BC_FREE_BUFFER + BC_REPLY)
+    BD->>BD: binder_free_buf() 回收请求缓冲<br/>binder_transaction(reply=true):<br/>1. 分配 Client 缓冲并拷贝回复<br/>2. binder_pop_transaction_ilocked() 弹栈<br/>3. 投递回复到 CT->todo 并 wake_up_interruptible_sync(&CT->wait)<br/>4. binder_restore_priority(ST, saved_priority) 恢复原优先级
+    BD-->>ST: 返回 BR_TRANSACTION_COMPLETE，继续循环等待
+
+    Note over CT,BD: Phase 4: Client 唤醒接收结果
+    BD-->>CT: 返回 BR_TRANSACTION_COMPLETE + BR_REPLY
+    CT->>CT: 读取 reply Parcel，回收后发送 BC_FREE_BUFFER

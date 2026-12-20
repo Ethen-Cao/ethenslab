@@ -1,0 +1,34 @@
+@startuml
+!theme plain
+
+scale 1024 width
+autonumber
+
+participant GP as "GVM side\nuser process"
+participant GL as "GVM side libuhab"
+participant GK as "GVM side HAB core"
+participant VT as "GVM virtio / PVM vhost /\nhypervisor"
+participant HK as "PVM side HAB core"
+participant HL as "PVM side libuhab"
+participant HP as "PVM side\nuser process"
+
+GP -> GL : habmm_socket_open(MM_MISC)
+HP -> HL : habmm_socket_open(MM_MISC)
+GL -> GK : IOCTL_HAB_VC_OPEN
+HL -> HK : IOCTL_HAB_VC_OPEN
+GK <-> HK : INIT / INIT_ACK / INIT_DONE\n建立 vchan
+
+GP -> GL : habmm_socket_send(0)
+GL -> GK : IOCTL_HAB_SEND
+GK -> VT : physical_channel_send()
+VT -> HK : hab_msg_recv()
+HK -> HL : 唤醒 recv
+HL -> HP : habmm_socket_recv() 返回 0
+
+HP -> HL : habmm_socket_send(1)
+HL -> HK : IOCTL_HAB_SEND
+HK -> VT : physical_channel_send()
+VT -> GK : hab_msg_recv()
+GK -> GL : 唤醒 recv
+GL -> GP : habmm_socket_recv() 返回 1
+@enduml

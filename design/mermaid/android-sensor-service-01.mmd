@@ -1,0 +1,20 @@
+sequenceDiagram
+    autonumber
+    participant App as App / SensorManager
+    participant SS as SensorService / Fusion
+    participant SD as SensorDevice
+    participant HAL as Multi-HAL 2.1 (MPLSensor)
+    participant DRV as inv-mpu-iio (SPI)
+    participant HW as IAM-20680
+
+    App->>SS: Binder: registerListener / enableSensor(handle, periodNs, batchNs)
+    alt 订阅融合类虚拟传感器（如 Linear Acceleration）
+        SS->>SD: SensorFusion::setDelay(mode, ident, ns)<br/>batch(ident, gyro, 5ms [200Hz], 0) & batch(ident, accel, <=50ms, 0)
+    else 订阅物理传感器（Accel / Gyro）
+        SS->>SD: batch(ident, handle, periodNs, batchNs)
+    end
+    SD->>SD: selectBatchParams()<br/>跨客户端取 min(mTSample) 与 min(mTBatch)
+    SD->>HAL: HIDL 2.1: ISensors::batch() & activate()
+    HAL->>DRV: sysfs: 写 in_anglvel_rate / in_accel_rate (Hz) & *_enable
+    DRV->>DRV: inv_rate_convert() & inv_check_sensor_on()<br/>仲裁 max_rate 与软抽稀 div
+    DRV->>HW: spi_sync(): 写 REG_SAMPLE_RATE_DIV (0x19)<br/>REG_INT_ENABLE (0x38) / REG_USER_CTRL (0x6A)

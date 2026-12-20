@@ -1,0 +1,42 @@
+@startuml
+!theme plain
+
+title 车载座舱虚拟化显示与 DRM HDCP 判定边界
+
+package "Android 虚拟机 (Guest OS: msmnile_gvmq)" {
+    rectangle "诊断应用\n(DRM Info)" as DRMInfo
+    rectangle "Widevine CDM & liboemcrypto\n(查询 HDCP 状态)" as AndroidCDM
+    rectangle "SurfaceFlinger & Virtual Display\n(虚拟渲染与合成)" as AndroidSF
+    DRMInfo -down-> AndroidCDM : 查询 hdcpLevel
+    AndroidCDM -down-> AndroidSF : 检查输出端类型
+    note right of AndroidCDM
+      检测为内置虚拟主屏：
+      无外接不安全显示器，
+      直接向 App 上报 HDCP 2.3
+    end note
+}
+
+package "Hypervisor 隔离层 (QNX Hypervisor / Gunyah)" {
+    rectangle "共享内存通道 (VirtIO-GPU / Shared Mem Buffer)" as VIO
+}
+
+package "宿主机系统 (Host OS: QNX Neutrino)" {
+    rectangle "QNX Screen 合成引擎\n(Screen Graphics Subsystem)" as QNXScreen
+    rectangle "物理外设驱动\n(SerDes I2C / GPIO Driver)" as SerDesDrv
+}
+
+package "物理硬件外设 (Hardware BOM)" {
+    rectangle "高通 8155 SoC (DPU)" as SoC
+    rectangle "板载加串芯片 (MAX9295 Serializer)\n[硬件无 HDCP 引擎]" as Serializer
+    rectangle "屏幕端解串器 (MAX9296 Deserializer)\n[硬件无 HDCP 引擎]" as Deserializer
+    rectangle "座舱物理中控面板 (Panel)" as Panel
+}
+
+AndroidSF -down-> VIO
+VIO -down-> QNXScreen
+QNXScreen -down-> SoC
+SerDesDrv -down-> Serializer : I2C 初始化配置
+SoC -right-> Serializer : MIPI-DSI (差分视频流，无 HDCP 协议)
+Serializer -right-> Deserializer : 单端同轴高频线束 (无 HDCP 加密)
+Deserializer -right-> Panel : 驱动液晶成像
+@enduml

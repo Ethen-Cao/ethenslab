@@ -1,0 +1,25 @@
+sequenceDiagram
+    autonumber
+    participant App as 显示应用
+    participant Evs as CarService / EVS HAL
+    participant Fe as GVM V4L2 / Proxy
+    participant Be as PVM V4Q 后端
+    participant Dec as RTSP / VIDC
+
+    App->>Evs: 停止订阅
+    Evs->>Evs: 停止向该客户端分发新帧
+    App-->>Evs: 完成并归还已持有的客户端帧
+    Evs->>Evs: 确认这是最后一个消费者
+    Evs->>Fe: STREAMOFF / 停止底层取帧
+    Fe->>Be: STOP
+    Be->>Dec: 停止投递新码流并停止解码
+    Dec-->>Be: 停止完成及在途回调收尾
+    Note over Be,Fe: 汇合在途帧归还与设备访问完成<br/>没有使用者之后才能解除映射
+    Be-->>Fe: 停止完成
+    Evs->>Fe: 释放底层缓冲区并关闭设备
+    Fe->>Be: 释放缓冲区注册 / CLOSE
+    Be->>Dec: 释放解码资源，按生命周期关闭媒体会话
+    Be->>Be: 解除共享缓冲区 import
+    Be-->>Fe: 远端映射释放完成
+    Fe->>Fe: HAB unexport，释放本地图像内存
+    Evs->>Evs: 关闭 EVS Camera，释放客户端池

@@ -1,0 +1,24 @@
+%%{init: {"sequence": {"useMaxWidth": false}}}%%
+sequenceDiagram
+    participant A as 音乐 A 的播放器与应用
+    participant S as AudioService / MediaFocusControl
+    participant C as CarAudioFocus
+    participant B as 音乐 B 应用
+    B->>S: requestAudioFocus(GAIN)
+    S->>C: 外部策略请求回调
+    C->>C: 同音区仲裁：B 获胜，A 永久失焦
+    C->>S: dispatchAudioFocusChangeWithFade(A, LOSS)
+    S->>A: 对满足条件的播放器应用淡出包络
+    S->>S: 安排曲线结束后的 LOSS 通知
+    S-->>C: 已安排淡出，不等待曲线结束
+    C->>C: 更新焦点持有者为 B
+    C->>S: setFocusRequestResult(B, GRANTED)
+    S-->>B: 焦点请求获准
+    par A 的淡出继续执行
+        A->>A: 播放器增益逐渐降至零
+        S-->>A: 延后分发 AUDIOFOCUS_LOSS
+        A->>A: 按失焦语义停止或暂停
+    and B 按自身准备情况启动
+        B->>B: 准备完成后开始播放
+        Note over B: 新赢家不因此自动获得淡入曲线
+    end

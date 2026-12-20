@@ -1,0 +1,1294 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ELF 重定位与 Android 动态链接器的加载流程 · 智能座舱工程知识库</title>
+<meta name="description" content="对照文件节、内存段和页映射，说明 Android 动态链接器如何解析符号并在加载时修正地址。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details" open>
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/" aria-current="page">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/lmkd/">Android lmkd 内存压力检测与进程回收策略</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/pm-notify-power-management/">Qualcomm pm-notify 用户态休眠通知机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/preempt-rt-af-unix-watchdog-timeout/">PREEMPT_RT 下 AF_UNIX close() 与定时器超时的底层原理</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#一重定位示例从静态-elf-文件到内存页映射与-linker-patch">一、重定位示例：从静态 ELF 文件到内存页映射与 Linker Patch</a>
+</li>
+<li>
+  <a href="#二为什么需要重定位核心作用对照表">二、为什么需要重定位？（核心作用对照表）</a>
+</li>
+<li>
+  <a href="#三重定位的种类全景表">三、重定位的种类全景表</a>
+  <ul><li>
+  <a href="#31-按生命周期阶段划分静态重定位-vs-动态重定位">3.1 按生命周期阶段划分：静态重定位 vs 动态重定位</a>
+</li>
+<li>
+  <a href="#32-按-elf-记录编码格式划分从传统-rela-到紧凑-relr">3.2 按 ELF 记录编码格式划分（从传统 RELA 到紧凑 RELR）</a>
+</li>
+<li>
+  <a href="#33-aarch64arm64核心重定位种类与计算公式速查表">3.3 AArch64（ARM64）核心重定位种类与计算公式速查表</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#四重定位在-elf-文件中位于什么位置双视图映射表">四、重定位在 ELF 文件中位于什么位置？（双视图映射表）</a>
+  <ul><li>
+  <a href="#elf64_rela-单条记录的-24-字节内存结构">Elf64_Rela 单条记录的 24 字节内存结构</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#五动态链接器在加载时如何解析并重算地址">五、动态链接器在加载时如何解析并重算地址？</a>
+  <ul><li>
+  <a href="#51-动态链接器五阶段解析与执行明细表">5.1 动态链接器五阶段解析与执行明细表</a>
+</li>
+<li>
+  <a href="#52-具体地址重算数值演算实例表">5.2 具体地址重算数值演算实例表</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#六实机与离线排查常用命令速查表">六、实机与离线排查常用命令速查表</a>
+</li>
+<li>
+  <a href="#七aarch64-各动态重定位种类的代码示例与加载期解算对照">七、AArch64 各动态重定位种类的代码示例与加载期解算对照</a>
+  <ul><li>
+  <a href="#71-r_aarch64_none">7.1 R_AARCH64_NONE</a>
+</li>
+<li>
+  <a href="#72-r_aarch64_relative">7.2 R_AARCH64_RELATIVE</a>
+</li>
+<li>
+  <a href="#73-r_aarch64_glob_dat">7.3 R_AARCH64_GLOB_DAT</a>
+</li>
+<li>
+  <a href="#74-r_aarch64_jump_slot">7.4 R_AARCH64_JUMP_SLOT</a>
+</li>
+<li>
+  <a href="#75-r_aarch64_abs64">7.5 R_AARCH64_ABS64</a>
+</li>
+<li>
+  <a href="#76-r_aarch64_irelative">7.6 R_AARCH64_IRELATIVE</a>
+</li>
+<li>
+  <a href="#77-r_aarch64_tls_tprel64">7.7 R_AARCH64_TLS_TPREL64</a>
+</li>
+<li>
+  <a href="#78-r_aarch64_tlsdesc">7.8 R_AARCH64_TLSDESC</a>
+</li>
+<li>
+  <a href="#79-r_aarch64_copy">7.9 R_AARCH64_COPY</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+      </nav>
+
+      <h1 id="elf-重定位与-android-动态链接器的加载流程" class="doc-title">ELF 重定位与 Android 动态链接器的加载流程</h1>
+        <p class="doc-lead">对照文件节、内存段和页映射，说明 Android 动态链接器如何解析符号并在加载时修正地址。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-12-07</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>在现代 Linux 与 Android（AArch64）系统中，共享库（<code>.so</code>）和位置无关可执行文件（PIE）在编译生成静态 ELF 文件时，并不知道自己未来会被加载到进程虚拟地址空间的哪个基址，也不知道所依赖的外部库（如 <code>libc.so</code>）位于何处。<strong>重定位（Relocation）</strong> 是连接“编译期静态符号引用”与“运行期真实虚拟地址”的核心桥梁：编译器与静态链接器在 ELF 中留下结构化的“待填账单”（重定位表），由动态链接器（如 Android Bionic <code>linker64</code>）在程序加载阶段逐条解析、重算真实地址，并将结果写回（Patch）到对应的内存页槽位中。</p>
+<blockquote class="callout callout-note">
+<p>说明
+本文及配套示意图均以 <strong><code>4 KiB</code> 页大小</strong>为例（与当前 8397 Android Guest <code>4k</code> 内核一致）。在启用 <code>16 KiB</code> 页的 Android 15+ 设备上，段映射与 <code>RELRO</code> 权限保护按 <code>16 KiB</code> 页边界取整（或对旧 <code>4 KiB</code> 对齐库走 Bionic <code>16 KiB compat</code> 兼容加载模式），重定位地址计算公式与核心机制不变。</p>
+</blockquote>
+<hr />
+<h2 id="一重定位示例从静态-elf-文件到内存页映射与-linker-patch">一、重定位示例：从静态 ELF 文件到内存页映射与 Linker Patch</h2>
+<p>下方三幅图展示了一个共享库 <code>libdemo.so</code> 从<strong>磁盘静态 ELF 镜像</strong>经 <code>mmap</code> 按 <code>4 KiB</code> 页映射到进程虚拟内存，再由 <strong><code>linker64</code> 解析 <code>PT_DYNAMIC</code> 重定位表、重算运行期地址、触发写时复制（CoW）修改目标内存页，最终通过 <code>soinfo::protect_relro()</code> 锁死 <code>PT_GNU_RELRO</code> 只读权限</strong>的全过程。比较两种加载基址下的写回地址和指针值，可以看到 ASLR 对重定位结果的影响。</p>
+<p><img src="/ethenslab/assets/legacy/elf-relocation-linker-demo.png" alt="阶段 2。链接器预留地址空间后，以 4 KiB 为单位映射 libdemo.so 的文件段。此时两个可写页尚未因重定位发生写时复制。" /></p>
+<p>阶段 2。链接器预留地址空间后，以 4 KiB 为单位映射 libdemo.so 的文件段。此时两个可写页尚未因重定位发生写时复制。</p>
+<p>链接器读取 <code>PT_DYNAMIC</code>，找到重定位表和符号表。先执行 <code>DT_RELR</code> 中的相对重定位，修改第 3 页，再处理 <code>.rela.dyn</code> 中的 <code>R_AARCH64_RELATIVE</code>。图中的页号从 0 开始。</p>
+<p><img src="/ethenslab/assets/legacy/elf-relocation-linker-demo-write.png" alt="阶段 5。写回内部指针时第 2 页触发写时复制" /></p>
+<p>以 <code>load_bias = 0x7000000000</code> 为例，偏移 <code>0x2080</code> 的写回地址是 <code>0x7000002080</code>，写回的值是 <code>0x7000000000 + 0x1140 = 0x7000001140</code>。若基址改为 <code>0x76a4c00000</code>，写回地址和指针值分别变为 <code>0x76a4c02080</code> 和 <code>0x76a4c01140</code>。</p>
+<p>接下来，<code>GLOB_DAT</code> 与 <code>JUMP_SLOT</code> 分别写入外部变量和函数的实际地址。这两个槽位与前一个槽位同在第 2 页，无需再次复制。完成重定位后，链接器将 <code>PT_GNU_RELRO</code> 覆盖的页改为只读，第 3 页的普通可写数据仍可更新。</p>
+<p><img src="/ethenslab/assets/legacy/elf-relocation-linker-demo-relro.png" alt="阶段 8。第 2 页的 RELRO 权限已收紧，第 3 页保持可写" /></p>
+<hr />
+<h2 id="二为什么需要重定位核心作用对照表">二、为什么需要重定位？（核心作用对照表）</h2>
+<p>如果把指令和数据全部写成死地址，任何共享库冲突或地址随机化都会导致程序无法运行。重定位机制同时解决了以下四个层面的核心矛盾：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>核心问题</th>
+<th>没有重定位时的困境</th>
+<th>重定位机制如何解决</th>
+<th>对应的工程收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1. 编译单元独立编译</strong></td>
+<td>编译 <code>a.c</code> 调用 <code>b.c</code> 的函数时，汇编器不知道目标函数最终排在哪个偏移</td>
+<td>汇编器在 <code>.o</code> 中留下静态重定位项（如 <code>.rela.text</code>），由静态链接器 <code>ld.lld</code> 合并各节后统一回填偏移</td>
+<td>支持大型工程按源文件独立增量编译，不必全量重编</td>
+</tr>
+<tr>
+<td><strong>2. ASLR 与位置无关加载（PIE / PIC）</strong></td>
+<td>每次启动时内核随机分配基址（<code>load_bias</code>），代码或全局指针表里的内部绝对指针全部失效</td>
+<td>代码段使用 PC 相对寻址（<code>ADRP</code>），数据段中的内部绝对指针生成 <code>R_AARCH64_RELATIVE</code>（或压缩为 <code>RELR</code>），加载时统一加上 <code>load_bias</code></td>
+<td>支持地址空间布局随机化（ASLR）防御内存利用，同时允许任意多个 <code>.so</code> 在同一进程内无冲突共存</td>
+</tr>
+<tr>
+<td><strong>3. 跨共享库外部符号绑定</strong></td>
+<td><code>libapp.so</code> 调用 <code>libc.so</code> 的 <code>malloc</code> 或读写外部全局变量时，编译期完全不知道运行期 <code>libc.so</code> 的加载位置</td>
+<td>将外部引用收敛到全局偏移表（<code>.got</code> / <code>.got.plt</code>），生成 <code>GLOB_DAT</code> / <code>JUMP_SLOT</code> 重定位项；加载时由 <code>linker64</code> 查符号表填入真实地址</td>
+<td>系统库（如 <code>libc.so</code>、<code>libart.so</code>）升级后无需重新编译上层应用即可二进制兼容</td>
+</tr>
+<tr>
+<td><strong>4. 物理内存页跨进程共享与安全加固</strong></td>
+<td>若直接修改 <code>.text</code> 代码段中的指令地址，会导致所有代码页触发写时复制（CoW）无法跨进程共享，且需要可执行页可写（违反 <code>W^X</code>）</td>
+<td>保持 <code>.text</code> 100% 纯只读不修改（<code>R-X</code> 多进程共享同一份物理页），将绝大多数需要 Patch 的指针槽位（通常 <code>8 B</code>，<code>TLSDESC</code> 为 <code>16 B</code>）集中到数据页：<br/>• <strong>RELRO 保护区</strong>（<code>.data.rel.ro</code> / <code>.got</code> / <code>.got.plt</code> / <code>.init_array</code> / <code>.fini_array</code>）：加载期只写一次，Patch 完毕立即 <code>mprotect(PROT_READ)</code> 锁为只读；<br/>• <strong>非 RELRO 读写区</strong>（<code>.data</code>）：运行期仍需修改的全局指针同样会被重定位写入，但保持 <code>RW</code></td>
+<td>显著降低整机物理内存占用（多进程共享代码页），兼顾 <code>W^X</code> 与防 GOT 劫持安全（注：留在 <code>.data</code> 中的可写函数指针/回调表不在 <code>RELRO</code> 防护范围内）</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="三重定位的种类全景表">三、重定位的种类全景表</h2>
+<p>重定位既可以按<strong>生命周期阶段</strong>划分（编译链接期 vs 运行加载期），也可以按<strong>记录编码格式</strong>与**具体架构重定位类型（<code>r_type</code>）**划分。</p>
+<h3 id="31-按生命周期阶段划分静态重定位-vs-动态重定位">3.1 按生命周期阶段划分：静态重定位 vs 动态重定位</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>对比维度</th>
+<th>静态重定位（Compile / Link-time Relocation）</th>
+<th>动态重定位（Load / Runtime Relocation）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>所在文件形态</strong></td>
+<td>可重定位目标文件（<code>.o</code> / <code>.a</code> 静态库，<code>ET_REL</code>）</td>
+<td>动态可执行文件（PIE，<code>ET_DYN</code>；或传统 Linux 非 PIE，<code>ET_EXEC</code>）与共享库（<code>.so</code>，<code>ET_DYN</code>）</td>
+</tr>
+<tr>
+<td><strong>存储节（Section）</strong></td>
+<td><code>.rela.text</code>、<code>.rela.data</code>、<code>.rela.rodata</code> 等（不进入运行时内存视图）</td>
+<td><code>.rela.dyn</code>、<code>.rela.plt</code>、<code>.relr.dyn</code>（归属 <code>PT_LOAD</code> 只读段，随文件映射进内存）</td>
+</tr>
+<tr>
+<td><strong>执行主体与时机</strong></td>
+<td>静态链接器（<code>ld.lld</code> / <code>GNU ld</code>），在宿主机编译构建阶段执行</td>
+<td>动态链接器（Android <code>/system/bin/linker64</code> 或 GNU <code>ld-linux-aarch64.so.1</code>），在目标机进程启动或 <code>dlopen()</code> 时执行</td>
+</tr>
+<tr>
+<td><strong>修改对象</strong></td>
+<td>直接修改指令机器码立即数（如 <code>BL</code>、<code>ADRP</code>、<code>ADD</code> 位域）或静态数据初值</td>
+<td>在现代 PIC/PIE 代码中<strong>不修改指令</strong>，仅修改数据页（<code>.got</code>、<code>.got.plt</code>、<code>.data.rel.ro</code>、<code>.data</code> 等）中的指针/描述符槽位</td>
+</tr>
+<tr>
+<td><strong>完成后去向</strong></td>
+<td>能静态消解的条目直接消费并移除；无法静态消解的（如跨 <code>.so</code> 符号、受 ASLR 影响的绝对指针）转化为动态重定位项写入产物</td>
+<td>加载期在进程私有 CoW 物理页中完成 Patch；重定位表本身留在只读映射页中备查</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="32-按-elf-记录编码格式划分从传统-rela-到紧凑-relr">3.2 按 ELF 记录编码格式划分（从传统 <code>RELA</code> 到紧凑 <code>RELR</code>）</h3>
+<p>64 位架构（如 AArch64、x86_64、RISC-V）传统上使用带显式加数的 <code>RELA</code> 格式。由于大型 C++ / 密码学库往往包含上万个内部绝对指针（如虚函数表 <code>vtable</code>、函数指针数组），为了缩减 ELF 体积并加速加载，Android 与现代工具链引入了紧凑编码格式：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>编码格式</th>
+<th>动态段标签（<code>PT_DYNAMIC</code>）</th>
+<th>C 结构体 / 编码布局（64-bit）</th>
+<th>单条记录大小</th>
+<th>特点与适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>REL</code></strong>（隐式加数）</td>
+<td><code>DT_REL</code> / <code>DT_RELSZ</code></td>
+<td><code>{ r_offset (8B), r_info (8B) }</code>，加数直接预存在目标内存槽位 <code>*r_offset</code> 中</td>
+<td><code>16 B</code></td>
+<td>常见于 32 位 ARM（<code>arm32</code>，<code>8 B</code>）；Patch 前需先从目标槽位读出原值作为隐式加数</td>
+</tr>
+<tr>
+<td><strong><code>RELA</code></strong>（显式加数）</td>
+<td><code>DT_RELA</code> / <code>DT_RELASZ</code> / <code>DT_JMPREL</code></td>
+<td><code>{ r_offset (8B), r_info (8B), r_addend (8B) }</code></td>
+<td><code>24 B</code></td>
+<td><strong>AArch64 标准基础格式</strong>。加数直接存在 <code>r_addend</code> 字段中，Patch 时无需先读目标槽位；但每条占 <code>24 B</code>，数万条时体积高达数百 KiB</td>
+</tr>
+<tr>
+<td><strong><code>APS2</code></strong>（Android Packed）</td>
+<td><code>DT_ANDROID_RELA</code>（<code>0x60000011</code>）</td>
+<td><code>&quot;APS2&quot;</code> 魔数头 + <code>SLEB128</code> 差分分组变长编码</td>
+<td>约 <code>2 ~ 6 B</code>（变长）</td>
+<td>Android 较早期压缩方案，利用相邻重定位 <code>r_offset</code> 与 <code>r_addend</code> 的等差规律做差分压缩，解码后仍交由通用重定位分支处理</td>
+</tr>
+<tr>
+<td><strong><code>RELR</code></strong>（相对重定位位图）</td>
+<td><code>DT_RELR</code>（<code>36</code>）/ <code>DT_RELRSZ</code>（<code>35</code>）</td>
+<td>按条目**数值最低位（<code>bit 0</code>）**区分：<br/>• <strong><code>bit 0 == 0</code>（偶数值地址项）</strong>：修正偏移 <code>entry</code> 处的 1 个槽位，并将基准 <code>base</code> 设为 <code>entry + 8</code>；<br/>• <strong><code>bit 0 == 1</code>（奇数值位图项）</strong>：<code>bit 1..63</code> 依次指示从 <code>base</code> 起连续 63 个 <code>8 B</code> 槽位是否需累加 <code>load_bias</code>，处理后 <code>base += 63 * 8</code></td>
+<td>平均 <code>&lt; 0.5 B ~ 2 B</code></td>
+<td><strong>Android 平台构建默认启用</strong>（<code>-Wl,--pack-dyn-relocs=android+relr</code> 或 <code>relr</code>；上游通用 LLD 需显式传参开启）。专为占比最高的 <code>RELATIVE</code> 重定位设计，隐式加数预存在目标槽位中，由独立高速循环 <code>relocate_relr()</code> 批量处理</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>RELR</code> 解码逻辑（对应 Bionic <code>linker.cpp</code> 中的 <code>relocate_relr()</code>）仅需数行代码即可表达清楚，注意一个偶数值地址项后可以连续跟随零个、一个或多个奇数值位图项：</p>
+<pre><code class="language-c">Elf64_Addr base = 0;
+for (Elf64_Relr entry : relr_entries) {
+  if ((entry &amp; 1) == 0) {                // bit 0 == 0：地址项
+    *(Elf64_Addr*)(load_bias + entry) += load_bias;
+    base = entry + 8;                    // 后续位图从下一个 8B 槽位起算
+  } else {                               // bit 0 == 1：63-bit 位图项
+    for (int i = 1; i &lt; 64; ++i)
+      if ((entry &gt;&gt; i) &amp; 1) *(Elf64_Addr*)(load_bias + base + (i - 1) * 8) += load_bias;
+    base += 63 * 8;                      // 推进 63 个 8B 槽位（504 B）
+  }
+}
+</code></pre>
+<blockquote class="callout callout-note">
+<p>提示
+在排查第三方预编译 <code>.so</code>（尤其是未传 <code>--pack-dyn-relocs=relr</code> 的外部工具链产物）时，常会看到 <code>.rela.dyn</code> 中存有数万条原始 <code>24 B</code> 的 <code>R_AARCH64_RELATIVE</code> 记录，每次进程加载都会触发数万次通用重定位解析与密集写操作。</p>
+</blockquote>
+<h3 id="33-aarch64arm64核心重定位种类与计算公式速查表">3.3 AArch64（ARM64）核心重定位种类与计算公式速查表</h3>
+<p>设符号含义如下：</p>
+<ul>
+<li><strong><code>B</code>（<code>load_bias</code>）</strong>：当前模块实际映射起始地址与 ELF 静态最低页对齐 <code>p_vaddr</code> 的差值（运行期基址偏移）。</li>
+<li><strong><code>S</code>（<code>sym_addr</code>）</strong>：由 <code>r_info</code> 高 32 位符号索引 <code>r_sym</code> 在符号表中解析出的目标符号真实运行期虚拟地址（TLS 类型中记作 <strong><code>S_tls</code></strong>，表示符号在所属模块 TLS 模板段内的相对偏移 <code>st_value</code>）。</li>
+<li><strong><code>A</code>（<code>r_addend</code>）</strong>：<code>Elf64_Rela</code> 中显式携带的有符号 64 位加数常量。</li>
+<li><strong><code>P</code>（<code>place</code>）</strong>：被重定位指令或槽位自身的地址（用于编译期 PC 相对计算）。</li>
+</ul>
+<h4 id="表-aaarch64-动态重定位种类速查表以-android-bionic-linker64-为主兼顾通用-elf-abi">表 A：AArch64 动态重定位种类速查表（以 Android Bionic <code>linker64</code> 为主，兼顾通用 ELF ABI）</h4>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>重定位类型名称</th>
+<th><code>r_type</code> 数值</th>
+<th>地址计算公式</th>
+<th>是否查符号表（<code>r_sym</code>）</th>
+<th>Patch 目标区域</th>
+<th>核心作用与平台行为说明</th>
+<th>代码示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>R_AARCH64_NONE</code></strong></td>
+<td><code>0</code> (<code>0x0</code>)</td>
+<td>无操作</td>
+<td>否</td>
+<td>无</td>
+<td>占位符或链接器裁剪废弃后的空记录，<code>linker64</code> 直接跳过</td>
+<td><a href="#71-r_aarch64_none">7.1</a></td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_RELATIVE</code></strong></td>
+<td><code>1027</code> (<code>0x403</code>)</td>
+<td><code>B + A</code></td>
+<td><strong>否</strong>（<code>r_sym == 0</code>）</td>
+<td><code>.data.rel.ro</code>、<code>.data</code>、<code>.got</code>、<code>.init_array</code>、<code>.fini_array</code></td>
+<td><strong>占比最高（常占 80%~99%）</strong>。修正指向<strong>本模块内部</strong>函数、字符串常量、全局变量的绝对指针，例如 C++ <code>vtable</code> 虚函数表、全局 <code>struct</code> 中的函数回调表</td>
+<td><a href="#72-r_aarch64_relative">7.2</a></td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_GLOB_DAT</code></strong></td>
+<td><code>1025</code> (<code>0x401</code>)</td>
+<td><code>S + A</code></td>
+<td><strong>是</strong></td>
+<td><code>.got</code>（属 <code>RELRO</code> 区）</td>
+<td>解析跨模块（或可被外部符号介入的）<strong>全局变量地址</strong>及取地址的外部函数指针，将其真实运行期地址填入本模块的 GOT 表项</td>
+<td><a href="#73-r_aarch64_glob_dat">7.3</a></td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_JUMP_SLOT</code></strong></td>
+<td><code>1026</code> (<code>0x402</code>)</td>
+<td><code>S + A</code>（通常 <code>A = 0</code>）</td>
+<td><strong>是</strong></td>
+<td><code>.got.plt</code>（Android 上并入 <code>RELRO</code> 区）</td>
+<td><strong>外部函数调用绑定</strong>。代码通过 <code>.plt</code> 桩间接读取 <code>.got.plt</code> 槽位并 <code>BR X17</code> 跳转；<code>linker64</code> 在加载期将目标函数（如 <code>libc.so</code> 的 <code>puts</code>）入口写入该槽位</td>
+<td><a href="#74-r_aarch64_jump_slot">7.4</a></td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_ABS64</code></strong></td>
+<td><code>257</code> (<code>0x101</code>)</td>
+<td><code>S + A</code></td>
+<td><strong>是</strong></td>
+<td><code>.data</code>、<code>.data.rel.ro</code></td>
+<td>直接在全局数据结构中用<strong>外部符号地址 + 常量偏移</strong>做静态初始化，例如 <code>extern int ext_arr[]; int *p = &amp;ext_arr[4];</code>（此时 <code>A = 16</code>）</td>
+<td><a href="#75-r_aarch64_abs64">7.5</a></td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_IRELATIVE</code></strong></td>
+<td><code>1032</code> (<code>0x408</code>)</td>
+<td><code>(*(fn*)(B + A))(hwcap, arg)</code></td>
+<td><strong>否</strong></td>
+<td><code>.got.plt</code> / <code>.got</code></td>
+<td><strong>GNU IFUNC 多版本函数分发</strong>。加载时调用位于 <code>B + A</code> 的 <code>resolver</code> 解析函数（可根据 CPU 特性选择 <code>SVE</code> / <code>NEON</code> / 标量实现），将其返回的函数地址写入目标槽位</td>
+<td><a href="#76-r_aarch64_irelative">7.6</a></td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_TLS_TPREL64</code></strong><br/><em>(Bionic 亦称 <code>TLS_TPREL</code>)</em></td>
+<td><code>1030</code> (<code>0x406</code>)</td>
+<td><code>S_tls + A + (mod.static_offset - tls_tp_base)</code></td>
+<td>视局部/全局而定</td>
+<td><code>.got</code></td>
+<td><strong>静态线程局部存储（Static TLS）</strong>。<code>mod.static_offset - tls_tp_base</code> 为目标模块静态 TLS 块相对于硬件线程寄存器 <code>TPIDR_EL0</code>（<code>TP</code>）的基址偏移；最终写入值为目标 <code>thread_local</code> 变量运行期地址相对于 <code>TPIDR_EL0</code> 的字节偏移</td>
+<td><a href="#77-r_aarch64_tls_tprel64">7.7</a></td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_TLSDESC</code></strong></td>
+<td><code>1031</code> (<code>0x407</code>)</td>
+<td>填入 <code>{resolver_fn, arg}</code> 双字描述符（<code>16 B</code>）</td>
+<td>视局部/全局而定</td>
+<td><code>.got</code>（连续两个 <code>8 B</code> 槽位）</td>
+<td><strong>AArch64 默认动态 TLS 描述符机制</strong>：支持 <code>dlopen</code> 动态加载含 <code>thread_local</code> / <code>__thread</code> 变量的共享库</td>
+<td><a href="#78-r_aarch64_tlsdesc">7.8</a></td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_COPY</code></strong><br/><em>(仅 Linux <code>ET_EXEC</code>，Bionic 不支持)</em></td>
+<td><code>1024</code> (<code>0x400</code>)</td>
+<td><code>memcpy(target, S, sym.st_size)</code></td>
+<td><strong>是</strong></td>
+<td>非 PIE 可执行文件（<code>ET_EXEC</code>）的 <code>.bss</code></td>
+<td>传统 Linux/glibc 下供非 PIE 主程序直接访问共享库导出全局变量的兼容重定位。<strong>Android 仅支持 PIE，Bionic <code>linker64</code> 显式拒绝该类型（报 <code>COPY relocations are not supported</code> 并直接加载失败）</strong></td>
+<td><a href="#79-r_aarch64_copy">7.9</a></td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="表-b对照理解为什么-text-代码段不需要运行期重定位常见静态编译期重定位">表 B（对照理解）：为什么 <code>.text</code> 代码段不需要运行期重定位？（常见静态编译期重定位）</h4>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>静态重定位类型（仅存在于 <code>.o</code>）</th>
+<th>作用指令示例</th>
+<th>静态链接器 <code>ld.lld</code> 计算公式</th>
+<th>为什么运行期 <code>.text</code> 无需修改？</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>R_AARCH64_CALL26</code> / <code>JUMP26</code></strong></td>
+<td><code>BL printf@PLT</code></td>
+<td><code>(S + A) - P</code>（26 位有符号偏移，<code>±128 MiB</code>）</td>
+<td>模块内部调用偏移固定；外部调用统一跳向本模块内部的 <code>.plt</code> 桩（距离 <code>.text</code> 偏移固定），再由 <code>.plt</code> 去读 <code>.got.plt</code></td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_ADR_PREL_PG_HI21</code></strong></td>
+<td><code>ADRP X8, :got:g_var</code></td>
+<td><code>Page(G + A) - Page(P)</code>（<code>4 KiB</code> 页相对偏移，<code>±4 GiB</code>）</td>
+<td>无论整个 <code>.so</code> 被 ASLR 平移到哪里，<strong><code>.text</code> 页与本模块 <code>.got</code> / <code>.data</code> 页之间的相对距离恒定不变</strong>，因此指令编码无需改动半个比特</td>
+</tr>
+<tr>
+<td><strong><code>R_AARCH64_LD64_GOT_LO12_NC</code></strong></td>
+<td><code>LDR X8, [X8, #:got_lo12:g_var]</code></td>
+<td><code>(G + A) &amp; 0xFFF</code>（GOT 槽位页内低 12 位偏移）</td>
+<td>页内低 12 位偏移在按页对齐加载时恒定不变；只有 <code>.got</code> 槽位里存放的那 <code>8 B</code> 指针值由 <code>linker64</code> 在加载期动态填入</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="四重定位在-elf-文件中位于什么位置双视图映射表">四、重定位在 ELF 文件中位于什么位置？（双视图映射表）</h2>
+<p>理解 ELF 中重定位的位置，必须区分<strong>两个视角</strong>：</p>
+<ol>
+<li><strong>链接视图（Section View，<code>readelf -S</code>）</strong>：面向编译器、调试器和 <code>readelf</code> 人类阅读，按节名（<code>.rela.dyn</code>、<code>.got</code>）组织。注意：<strong>Section Header Table 在运行时并非必需，甚至可以被 <code>strip</code> 抹除</strong>。</li>
+<li><strong>执行视图（Segment &amp; Dynamic View，<code>readelf -l</code> / <code>readelf -d</code>）</strong>：内核与 <code>linker64</code> 在运行期依赖 Program Header Table（<code>PT_LOAD</code>、<code>PT_DYNAMIC</code>、<code>PT_GNU_RELRO</code>、<code>PT_TLS</code> 等），其中 <strong><code>PT_DYNAMIC</code> 数组中的 <code>DT_*</code> 键值对是 <code>linker64</code> 查找重定位表与动态符号元数据的核心入口</strong>。</li>
+</ol>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>角色分类</th>
+<th>Section 名称（链接视图）</th>
+<th><code>PT_DYNAMIC</code> 标签 / 段入口</th>
+<th>所属 <code>PT_LOAD</code> 段与初始映射权限</th>
+<th>重定位完成后的最终页权限</th>
+<th>存放内容说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>重定位元数据（只读账单）</strong></td>
+<td><code>.relr.dyn</code></td>
+<td><code>DT_RELR</code>（基址）、<code>DT_RELRSZ</code>（总字节数）、<code>DT_RELRENT</code>（<code>8</code>）</td>
+<td>只读段（<code>PF_R</code>）→ <code>PROT_READ</code></td>
+<td><code>PROT_READ</code>（共享干净文件页）</td>
+<td>压缩存储的高密度 <code>RELATIVE</code> 重定位位图</td>
+</tr>
+<tr>
+<td><strong>重定位元数据（只读账单）</strong></td>
+<td><code>.rela.dyn</code></td>
+<td><code>DT_RELA</code>（基址）、<code>DT_RELASZ</code>（总字节数）、<code>DT_RELAENT</code>（<code>24</code>）<br/>（若压缩则为 <code>DT_ANDROID_RELA</code> / <code>SZ</code>）</td>
+<td>只读段（<code>PF_R</code>）→ <code>PROT_READ</code></td>
+<td><code>PROT_READ</code>（共享干净文件页）</td>
+<td>除单独归入 <code>.rela.plt</code> 的函数跳转槽位（<code>JUMP_SLOT</code> / 部分 <code>IRELATIVE</code>）外的全部数据与 GOT 动态重定位记录（每条 <code>24 B</code> <code>Elf64_Rela</code>）</td>
+</tr>
+<tr>
+<td><strong>重定位元数据（只读账单）</strong></td>
+<td><code>.rela.plt</code></td>
+<td><code>DT_JMPREL</code>（基址）、<code>DT_PLTRELSZ</code>（总字节数）、<code>DT_PLTREL</code>（<code>DT_RELA=7</code>）</td>
+<td>只读段（<code>PF_R</code>）→ <code>PROT_READ</code></td>
+<td><code>PROT_READ</code>（共享干净文件页）</td>
+<td>专用于函数调用 <code>.plt</code> 跳转槽位的 <code>R_AARCH64_JUMP_SLOT</code>（及 <code>IRELATIVE</code>）记录</td>
+</tr>
+<tr>
+<td><strong>符号查找依赖（只读字典）</strong></td>
+<td><code>.dynsym</code> / <code>.dynstr</code> / <code>.gnu.hash</code></td>
+<td><code>DT_SYMTAB</code> / <code>DT_STRTAB</code> / <code>DT_GNU_HASH</code></td>
+<td>只读段（<code>PF_R</code>）→ <code>PROT_READ</code></td>
+<td><code>PROT_READ</code>（共享干净文件页）</td>
+<td>当 <code>r_sym != 0</code> 时，<code>linker64</code> 用 <code>r_sym</code> 查 <code>.dynsym</code> 取符号名偏移，再去 <code>.dynstr</code> 取字符串，借助导出库的 <code>.gnu.hash</code> 高速定位外部符号地址 <code>S</code></td>
+</tr>
+<tr>
+<td><strong>被 Patch 目标区（RELRO 保护区）</strong></td>
+<td><code>.data.rel.ro</code>、<code>.fini_array</code>、<code>.init_array</code>、<code>.got</code>、<code>.got.plt</code></td>
+<td>由 Program Header 中的 <strong><code>PT_GNU_RELRO</code></strong> 给出 <code>[p_vaddr, p_vaddr + p_memsz)</code>，<code>phdr_table_protect_gnu_relro()</code> 按页边界取整（覆盖整段时延伸至段尾避免多余 VMA 拆分）</td>
+<td>读写数据段（<code>PF_R | PF_W</code>）→ 加载初 <code>PROT_READ | PROT_WRITE</code>（<code>MAP_PRIVATE</code>）</td>
+<td><strong><code>PROT_READ</code></strong>（Patch 触发 CoW 生成私有页后，由 <code>mprotect</code> 锁死为只读）</td>
+<td>存放 C++ 虚表、<code>const</code> 指针结构体、构造/析构函数表、<code>.got</code> 与 <code>.got.plt</code>（Android 在加载期一次填完 <code>.got.plt</code> 并一并纳入 <code>RELRO</code>；传统 Linux 若启用延迟绑定则 <code>.got.plt</code> 保持 <code>RW</code>）</td>
+</tr>
+<tr>
+<td><strong>被 Patch 目标区（常规读写区）</strong></td>
+<td><code>.data</code>（后接无需重定位的 <code>.bss</code>）</td>
+<td>位于 <code>PT_LOAD (PF_R | PF_W)</code> 中超出 <code>PT_GNU_RELRO</code> 页边界的部分</td>
+<td>读写数据段（<code>PF_R | PF_W</code>）→ <code>PROT_READ | PROT_WRITE</code>（<code>MAP_PRIVATE</code>）</td>
+<td><strong><code>PROT_READ | PROT_WRITE</code></strong>（位于 <code>RELRO</code> 之外，运行期保持 <code>RW</code>）</td>
+<td>存放运行期业务代码仍需读写的全局指针变量（如非 <code>const</code> 的全局回调指针 <code>void (*g_cb)() = helper_fn;</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="elf64_rela-单条记录的-24-字节内存结构"><code>Elf64_Rela</code> 单条记录的 24 字节内存结构</h3>
+<p><code>.rela.dyn</code> 与 <code>.rela.plt</code> 中的每一条记录均为如下 24 字节结构体（小端序存储）：</p>
+<pre><code class="language-c">typedef struct {
+  Elf64_Addr   r_offset;  // +0x00 (8B): 待修正槽位在模块内的静态虚拟地址（运行期目标 VA = load_bias + r_offset）
+  Elf64_Xword  r_info;    // +0x08 (8B): 高 32 位 r_sym = (r_info &gt;&gt; 32) 为 .dynsym 符号索引；低 32 位 r_type = (r_info &amp; 0xffffffff) 为重定位类型
+  Elf64_Sxword r_addend;  // +0x10 (8B): 显式有符号常量加数 A
+} Elf64_Rela;             // 共 24 Bytes
+</code></pre>
+<hr />
+<h2 id="五动态链接器在加载时如何解析并重算地址">五、动态链接器在加载时如何解析并重算地址？</h2>
+<p>以 Android Bionic 动态链接器（<code>/system/bin/linker64</code>，核心实现在 <code>bionic/linker/linker_phdr.cpp</code>、<code>bionic/linker/linker.cpp</code> 与 <code>bionic/linker/linker_relocate.cpp</code>）加载一个共享库为例，读取 ELF 头与 Program Header 后的链接过程分为 <strong>五个严格阶段</strong>：</p>
+<figure><img src="/ethenslab/platform/os/images/elf-relocation-and-dynamic-linker-m01.svg" alt="五、动态链接器在加载时如何解析并重算地址？" /><figcaption>图 1　五、动态链接器在加载时如何解析并重算地址？</figcaption></figure>
+<h3 id="51-动态链接器五阶段解析与执行明细表">5.1 动态链接器五阶段解析与执行明细表</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>Bionic 核心函数 / 系统调用</th>
+<th>输入数据</th>
+<th>核心计算与操作细节</th>
+<th>虚拟内存与物理页状态变化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>阶段 1：预留空间并求 <code>load_bias</code></strong></td>
+<td><code>ElfReader::ReserveAddressSpace()</code><br/><code>mmap(nullptr, total_sz, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0)</code></td>
+<td>所有 <code>PT_LOAD</code> 段的最小页对齐 <code>min_vaddr</code> 与最大跨度</td>
+<td>计算覆盖全部 <code>PT_LOAD</code> 所需的总跨度，向内核申请一块随机起始地址 <code>start_addr</code>（ASLR），得出：<br/>$\text{load_bias} = \text{start_addr} - \text{page_start}(\min p_vaddr)$<br/>（注：常规 <code>.so</code> 的 $\min p_vaddr = 0$，此时 <code>load_bias</code> 即等于模块起始加载地址 <code>B</code>）</td>
+<td>仅在内核建立 VMA 虚拟地址区间预订，<strong>分配 <code>0</code> 个物理页</strong></td>
+</tr>
+<tr>
+<td><strong>阶段 2：按页映射各 <code>PT_LOAD</code> 段</strong></td>
+<td><code>ElfReader::LoadSegments()</code> → <code>MapSegment()</code> / <code>ZeroFillSegment()</code> / <code>MapBssSection()</code></td>
+<td>每个 <code>PT_LOAD</code> 的 <code>p_offset</code>、<code>p_vaddr</code>、<code>p_filesz</code>、<code>p_memsz</code>、<code>p_flags</code></td>
+<td>将 <code>p_vaddr + load_bias</code> 按页向下取整（<code>4 KiB</code> 页设备按 <code>4 KiB</code>、<code>16 KiB</code> 页设备按 <code>16 KiB</code>），以 <code>MAP_FIXED | MAP_PRIVATE</code> 映射文件区间；若 <code>p_memsz &gt; p_filesz</code>（含 <code>.bss</code>），对文件尾所在页的剩余字节清零，超出页边界的尾部区间由 <code>MapBssSection()</code> 映射为 <code>MAP_PRIVATE | MAP_ANONYMOUS</code> 匿名零页</td>
+<td><strong>文件支撑的 <code>PT_LOAD</code> 页</strong>直接关联内核 Page Cache 中的同一份文件页（<code>Shared_Clean</code>），写前零拷贝；<strong>尾部 <code>.bss</code> 匿名页</strong>关联零页，首次写入直接分配私有物理页（不涉及文件页 CoW）</td>
+</tr>
+<tr>
+<td><strong>阶段 3：解析 <code>PT_DYNAMIC</code> 字典</strong></td>
+<td><code>soinfo::prelink_image()</code></td>
+<td><code>PT_DYNAMIC</code> 段对应的 <code>Elf64_Dyn[]</code> 数组</td>
+<td>遍历 <code>{d_tag, d_un}</code> 直至 <code>DT_NULL</code>：将 <code>DT_RELR</code>、<code>DT_RELA</code>、<code>DT_JMPREL</code>、<code>DT_SYMTAB</code>、<code>DT_STRTAB</code> 的静态虚拟地址统一加上 <code>load_bias</code>，转化为进程内存可直接解引用的指针存入 <code>soinfo</code> 对象</td>
+<td>只读访问元数据页，不产生任何脏页</td>
+</tr>
+<tr>
+<td><strong>阶段 4：遍历重定位表并写回 Patch</strong></td>
+<td><code>soinfo::relocate()</code> → <code>relocate_relr()</code> / <code>packed_relocate()</code> / <code>plain_relocate()</code></td>
+<td><code>relr_</code>、<code>android_relocs_</code>、<code>rela_</code>、<code>plt_rela_</code> 及符号查找链 <code>SymbolLookupList</code></td>
+<td><strong>按固定顺序无条件执行</strong>：<br/>① <code>DT_RELR</code> 位图循环：<code>*slot += load_bias</code>；<br/>② <code>DT_ANDROID_RELA</code>（<code>&quot;APS2&quot;</code>，若有）；<br/>③ <code>DT_RELA</code>（<code>.rela.dyn</code>）；<br/>④ <code>DT_JMPREL</code>（<code>.rela.plt</code>）。<br/>对每条记录先算 <code>rel_target = load_bias + r_offset</code>，若 <code>r_sym != 0</code> 则经 <code>.gnu.hash</code> 查得 <code>sym_addr</code>，算出 <code>result</code> 后执行 <strong><code>*rel_target = result</code></strong></td>
+<td>当某文件支撑的目标页收到<strong>第一笔</strong> <code>*rel_target = result</code> 写入时，触发写权限页异常，内核执行<strong>写时复制（CoW）</strong>：分配一页全新私有物理内存、拷贝原文件页内容并更新 PTE 为可写；<strong>同一页后续多笔（密集时可达上百笔）重定位写入直接命中该私有页</strong>（<code>Private_Dirty</code>）</td>
+</tr>
+<tr>
+<td><strong>阶段 5：<code>RELRO</code> 权限收紧与初始化</strong></td>
+<td><code>soinfo::protect_relro()</code> → <code>phdr_table_protect_gnu_relro()</code> → <code>mprotect(seg_page_start, len, PROT_READ)</code></td>
+<td><code>PT_GNU_RELRO</code> 的 <code>[p_vaddr, p_vaddr + p_memsz)</code></td>
+<td>Bionic <strong>不实现延迟 PLT 解析（Lazy Binding）</strong>，<code>soinfo::relocate()</code> 总是无条件在阶段 4 一次性处理完 <code>.rela.plt</code>（<code>DT_BIND_NOW</code> 在 <code>linker.cpp</code> 中直接被忽略），因此 <code>.got</code> 与 <code>.got.plt</code> 均已在加载期填完。随后 <code>phdr_table_protect_gnu_relro()</code> 将 <code>PT_GNU_RELRO</code> 起止地址按页取整并调用 <code>mprotect</code> 设为纯只读 <code>PROT_READ</code>，最后执行 <code>.init_array</code> 构造函数</td>
+<td><code>PT_GNU_RELRO</code> 覆盖的私有脏页（<code>.data.rel.ro</code> / <code>.got</code> / <code>.got.plt</code>）变为<strong>只读私有脏页</strong>（运行期任何覆写都会触发 <code>SIGSEGV</code>）；<code>RELRO</code> 之外的 <code>.data</code> 页继续保持 <code>RW</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="52-具体地址重算数值演算实例表">5.2 具体地址重算数值演算实例表</h3>
+<p>假设某共享库 <code>libdemo.so</code> 静态最低 <code>p_vaddr</code> 为 <code>0x0</code>，本次进程启动时：</p>
+<ul>
+<li>内核 ASLR 为 <code>libdemo.so</code> 分配加载基址 <strong><code>B = load_bias = 0x7000000000</code></strong>；</li>
+<li>进程内已加载的 <code>libc.so</code> 基址为 <code>0x7100080000</code>，其中导出全局变量 <code>g_ext_cfg</code> 位于偏移 <code>+0x4200</code>（即 <strong><code>S = 0x7100084200</code></strong>），导出函数 <code>puts</code> 位于偏移 <code>+0x19A0</code>（即 <strong><code>S = 0x71000819A0</code></strong>）。</li>
+</ul>
+<p>按照 <code>soinfo::relocate()</code> 的真实执行顺序（<code>RELR</code> → <code>RELA</code> → <code>JMPREL</code>），追踪四类典型条目的逐步计算与内存字节变化：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>执行顺序与来源表</th>
+<th>静态重定位记录内容</th>
+<th>目标槽位运行期地址 <code>rel_target</code></th>
+<th>Patch 前槽位原始 8 字节（小端）</th>
+<th>Linker 地址重算过程</th>
+<th>Patch 后槽位最终 8 字节（小端）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>#1 <code>.relr.dyn</code></strong><br/>（RELR 隐式相对重定位）</td>
+<td>地址项 <code>0x3040</code>（<code>bit 0 == 0</code>，无显式 <code>r_info</code> / <code>r_addend</code>）</td>
+<td><code>0x7000000000 + 0x3040</code><br/><code>= 0x7000003040</code><br/>（位于非 RELRO <code>.data</code> 页）</td>
+<td><code>80 12 00 00 00 00 00 00</code><br/>（编译期已将隐式加数 <code>0x1280</code> 预填在槽位内）</td>
+<td>原地读取并累加 <code>B</code>：<br/><code>*rel_target += B</code><br/><code>= 0x1280 + 0x7000000000</code><br/><code>= 0x7000001280</code></td>
+<td><code>80 12 00 00 70 00 00 00</code></td>
+</tr>
+<tr>
+<td><strong>#2 <code>.rela.dyn</code></strong><br/><code>R_AARCH64_RELATIVE</code> (<code>1027</code>)</td>
+<td><code>r_offset = 0x2080</code><br/><code>r_sym = 0</code><br/><code>r_addend = 0x1140</code>（内部函数 <code>internal_fn</code> 静态偏移）</td>
+<td><code>0x7000000000 + 0x2080</code><br/><code>= 0x7000002080</code><br/>（位于 <code>RELRO</code> <code>.data.rel.ro</code> 页）</td>
+<td><code>00 00 00 00 00 00 00 00</code></td>
+<td>无需查符号表：<br/><code>result = B + A</code><br/><code>= 0x7000000000 + 0x1140</code><br/><code>= 0x7000001140</code></td>
+<td><code>40 11 00 00 70 00 00 00</code></td>
+</tr>
+<tr>
+<td><strong>#3 <code>.rela.dyn</code></strong><br/><code>R_AARCH64_GLOB_DAT</code> (<code>1025</code>)</td>
+<td><code>r_offset = 0x2088</code><br/><code>r_sym = 3</code> (<code>&quot;g_ext_cfg&quot;</code>)<br/><code>r_addend = 0x0</code></td>
+<td><code>0x7000000000 + 0x2088</code><br/><code>= 0x7000002088</code><br/>（位于 <code>RELRO</code> <code>.got</code> 页）</td>
+<td><code>00 00 00 00 00 00 00 00</code></td>
+<td>查 <code>.dynsym[3]</code> → 在 <code>libc.so</code> 命中 <code>S = 0x7100084200</code>：<br/><code>result = S + A</code><br/><code>= 0x7100084200</code></td>
+<td><code>00 42 08 00 71 00 00 00</code></td>
+</tr>
+<tr>
+<td><strong>#4 <code>.rela.plt</code></strong><br/><code>R_AARCH64_JUMP_SLOT</code> (<code>1026</code>)</td>
+<td><code>r_offset = 0x2090</code><br/><code>r_sym = 5</code> (<code>&quot;puts&quot;</code>)<br/><code>r_addend = 0x0</code></td>
+<td><code>0x7000000000 + 0x2090</code><br/><code>= 0x7000002090</code><br/>（位于 <code>RELRO</code> <code>.got.plt</code> 页）</td>
+<td><code>00 00 00 00 00 00 00 00</code></td>
+<td>查 <code>.dynsym[5]</code> → 在 <code>libc.so</code> 命中 <code>S = 0x71000819A0</code>：<br/><code>result = S + A</code><br/><code>= 0x71000819A0</code></td>
+<td><code>A0 19 08 00 71 00 00 00</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="六实机与离线排查常用命令速查表">六、实机与离线排查常用命令速查表</h2>
+<p>在日常分析 <code>.so</code> 体积膨胀、符号未定义（<code>cannot locate symbol</code>）、启动耗时或重定位引起的 <code>Private_Dirty</code> CoW 内存开销时，可按以下工具链命令逐层核对：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>排查目标</th>
+<th>推荐命令</th>
+<th>重点关注输出字段与工程判读</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>查看 <code>PT_LOAD</code> 与 <code>PT_GNU_RELRO</code> 页映射布局</strong></td>
+<td><code>llvm-readelf -lW libxxx.so</code></td>
+<td>核对各 <code>LOAD</code> 段的 <code>FileSiz</code>、<code>MemSiz</code>、<code>Flags</code>（<code>R</code> / <code>R E</code> / <code>RW</code>）与 <code>Align</code>，以及 <code>GNU_RELRO</code> 覆盖的虚拟地址范围（确认 <code>.got.plt</code> 在 <code>RELRO</code> 内而 <code>.data</code> / <code>.bss</code> 在 <code>RELRO</code> 外）</td>
+</tr>
+<tr>
+<td><strong>查看运行期 <code>PT_DYNAMIC</code> 重定位入口</strong></td>
+<td><code>llvm-readelf -d libxxx.so</code></td>
+<td>检查是否包含紧凑格式 <code>RELR</code>（<code>DT_RELR</code> / <code>DT_RELRSZ</code>）或 <code>ANDROID_RELA</code>，还是未压缩的庞大 <code>RELA</code>（<code>RELASZ</code> 字节数 ÷ <code>24</code> 即条目数）</td>
+</tr>
+<tr>
+<td><strong>列出全部动态重定位明细</strong></td>
+<td><code>llvm-readelf -rW libxxx.so</code></td>
+<td>逐行输出 <code>.relr.dyn</code>、<code>.rela.dyn</code>、<code>.rela.plt</code> 的 <code>Offset</code>、<code>Info</code>、<code>Type</code>（如 <code>R_AARCH64_RELATIVE</code>）、符号名与 <code>+ Addend</code></td>
+</tr>
+<tr>
+<td><strong>对照反汇编查看 <code>.plt</code> / <code>.got</code> 寻址指令</strong></td>
+<td><code>llvm-objdump -d -R libxxx.so</code></td>
+<td>观察 <code>.text</code> 中的 <code>adrp</code> + <code>ldr</code> 如何指向 <code>.got</code> 偏移，以及 <code>.plt</code> 桩如何加载 <code>.got.plt</code> 槽位并执行 <code>br x17</code></td>
+</tr>
+<tr>
+<td><strong>实机核验运行期 <code>load_bias</code> 与 CoW 私有脏页数</strong></td>
+<td><code>cat /proc/&lt;pid&gt;/smaps</code>（筛选目标 <code>.so</code>）</td>
+<td>当 ELF 最低 <code>PT_LOAD.p_vaddr == 0</code> 时（常规 <code>.so</code> 均满足），首段映射起始地址 <code>map_start</code> 即等于 <code>load_bias</code>（通用公式为 <code>map_start - page_start(min p_vaddr)</code>）；观察 <code>r--p</code>（原 <code>RELRO</code> 区）与 <code>rw-p</code> 段的 <strong><code>Private_Dirty</code></strong> 大小，其页数即对应被 <code>linker64</code> 重定位 Patch 及业务写入实际私有化的物理页数</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="七aarch64-各动态重定位种类的代码示例与加载期解算对照">七、AArch64 各动态重定位种类的代码示例与加载期解算对照</h2>
+<p>本章与 <a href="#33-aarch64arm64%E6%A0%B8%E5%BF%83%E9%87%8D%E5%AE%9A%E4%BD%8D%E7%A7%8D%E7%B1%BB%E4%B8%8E%E8%AE%A1%E7%AE%97%E5%85%AC%E5%BC%8F%E9%80%9F%E6%9F%A5%E8%A1%A8">3.3 节表 A</a> 一一对应，针对每一种动态重定位类型给出<strong>触发该条目的最小 C/C++ 代码</strong>、<strong>Clang 编译后的 <code>llvm-readelf -rW</code> 输出形态</strong>，以及 <strong>动态链接器 <code>linker64</code> 在加载期的实际修正动作</strong>。以下示例设当前模块加载基址 <code>B = 0x7000000000</code>，依赖库 <code>libext.so</code>（或 <code>libc.so</code>）加载基址为 <code>0x7100080000</code>。</p>
+<h3 id="71-r_aarch64_none">7.1 R_AARCH64_NONE</h3>
+<p>重定位类型 (<code>0</code> / <code>0x0</code>)。空占位记录。</p>
+<ul>
+<li><strong>产生原因（无业务 C 代码直接对应）</strong>：日常编写业务 C/C++ 代码不会主动请求 <code>R_AARCH64_NONE</code>。它通常由静态链接器或二进制后处理工具产生——例如链接器已为 <code>.rela.dyn</code> 预分配了表空间，随后在节垃圾回收（<code>--gc-sections</code>）、架构松弛优化（Relaxation）或符号消除阶段发现某条重定位不再需要，便将其 <code>r_info</code> 清零保留为无害占位项（也可在汇编中通过 <code>.reloc 0, R_AARCH64_NONE, 0</code> 人工构造）。</li>
+<li><strong><code>llvm-readelf -rW</code> 输出形态</strong>：<pre><code class="language-text">Offset            Info              Type            Symbol's Value  Symbol's Name + Addend
+0000000000000000  0000000000000000  R_AARCH64_NONE                  0
+</code></pre>
+</li>
+<li><strong><code>linker64</code> 加载期动作</strong>：在 <code>linker_relocate.cpp</code> 入口命中 <code>if (r_type == R_GENERIC_NONE) return true;</code>，不做符号查找、也不写任何内存页，直接跳过。</li>
+</ul>
+<hr />
+<h3 id="72-r_aarch64_relative">7.2 R_AARCH64_RELATIVE</h3>
+<p>重定位类型 (<code>1027</code> / <code>0x403</code>)。模块内部绝对指针基址平移。</p>
+<ul>
+<li><strong>触发代码示例</strong>：在全局变量、常量函数表或 C++ 类（编译器自动生成的虚函数表 <code>vtable</code>）中保存了<strong>指向本 <code>.so</code> 内部函数、字符串字面量或静态变量</strong>的绝对指针：<pre><code class="language-c">// 编译后落在 .text 代码段，库内相对偏移假设为 +0x1140
+static void internal_fn(void) { /* ... */ }
+
+// 编译后落在 .data.rel.ro 段（只读重定位区），库内相对偏移假设为 +0x2080
+void (*const g_handler)(void) = &amp;internal_fn;
+</code></pre>
+</li>
+<li><strong><code>llvm-readelf -rW</code> 输出形态</strong>（未启用 <code>RELR</code> 压缩时输出在 <code>.rela.dyn</code>；启用 <code>--pack-dyn-relocs=relr</code> 时同类条目被压缩进 <code>.relr.dyn</code>）：<pre><code class="language-text">Offset            Info              Type                Symbol's Value  Symbol's Name + Addend
+0000000000002080  0000000000000403  R_AARCH64_RELATIVE                  1140
+</code></pre>
+</li>
+<li><strong><code>linker64</code> 加载期动作</strong>：
+<ul>
+<li><code>Info</code> 高 32 位 <code>r_sym == 0</code>，无需查符号表；</li>
+<li>将本模块加载基址 <code>B</code> 与 <code>r_addend (0x1140)</code> 相加，写回 <code>B + 0x2080</code>：
+$$\text{<em>(uint64_t</em>)(0x7000000000 + 0x2080)} = \text{0x7000000000 + 0x1140} = \text{0x7000001140}$$</li>
+<li>完成后，全局指针 <code>g_handler</code> 即指向当次 ASLR 基址下的 <code>internal_fn</code> 入口。</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="73-r_aarch64_glob_dat">7.3 R_AARCH64_GLOB_DAT</h3>
+<p>重定位类型 (<code>1025</code> / <code>0x401</code>)。外部全局变量（或导出符号）GOT 填表。</p>
+<ul>
+<li><strong>触发代码示例</strong>：在函数代码中读写<strong>定义在外部共享库（或默认可见性、允许外部符号介入）的全局变量</strong>，或在函数内取外部函数地址：<pre><code class="language-c">// 定义在外部 libext.so 中（假设运行期位于 0x7100084200）
+extern int g_ext_cfg;
+
+int read_cfg(void) {
+  // 编译生成的指令先用 ADRP + LDR 从本模块 .got[+0x2088] 取出 g_ext_cfg 的地址，再解引用读 int
+  return g_ext_cfg;
+}
+</code></pre>
+</li>
+<li><strong><code>llvm-readelf -rW</code> 输出形态</strong>（位于 <code>.rela.dyn</code>）：<pre><code class="language-text">Offset            Info              Type                Symbol's Value    Symbol's Name + Addend
+0000000000002088  0000000300000401  R_AARCH64_GLOB_DAT  0000000000000000  g_ext_cfg + 0
+</code></pre>
+</li>
+<li><strong><code>linker64</code> 加载期动作</strong>：
+<ul>
+<li>提取 <code>Info</code> 高 32 位符号索引 <code>r_sym = 3</code>，从 <code>.dynsym[3]</code> 拿到符号名 <code>&quot;g_ext_cfg&quot;</code>；</li>
+<li>在依赖库链（如 <code>libext.so</code>）中经 <code>.gnu.hash</code> 查找得真实虚拟地址 <code>S = 0x7100084200</code>；</li>
+<li>执行 <code>*(uint64_t*)(B + 0x2088) = S + 0 = 0x7100084200</code>。运行期 <code>read_cfg()</code> 从 <code>.got</code> 读出该指针即可访问外部 <code>g_ext_cfg</code>。</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="74-r_aarch64_jump_slot">7.4 R_AARCH64_JUMP_SLOT</h3>
+<p>重定位类型 (<code>1026</code> / <code>0x402</code>)。外部函数 PLT 跳转槽绑定。</p>
+<ul>
+<li><strong>触发代码示例</strong>：直接调用外部共享库（如 <code>libc.so</code>）导出的函数：<pre><code class="language-c">#include &lt;stdio.h&gt;
+
+void greet(void) {
+  // .text 中生成 `bl puts@plt`，跳到本模块只读 .plt 桩；
+  // .plt 桩再读取 .got.plt[+0x2090] 中的函数指针并执行 `br x17`
+  puts(&quot;hello relocation&quot;);
+}
+</code></pre>
+</li>
+<li><strong><code>llvm-readelf -rW</code> 输出形态</strong>（位于 <code>.rela.plt</code>）：<pre><code class="language-text">Offset            Info              Type                 Symbol's Value    Symbol's Name + Addend
+0000000000002090  0000000500000402  R_AARCH64_JUMP_SLOT  0000000000000000  puts + 0
+</code></pre>
+</li>
+<li><strong><code>linker64</code> 加载期动作</strong>：
+<ul>
+<li>Android Bionic 不实现延迟 PLT 解析，在加载期无条件遍历 <code>.rela.plt</code>：根据 <code>r_sym = 5</code> 在 <code>libc.so</code> 中查出 <code>puts</code> 入口地址 <code>S = 0x71000819A0</code>；</li>
+<li>执行 <code>*(uint64_t*)(B + 0x2090) = 0x71000819A0</code>，随后在 <code>soinfo::protect_relro()</code> 阶段把包含 <code>.got.plt</code> 的 <code>RELRO</code> 页一并锁为只读。</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="75-r_aarch64_abs64">7.5 R_AARCH64_ABS64</h3>
+<p>重定位类型 (<code>257</code> / <code>0x101</code>)。全局数据中的外部符号地址 + 常量偏移初始化。</p>
+<ul>
+<li><strong>触发代码示例</strong>：与 <code>7.3</code>（代码里通过 <code>.got</code> 间接访问外部变量）不同，如果<strong>直接在全局数据变量或全局结构体初值中引用“外部符号地址 + 固定字节偏移”</strong>，编译器就会为该数据槽位直接生成一条 <code>R_AARCH64_ABS64</code>：<pre><code class="language-c">// 定义在外部 libext.so 中（假设 ext_arr 运行期首地址 S = 0x7100085000）
+extern int ext_arr[8];
+
+// 全局指针静态初始化为 &amp;ext_arr[4]，即外部数组首地址向后偏移 4 * sizeof(int) = 16 (0x10) 字节
+// 该全局变量自身落在 .data 段偏移 +0x3050
+int *g_elem4_ptr = &amp;ext_arr[4];
+</code></pre>
+</li>
+<li><strong><code>llvm-readelf -rW</code> 输出形态</strong>（位于 <code>.rela.dyn</code>，注意末尾 <code>+ 10</code> 为十六进制 <code>0x10 = 16</code> 字节）：<pre><code class="language-text">Offset            Info              Type             Symbol's Value    Symbol's Name + Addend
+0000000000003050  0000000400000101  R_AARCH64_ABS64  0000000000000000  ext_arr + 10
+</code></pre>
+</li>
+<li><strong><code>linker64</code> 加载期动作</strong>：
+<ul>
+<li>查符号表得出 <code>libext.so</code> 中 <code>ext_arr</code> 首地址 <code>S = 0x7100085000</code>，加上显式加数 <code>A = 0x10</code>：
+$$\text{<em>(uint64_t</em>)(B + 0x3050)} = \text{0x7100085000 + 0x10} = \text{0x7100085010}$$</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="76-r_aarch64_irelative">7.6 R_AARCH64_IRELATIVE</h3>
+<p>重定位类型 (<code>1032</code> / <code>0x408</code>)。基于 CPU 特性的 GNU IFUNC 加载期多版本分发。</p>
+<ul>
+<li><strong>触发代码示例</strong>：在底层库（如 <code>libc.so</code> 的 <code>memcpy</code> / <code>memchr</code> 或音视频编解码算子库）中，利用 <code>__attribute__((ifunc(&quot;...&quot;)))</code> 让动态链接器在加载时根据当前 SoC 的硬件能力标志（<code>hwcap</code>）一次性选定最优指令集实现：<pre><code class="language-c">#include &lt;stdint.h&gt;
+#include &lt;sys/auxv.h&gt;
+
+static int dot_sve(int x)  { return x * 4; }  // 假设位于库内 +0x1300
+static int dot_neon(int x) { return x * 2; }  // 假设位于库内 +0x1320
+
+// 解析器（resolver）位于库内 +0x1340；Bionic 在 AArch64 上向其传入 (uint64_t hwcap, __ifunc_arg_t* arg)
+static void *resolve_dot(uint64_t hwcap, void *arg) {
+  (void)arg;
+  return (hwcap &amp; HWCAP_SVE) ? (void *)&amp;dot_sve : (void *)&amp;dot_neon;
+}
+
+// 声明 fast_dot 为隐藏可见性的 IFUNC 函数（避免走外部符号查找，直接生成 IRELATIVE）
+__attribute__((visibility(&quot;hidden&quot;), ifunc(&quot;resolve_dot&quot;)))
+int fast_dot(int x);
+
+int run_calc(int x) { return fast_dot(x); }
+</code></pre>
+<em>(注：若 <code>resolver</code> 不依赖任何入参且固定返回唯一函数，Clang <code>-O2</code> 可能会在编译期直接将其静态常量折叠为普通函数调用而不再生成 <code>IRELATIVE</code>。)</em></li>
+<li><strong><code>llvm-readelf -rW</code> 输出形态</strong>（位于 <code>.rela.dyn</code> 或 <code>.rela.plt</code>，<code>r_sym == 0</code>，加数 <code>1340</code> 为 <code>resolve_dot</code> 的库内偏移）：<pre><code class="language-text">Offset            Info              Type                 Symbol's Value  Symbol's Name + Addend
+0000000000002098  0000000000000408  R_AARCH64_IRELATIVE                  1340
+</code></pre>
+</li>
+<li><strong><code>linker64</code> 加载期动作</strong>：
+<ul>
+<li>计算解析器函数地址 <code>resolver_addr = B + 0x1340 = 0x7000001340</code>；</li>
+<li><strong>在加载现场直接调用 <code>call_ifunc_resolver(0x7000001340)</code></strong>（传入内核辅助向量中的 CPU <code>AT_HWCAP</code>）；</li>
+<li>假设当前 CPU 支持 SVE，解析器返回 <code>&amp;dot_sve</code>（<code>0x7000001300</code>），<code>linker64</code> 将返回值写入目标 GOT/PLT 槽位 <code>*(uint64_t*)(B + 0x2098) = 0x7000001300</code>。此后整个进程生命周期内调用 <code>fast_dot()</code> 均直达 <code>dot_sve()</code>，无每次调用的 <code>if</code> 判断开销。</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="77-r_aarch64_tls_tprel64">7.7 R_AARCH64_TLS_TPREL64</h3>
+<p>重定位类型 (<code>1030</code> / <code>0x406</code>)。静态 TLS 模型（Initial-Exec）线程指针偏移。</p>
+<ul>
+<li><strong>触发代码示例</strong>：当线程局部变量（<code>__thread</code> / <code>thread_local</code>）位于主可执行文件，或共享库显式指定了 <code>initial-exec</code> 静态 TLS 访问模型（要求该库随进程启动即加载，追求最快单次读取性能）时：<pre><code class="language-c">// 显式指定 initial-exec 静态 TLS 模型；变量在模块 PT_TLS 段内的偏移 S_tls = 0x0
+__thread int g_tls_errno __attribute__((tls_model(&quot;initial-exec&quot;))) = 0;
+
+int get_last_err(void) {
+  // 编译生成的指令：先从 .got[+0x20a0] 读出字节偏移 tpoff，再执行 `mrs x9, TPIDR_EL0` 并读 `[x9, tpoff]`
+  return g_tls_errno;
+}
+</code></pre>
+</li>
+<li><strong><code>llvm-readelf -rW</code> 输出形态</strong>（位于 <code>.rela.dyn</code>）：<pre><code class="language-text">Offset            Info              Type                   Symbol's Value    Symbol's Name + Addend
+00000000000020a0  0000000700000406  R_AARCH64_TLS_TPREL64  0000000000000000  g_tls_errno + 0
+</code></pre>
+</li>
+<li><strong><code>linker64</code> 加载期动作</strong>：
+<ul>
+<li>在进程静态 TLS 布局表中查出所属模块被分配的静态 TLS 块偏移 <code>mod.static_offset</code>；</li>
+<li>计算 <code>tpoff = S_tls + A + (mod.static_offset - tls_tp_base)</code>（例如得出 <code>+0x38</code>），写入 <code>.got</code> 槽位 <code>*(uint64_t*)(B + 0x20a0) = 0x38</code>；</li>
+<li>运行期任意线程读取 <code>TPIDR_EL0 + 0x38</code>，访问到的都是该线程自己栈/TLS 块中独立的 <code>g_tls_errno</code> 实例。</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="78-r_aarch64_tlsdesc">7.8 R_AARCH64_TLSDESC</h3>
+<p>重定位类型 (<code>1031</code> / <code>0x407</code>)。AArch64 默认动态 TLS 描述符。</p>
+<ul>
+<li><strong>触发代码示例</strong>：在普通共享库（<code>.so</code>，将来可能被运行时 <code>dlopen()</code> 动态按需加载）中声明标准线程局部变量，不加任何特殊 <code>tls_model</code> 属性时，AArch64 默认采用 <strong>TLSDESC</strong> 模型：<pre><code class="language-c">// 普通 .so 中的默认线程局部变量（假设在模块 PT_TLS 段内的偏移 S_tls = 0x4）
+__thread int g_trace_depth = 0;
+
+int enter_trace(void) {
+  return ++g_trace_depth;
+}
+</code></pre>
+</li>
+<li><strong><code>llvm-readelf -rW</code> 输出形态</strong>（位于 <code>.rela.dyn</code>，目标槽位占用 <code>.got</code> 中<strong>连续 <code>16</code> 字节</strong>，即 <code>+0x20a8</code> 与 <code>+0x20b0</code> 两个 8B 槽位）：<pre><code class="language-text">Offset            Info              Type               Symbol's Value    Symbol's Name + Addend
+00000000000020a8  0000000800000407  R_AARCH64_TLSDESC  0000000000000004  g_trace_depth + 0
+</code></pre>
+</li>
+<li><strong><code>linker64</code> 加载期动作</strong>：
+<ul>
+<li>向 <code>B + 0x20a8</code> 处的 <code>16 B</code> <code>TlsDescriptor { func, arg }</code> 写入一对函数指针与参数：
+<ul>
+<li><strong>快路径（该库在进程启动静态 TLS 池内）</strong>：<code>func = tlsdesc_resolver_static</code>，<code>arg = S_tls + A + (mod.static_offset - tls_tp_base)</code>（调用只花几条指令直接返回偏移）；</li>
+<li><strong>动态路径（该库由运行期 <code>dlopen</code> 加载）</strong>：<code>func = tlsdesc_resolver_dynamic</code>，<code>arg</code> 指向动态 TLS 模块索引元数据，首次在某线程访问时按需为该线程懒分配动态 TLS 块。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h3 id="79-r_aarch64_copy">7.9 R_AARCH64_COPY</h3>
+<p>重定位类型 (<code>1024</code> / <code>0x400</code>)。非 PIE 主程序拷贝外部变量（Android Bionic 不支持）。</p>
+<ul>
+<li><strong>触发代码示例</strong>：仅在<strong>传统桌面/服务器或车载 PVM Linux（glibc）</strong> 下，当主可执行文件<strong>关闭了位置无关编译（<code>-fno-pic -no-pie</code>，产物类型为固定地址 <code>ET_EXEC</code>）</strong>，却直接按值引用了外部共享库（<code>libext.so</code>）导出的全局变量时产生：<pre><code class="language-c">// 定义在外部共享库 libext.so 中：int g_ext_cfg = 42;（大小 st_size = 4 字节）
+extern int g_ext_cfg;
+
+// 使用 `clang --target=aarch64-linux-gnu -fno-pic -no-pie main.c libext.so` 编译为非 PIE 主程序
+int main(void) {
+  // 因为主程序开启了 -fno-pic，编译器不愿通过 .got 间接寻址，
+  // 于是静态链接器在主程序自己的 .bss 段（如固定地址 0x230470）预留了 4 字节副本
+  return g_ext_cfg;
+}
+</code></pre>
+</li>
+<li><strong><code>llvm-readelf -rW</code> 输出形态</strong>（仅出现在 <code>ET_EXEC</code> 主可执行文件的 <code>.rela.dyn</code> 中）：<pre><code class="language-text">Offset            Info              Type            Symbol's Value    Symbol's Name + Addend
+0000000000230470  0000000100000400  R_AARCH64_COPY  0000000000230470  g_ext_cfg + 0
+</code></pre>
+</li>
+<li><strong>不同平台动态链接器的行为差异</strong>：
+<ul>
+<li><strong>Linux GNU <code>ld-linux-aarch64.so.1</code>（glibc）</strong>：加载时找到 <code>libext.so</code> 中 <code>g_ext_cfg</code> 的初始值地址 <code>S</code>，执行 <code>memcpy((void*)0x230470, (void*)S, 4)</code> 把初值 <code>42</code> 拷入主程序 <code>.bss</code>，并通过全局符号介入（Symbol Interposition）让 <code>libext.so</code> 内部后续也统一读写主程序 <code>0x230470</code> 这份副本。</li>
+<li><strong>Android Bionic <code>/system/bin/linker64</code></strong>：Android 自 Android 5.0 起强制所有可执行文件必须为 PIE（<code>ET_DYN</code>），全局变量统一走 <code>7.3</code> 的 <code>R_AARCH64_GLOB_DAT</code>（GOT 间接寻址）。若强行将含 <code>R_AARCH64_COPY</code> 的二进制放到 Android 上运行，<code>linker_relocate.cpp</code> 会直接命中 <code>DL_ERR(&quot;%s COPY relocations are not supported&quot;)</code> 并拒绝加载。</li>
+</ul>
+</li>
+</ul>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

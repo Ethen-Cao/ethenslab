@@ -1,0 +1,33 @@
+sequenceDiagram
+    autonumber
+    box LightCyan App / System Process
+    participant AM as AccessibilityManager
+    end
+
+    box LightYellow System Server (Accessibility)
+    participant AMS as AccessibilityManagerService
+    participant Handler as AMS.mMainHandler
+    end
+
+    box LightGreen System Server (Window & Input)
+    participant WMS as WindowManagerInternal (WMS)
+    participant IMS as InputManagerService
+    end
+
+    AM->>AMS: IPC: enableTrustedAccessibilityService(ComponentName, userId)
+
+    Note right of AMS: 1. 特性开关与包名/UID/预装信任链鉴权
+    AMS->>AMS: enableAccessibilityServiceLocked()
+    Note right of AMS: 持久化至 Settings.Secure 并更新 AccessibilityUserState
+    AMS->>AMS: onUserStateChangedLocked(userState)
+    AMS->>Handler: scheduleUpdateInputFilter(userState)
+
+    Note right of Handler: 2. 异步切 system_server 主线程，规避跨服务死锁
+    Handler-->>AMS: updateInputFilter(userState)
+
+    Note right of AMS: 3. 按位汇总 Feature Flags，<br/>实例化或更新 AccessibilityInputFilter
+    AMS->>WMS: setInputFilter(AccessibilityInputFilter / null)
+
+    Note right of WMS: 4. 跨服务委托挂载
+    WMS->>IMS: setInputFilter(IInputFilter)
+    Note right of IMS: 绑定 InputFilterHost 并调用 JNI:<br/>mNative.setInputFilterEnabled(filter != null)

@@ -1,0 +1,66 @@
+graph TB
+    subgraph External["External World"]
+        App["PolarisAgent<br/>(App)"]
+        Native["Native Client"]
+        Host["Linux Host"]
+    end
+
+    subgraph Daemon["polarisd System Daemon"]
+
+        subgraph Comm["1. Communication Layer"]
+            AppSrv["AppServer"]
+            NativeSrv["NativeServer"]
+            HostConn["HostConnector"]
+        end
+
+        subgraph Codec["2. Protocol Layer (Codec)"]
+            LspCodec["LspCodec"]
+            PlpCodec["PlpCodec"]
+        end
+
+        subgraph Core["3. Core Layer (The Brain)"]
+            Queue[["EventQueue"]]
+            Dispatcher["Dispatcher"]
+            Policy["IEventPolicy"]
+        end
+
+        subgraph Exec["4. Execution Layer"]
+            Executor["Executor<br/>(ThreadPool)"]
+        end
+
+        subgraph Infra["5. Infrastructure Layer"]
+            Persist["EventPersistence"]
+            Stats["StatsReporter"]
+        end
+    end
+
+    %% External connections
+    App <--> AppSrv
+    Native --> NativeSrv
+    Host <--> HostConn
+
+    %% Ingress: Comm → Codec → Comm → Queue
+    AppSrv <--> LspCodec
+    NativeSrv <--> LspCodec
+    HostConn <--> PlpCodec
+
+    AppSrv -- "push(InternalEvent)<br/>[IResponder]" --> Queue
+    NativeSrv -- "push(InternalEvent)" --> Queue
+    HostConn -- "push(InternalEvent)<br/>[IResponder]" --> Queue
+
+    %% Core processing
+    Queue -- "pop()" --> Dispatcher
+    Dispatcher -- "evaluate()" --> Policy
+
+    %% Execution (commands + event enrichment)
+    Dispatcher -- "submit(task)" --> Executor
+    Executor -- "push(ResultEvent)" --> Queue
+
+    %% Egress: Dispatcher → Session via interfaces
+    Dispatcher -. "IResponder::sendResult()" .-> AppSrv
+    Dispatcher -. "IResponder::sendResult()" .-> HostConn
+    Dispatcher -. "IEventSink::sendEvent()" .-> AppSrv
+
+    %% Infrastructure
+    Dispatcher -- "offlineBuffer_ 满" --> Persist
+    Persist -- "App 恢复后拉取" --> Dispatcher

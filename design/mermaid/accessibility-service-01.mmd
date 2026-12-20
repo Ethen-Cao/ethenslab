@@ -1,0 +1,44 @@
+graph TD
+    classDef app fill:#e1f5fe,stroke:#4fc3f7,stroke-width:2px,color:#01579b;
+    classDef system fill:#fff3e0,stroke:#ffb74d,stroke-width:2px,color:#e65100;
+    classDef service fill:#e8f5e9,stroke:#81c784,stroke-width:2px,color:#1b5e20;
+
+    subgraph TargetApp ["1. Target 应用进程 (Client Process)"]
+        direction TB
+        ViewTree["View Tree / UI 层次结构"]
+        VRI["ViewRootImpl<br/>(窗口根视图)"]
+        AIC_App["AccessibilityInteractionConnection<br/>(响应系统转发的节点查询与 Action)"]
+
+        ViewTree --- VRI
+        VRI -->|"挂载时按需注册"| AIC_App
+    end
+
+    subgraph SystemServer ["2. SystemServer (System Process)"]
+        direction TB
+        ID["InputDispatcher<br/>(Native: 拦截底层物理输入事件)"]
+        AIF["AccessibilityInputFilter<br/>(事件加工责任链与手势识别)"]
+        AMS["AccessibilityManagerService<br/>(中枢路由、生命周期与权限校验)"]
+        AWM["AccessibilityWindowManager<br/>(全系统 Window 映射与连接管理)"]
+
+        ID -->|"filterInputEvent"| AIF
+        AIF -->|"上报按键 / 运动 / 手势事件"| AMS
+        AMS --- AWM
+    end
+
+    subgraph AccService ["3. AccessibilityService 进程 (Service Process)"]
+        direction TB
+        AS_Dev["开发者自定义的<br/>AccessibilityService"]
+        AIC_Client["AccessibilityInteractionClient<br/>(节点缓存池与上行查询代理)"]
+        ASC_Wrapper["IAccessibilityServiceClientWrapper<br/>(接收系统下行推送)"]
+
+        AIC_Client <-- "主动调用查询 / Action API" --> AS_Dev
+        ASC_Wrapper -->|"主线程回调 onAccessibilityEvent / onKeyEvent 等"| AS_Dev
+    end
+
+    AIC_App <==>|"IPC: 注册窗口连接 / 异步回传节点快照"| AWM
+    AMS ==>|"IPC 下行通道: 推送 UI 事件 / 按键 / 手势"| ASC_Wrapper
+    AIC_Client ==>|"IPC 上行通道: 拉取节点树 / 执行 Action / 回报按键消费"| AMS
+
+    class TargetApp app;
+    class SystemServer system;
+    class AccService service;

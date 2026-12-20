@@ -1,0 +1,42 @@
+sequenceDiagram
+    autonumber
+    participant SS as SystemServer
+    participant DMS as DisplayManagerService
+    participant Handler as DMS Handler
+    participant LDA as LocalDisplayAdapter
+    participant SC as SurfaceControl
+    participant Repo as DisplayDeviceRepository
+    participant LDM as LogicalDisplayMapper
+    participant WMS as WindowManagerService
+    participant Root as RootWindowContainer
+
+    SS->>DMS: onStart()
+    DMS->>Handler: sendEmptyMessage(MSG_REGISTER_DEFAULT_DISPLAY_ADAPTERS)
+    Handler->>DMS: registerDefaultDisplayAdapters()
+    DMS->>LDA: new LocalDisplayAdapter() & register()
+    activate LDA
+    LDA->>SC: SurfaceControl.getPhysicalDisplayIds()
+    SC-->>LDA: physicalDisplayIds[]
+    loop 遍历每个物理屏幕
+        LDA->>LDA: new LocalDisplayDevice(physicalDisplayId)
+        LDA->>DMS: sendDisplayDeviceEventLocked(device, DISPLAY_DEVICE_EVENT_ADDED)
+    end
+    deactivate LDA
+    DMS->>Repo: onDisplayDeviceEvent(device, ADDED)
+    activate Repo
+    Repo->>Repo: addDisplayDeviceLocked(device)
+    Repo->>LDM: onDisplayDeviceAdded(device)
+    deactivate Repo
+    activate LDM
+    LDM->>LDM: createNewLogicalDisplayLocked(device, displayId)
+    LDM->>LDM: applyLayoutLocked() & updateLogicalDisplaysLocked()
+    LDM->>DMS: onLogicalDisplayEventLocked(display, LOGICAL_DISPLAY_EVENT_ADDED)
+    deactivate LDM
+    DMS->>DMS: handleLogicalDisplayAddedLocked(display)
+    DMS->>Handler: sendEmptyMessage(MSG_DELIVER_DISPLAY_EVENT)
+    Handler->>DMS: deliverDisplayEvent(displayId, EVENT_DISPLAY_ADDED)
+    DMS->>WMS: DisplayListener.onDisplayAdded(displayId)
+    activate WMS
+    WMS->>Root: mRoot.getDisplayContentOrCreate(displayId)
+    Root-->>WMS: new DisplayContent(displayId, ...)
+    deactivate WMS

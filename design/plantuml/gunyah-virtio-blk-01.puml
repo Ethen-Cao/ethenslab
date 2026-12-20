@@ -1,0 +1,58 @@
+@startuml
+!theme plain
+
+top to bottom direction
+
+legend right
+虚线：Shared Memory / Data Plane（共享内存，非数据流）
+实线：Control Plane（kick / irq / 状态推进）
+endlegend
+
+frame "Android Guest (VM)" as G {
+  component "Android App" as App
+  component "VFS / FS" as FS
+  component "Block Layer" as BL
+  component "virtio-blk\n(frontend driver)" as FE
+
+  App --> FS
+  FS --> BL
+  BL --> FE : submit block request
+}
+
+frame "Guest RAM (Shared Memory)" as RAM {
+  component "Virtqueue\n- Descriptor Table\n- Avail Ring\n- Used Ring" as VQ
+  component "Guest Data Buffers\n(Block I/O payload)" as BUF
+}
+
+frame "Linux Host" as H {
+
+  frame "User Space" as USER {
+    component "qcrosvm\n(VMM + virtio-blk backend)" as BE
+  }
+
+  frame "Linux Kernel" as KERNEL {
+    component "Host Block Layer / FS" as HBLK
+  }
+}
+
+frame "Hardware" as HW {
+  component "Physical Block Device\n(eMMC / UFS / NVMe)" as DISK
+}
+
+rectangle "Gunyah Hypervisor\n(Memory Mapping, eventfd, irqfd)" as HV
+
+FE ....> VQ  : access
+FE ....> BUF : access
+
+BE ....> VQ  : access
+BE ....> BUF : access
+
+FE --> HV : QueueNotify (kick)
+HV --> BE : eventfd wakeup
+
+BE --> HV : inject IRQ (irqfd)
+HV --> FE : virtual interrupt
+
+BE --> HBLK : read / write
+HBLK --> DISK
+@enduml

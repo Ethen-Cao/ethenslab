@@ -1,0 +1,29 @@
+sequenceDiagram
+    participant NC as Native Client
+    participant NS as NativeServer
+    participant Q as EventQueue
+    participant D as Dispatcher
+    participant P as IEventPolicy
+    participant E as Executor (ThreadPool)
+    participant A as CaptureLogAction
+    participant AS as AppSession
+
+    NC->>NS: PolarisEvent (音频异常)
+    NS->>Q: push(TYPE_NATIVE_EVENT)
+    Q->>D: pop()
+    D->>P: evaluate(event)
+    P-->>D: ENRICH_THEN_FORWARD<br/>[action: "capture_log"]
+
+    Note over D: 挂起事件到 pendingEvents_<br/>key = eventId
+
+    D->>E: submit("capture_log", eventData)
+    E->>A: CaptureLogAction::execute()
+    Note over A: 抓取日志...
+    A-->>E: CommandResult {logPath}
+    E->>Q: push(TYPE_EVENT_ENRICHMENT_RESULT<br/>eventData + resultData)
+    Q->>D: pop()
+
+    Note over D: 匹配 pendingEvents_[eventId]<br/>合并原始事件 + Action 结果
+
+    D->>AS: IEventSink::sendEvent(enrichedEvent)
+    Note over AS: → PolarisAgent → 云端

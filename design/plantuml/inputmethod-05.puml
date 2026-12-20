@@ -1,0 +1,64 @@
+@startuml
+!theme plain
+
+scale 1024 width
+title ImeInputStage 到 ViewPostImeInputStage 的真实流转
+
+participant "InputEventReceiver" as Receiver
+participant "ViewRootImpl" as VRI
+participant "ImeInputStage" as ImeStage
+participant "ImeFocusController" as IFC
+participant "InputMethodManager" as IMM
+participant "ImeInputEventSender" as Sender
+participant "IME Session Wrapper" as IME
+participant "ViewPostImeInputStage" as PostStage
+participant "DecorView / View" as View
+
+autonumber "[0]"
+
+Receiver -> VRI: enqueueInputEvent(q)
+VRI -> VRI: choose stage
+note right of VRI
+pointer MotionEvent 和
+SOURCE_ROTARY_ENCODER MotionEvent
+会直接跳过 IME
+end note
+
+VRI -> ImeStage: deliver(q)
+ImeStage -> IFC: onProcessImeInputStage(token, event, attrs, callback)
+
+alt 没有 IME focus 或窗口是 local focus mode
+    IFC --> ImeStage: DISPATCH_NOT_HANDLED
+    ImeStage -> PostStage: forward(q)
+else 满足 IME 派发前置条件
+    IFC -> IMM: dispatchInputEvent(event, token, callback, handler)
+    alt 没有 current input method session
+        IMM --> IFC: DISPATCH_NOT_HANDLED
+        IFC --> ImeStage: DISPATCH_NOT_HANDLED
+        ImeStage -> PostStage: forward(q)
+    else 已有 session 且发送成功
+        IMM -> Sender: sendInputEvent(seq, event)
+        Sender -> IME: InputChannel
+        IMM --> IFC: DISPATCH_IN_PROGRESS
+        IFC --> ImeStage: DISPATCH_IN_PROGRESS
+        ImeStage --> VRI: DEFER
+
+        ... 异步等待 IME 处理结果 ...
+
+        IME -> IME: dispatchKeyEvent()<br>or dispatchGenericMotionEvent()<br>or dispatchTrackballEvent()
+        IME --> IMM: finishInputEvent(seq, handled)
+        IMM --> ImeStage: onFinishedInputEvent(token, handled)
+
+        alt IME 已消费事件
+            ImeStage -> ImeStage: finish(q, true)
+        else IME 未消费事件
+            ImeStage -> PostStage: forward(q)
+        end
+    end
+end
+
+alt 事件继续流向 View 树
+    PostStage -> View: dispatchKeyEvent()<br>or dispatchTrackballEvent()<br>or dispatchGenericMotionEvent()
+    View --> PostStage: true / false
+end
+@enduml

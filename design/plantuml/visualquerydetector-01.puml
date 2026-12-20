@@ -1,0 +1,41 @@
+@startuml
+!theme plain
+
+autonumber "[0]"
+
+participant "Hardware/HAL\n(DSP)" as HAL
+participant "SoundTrigger\nService" as STS
+participant "HotwordDetection\nConnection" as HDC
+participant "DspTrusted\nSession" as DSP_Session
+participant "HotwordDetection\nService\n(Isolated Process)" as HDS
+participant "Google App\n(Host Process)" as App
+
+== 阶段一：硬件触发 ==
+HAL -> STS: onRecognition(Event)
+note right: 硬件检测到声学特征
+
+STS -> HDC: onKeyphraseDetected(Event)
+note right: 路由至 VoiceInteractionManagerService 层
+
+== 阶段二：发起校验 ==
+HDC -> DSP_Session: detectFromDspSource(Event)
+activate DSP_Session
+
+DSP_Session -> HDS: detectFromDspSource(Event, Audio)
+note right: 跨进程调用至隔离沙盒
+
+== 阶段三：沙盒校验 ==
+activate HDS
+HDS -> HDS: 运行软件算法\n(二次确认)
+HDS -> DSP_Session: onDetected(Result)
+deactivate HDS
+
+== 阶段四：结果分发 ==
+DSP_Session -> DSP_Session: 权限检查 & 音频流拷贝
+
+DSP_Session -> App: onKeyphraseDetected(Result)
+note right: 最终回调给主应用
+deactivate DSP_Session
+
+App -> App: 播放提示音/显示UI
+@enduml

@@ -1,0 +1,36 @@
+@startuml
+!theme plain
+
+scale 1024 width
+title 自动隐藏路径：应用退后台 / 失去焦点
+
+participant "WindowManagerService" as WMS
+participant "Old Window\n(ViewRootImpl)" as OldApp
+participant "New Window\n(ViewRootImpl)" as NewApp
+participant "ImeFocusController" as IFC
+participant "InputMethodManager" as IMM
+participant "InputMethodManagerService" as IMMS
+participant "InputMethodService" as IMS
+participant "App InsetsController" as Insets
+
+autonumber "[0]"
+
+WMS->>OldApp: windowFocusChanged(false)
+WMS->>NewApp: windowFocusChanged(true)
+NewApp->>IFC: onPostWindowFocus(...)
+IFC->>IMM: startInputAsyncOnWindowFocusGain(...)
+IMM->>IMMS: startInputOrWindowGainedFocus(...)
+
+Note over IMMS: 在满足隐藏分支条件时执行<br>例如 SOFT_INPUT_STATE_HIDDEN forward nav<br>SOFT_INPUT_STATE_ALWAYS_HIDDEN 且 !sameWindowFocused<br>或 UNSPECIFIED 下无 editor / 不允许 auto-show
+IMMS->>IMMS: hideCurrentInputLocked(...)
+IMMS->>IMS: hideSoftInput(hideInputToken, 0)
+
+IMS->>IMS: hideWindow()
+IMS->>IMMS: setImeWindowStatus(0)
+IMS->>IMMS: applyImeVisibilityAsync(hideInputToken, false)
+
+IMMS->>WMS: hideIme(imeTarget, displayId)
+WMS->>NewApp: hideInsets(Type.ime(), true)
+NewApp->>Insets: hide(Type.ime())
+Insets->>Insets: 执行隐藏动画并更新 WindowInsets
+@enduml

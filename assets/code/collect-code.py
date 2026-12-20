@@ -1,1 +1,0 @@
-../../tools/source-collection/collect-code.py

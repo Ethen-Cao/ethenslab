@@ -1,0 +1,113 @@
+@startuml
+!theme plain
+
+autonumber "[0]"
+scale 1080 width
+title WindowInfos: 注册到更新的完整流程 (修复后)
+
+box "SurfaceFlinger Process"
+    participant "SurfaceFlinger\nupdateInputFlinger()" as SF
+    participant "BackgroundExecutor" as BE
+    participant "WindowInfosListenerInvoker" as Invoker
+end box
+
+box "Kernel"
+    participant "Binder Driver" as Binder
+end box
+
+box "system_server Process (Native)"
+    participant "WindowInfosListenerReporter\n(Singleton, BnWindowInfosListener)" as Reporter
+    participant "InputDispatcher\nonWindowInfosChanged()" as InputDisp
+    participant "PointerController\nDisplayInfoListener" as PointerCtrl
+end box
+
+box "system_server Process (JNI)"
+    participant "WindowInfosListener\n(JNI bridge)" as JNI
+end box
+
+box "system_server Process (Java)"
+    participant "AccessibilityWindowsPopulator\nonWindowInfosChanged()" as A11yPop
+    participant "WMS Handler" as WMS_H
+end box
+
+== 0. 注册阶段 ==
+
+note over InputDisp, Reporter
+  system_server 内: InputDispatcher 注册 DispatcherWindowListener
+  system_server 内: PointerController 注册 DisplayInfoListener
+  system_server 内: A11yPop 注册 JNI WindowInfosListener
+  三者均通过 SurfaceComposerClient::addWindowInfosListener()
+  → WindowInfosListenerReporter::addWindowInfosListener()
+  → 首次时 Reporter 向 SF 注册自身 (BnWindowInfosListener)
+  三个本地 listener 共享同一个 Reporter 单例 → SF 只看到 1 个 proxy
+end note
+
+== 1. 帧触发 ==
+
+SF -> SF: buildWindowInfos(windowInfos, displayInfos)
+SF -> SF: 检测 visibleWindowsChanged (对比 mVisibleWindowIds)
+SF -> BE: sendCallbacks(lambda)
+
+== 2. 发送决策 (Backpressure) ==
+
+BE -> Invoker: windowInfosChanged(windowInfos, displayInfos,\n  shouldSync, forceImmediateCall)
+
+Invoker -> Invoker: lock mMessagesMutex
+alt 背压 (mUnackedMessages 非空 且 !forceImmediateCall)
+    Invoker -> Invoker: latest-wins 合并到 mDelayedWindowInfos
+    Invoker -> Invoker: return (不发送)
+else 背压 + force + atCapacity
+    Invoker -> Invoker: 同样合并 (硬上限)
+else 发送
+    Invoker -> Invoker: recordMessageLocked(shouldSync)
+    Invoker -> Invoker: 快照 mWindowInfosListeners
+    Invoker -> Invoker: new UnackedMessage{shouldSync, unackedListeners}
+    Invoker -> Invoker: new WindowInfosReportedListener(messageId, listenerBinder)
+    Invoker -> Invoker: unlock mMessagesMutex
+    Invoker -> Invoker: dispatchWindowInfos(messageId, dispatchList, ...)
+end
+
+== 3. 跨进程分发 ==
+
+Invoker -> Binder: listener->onWindowInfosChanged(data, reported) oneway
+
+Binder -> Reporter: onWindowInfosChanged(windowInfos, displayInfos, reported)
+Reporter -> Reporter: lock mListenersMutex, 快照本地 listeners
+
+par 本地 listener: InputDispatcher
+    Reporter -> InputDisp: onWindowInfosChanged(windowInfos, displayInfos)
+    InputDisp -> InputDisp: std::scoped_lock _l(mLock)
+    InputDisp -> InputDisp: setInputWindowsLocked(...)
+end
+
+par 本地 listener: PointerController
+    Reporter -> PointerCtrl: onWindowInfosChanged(windowInfos, displayInfos)
+    PointerCtrl -> PointerCtrl: std::scoped_lock lock(mLock)\nonDisplayInfosChangedLocked(...)
+end
+
+par 本地 listener: JNI → A11yPop
+    Reporter -> JNI: onWindowInfosChanged(windowInfos, displayInfos)
+    JNI -> JNI: NewGlobalRef(mListener)
+    JNI -> JNI: fromWindowInfos(env, windowInfos)
+    JNI -> JNI: CallVoidMethod → Java onWindowInfosChanged(...)
+    JNI -> A11yPop: onWindowInfosChanged(windowHandles, displayInfos)
+    A11yPop -> A11yPop: mHandler.post(→ onWindowInfosChangedInternal)
+end
+
+Reporter -> Binder: if (reported) reported->onWindowInfosReported() oneway
+
+== 4. ack 处理 ==
+
+Binder -> Invoker: onListenerReported(messageId, targetListener, false)
+Invoker -> Invoker: lock mMessagesMutex
+Invoker -> Invoker: 找到 message → 移除 targetListener
+Invoker -> Invoker: unacked 为空 → erase message
+alt shouldSync
+    Invoker --> SF: mFlinger.windowInfosReported()
+end
+alt mUnackedMessages 为空 且 mHasDelayedUpdate
+    Invoker -> Invoker: move delayedWindowInfos → recordMessageLocked
+    Invoker -> Invoker: unlock mMessagesMutex
+    Invoker -> Invoker: dispatchWindowInfos(delayed...)
+end
+@enduml

@@ -1,0 +1,1094 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>QNX 与 Android 加密存储架构及 Recovery 排查 · 智能座舱工程知识库</title>
+<meta name="description" content="区分密钥管理、虚拟块设备传输和硬件存储处理的职责，结合重启压力测试分析进入恢复模式的故障路径。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details" open>
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/" aria-current="page">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/zstdext-write-path/">zstdext OTA 写入与 Linux 存储栈</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-先建立正确的整体认识">1. 先建立正确的整体认识</a>
+</li>
+<li>
+  <a href="#2-软件架构图">2. 软件架构图</a>
+  <ul><li>
+  <a href="#21-组件职责速查">2.1 组件职责速查</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-三个加密概念必须分开">3. 三个加密概念必须分开</a>
+  <ul><li>
+  <a href="#31-fbe文件级策略与用户隔离">3.1 FBE：文件级策略与用户隔离</a>
+</li>
+<li>
+  <a href="#32-metadata-encryption补足-fbe-未覆盖的文件系统信息">3.2 Metadata encryption：补足 FBE 未覆盖的文件系统信息</a>
+</li>
+<li>
+  <a href="#33-hardware-wrapped-key保护密钥本身">3.3 Hardware-wrapped key：保护密钥本身</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-两条通路如何协同">4. 两条通路如何协同</a>
+  <ul><li>
+  <a href="#41-控制通路能力检查和密钥槽管理">4.1 控制通路：能力检查和密钥槽管理</a>
+</li>
+<li>
+  <a href="#42-数据通路请求携带槽位和-dun">4.2 数据通路：请求携带槽位和 DUN</a>
+</li>
+<li>
+  <a href="#43-两条通路为何会一起影响挂载">4.3 两条通路为何会一起影响挂载</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-启动挂载与重启生命周期">5. 启动、挂载与重启生命周期</a>
+  <ul><li>
+  <a href="#51-正常启动的关键依赖">5.1 正常启动的关键依赖</a>
+</li>
+<li>
+  <a href="#52-guest-重启与整机重启不是一回事">5.2 Guest 重启与整机重启不是一回事</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-安全与工程边界">6. 安全与工程边界</a>
+</li>
+<li>
+  <a href="#7-源码索引与核对方式">7. 源码索引与核对方式</a>
+</li>
+<li>
+  <a href="#附录-adebug重启压力测试后进入-recovery">附录 A：Debug——重启压力测试后进入 Recovery</a>
+  <ul><li>
+  <a href="#a1-故障背景与结论分层">A.1 故障背景与结论分层</a>
+</li>
+<li>
+  <a href="#a2-证据类型与相对时间线">A.2 证据类型与相对时间线</a>
+</li>
+<li>
+  <a href="#a3-已确认的错误传播链">A.3 已确认的错误传播链</a>
+</li>
+<li>
+  <a href="#a4-为什么-android-请求了-recovery仍反复普通启动">A.4 为什么 Android 请求了 Recovery，仍反复普通启动？</a>
+</li>
+<li>
+  <a href="#a5-另一个错误传播问题挂载失败返回值被忽略">A.5 另一个错误传播问题：挂载失败返回值被忽略</a>
+</li>
+<li>
+  <a href="#a6-可复用的-debug-流程">A.6 可复用的 Debug 流程</a>
+</li>
+<li>
+  <a href="#a7-修复方向与验收边界">A.7 修复方向与验收边界</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/storage/">存储与升级</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+      </nav>
+
+      <h1 id="qnx-与-android-加密存储架构及-recovery-排查" class="doc-title">QNX 与 Android 加密存储架构及 Recovery 排查</h1>
+        <p class="doc-lead">区分密钥管理、虚拟块设备传输和硬件存储处理的职责，结合重启压力测试分析进入恢复模式的故障路径。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台实现</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-09-16</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>本文回答三个问题：Android 运行在 QNX Hypervisor 上时，谁管理密钥、谁传输数据、谁执行加解密？为什么加密后端异常会表现为 Android 数据库打不开，甚至进入 Recovery？如何把这些现象沿源码和日志串起来？</p>
+<blockquote>
+<p><strong>适用范围</strong>：本文围绕 QNX host + Android guest 的 Qualcomm 加密存储虚拟化方案展开，不是所有 QNX 产品的通用实现。<code>fde_be</code>、HAB、ICE 和相关 <code>devctl</code> 属于平台相关组件；纯 QNX 文件系统、其他 SoC 或其他 BSP 的加密方案不能直接套用。接口及错误处理行为以目标版本为准。</p>
+<p><strong>证据边界</strong>：Android 前端与部分 QNX 适配层有源码；FDE 核心库和 UFS 驱动的部分实现只有预编译产物。本文区分“源码确认”“日志确认”和“待验证推断”，不把错误传播路径等同于底层缺陷已经查明。</p>
+<p><strong>案例说明</strong>：附录保留真实故障的技术现象与分析结论，已去除项目、产品、内部目录、构建标识及原始日志文件名；时间线采用相对时间。</p>
+</blockquote>
+<h2 id="1-先建立正确的整体认识">1. 先建立正确的整体认识</h2>
+<p>这套方案是多个组件协作，而不是“QNX 上有一个进程把所有 Android 文件加密后写盘”：</p>
+<ul>
+<li><strong>Android 决定保护策略</strong>：哪些目录使用哪个用户的密钥、什么时候解锁、如何挂载 <code>/data</code>。</li>
+<li><strong>Android 内核给块请求附加加密上下文</strong>：包括密钥关联、算法、数据单元编号等。</li>
+<li><strong>HAB 控制通路管理加密能力和密钥槽</strong>：Android 前端向 QNX <code>fde_be</code> 发起请求。</li>
+<li><strong>virtio-blk 数据通路传输读写请求</strong>：QNX 虚拟块设备后端把请求送往宿主存储栈。</li>
+<li><strong>UFS/ICE 硬件路径执行内联加解密</strong>：数据经过存储 I/O 路径时完成变换，而不是逐块交给 <code>fde_be</code> 做软件 AES。</li>
+</ul>
+<p>最重要的分界是：<strong>HAB 上的密钥控制请求，与 virtio-blk 上的文件数据请求，是两条相互依赖但不同的通路。</strong></p>
+<p>本文重点是 <strong>QNX 为 Android guest 提供的加密存储后端</strong>。QNX 自身 userdata/qnx6 的 FDE 方案与 Android userdata/ext4 <code>/data</code> 是不同的保护对象。看到相同的 <code>userdata</code> 或 <code>fde</code> 名称时，必须先确认属于哪个 OS、哪个分区和哪条加密路径。</p>
+<h2 id="2-软件架构图">2. 软件架构图</h2>
+<p>上层将 <strong>QNX host 与 Android guest 左右并列</strong>，下层依次为 <strong>Hypervisor</strong> 与 <strong>Hardware</strong>。虚线表示加密控制与生命周期操作，实线表示数据请求通路；箭头展示请求发起方向，应答和读数据的返回方向未展开。</p>
+<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-inline-1.svg" alt="QNX 与 Android 加密存储架构及 Recovery 排查" /><figcaption>图 1　QNX 与 Android 加密存储架构及 Recovery 排查</figcaption></figure>
+<p>QNX 与 Android 并列，下方依次为 Hypervisor 和 Hardware。浅色大框表示架构层次，橙色模块为进程内动态库；虚线连接控制与生命周期操作，实线连接块请求路径。</p>
+<p>图中的“块请求”可能携带尚未由 ICE 变换的内存数据，不能把 guest 与 host 之间的共享内存理解成天然的密文通道。KeyMint 到安全世界、FDE 到安全服务以及安全世界到 ICE 的内部调用与密钥装载细节，应由目标 BSP/安全固件文档确认。</p>
+<h3 id="21-组件职责速查">2.1 组件职责速查</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>主要职责</th>
+<th>不应混淆的概念</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>vold</code>、<code>FsCrypt.cpp</code></td>
+<td>管理用户存储、FBE 密钥、目录策略、用户 0 初始化</td>
+<td>不是 UFS 驱动，也不逐块加密文件内容</td>
+</tr>
+<tr>
+<td><code>MetadataCrypt.cpp</code></td>
+<td>获取 metadata 密钥、创建 default-key DM 设备、挂载 <code>/data</code></td>
+<td>metadata encryption 不是整个 <code>/metadata</code> 分区都被同一方案加密</td>
+</tr>
+<tr>
+<td><code>fscrypt</code></td>
+<td>实现文件系统级内容与文件名保护，配合内联加密</td>
+<td>文件名处理与文件内容块 I/O 并非完全相同的执行路径</td>
+</tr>
+<tr>
+<td><code>dm-default-key</code></td>
+<td>为需要 metadata 保护的块请求设置默认加密上下文</td>
+<td>不应把 FBE 文件内容再用 metadata 密钥重复加密</td>
+</tr>
+<tr>
+<td><code>blk-crypto</code> / keyslot manager</td>
+<td>管理块加密上下文及槽位使用，调用驱动操作</td>
+<td>keyslot 是有限硬件/虚拟资源，不是一把永久保存的文件密钥</td>
+</tr>
+<tr>
+<td><code>crypto-qti-virt</code></td>
+<td>把前端加密能力与密钥操作转为 HAB 请求</td>
+<td>不是文件数据传输通道</td>
+</tr>
+<tr>
+<td><code>fde_be</code> / <code>libfde_lib</code></td>
+<td>QNX 侧处理 FBE 控制请求，与存储/安全接口协作</td>
+<td>进程名称带 <code>fde</code>，不意味着 Android 使用旧式全盘加密 FDE</td>
+</tr>
+<tr>
+<td>qvm 虚拟块设备后端</td>
+<td>接收 guest 块请求并转交 host 存储栈</td>
+<td>不是 Android 文件系统实现</td>
+</tr>
+<tr>
+<td><code>devb_ufs_qualcomm</code> / ICE</td>
+<td>存储请求、硬件能力与内联加密资源协作</td>
+<td>capability 查询失败不等于已经证明密钥内容错误</td>
+</tr>
+<tr>
+<td>VMM</td>
+<td>guest 启停、重启通知、启动模式与失败重试管理</td>
+<td>不负责 Android 用户 CE/DE 策略</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="3-三个加密概念必须分开">3. 三个加密概念必须分开</h2>
+<h3 id="31-fbe文件级策略与用户隔离">3.1 FBE：文件级策略与用户隔离</h3>
+<p>FBE（File-Based Encryption）使不同用户、不同存储类别能够使用不同密钥。DE（Device Encrypted）存储支持 Direct Boot；CE（Credential Encrypted）存储在相应用户解锁后可用。Android 中由 <code>vold</code> 管理相关密钥和策略，内核 <code>fscrypt</code> 执行文件系统侧处理。<a href="https://source.android.com/docs/security/features/encryption/file-based">AOSP：File-based encryption</a></p>
+<p>一种使用硬件包装密钥的 fstab 配置示例是：</p>
+<pre><code class="language-text">fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized+wrappedkey_v0
+</code></pre>
+<p>其中内容与文件名使用不同加密模式；<code>inlinecrypt_optimized</code> 配合有限的内联加密槽位优化密钥使用。<strong>不能把“一个文件对应一个永久 ICE 槽位”作为分析前提。</strong> 车机还可能采用 headless system user 等用户模型；本文的 <code>init_user0</code> 指系统用户 0 初始化，不等于当前驾驶员必须手工输入密码。</p>
+<h3 id="32-metadata-encryption补足-fbe-未覆盖的文件系统信息">3.2 Metadata encryption：补足 FBE 未覆盖的文件系统信息</h3>
+<p>FBE 不独自覆盖所有文件系统元数据。Metadata encryption 使用另一套卷级密钥，保护没有被 FBE 覆盖的内容，例如文件系统结构信息。该密钥在 <code>/data</code> 可读之前就需要可用，因此其受保护的密钥材料位于单独的 <code>/metadata</code> 路径。<a href="https://source.android.com/docs/security/features/encryption/metadata">AOSP：Metadata encryption</a></p>
+<p>与 metadata encryption 相关的配置示例为：</p>
+<pre><code class="language-text">/dev/block/by-name/metadata -&gt; /metadata
+/dev/block/by-name/userdata -&gt; /data
+
+mount option:       inlinecrypt
+fs_mgr option:      metadata_encryption=aes-256-xts:wrappedkey_v0
+key directory:      /metadata/vold/metadata_encryption
+</code></pre>
+<p>以上是配置项的分项说明，不是可直接替换的完整 fstab。使用 ext4 的 <code>/data</code> 配置还可能包含 <code>latemount</code>、<code>check</code>、<code>checkpoint=block</code> 等选项，应结合目标系统确认。见<a href="#7-%E6%BA%90%E7%A0%81%E7%B4%A2%E5%BC%95%E4%B8%8E%E6%A0%B8%E5%AF%B9%E6%96%B9%E5%BC%8F">源码索引 S1</a>。</p>
+<p><strong>对普通加密文件的内容，FBE + metadata encryption 不是简单串联两次 AES。</strong> 在本文所述实现中，<code>fs/crypto/inline_crypt.c</code> 会给相关文件 BIO 设置 <code>skip_dm_default_key</code>；<code>dm-default-key.c</code> 看到该标记就跳过默认密钥，对需要它保护的其他请求才设置 metadata 加密上下文。</p>
+<p>这个结论不能扩大成“任何字节都不会叠加保护”：文件名由 fscrypt 加密后，其所在目录块仍可能受到 metadata encryption 覆盖。应区分普通文件内容、文件名和其他文件系统元数据。</p>
+<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-m01.svg" alt="3.2 Metadata encryption：补足 FBE 未覆盖的文件系统信息" /><figcaption>图 2　3.2 Metadata encryption：补足 FBE 未覆盖的文件系统信息</figcaption></figure>
+<p>图中省略无数据的 discard 等请求；这些请求有独立处理分支。</p>
+<h3 id="33-hardware-wrapped-key保护密钥本身">3.3 Hardware-wrapped key：保护密钥本身</h3>
+<p><code>wrappedkey_v0</code> 表示使用相应版本的硬件包装密钥接口。包装后的密钥可以作为数据结构在普通软件之间传递，但不能因此把它当作裸 AES 内容密钥。硬件包装机制的目标是让实际内联加密密钥不以可直接使用的明文形式暴露给普通软件；为文件名等软件操作派生的秘密是另一类材料。<a href="https://source.android.com/docs/security/features/encryption/hw-wrapped-keys">AOSP：Hardware-wrapped keys</a></p>
+<p>这不意味着“普通内存里没有任何敏感信息”：已解密文件内容、文件名及某些派生材料仍有各自的保护边界。因此调试时不要转储密钥、HAB 密钥请求的原始载荷，或把完整密钥目录打进普通日志包。</p>
+<p>本文以采用 <code>wrappedkey_v0</code> 和 keyslot-manager 的实现说明原理。不要跨版本直接套用配置字段或内核 API 名称，更不能未经迁移设计修改已有 userdata 的加密格式。</p>
+<p>所分析版本的 <code>block/blk-crypto.c</code> 对硬件包装密钥不提供普通软件加密 fallback：如果相应硬件路径不可用，会返回失败。因此不能假定“ICE 异常后 CPU 自动接管，最多变慢”。</p>
+<h2 id="4-两条通路如何协同">4. 两条通路如何协同</h2>
+<h3 id="41-控制通路能力检查和密钥槽管理">4.1 控制通路：能力检查和密钥槽管理</h3>
+<p>所分析版本的 <code>crypto-qti-virt.c</code> 定义了以下请求：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>请求</th>
+<th style="text-align:right">ID</th>
+<th>目的</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FBE_GET_MAX_SLOTS</code></td>
+<td style="text-align:right">7</td>
+<td>查询可用虚拟槽位数量</td>
+</tr>
+<tr>
+<td><code>FBE_SET_KEY_V2</code></td>
+<td style="text-align:right">8</td>
+<td>为虚拟槽位设置密钥</td>
+</tr>
+<tr>
+<td><code>FBE_CLEAR_KEY_V2</code></td>
+<td style="text-align:right">9</td>
+<td>清理槽位密钥</td>
+</tr>
+<tr>
+<td><code>FBE_DERIVE_RAW_SECRET</code></td>
+<td style="text-align:right">10</td>
+<td>请求派生软件侧需要的秘密；不能等同于导出内容密钥</td>
+</tr>
+<tr>
+<td><code>FBE_GET_CRYPTO_CAPABILITIES</code></td>
+<td style="text-align:right">11</td>
+<td>查询支持的加密能力</td>
+</tr>
+<tr>
+<td><code>FBE_VERIFY_CRYPTO_CAPS</code></td>
+<td style="text-align:right">12</td>
+<td>检查指定算法及 data unit size 是否可用</td>
+</tr>
+</tbody>
+</table></div>
+<p>一次槽位编程大致如下：</p>
+<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-m02.svg" alt="4.1 控制通路：能力检查和密钥槽管理" /><figcaption>图 3　4.1 控制通路：能力检查和密钥槽管理</figcaption></figure>
+<p>这里有一个重要的调试陷阱：<strong><code>program key failed</code> 不保证实际“写密钥”步骤已经执行。</strong> 所分析实现的 <code>crypto_qti_virt_program_key()</code> 先调用 <code>verify_crypto_capabilities()</code>；前置检查失败就返回 <code>-EINVAL</code>。因此必须继续追查前面那条 capability 错误，不能只看最后的 keyslot 日志。</p>
+<p>所分析版本还有一个实现细节：外层 <code>virtblk_crypto_qti_keyslot_program()</code> 会在编程失败后尝试 invalidate，并把清理结果重新赋给 <code>err</code> 后返回。因此内层 −22 不一定是 keyslot 回调的最终返回值；附录案例清理失败后为 −70。若清理成功，原始编程错误甚至可能被覆盖为 0。这是应单独审查的错误传播问题，不能将该行为当作标准 blk-crypto 契约。</p>
+<p>控制返回值也有多层：HAB 调用返回值、FBE <code>response.status</code>、QNX <code>devctl()</code> 返回值、驱动输出参数以及 <code>errno</code> 不属于同一个错误码空间。应按具体调用点解码，不可统一套用 Linux errno。</p>
+<h3 id="42-数据通路请求携带槽位和-dun">4.2 数据通路：请求携带槽位和 DUN</h3>
+<p>文件读写转换为 BIO/request 后，内联加密框架将密钥及 DUN（Data Unit Number，数据单元编号）等关联到请求；DUN 参与数据单元的加密位置区分，不是密钥。<a href="https://docs.kernel.org/block/inline-encryption.html">Linux：Inline Encryption</a></p>
+<p>该虚拟化方案中的 virtio-blk 扩展 <code>virtio_blk_ice_info</code> 包含：</p>
+<pre><code class="language-c">u8  ice_slot;
+u8  activate;
+u16 reserved;
+u32 reserved1;
+u64 data_unit_num;
+</code></pre>
+<p><code>virtblk_get_ice_info()</code> 从请求的 <code>crypt_keyslot</code> 获取槽位编号，从 <code>crypt_ctx-&gt;bc_dun[0]</code> 获取 DUN。它们与块请求一起送往 host；<strong>并不是每次文件读写都把裸密钥放进请求。</strong> guest 虚拟槽位与硬件槽位的具体关联由平台后端管理，不能未经验证假定编号相同。</p>
+<p>内联加密让数据在存储路径上经过 ICE 完成加解密，减少由通用 CPU 逐块做同等变换的需要，但不意味着零 CPU 开销。文件系统、块层、virtqueue、host 后端、驱动以及控制请求仍需 CPU 执行。</p>
+<h3 id="43-两条通路为何会一起影响挂载">4.3 两条通路为何会一起影响挂载</h3>
+<p>ext4 要挂载文件系统，首先必须读取其超级块等结构。即使存储介质上的密文没有损坏，只要 metadata 密钥无法使用、能力查询失败或槽位无法建立，加密读请求就可能失败，最终出现：</p>
+<pre><code class="language-text">Can't read superblock: I/O error
+EXT4-fs: unable to read superblock
+</code></pre>
+<p>所以“读不到超级块”不等于“超级块内容已经损坏”。必须先区分：请求未能完成、解密配置不可用，还是成功读取后文件系统校验发现内容损坏。</p>
+<h2 id="5-启动挂载与重启生命周期">5. 启动、挂载与重启生命周期</h2>
+<h3 id="51-正常启动的关键依赖">5.1 正常启动的关键依赖</h3>
+<p>正常启动可按以下依赖理解，而不是要求所有线程严格串行执行：</p>
+<ol>
+<li>QNX 建立存储服务、FBE 后端和 guest 运行环境。</li>
+<li>Android 发现虚拟块设备及其加密能力。</li>
+<li>Android 挂载 <code>/metadata</code>，通过安全密钥能力获取可用的 metadata 密钥材料。</li>
+<li><code>vold</code> 创建 userdata 的 default-key DM 映射，并挂载 <code>/data</code>。</li>
+<li>建立系统与用户的 FBE 存储；<code>init_user0</code> 完成用户 0 所需初始化。</li>
+<li>后续用户解锁流程使相应 CE 存储可用。</li>
+</ol>
+<p><code>/dev/block/dm-10</code>、<code>dm-11</code> 等名字是运行时编号，<strong>不能写死为 userdata</strong>。同理，<code>vdd</code> 也不能只凭名称认定为某个分区；应结合 <code>/dev/block/by-name</code>、DM 名称和 sysfs 的依赖关系确认。</p>
+<h3 id="52-guest-重启与整机重启不是一回事">5.2 Guest 重启与整机重启不是一回事</h3>
+<ul>
+<li><strong>Guest 重启</strong>：QNX host 和部分存储后端仍在运行，需要处理旧 guest 的请求、槽位和资源清理，再为新 guest 初始化。</li>
+<li><strong>整机重启</strong>：host/VMM 软件上下文重新建立；但是否伴随 UFS、控制器、安全域完整复位，要看重启方式与平台时序，不能仅凭“整机重启”判断其电气复位范围。</li>
+</ul>
+<p>所分析的 <code>fde.h</code> 提供 VM 重启时清除该 VM 全部 ICE keys 的接口，FDE 后端产物也包含 VMM 事件关联。这证明清理机制存在，<strong>不证明每次清理都成功，更不能反过来在没有证据时认定槽位泄漏</strong>。</p>
+<h2 id="6-安全与工程边界">6. 安全与工程边界</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>常见说法</th>
+<th>更准确的理解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>“QNX 已经加密，所以 Android 不需要 fscrypt”</td>
+<td>host 硬件路径与 Android 文件级策略解决不同问题，需要协作</td>
+</tr>
+<tr>
+<td>“HAB 在搬运加密文件”</td>
+<td>本文这条 HAB FBE 接口主要是能力与密钥控制；文件块数据走 virtio-blk</td>
+</tr>
+<tr>
+<td>“FBE + metadata 必然把文件内容加密两遍”</td>
+<td>所述 default-key 路径按标记跳过 FBE 覆盖的文件内容</td>
+</tr>
+<tr>
+<td>“wrapped key 就可以随便打印”</td>
+<td>包装密钥仍是敏感材料，不应输出原始载荷</td>
+</tr>
+<tr>
+<td>“program key failed 就是密钥错了”</td>
+<td>可能在能力校验阶段已失败，根本没走到 SET_KEY</td>
+</tr>
+<tr>
+<td>“<code>ret=0</code> 就是成功”</td>
+<td>还需检查协议状态；所述传输函数还涉及关闭返回值，不能只看一个数字</td>
+</tr>
+<tr>
+<td>“数据库打不开，删数据库即可”</td>
+<td>可能是整个 <code>/data</code> 不可访问，删文件既不能修复上游，也会破坏现场</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="7-源码索引与核对方式">7. 源码索引与核对方式</h2>
+<p>下表仅保留技术组件、标准相对路径和函数名，不包含内部工程目录。Android 路径相对于 Android 源码根目录，内核路径相对于对应 Linux 内核根目录；厂商 BSP 仅列文件或组件名，实际位置及实现因版本而异。定位时应以函数名和设备实际运行版本为准。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>索引</th>
+<th>路径 / 函数</th>
+<th>核对内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S1</td>
+<td>设备 <code>fstab.&lt;hardware&gt;</code></td>
+<td><code>/metadata</code>、<code>/data</code>、FBE 与 metadata 配置</td>
+</tr>
+<tr>
+<td>S2</td>
+<td><code>system/vold/MetadataCrypt.cpp</code>：<code>mount_via_fs_mgr()</code>、<code>fscrypt_mount_metadata_encrypted()</code></td>
+<td>default-key 映射和挂载</td>
+</tr>
+<tr>
+<td>S3</td>
+<td><code>system/vold/FsCrypt.cpp</code>：<code>fscrypt_init_user0()</code></td>
+<td>用户 0 初始化与失败返回</td>
+</tr>
+<tr>
+<td>S4</td>
+<td><code>fs/crypto/inline_crypt.c</code>：<code>fscrypt_set_bio_crypt_ctx()</code></td>
+<td>BIO 的文件加密上下文、skip-default-key 标记</td>
+</tr>
+<tr>
+<td>S5</td>
+<td><code>drivers/md/dm-default-key.c</code></td>
+<td>跳过 FBE 文件内容，设置 metadata 上下文</td>
+</tr>
+<tr>
+<td>S6</td>
+<td><code>drivers/block/virtio_blk.c</code>：<code>virtblk_get_ice_info()</code></td>
+<td>ICE request 扩展、slot 与 DUN</td>
+</tr>
+<tr>
+<td>S7</td>
+<td><code>drivers/block/virtio_blk_qti_crypto.c</code></td>
+<td>keyslot 回调、失败后的清理尝试</td>
+</tr>
+<tr>
+<td>S8</td>
+<td><code>drivers/soc/qcom/crypto-qti-virt.c</code></td>
+<td>HAB 请求、能力检查、编程与错误翻译</td>
+</tr>
+<tr>
+<td>S9</td>
+<td>BSP：<code>fde.h</code></td>
+<td>FDE 错误码与 VM key 清理接口</td>
+</tr>
+<tr>
+<td>S10</td>
+<td>BSP disk accessor：<code>drvr.c</code>、<code>drvr_devb.c</code></td>
+<td><code>drvr_close_lun()</code> → <code>devb_close_lun()</code> → <code>close()</code></td>
+</tr>
+<tr>
+<td>S11</td>
+<td>BSP：<code>libfde_lib.so.1</code></td>
+<td>FDE 核心预编译库；部分分支由反汇编核对</td>
+</tr>
+<tr>
+<td>S12</td>
+<td><code>system/core/init/builtins.cpp</code>：<code>ExecVdcRebootOnFailure()</code>、<code>do_init_user0()</code></td>
+<td><code>init_user0</code> 失败后的 Recovery 请求</td>
+</tr>
+<tr>
+<td>S13</td>
+<td>BSP：<code>lcm_utils.c</code>：<code>check_for_recovery_boot_slot_info()</code></td>
+<td>案例实现中的 Recovery 参数白名单</td>
+</tr>
+<tr>
+<td>S14</td>
+<td>BSP：<code>vmm_fsm.c</code>：<code>get_gvm_boot_slot_info()</code></td>
+<td>Recovery 模式与启动失败计数</td>
+</tr>
+<tr>
+<td>S15</td>
+<td>BSP：<code>vmm_drv.h</code>、<code>vmm_drv.c</code></td>
+<td><code>MAX_RETRY_CNT</code> 及计数初始化；案例版本为 7</td>
+</tr>
+<tr>
+<td>S16</td>
+<td><code>bootable/recovery/bootloader_message/bootloader_message.cpp</code></td>
+<td>BCB 生成、写入与同步</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="附录-adebug重启压力测试后进入-recovery">附录 A：Debug——重启压力测试后进入 Recovery</h2>
+<h3 id="a1-故障背景与结论分层">A.1 故障背景与结论分层</h3>
+<ul>
+<li>场景：<strong>反复整机重启测试</strong>，随后 Android 无法正常启动并进入 Recovery。</li>
+<li>时间基准：以首次 UFS 异常为 <strong>T0</strong>，用相对时间保留事件顺序。</li>
+<li>直接触发：<code>cryptfs init_user0</code> 失败，Android init 主动请求 <code>reboot,recovery</code>。</li>
+<li>上游故障：QNX FBE 后端块设备操作返回 <code>EIO</code>，Android 加密存储访问失败。</li>
+<li>额外问题：QNX 启动管理器不接受 Android 写入的 <code>--prompt_and_wipe_data</code> 参数，导致若干次普通启动重试。</li>
+<li>尚未闭环：是什么导致 UFS/块设备在这次整机重启后进入异常状态。</li>
+</ul>
+<p><strong>这不是已确认的 QNX kernel crash，也不是已确认的 UFS 介质损坏或密钥槽耗尽。</strong> “故障链已串起”与“底层根因已查明”是两种不同结论。</p>
+<h3 id="a2-证据类型与相对时间线">A.2 证据类型与相对时间线</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>证据</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>故障启动的 QNX host 日志</td>
+<td>关联 UFS、FDE、VMM 状态</td>
+</tr>
+<tr>
+<td>同次启动的 Android guest 串口日志</td>
+<td>关联内核、vold、keystore2、重启及 Recovery 行为</td>
+</tr>
+<tr>
+<td>前次正常启动日志</td>
+<td>排除长期存在、与此次故障无直接关系的告警</td>
+</tr>
+</tbody>
+</table></div>
+<p>guest 早期日志使用 UTC，host 使用本地时间，可通过带时区的 tombstone 时间进行对齐，再转换成下表的相对时间。Recovery 内部时钟后来回到初始纪元，不能按其墙上时间直接排序。表中秒级日志只表达近似时序，不虚构毫秒精度。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>相对时间</th>
+<th>关键证据</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>T0</td>
+<td><code>ufshc_transfer_rsp_status: OCS - INVAL STATUS (0xf)</code></td>
+<td>QNX UFS 日志</td>
+</tr>
+<tr>
+<td>T0 + 约 0.3 秒</td>
+<td><code>FBE_VERIFY_CRYPTO_CAPABILITIES</code> 关闭 fd 失败：返回 −1、error code 5</td>
+<td>QNX FDE 日志</td>
+</tr>
+<tr>
+<td>随后</td>
+<td><code>verify_crypto_capabilities … status = -4</code>，随后 program key −22、invalidate key −70</td>
+<td>Android 内核日志</td>
+</tr>
+<tr>
+<td>随后</td>
+<td>DM 设备读取 I/O 错误，无法读取超级块</td>
+<td>Android 内核 / vold 日志</td>
+</tr>
+<tr>
+<td>T0 + 约 1.1 秒</td>
+<td>keystore2 无法打开 <code>persistent.sqlite</code>，SIGABRT</td>
+<td>Android tombstone</td>
+</tr>
+<tr>
+<td>紧接着</td>
+<td><code>cryptfs init_user0 Failed</code>，接着 <code>Restarting system with command 'recovery'</code></td>
+<td>Android 串口日志</td>
+</tr>
+<tr>
+<td>T0 + 约 1.3 秒起</td>
+<td>VMM 多次打印 <code>No recovery command found</code>，继续普通 guest 启动</td>
+<td>QNX VMM 日志</td>
+</tr>
+<tr>
+<td>T0 + 约 23.1 秒</td>
+<td>第 8 次 guest launch 标记 <code>is_recovery:1</code></td>
+<td>QNX VMM 日志</td>
+</tr>
+<tr>
+<td>Recovery 启动约 3.65 秒</td>
+<td><code>Boot command: boot-recovery</code>、<code>Got 3 arguments from boot message</code></td>
+<td>Recovery 日志</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="a3-已确认的错误传播链">A.3 已确认的错误传播链</h3>
+<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-m03.svg" alt="A.3 已确认的错误传播链" /><figcaption>图 4　A.3 已确认的错误传播链</figcaption></figure>
+<p>QNX <code>EIO</code> 的来源比“加密失败”更具体：</p>
+<pre><code class="language-text">fbe_verify_crypto_capabilities()
+  -&gt; drvr_close_lun()
+  -&gt; devb_close_lun()
+  -&gt; close(alun-&gt;fd) 返回 -1，errno=5
+  -&gt; FDE_BLOCK_DEVICE_ERROR (-4)
+</code></pre>
+<p>用于分析的 <code>libfde_lib.so.1</code> 带有 DWARF 信息：<code>fbe_verify_crypto_capabilities()</code> 调用关闭函数，失败分支打印与现场一致的错误，并赋值 −4。<strong>尚未完成分析样本与故障设备该库的 BuildID 一致性比对</strong>，所以这只是分析样本中已核实的传播路径，不应声称已完成设备二进制一致性验证。</p>
+<p>Android 内层前端把 capability 失败转成 <code>-EINVAL</code>（−22）；后续清理失败又可能转成 <code>-ECOMM</code>（−70），且案例版本的外层回调会返回被清理结果覆盖的 <code>err</code>。这两个 Linux 错误都是经过翻译的结果，不是最初的 QNX 错误。</p>
+<p>同时要避免四种误判：</p>
+<ol>
+<li>UFS 的 OCS 异常比 FBE 报错更早，但当前缺少同一请求 ID 的关联，不能把某个控制器缺陷当成已证明根因。</li>
+<li><code>Can't read superblock</code> 说明读取失败，并不直接证明 ext4 元数据已损坏。</li>
+<li>SQLite code 14 表示无法打开数据库；<code>keystore2</code> 的退出是后续现象，不能据此认定数据库内容损坏。</li>
+<li><code>DCMD_CAM_MAP_ICE_SLOT</code> 日志中的 <code>error code</code> 是具体调用的驱动输出参数，不一定是 errno；案例中相应日志出自 <code>fbe_clear_key()</code> 清理密钥路径，不能只看命令名字认定是密钥设置失败或槽位耗尽。</li>
+</ol>
+<h3 id="a4-为什么-android-请求了-recovery仍反复普通启动">A.4 为什么 Android 请求了 Recovery，仍反复普通启动？</h3>
+<p>Android <code>do_init_user0()</code> 使用 <code>ExecVdcRebootOnFailure(&quot;init_user0&quot;)</code>。在本例适用的 native FBE、非 GSI 分支，失败后写入的 BCB（Bootloader Control Block，启动控制消息）等效为：</p>
+<pre><code class="language-text">command = boot-recovery
+recovery = recovery\n--prompt_and_wipe_data\n--reason=init_user0_failed\n
+</code></pre>
+<p>它随后触发 <code>reboot,recovery</code>。因此 <strong>Android 第一次失败就请求 Recovery，不需要等到某个连续崩溃阈值</strong>。</p>
+<p>但案例版本的 QNX <code>check_for_recovery_boot_slot_info()</code> 只接受：</p>
+<pre><code class="language-text">command 以 boot-recovery 开头，并且满足以下之一：
+  recovery 以 recovery\n--wipe_data 开头
+  recovery 以 recovery\n--fastboot 开头
+  recovery 为空
+</code></pre>
+<p><code>--prompt_and_wipe_data</code> 不在白名单中，于是代码打印 <code>No recovery command found</code> 并将 <code>recovery_flag</code> 置 0。</p>
+<p><strong>这条日志不能解读为“Android 没写 recovery”或“QNX 读 misc 失败”。</strong> 根据该分支位置，它恰好说明已读到 <code>boot-recovery</code>，但 recovery 参数不被接受。Android 写入参数与 QNX 白名单存在明确的兼容问题。</p>
+<p>案例版本的 VMM 另有兜底：动态分区模式下，<code>bootable_status == 'y'</code> 会把重试计数重置到 7；否则递减，归零后强制 <code>recovery_flag=1</code>。同一个 VMM 进程生命周期内，出现 7 条上述拒绝日志，前 7 次 guest launch 为普通启动，第 8 次为 Recovery，<strong>与该兜底机制一致</strong>。该阈值是具体实现的配置，不是所有 QNX 系统的统一规则。</p>
+<p>现场计数日志因空字符打印而未保留后面的完整字段，未直接读到每轮 <code>retry_cnt</code>，不能把推导写成“日志明确显示从 7 倒数到 0”。更不能把压力测试此前的整机重启次数与这次 host 内的 guest 重试计数混为一谈。</p>
+<p><code>--prompt_and_wipe_data</code> 是进入提示/恢复交互的参数，不等于日志已经证明发生清数据。加载 <code>erasing_text</code> 图片等 UI 资源同样不能作为已经执行 wipe 的证据。</p>
+<h3 id="a5-另一个错误传播问题挂载失败返回值被忽略">A.5 另一个错误传播问题：挂载失败返回值被忽略</h3>
+<p>案例版本的 <code>MetadataCrypt.cpp</code> 中，<code>mount_via_fs_mgr()</code> 会在挂载失败时返回 <code>false</code>，但调用处直接忽略返回值，最后仍返回 <code>true</code>：</p>
+<pre><code class="language-cpp">mount_via_fs_mgr(mount_point.c_str(), crypto_blkdev.c_str());
+// ...
+return true;
+</code></pre>
+<p>这会让该路径上的挂载失败无法准确传到上层，是独立的错误处理缺陷。它不是 UFS/FBE 最初异常的原因，也不能拿来解释所有 <code>mountFstab</code> 失败：例如创建 DM 设备阶段还存在更早的失败返回。本次后续某轮启动就明确出现 <code>DM_TABLE_LOAD failed</code> 和 <code>mountFstab ... /data Failed</code>。</p>
+<h3 id="a6-可复用的-debug-流程">A.6 可复用的 Debug 流程</h3>
+<h4 id="第一步保留现场先分清重启类型">第一步：保留现场，先分清重启类型</h4>
+<ul>
+<li>保存首个错误之前和之后的 QNX syslog、guest 串口、Android 可用日志，以及前一次正常启动日志。</li>
+<li>记录测试动作是正常关机重启、强制复位、断电还是仅 guest 重启，以及重启间隔。</li>
+<li>用 host uptime、VMM PID、qvm PID 和 guest boot 序列判断生命周期；不要只看墙上时间或日志文件名。</li>
+<li>不要先 wipe userdata、删除 <code>/metadata</code>、删除 keystore 数据库，或重新格式化分区。</li>
+</ul>
+<h4 id="第二步从已有日志定位第一个上游错误">第二步：从已有日志定位第一个上游错误</h4>
+<p>在分析机上对已经解出的日志执行只读检索，例如：</p>
+<pre><code class="language-bash">rg -n 'OCS|FBE_VERIFY_CRYPTO|FBE_GET_CRYPTO|Failed in closing|DCMD_CAM_' QNX_BOOT.log
+rg -n 'verify_crypto_capabilities|keyslot|Buffer I/O|superblock|mountFstab|init_user0|Restarting system' ANDROID_UART.log
+rg -n 'No recovery command|is_recovery:|VDEV_CTRL_TERMINATE|target_slot:' QNX_BOOT.log
+</code></pre>
+<p><code>QNX_BOOT.log</code> 和 <code>ANDROID_UART.log</code> 是分析机上的占位文件名。优先保存原始错误上下文，再按时间对齐；不要只摘最后一条数据库或应用错误。</p>
+<h4 id="第三步读取设备状态与实际映射">第三步：读取设备状态与实际映射</h4>
+<p>若设备仍允许访问，可用以下只读 Android 查询。权限不足时记录限制，不自动改 SELinux、重启 adbd 或切换启动模式：</p>
+<pre><code class="language-bash">adb shell getprop ro.build.fingerprint
+adb shell getprop ro.boot.bootreason
+adb shell getprop ro.crypto.state
+adb shell getprop ro.crypto.type
+adb shell getprop ro.crypto.metadata.enabled
+adb shell cat /proc/uptime
+adb shell cat /proc/mounts
+adb shell ls -l /dev/block/by-name/userdata /dev/block/by-name/metadata
+adb shell 'for dm_node in /sys/block/dm-*; do echo &quot;$dm_node&quot;; cat &quot;$dm_node/dm/name&quot;; ls -l &quot;$dm_node/slaves&quot;; done'
+adb shell dmesg
+adb logcat -b all -d
+</code></pre>
+<p>这些命令是排查示例，本文未因此在故障设备上执行操作。属性只能表示配置/阶段，不足以证明数据可读；设备映射要结合 <code>/proc/mounts</code> 和 sysfs 判断。不要为获取映射而使用导出密钥的工具选项。</p>
+<p>QNX 侧应保留 UFS、FDE、VMM 日志，并确认相关二进制、BSP 与安全固件版本。若需读取 BCB，使用已审核的只读解析方法，记录 command、recovery、bootable status；不要使用会清空、重写或确认 wipe 的工具操作。</p>
+<h4 id="第四步交由存储bsp-侧补齐底层证据">第四步：交由存储/BSP 侧补齐底层证据</h4>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>待回答的问题</th>
+<th>需要补充的证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>哪个请求首次返回 OCS invalid？</td>
+<td>UFS 请求 tag、opcode、LUN、完成描述符、超时/复位状态；与块请求的关联</td>
+</tr>
+<tr>
+<td>为什么 <code>close()</code> 返回 EIO？</td>
+<td>对应设备、fd 生命周期、close 内部是否触发 flush/同步、先前错误是否在关闭时上报</td>
+</tr>
+<tr>
+<td>是重启时序问题还是持续设备故障？</td>
+<td>明确复位范围的对照测试、host/guest 生命周期、UFS/ICE/安全域初始化与恢复日志</td>
+</tr>
+<tr>
+<td>是否有密钥资源泄漏？</td>
+<td>虚拟槽位分配/释放计数、VM 清理结果、硬件槽位映射；不记录密钥内容</td>
+</tr>
+<tr>
+<td>为什么未立即进入 Recovery？</td>
+<td>BCB 已解析字段、白名单判定、VMM bootable status 与完整 retry count</td>
+</tr>
+</tbody>
+</table></div>
+<p>控制器/固件寄存器诊断应由对应负责人使用已验证流程采集，避免未经确认的寄存器访问或侵入式工具影响现场。读写压力、断电、故障注入测试需要另行安排安全台架与数据备份，不属于现场只读采证。</p>
+<h3 id="a7-修复方向与验收边界">A.7 修复方向与验收边界</h3>
+<p>以下是排查和整改方向，<strong>不是已实施或已验证的修复</strong>：</p>
+<ol>
+<li><strong>主故障：修复底层存储错误。</strong> 优先查明 UFS 异常及 close EIO 的来源；不能简单忽略关闭失败，或把 FBE −4 强制改成成功。</li>
+<li><strong>Recovery 兼容性：统一 Android 与 QNX 的 BCB 协议。</strong> 让 QNX 正确识别目标 Android 发出的合法恢复请求，并保留其参数语义。不能把 <code>--prompt_and_wipe_data</code> 粗暴改成会直接清数据的 <code>--wipe_data</code>。</li>
+<li><strong>错误传播：检查并向上返回 <code>mount_via_fs_mgr()</code> 的失败，保留 keyslot 原始编程错误。</strong> 后者不能被 invalidate 的返回值覆盖；清理错误应另行记录。同时审查后续 init 行为与错误分类，避免把错误传播修正误认为已经修复存储后端。</li>
+<li><strong>可观测性：记录非敏感的原始错误与生命周期。</strong> 区分传输结果、FBE status、devctl 返回和 errno；用可打印形式输出空 slot，避免日志在 NUL 字符处截断；记录 VM 清理结果和 retry count。</li>
+</ol>
+<p>验收应分别覆盖正常整机重启、仅 guest 重启、能力检查失败、槽位操作失败、userdata 挂载失败和 Recovery 参数兼容。修复 Recovery 分支后，应能在首次合法请求时进入对应恢复流程；但只有底层加密存储在受控重复测试中恢复稳定、且首错证据消失，才能认为主故障得到解决。</p>
+<p>本案例的最终定位是：<strong>已确认加密存储错误到 Recovery 的传播链，也确认了启动参数兼容和挂载返回值处理问题；UFS/块设备最初异常的底层原因仍待 BSP/存储侧补证。</strong></p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,1218 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Qualcomm pm-notify 用户态休眠通知机制 · 智能座舱工程知识库</title>
+<meta name="description" content="追踪 systemd 如何借助 pm-notify 向业务进程发送电源通知，并根据进程的应答决定能否继续休眠。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/os/pm-notify-power-management/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details" open>
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/lmkd/">Android lmkd 内存压力检测与进程回收策略</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/pm-notify-power-management/" aria-current="page">Qualcomm pm-notify 用户态休眠通知机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/preempt-rt-af-unix-watchdog-timeout/">PREEMPT_RT 下 AF_UNIX close() 与定时器超时的底层原理</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-结论与系统边界">1. 结论与系统边界</a>
+</li>
+<li>
+  <a href="#2-为什么需要-pm-notify">2. 为什么需要 pm-notify</a>
+</li>
+<li>
+  <a href="#3-组件架构">3. 组件架构</a>
+</li>
+<li>
+  <a href="#4-注册与-socket-生命周期">4. 注册与 Socket 生命周期</a>
+  <ul><li>
+  <a href="#41-创建-runqcom_pm">4.1 创建 /run/qcom_pm</a>
+</li>
+<li>
+  <a href="#42-业务进程注册">4.2 业务进程注册</a>
+</li>
+<li>
+  <a href="#43-监听线程">4.3 监听线程</a>
+</li>
+<li>
+  <a href="#44-注销与异常退出">4.4 注销与异常退出</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-消息协议">5. 消息协议</a>
+  <ul><li>
+  <a href="#51-请求格式">5.1 请求格式</a>
+</li>
+<li>
+  <a href="#52-suspend-模式">5.2 suspend 模式</a>
+</li>
+<li>
+  <a href="#53-响应和回调返回值">5.3 响应和回调返回值</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-systemd-编排">6. systemd 编排</a>
+  <ul><li>
+  <a href="#61-通用模板">6.1 通用模板</a>
+</li>
+<li>
+  <a href="#62-两阶段屏障">6.2 两阶段屏障</a>
+</li>
+<li>
+  <a href="#63-正常恢复和失败回滚">6.3 正常恢复和失败回滚</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-正常休眠与恢复时序">7. 正常休眠与恢复时序</a>
+</li>
+<li>
+  <a href="#8-nack-与失败回滚时序">8. NACK 与失败回滚时序</a>
+</li>
+<li>
+  <a href="#9-业务场景">9. 业务场景</a>
+  <ul><li>
+  <a href="#91-已确认使用同一机制的组件">9.1 已确认使用同一机制的组件</a>
+</li>
+<li>
+  <a href="#92-video-的拒绝条件">9.2 Video 的拒绝条件</a>
+</li>
+<li>
+  <a href="#93-audio-的处理">9.3 Audio 的处理</a>
+</li>
+<li>
+  <a href="#94-与-logind-delay-inhibitor-的区别">9.4 与 logind delay inhibitor 的区别</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#10-新业务接入方法">10. 新业务接入方法</a>
+  <ul><li>
+  <a href="#101-注册回调">10.1 注册回调</a>
+</li>
+<li>
+  <a href="#102-systemd-drop-in">10.2 systemd drop-in</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#11-失败语义与实现边界">11. 失败语义与实现边界</a>
+</li>
+<li>
+  <a href="#12-实机失败案例">12. 实机失败案例</a>
+</li>
+<li>
+  <a href="#13-诊断命令">13. 诊断命令</a>
+  <ul><li>
+  <a href="#131-查看注册的-socket-和所有者">13.1 查看注册的 Socket 和所有者</a>
+</li>
+<li>
+  <a href="#132-查看-systemd-配置和依赖">13.2 查看 systemd 配置和依赖</a>
+</li>
+<li>
+  <a href="#133-查看一次休眠事务">13.3 查看一次休眠事务</a>
+</li>
+<li>
+  <a href="#134-谨慎手工验证">13.4 谨慎手工验证</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#14-源码索引">14. 源码索引</a>
+  <ul><li>
+  <a href="#141-qualcomm-power-utils">14.1 Qualcomm power-utils</a>
+</li>
+<li>
+  <a href="#142-video">14.2 Video</a>
+</li>
+<li>
+  <a href="#143-audio">14.3 Audio</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#15-相关文档">15. 相关文档</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/os/pm-notify-power-management/">Qualcomm pm-notify 用户态休眠通知机制</a>
+      </nav>
+
+      <h1 id="qualcomm-pm-notify-用户态休眠通知机制" class="doc-title">Qualcomm pm-notify 用户态休眠通知机制</h1>
+        <p class="doc-lead">追踪 systemd 如何借助 pm-notify 向业务进程发送电源通知，并根据进程的应答决定能否继续休眠。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台实现</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-09-04</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p><code>pm-notify</code> 是 Qualcomm <code>power-utils</code> 提供的用户态电源通知工具。它把 systemd 的休眠/恢复事务转换为发往业务进程的 Unix Domain Socket 请求，并根据业务进程返回的 ACK 或 NACK 决定电源流程能否继续。</p>
+<h2 id="1-结论与系统边界">1. 结论与系统边界</h2>
+<ul>
+<li><code>pm-notify</code> 是由 systemd 临时启动的一次性命令，不是常驻 daemon。</li>
+<li>每个业务进程通过 <code>pm_register(NAME, ...)</code> 创建自己的 <code>/run/qcom_pm/NAME.sock</code>，不存在集中式 broker 或全局注册服务。</li>
+<li>systemd 通过多个 <code>sleep-notify@NAME.service</code> 实例把通知扇出到各业务进程，并用 <code>sleep-apps.target</code>、<code>sleep-drivers.target</code> 构成阶段屏障。</li>
+<li>业务回调返回 <code>0</code> 时发送 ACK；返回负值时发送 NACK。任一必需 notifier 返回 NACK，systemd 都会终止本轮休眠并启动恢复回滚。</li>
+<li>这套机制位于 Linux 内核 suspend 之前和恢复之后，用于协调用户态服务、UMD、DSP、MCU 和设备资源；它不等同于 Linux 内核驱动的 <code>suspend()</code>/<code>resume()</code> 回调。</li>
+<li>在 Gunyah 系统中，<code>pm-notify</code> 本身仍是 PVM 内的本地 AF_UNIX IPC。业务回调可以继续通过 HAB、RPC 或设备节点影响 GVM/DSP/硬件，但这些属于业务组件的下游交互。</li>
+</ul>
+<p>一个容易混淆的命名是：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>构建组件</th>
+<th>电源管理语义</th>
+<th>实际 Socket 角色</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pm-notify</code> + <code>libpm-server</code></td>
+<td>通知发起方</td>
+<td>AF_UNIX 客户端，执行 <code>connect/send/recv</code></td>
+</tr>
+<tr>
+<td>业务进程 + <code>libpm-client</code></td>
+<td>被通知的 PM client</td>
+<td>AF_UNIX 服务端，执行 <code>bind/listen/accept</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>库名描述的是电源管理角色，不是 Unix Socket 的 client/server 角色。</p>
+<h2 id="2-为什么需要-pm-notify">2. 为什么需要 pm-notify</h2>
+<p>内核写入 <code>/sys/power/state</code> 之前，许多用户态资源必须按顺序收敛，例如：</p>
+<ul>
+<li>应用停止产生新的音视频、显示、Camera 或总线请求；</li>
+<li>视频编解码服务关闭 session，并释放 VIDC 时钟投票；</li>
+<li>音频服务关闭 graph、设备和 DSP 资源；</li>
+<li>显示服务停止合成或提交；</li>
+<li>Camera、CAN、mailbox、GPU 等 UMD 停止业务并确认硬件处于可休眠状态；</li>
+<li>任一组件仍忙时，能够明确拒绝本轮休眠，而不是让内核带着未收敛资源继续 suspend。</li>
+</ul>
+<p>Linux 内核 PM callback 只能覆盖内核对象。<code>pm-notify</code> 补充了用户态准备阶段，并把每个组件的“是否就绪”转换为 systemd dependency 的成功或失败。</p>
+<h2 id="3-组件架构">3. 组件架构</h2>
+<figure><img src="/ethenslab/platform/os/images/pm-notify-power-management-m01.svg" alt="systemd 电源事务、进程间通知与内核挂起的依赖关系" /><figcaption>图 1　systemd 电源事务、进程间通知与内核挂起的依赖关系</figcaption></figure>
+<p>图中有两类流：</p>
+<ul>
+<li>控制流：外部休眠请求、systemd target、<code>sleep-notify</code> unit 和业务回调；</li>
+<li>数据流：<code>pm_event</code> 请求、<code>success</code>/<code>failed</code> 响应，以及业务进程与内核、DSP、MCU 或 GVM 后端的交互。</li>
+</ul>
+<h2 id="4-注册与-socket-生命周期">4. 注册与 Socket 生命周期</h2>
+<h3 id="41-创建-runqcom_pm">4.1 创建 <code>/run/qcom_pm</code></h3>
+<p>系统启动早期，<code>make-pm-dir.service</code> 调用 <code>systemd-tmpfiles</code>，根据 <code>qcom_pm.conf</code> 创建：</p>
+<pre><code class="language-text">/run/qcom_pm  0750 root:root
+</code></pre>
+<p>该目录位于 <code>/run</code>，重启后不会保留。</p>
+<h3 id="42-业务进程注册">4.2 业务进程注册</h3>
+<p>业务进程准备好接收电源通知后调用：</p>
+<pre><code class="language-c">pm_register(&quot;video-driver&quot;, &amp;lpm_ops, context, &amp;handle);
+</code></pre>
+<p><code>pm_register()</code> 内部执行：</p>
+<pre><code class="language-text">分配 pm_client handle
+  → 生成 /run/qcom_pm/video-driver.sock
+  → socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK)
+  → unlink() 同名旧节点
+  → bind()
+  → listen()
+  → chmod(socket, 0666)
+  → 创建 pm_monitor 线程
+</code></pre>
+<p>因此，<code>/run/qcom_pm/video-driver.sock</code> 的创建者是调用 <code>pm_register(&quot;video-driver&quot;, ...)</code> 的 <code>videoCore</code> 进程，而不是 <code>pm-notify</code> 或 systemd。</p>
+<h3 id="43-监听线程">4.3 监听线程</h3>
+<p>每个注册者内部有一个 <code>pm_monitor</code> 线程。线程使用 <code>poll()</code> 等待连接，收到请求后按命令同步调用：</p>
+<pre><code class="language-c">ops-&gt;pm_enter(ctxt, mode);
+ops-&gt;pm_exit(ctxt, mode);
+ops-&gt;impose(ctxt, level);
+ops-&gt;impose_v2(ctxt, level, lpm_mode);
+</code></pre>
+<p>回调执行结束前，发起侧的 <code>pm-notify</code> 会一直等待。</p>
+<h3 id="44-注销与异常退出">4.4 注销与异常退出</h3>
+<p>正常退出时，业务进程调用 <code>pm_deregister()</code>：</p>
+<pre><code class="language-text">设置 stop_thread
+  → shutdown() 唤醒 poll
+  → pthread_join(pm_monitor)
+  → close(listen_fd)
+  → unlink(NAME.sock)
+  → 释放 handle
+</code></pre>
+<p>如果进程异常退出，内核会关闭 fd，但 pathname socket 可能残留。下一次 <code>pm_register()</code> 会先删除旧节点再重新绑定。</p>
+<p>业务名必须全局唯一。两个活跃进程使用同一个名字注册时，后注册者会删除原 pathname 并重新绑定，可能造成通知路由混乱；设计上禁止重复注册。</p>
+<h2 id="5-消息协议">5. 消息协议</h2>
+<h3 id="51-请求格式">5.1 请求格式</h3>
+<p>协议发送的是本机原生 C 结构体，不是 JSON 或文本协议：</p>
+<pre><code class="language-c">struct pm_event {
+    char cmd[50];
+    int mode;
+    int lpm_mode;
+};
+</code></pre>
+<p>支持的命令为：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>命令</th>
+<th>参数含义</th>
+<th>典型用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pm-enter</code></td>
+<td><code>mode</code> 为当前 suspend 模式</td>
+<td>进入休眠前停止业务并释放资源</td>
+</tr>
+<tr>
+<td><code>pm-exit</code></td>
+<td><code>mode</code> 为当前 suspend 模式</td>
+<td>唤醒或失败回滚时恢复资源</td>
+</tr>
+<tr>
+<td><code>impose</code></td>
+<td><code>mode</code> 字段承载 impose level</td>
+<td>对单个 client 施加电源等级</td>
+</tr>
+<tr>
+<td><code>impose_v2</code></td>
+<td>impose level + <code>lpm_mode</code></td>
+<td>传递扩展低功耗等级</td>
+</tr>
+</tbody>
+</table></div>
+<p>标准 systemd STR/Deep Sleep 流程使用前两个命令。</p>
+<h3 id="52-suspend-模式">5.2 suspend 模式</h3>
+<p><code>pm-notify</code> 在发送 <code>pm-enter</code> 或 <code>pm-exit</code> 前读取 <code>/sys/power/mem_sleep</code>：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>sysfs 当前选择</th>
+<th>协议枚举</th>
+<th>日志含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[deep]</code></td>
+<td><code>PM_MODE_DS = 1</code></td>
+<td>Deep Sleep</td>
+</tr>
+<tr>
+<td><code>[s2idle]</code></td>
+<td><code>PM_MODE_S2R = 2</code></td>
+<td>Suspend/STR</td>
+</tr>
+</tbody>
+</table></div>
+<p>这里的 <code>PM_MODE_S2R</code> 是 Qualcomm 用户态协议命名；在当前实现中 <code>[s2idle]</code> 也映射到该值。</p>
+<h3 id="53-响应和回调返回值">5.3 响应和回调返回值</h3>
+<p>监听端根据业务回调返回值产生文本响应：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>业务回调返回值</th>
+<th>Socket 响应</th>
+<th><code>pm-notify</code> C 返回值</th>
+<th>systemd 看到的结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0</code> 或正值</td>
+<td><code>success</code></td>
+<td><code>0</code></td>
+<td>成功</td>
+</tr>
+<tr>
+<td>负值</td>
+<td><code>failed</code></td>
+<td><code>-1</code></td>
+<td>exit status 255</td>
+</tr>
+<tr>
+<td>非预期响应</td>
+<td>—</td>
+<td><code>-EAGAIN</code></td>
+<td>exit status 245</td>
+</tr>
+</tbody>
+</table></div>
+<p>实现判断条件是 <code>ret &lt; 0</code>。业务回调必须返回 <code>-EBUSY</code>、<code>-EIO</code> 等负错误码；如果误返回正的 <code>EBUSY</code>，实现会把它当成成功 ACK。</p>
+<h2 id="6-systemd-编排">6. systemd 编排</h2>
+<h3 id="61-通用模板">6.1 通用模板</h3>
+<p><code>sleep-notify@.service</code> 是一个模板单元，主要属性是：</p>
+<pre><code class="language-ini">[Unit]
+DefaultDependencies=no
+After=sleep-bounds.target
+Before=sleep.target
+OnFailure=failure-resume.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+</code></pre>
+<p>各业务通过 drop-in 增加具体命令。例如 video-driver：</p>
+<pre><code class="language-ini">[Unit]
+After=sleep-apps.target
+Requires=sleep-apps.target
+Before=sleep-drivers.target
+PartOf=sleep-drivers.target
+
+[Service]
+ExecStart=pm-notify video-driver pm-enter
+ExecStopPost=/bin/sh -c 'pm-notify video-driver pm-exit &amp;&amp; ...'
+
+[Install]
+RequiredBy=sleep-drivers.target
+</code></pre>
+<p><code>Type=oneshot + RemainAfterExit=yes</code> 很关键：</p>
+<ul>
+<li>启动 unit 时运行 <code>ExecStart</code>，发送 <code>pm-enter</code>；</li>
+<li>ACK 后 unit 保持 <code>active (exited)</code>；</li>
+<li>内核唤醒或失败回滚时停止 unit，运行 <code>ExecStopPost</code>，发送 <code>pm-exit</code>。</li>
+</ul>
+<h3 id="62-两阶段屏障">6.2 两阶段屏障</h3>
+<p>总体顺序为：</p>
+<pre><code class="language-text">sleep-bounds.target
+  → 应用类 notifier
+  → sleep-apps.target
+  → 驱动/UMD 类 notifier
+  → sleep-drivers.target
+  → sleep.target
+  → systemd-suspend.service
+  → Linux kernel suspend
+</code></pre>
+<p>同一阶段内的 notifier 可以并行；target 只有在其所有必需 oneshot 都成功后才通过。因此它们构成 systemd 层面的 ACK barrier。</p>
+<p>先停应用、后停驱动，可以降低“应用仍提交请求，但驱动已经准备休眠”的竞争风险。恢复时依赖关系大体按相反方向拆除。</p>
+<h3 id="63-正常恢复和失败回滚">6.3 正常恢复和失败回滚</h3>
+<p>内核正常唤醒后，<code>trigger-resume.service</code> 执行：</p>
+<pre><code class="language-bash">systemctl stop sleep-bounds.target
+</code></pre>
+<p>关联的 notifier 随之停止并运行 <code>ExecStopPost</code>。</p>
+<p>若某个 notifier 启动失败，<code>OnFailure=failure-resume.service</code> 触发相同的 <code>stop sleep-bounds.target</code> 动作，使此前已经完成 <code>pm-enter</code> 的组件也收到 <code>pm-exit</code>，恢复到运行态。</p>
+<p><code>sleep.target</code> 还配置了 20 秒 job timeout。这个超时属于 systemd 外层保护；<code>pm-notify</code> 自身没有 Socket 接收超时。</p>
+<h2 id="7-正常休眠与恢复时序">7. 正常休眠与恢复时序</h2>
+<figure><img src="/ethenslab/platform/os/images/pm-notify-power-management-m02.svg" alt="7. 正常休眠与恢复时序" /><figcaption>图 2　7. 正常休眠与恢复时序</figcaption></figure>
+<h2 id="8-nack-与失败回滚时序">8. NACK 与失败回滚时序</h2>
+<figure><img src="/ethenslab/platform/os/images/pm-notify-power-management-m03.svg" alt="8. NACK 与失败回滚时序" /><figcaption>图 3　8. NACK 与失败回滚时序</figcaption></figure>
+<p><code>status=255/EXCEPTION</code> 在这条路径中不是进程 crash，也不代表收到信号；它只是 C <code>main()</code> 返回 <code>-1</code> 后形成的 8 位进程退出状态。</p>
+<h2 id="9-业务场景">9. 业务场景</h2>
+<h3 id="91-已确认使用同一机制的组件">9.1 已确认使用同一机制的组件</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>业务</th>
+<th>注册名/Socket</th>
+<th>休眠阶段</th>
+<th><code>pm-enter</code> 典型职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Video Codec UMD</td>
+<td><code>video-driver</code></td>
+<td>drivers</td>
+<td>检查无活跃 VIDC session、所有可伸缩时钟已关闭</td>
+</tr>
+<tr>
+<td>Audio UMD</td>
+<td><code>audio-umd</code></td>
+<td>drivers</td>
+<td>关闭 MCM graph/设备，协调 DSP 进入低功耗</td>
+</tr>
+<tr>
+<td>Weston</td>
+<td><code>pm-client-weston</code></td>
+<td>apps/display ordering</td>
+<td>停止显示合成和提交</td>
+</tr>
+<tr>
+<td>Camera 平台服务</td>
+<td><code>qcx_server</code>、<code>qcx_be_server</code></td>
+<td>drivers</td>
+<td>停止 Camera 请求并收敛后端资源</td>
+</tr>
+<tr>
+<td>显示/触摸辅助服务</td>
+<td><code>display_*</code>、<code>touch_*</code></td>
+<td>apps 或 drivers</td>
+<td>停止输入、显示监控或硬件组合操作</td>
+</tr>
+<tr>
+<td>CAN UMD</td>
+<td><code>aurix-can-umd</code></td>
+<td>drivers</td>
+<td>停止或切换 CAN/MCU 通信状态</td>
+</tr>
+<tr>
+<td>Sail mailbox</td>
+<td><code>sail-mailbox</code></td>
+<td>drivers</td>
+<td>收敛 mailbox 通信</td>
+</tr>
+<tr>
+<td>温度监控</td>
+<td><code>temp-monitor</code></td>
+<td>apps</td>
+<td>暂停业务动作并确认可休眠</td>
+</tr>
+</tbody>
+</table></div>
+<p>这张表描述的是用户态服务。它们的回调可能进一步调用内核驱动、DSP、MCU 或虚拟化后端，但 Socket 不是由内核创建的。</p>
+<p>并非所有 <code>sleep-notify@*.service</code> 都必须使用 <code>pm-notify</code>。模板的具体 drop-in 可以运行其他命令；是否采用这套 Socket 协议，应以该实例的 <code>ExecStart</code> 和业务源码是否调用 <code>pm_register()</code> 为准。</p>
+<h3 id="92-video-的拒绝条件">9.2 Video 的拒绝条件</h3>
+<p><code>videoCore</code> 注册：</p>
+<pre><code class="language-c">pm_register(&quot;video-driver&quot;, &amp;g_drv_ctxt-&gt;lpm_ops, lpm, &amp;lpm-&gt;lpm_handle);
+</code></pre>
+<p>进入低功耗时，<code>vidc_lpm_suspend()</code> 依次检查：</p>
+<ol>
+<li>是否仍有 ACTIVE VIDC client；</li>
+<li>每个 device 缓存的 scalable clock vote 是否已经等于 <code>disable_level</code>。</li>
+</ol>
+<p>任一条件不满足都会返回负值并产生 NACK。只有两项都满足，才设置 <code>in_ds_state = TRUE</code> 并 ACK。</p>
+<p>注意日志 <code>video-driver SUSPENDED</code> 在源码中位于这两项检查之前，它只是 KPI 标记，不能作为休眠成功的判据。成功应以 <code>Ready to suspend</code>、ACK 以及后续真正出现内核 <code>PM: suspend entry</code> 为准。</p>
+<h3 id="93-audio-的处理">9.3 Audio 的处理</h3>
+<p>Audio MCM 注册：</p>
+<pre><code class="language-c">pm_register(&quot;audio-umd&quot;, &amp;mcm_lpm_ops, NULL, &amp;mcm_ctx.lpm_handle);
+</code></pre>
+<p>其中：</p>
+<ul>
+<li><code>mcm_suspend()</code> 负责根据 DS/S2R 模式关闭或调整 MCM graph 和设备；</li>
+<li><code>mcm_resume()</code> 恢复设备、graph 和外围资源；</li>
+<li>任一步骤失败均返回错误，由 <code>pm_monitor</code> 转为 NACK。</li>
+</ul>
+<h3 id="94-与-logind-delay-inhibitor-的区别">9.4 与 logind delay inhibitor 的区别</h3>
+<p>两者都是休眠协调机制，但处在不同层次：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>参与方式</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>logind delay inhibitor</td>
+<td>进程持有 inhibitor fd，监听 <code>PrepareForSleep</code></td>
+<td>给应用一个有限的异步收尾窗口</td>
+</tr>
+<tr>
+<td><code>pm-notify</code></td>
+<td>systemd oneshot 同步请求 AF_UNIX callback</td>
+<td>把业务 ACK/NACK 纳入 target dependency，允许明确否决休眠</td>
+</tr>
+<tr>
+<td>Linux kernel PM callback</td>
+<td>内核驱动注册 PM ops</td>
+<td>内核真正 suspend/resume 设备</td>
+</tr>
+</tbody>
+</table></div>
+<p>例如 <code>polaris-gpumon</code> 使用 logind delay inhibitor；Video/Audio UMD 使用 <code>pm-notify</code>。不能因为两者出现在同一 STR 时间线上，就认为它们属于同一 IPC 协议。</p>
+<h2 id="10-新业务接入方法">10. 新业务接入方法</h2>
+<h3 id="101-注册回调">10.1 注册回调</h3>
+<pre><code class="language-c">#include &lt;errno.h&gt;
+#include &lt;pm_client_lib.h&gt;
+
+static int demo_suspend(void *ctxt, enum PM_MODE mode)
+{
+    struct demo_context *ctx = ctxt;
+
+    if (ctx-&gt;request_in_flight)
+        return -EBUSY;
+
+    if (stop_requests_and_release_resources(ctx, mode) != 0)
+        return -EIO;
+
+    return 0;
+}
+
+static int demo_resume(void *ctxt, enum PM_MODE mode)
+{
+    struct demo_context *ctx = ctxt;
+    return restore_resources(ctx, mode) == 0 ? 0 : -EIO;
+}
+
+static struct pm_ops_s demo_ops = {
+    .pm_enter = demo_suspend,
+    .pm_exit = demo_resume,
+};
+
+pm_client_t handle = NULL;
+int rc = pm_register(&quot;demo&quot;, &amp;demo_ops, &amp;context, &amp;handle);
+</code></pre>
+<p>退出前执行：</p>
+<pre><code class="language-c">pm_deregister(handle);
+</code></pre>
+<p>接入要求：</p>
+<ul>
+<li><code>NAME</code> 必须唯一，并与 systemd drop-in 中传给 <code>pm-notify</code> 的名字完全一致；</li>
+<li><code>ops</code>、回调函数和 <code>ctxt</code> 的生命周期必须覆盖整个注册周期；</li>
+<li>实际可能收到的命令必须有有效函数指针；</li>
+<li>回调必须线程安全，因为它运行在业务进程的 <code>pm_monitor</code> 线程；</li>
+<li>回调应有明确、有限的执行时间，不能无限等待其他线程或硬件；</li>
+<li>失败必须返回负值，禁止返回正 errno；</li>
+<li><code>pm-enter</code> 成功完成的动作必须能由 <code>pm-exit</code> 在正常唤醒和失败回滚两种场景下恢复。</li>
+</ul>
+<h3 id="102-systemd-drop-in">10.2 systemd drop-in</h3>
+<p>驱动阶段的典型配置为：</p>
+<pre><code class="language-ini">[Unit]
+After=sleep-apps.target
+Requires=sleep-apps.target
+Before=sleep-drivers.target
+PartOf=sleep-drivers.target
+
+[Service]
+ExecStart=pm-notify demo pm-enter
+ExecStopPost=pm-notify demo pm-exit
+
+[Install]
+RequiredBy=sleep-drivers.target
+</code></pre>
+<p>如果属于应用阶段，应按业务依赖挂入 <code>sleep-apps.target</code>，不能简单复制 driver 阶段排序。接入前必须检查完整 dependency graph，避免环依赖。</p>
+<h2 id="11-失败语义与实现边界">11. 失败语义与实现边界</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>当前行为</th>
+<th>影响/注意事项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>收到 <code>success</code></td>
+<td><code>pm-notify</code> 返回 0</td>
+<td>notifier barrier 通过</td>
+</tr>
+<tr>
+<td>收到 <code>failed</code></td>
+<td>返回 <code>-1</code>，进程状态 255</td>
+<td>unit 失败，触发休眠回滚</td>
+</tr>
+<tr>
+<td>未知或空响应</td>
+<td>返回 <code>-EAGAIN</code>，进程状态 245</td>
+<td>unit 失败</td>
+</tr>
+<tr>
+<td>Socket 不存在，<code>connect()</code> 为 <code>ENOENT</code></td>
+<td>返回 0</td>
+<td>fail-open；可选 client 不阻塞，但也可能掩盖注册失败或启动竞态</td>
+</tr>
+<tr>
+<td>Socket 存在但连接失败</td>
+<td>返回 <code>-ENODEV</code></td>
+<td>unit 失败</td>
+</tr>
+<tr>
+<td>业务回调卡住</td>
+<td><code>pm-notify</code> 一直阻塞</td>
+<td>工具本身无 I/O timeout，依赖 systemd 外层 20 秒 job timeout</td>
+</tr>
+<tr>
+<td>业务进程异常退出</td>
+<td>fd 自动关闭，pathname 可能残留</td>
+<td>可能出现 <code>ECONNREFUSED</code>；下一次注册会 unlink 旧节点</td>
+</tr>
+<tr>
+<td>重复业务名</td>
+<td>后注册者 unlink 并重新 bind</td>
+<td>可能抢占 pathname；必须从设计上禁止</td>
+</tr>
+</tbody>
+</table></div>
+<p>还有以下协议限制：</p>
+<ul>
+<li>使用 <code>SOCK_STREAM</code>，但当前实现假设一次 <code>send/read</code> 就得到完整固定结构；</li>
+<li><code>pm_event</code> 没有 magic、协议版本、长度或 endian 协商，只适合同一系统镜像中的本地 ABI；</li>
+<li>send/recv 返回值和短读写没有被完整校验；</li>
+<li>没有 retry 和请求级 deadline；</li>
+<li>Socket 本身 chmod 为 <code>0666</code>，但仍受父目录 <code>0750 root:root</code>、SELinux 和进程权限限制；</li>
+<li>监听端没有通过 <code>SO_PEERCRED</code> 检查对端身份；</li>
+<li><code>impose</code> 参数使用 <code>atoi()</code>，没有严格的格式和范围校验。</li>
+</ul>
+<p>这些限制决定了它适合作为受控车端镜像里的本地电源协调协议，不适合作为跨 VM、跨主机或不可信客户端协议。</p>
+<h2 id="12-实机失败案例">12. 实机失败案例</h2>
+<p>一次 SA8797 PVM 批量 STR 日志中，共观察到 116 次休眠请求：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>结果</th>
+<th style="text-align:right">次数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Video notifier ACK，并真正进入 PVM kernel suspend</td>
+<td style="text-align:right">102</td>
+</tr>
+<tr>
+<td>Video notifier NACK，进入内核 suspend 前回滚</td>
+<td style="text-align:right">14</td>
+</tr>
+</tbody>
+</table></div>
+<p>14 次 NACK 的直接原因：</p>
+<ul>
+<li>13 次：<code>vidc_lpm_suspend: clks are on, rejecting LPM request</code>；</li>
+<li>1 次：<code>vidc_lpm_suspend: 1 active clients present, rejecting LPM request</code>。</li>
+</ul>
+<p>失败链路为：</p>
+<pre><code class="language-text">sleep-notify@video-driver.service
+  → pm-notify video-driver pm-enter
+  → /run/qcom_pm/video-driver.sock
+  → videoCore::vidc_lpm_suspend()
+  → return -1
+  → failed / NACK
+  → pm-notify return -1
+  → process exit status 255
+  → sleep-drivers.target dependency failed
+  → failure-resume 回滚
+</code></pre>
+<p>这 14 次都不是 <code>pm-notify</code> crash，也不是内核 suspend 过程失败，而是 Video UMD 在进入内核 suspend 前主动否决。这里检查的是驱动上下文中缓存的 clock vote，并非直接读取硬件寄存器。现有日志没有输出具体 active session 的所有者，也没有保留具体 clock name/vote，因此只能定位到“活跃 VIDC session”或“缓存的时钟投票未降到 disable level”，不能继续区分是 power collapse 尚未完成、资源被重新投票、SCMI 状态异常还是缓存状态残留。</p>
+<p>建议在 Video 拒绝分支增加：</p>
+<ul>
+<li>active session 的 session id、codec、状态、VM/client 和进程信息；</li>
+<li>每个未关闭时钟的 device id、clock name、<code>voted_clk_level</code> 和 <code>disable_level</code>；</li>
+<li>最后一次 session close、power-collapse 和 <code>pm-enter</code> 的时间差。</li>
+</ul>
+<p>短暂延迟后重试只能作为验证时序竞争的实验手段。对于确有 active client 的情况，盲目重试会延长 STR 时延并掩盖业务未退出，不能替代资源生命周期修复。</p>
+<h2 id="13-诊断命令">13. 诊断命令</h2>
+<h3 id="131-查看注册的-socket-和所有者">13.1 查看注册的 Socket 和所有者</h3>
+<pre><code class="language-bash">ls -la /run/qcom_pm/
+ss -xlpn | grep /run/qcom_pm
+</code></pre>
+<p>预期看到类似：</p>
+<pre><code class="language-text">/run/qcom_pm/video-driver.sock
+/run/qcom_pm/audio-umd.sock
+</code></pre>
+<h3 id="132-查看-systemd-配置和依赖">13.2 查看 systemd 配置和依赖</h3>
+<pre><code class="language-bash">systemctl cat sleep-notify@video-driver.service
+systemctl list-dependencies sleep-apps.target
+systemctl list-dependencies sleep-drivers.target
+systemctl show sleep-notify@video-driver.service \
+  -p ActiveState -p SubState -p Result -p ExecMainStatus
+</code></pre>
+<h3 id="133-查看一次休眠事务">13.3 查看一次休眠事务</h3>
+<pre><code class="language-bash">journalctl -b -u sleep-notify@video-driver.service
+journalctl -b -u failure-resume.service
+journalctl -b | grep -E 'PrepareForSleep|pm-notify|Received (ACK|NACK)|sleep-(apps|drivers)|PM: suspend'
+</code></pre>
+<p>判定时必须把以下事件串成同一轮时间线：</p>
+<pre><code class="language-text">pm-enter 请求
+  → 业务 callback 日志
+  → ACK/NACK
+  → notifier unit 结果
+  → 是否出现 PM: suspend entry
+  → 正常 resume 或 failure-resume
+  → pm-exit 结果
+</code></pre>
+<p>不要仅凭 <code>Operation 'suspend' finished</code> 判断成功，因为失败回滚后 systemd 也可能打印操作结束；真正进入 PVM 内核 suspend 应看到配对的 <code>PM: suspend entry</code> 和 <code>PM: suspend exit</code>。</p>
+<h3 id="134-谨慎手工验证">13.4 谨慎手工验证</h3>
+<p>下面的命令会真正调用业务 suspend/resume 回调：</p>
+<pre><code class="language-bash">pm-notify video-driver pm-enter
+pm-notify video-driver pm-exit
+</code></pre>
+<p>只能在受控台架、确认没有并发 systemd sleep transaction 时执行，并且 <code>pm-enter</code> 后必须执行对应的 <code>pm-exit</code>。生产车和道路测试环境不应把它当作只读诊断命令。</p>
+<h2 id="14-源码索引">14. 源码索引</h2>
+<h3 id="141-qualcomm-power-utils">14.1 Qualcomm power-utils</h3>
+<pre><code class="language-text">vendor/qcom/opensource/safelinux-services/power-utils/
+├── public/pm_client_lib.h
+├── public/pm_server_lib.h
+├── src/pm-notify.c
+├── src/pm-server.c
+├── src/pm-monitor.c
+├── src/pm-common.c
+├── src/pm-internal.h
+└── conf/
+    ├── sleep-notify@.service
+    ├── sleep-bounds.target
+    ├── sleep-apps.target
+    ├── sleep-drivers.target
+    ├── trigger-resume.service
+    ├── failure-resume.service
+    └── tmpfiles-early.d/qcom_pm.conf
+</code></pre>
+<h3 id="142-video">14.2 Video</h3>
+<pre><code class="language-text">vendor/qcom/proprietary/video-driver/
+├── sleep-notify@video-driver.service.d/video-sleep-notify.conf
+└── drivers/codec/vidc/src/
+    ├── vidc_api.c       # pm_register(&quot;video-driver&quot;, ...)
+    ├── vidc_pm.c        # vidc_lpm_suspend()/resume()
+    └── vidc_util.c      # vidc_drv_is_clks_off()
+</code></pre>
+<h3 id="143-audio">14.3 Audio</h3>
+<pre><code class="language-text">vendor/qcom/proprietary/audio-service/
+├── audio_service/sleep-notify@audio-umd.service.d/audio-umd.conf
+└── audio_driver/mcm_lib/src/mcm.c
+</code></pre>
+<h2 id="15-相关文档">15. 相关文档</h2>
+<ul>
+<li><a href="/ethenslab/platform/virtualization/vmm/vmm-service-ipc/">Gunyah VMM Service IPC 与客户端模型</a></li>
+<li><a href="/ethenslab/platform/virtualization/vmm/vmm-service-runtime/">Gunyah VMM Service 运行时架构</a></li>
+<li><a href="/ethenslab/platform/graphics/pvm-graphics-stack/">PVM 图形栈</a></li>
+</ul>
+<p><code>pm-notify</code> 与 VMM Service 都使用本地 IPC，但两者协议、服务端和生命周期完全独立。不要把 <code>/run/qcom_pm/*.sock</code> 与 VMM control/event socket 混用。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android Binder 空间、线程与慢调用监测方案 · 智能座舱工程知识库</title>
+<meta name="description" content="从 AOSP 现有诊断信息出发，说明缓冲空间不足、线程耗尽和慢调用各自缺少哪些证据，并提出监测方案。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/monitoring/binder-monitoring/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details">
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/diagnostics/#kb-hub-children"
+       aria-label="查看故障诊断全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details" open>
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/" aria-current="page">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/cluster-display-detection/">仪表黑屏、花屏诊断：故障分析与检测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/gunyah-pvm-thermal-emergency-shutdown/">SA8797 Gunyah PVM 高温自动关机原理与实现</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/gvm-watchdog-implementation/">Android GVM 看门狗与 QNX 故障恢复</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/spamming-oneway/">Binder 单向调用过载检测与日志分析</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details">
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/performance/#kb-hub-children"
+       aria-label="查看性能分析全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details">
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-binder-空间耗尽时打印明细">1. Binder 空间耗尽时打印明细</a>
+  <ul><li>
+  <a href="#现状">现状</a>
+</li>
+<li>
+  <a href="#建议添加的监控位置">建议添加的监控位置</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#2-binder-线程耗尽">2. Binder 线程耗尽</a>
+  <ul><li>
+  <a href="#aosp-已有监控">AOSP 已有监控</a>
+</li>
+<li>
+  <a href="#建议增强">建议增强</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-binder-耗时超过-3s-打印日志">3. Binder 耗时超过 3s 打印日志</a>
+  <ul><li>
+  <a href="#aosp-已有的耗时统计框架">AOSP 已有的耗时统计框架</a>
+</li>
+<li>
+  <a href="#最佳注入点">最佳注入点</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-其他值得监控的-case">4. 其他值得监控的 Case</a>
+  <ul><li>
+  <a href="#binderproxy-对象数量监控建议">BinderProxy 对象数量监控建议</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-总结建议">5. 总结建议</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+      </nav>
+
+      <h1 id="android-binder-空间线程与慢调用监测方案" class="doc-title">Android Binder 空间、线程与慢调用监测方案</h1>
+        <p class="doc-lead">从 AOSP 现有诊断信息出发，说明缓冲空间不足、线程耗尽和慢调用各自缺少哪些证据，并提出监测方案。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">诊断方法</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-05-09</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<h2 id="1-binder-空间耗尽时打印明细">1. Binder 空间耗尽时打印明细</h2>
+<h3 id="现状">现状</h3>
+<p>内核 binder 驱动在 buffer 满时打印 <code>cannot allocate buffer: no space left</code>，但不打印是谁占用了空间。用户态只能通过 <code>BINDER_GET_EXTENDED_ERROR</code> ioctl 拿到错误码。</p>
+<p><strong>关键代码位置：</strong></p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">文件</th>
+<th style="text-align:left">行号</th>
+<th style="text-align:left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>frameworks/native/libs/binder/IPCThreadState.cpp</code></td>
+<td style="text-align:left">1789-1805</td>
+<td style="text-align:left"><code>logExtendedError()</code> 方法，已有错误日志：<code>Binder transaction failure. id: %d, cmd: %s, error: %d (%s)</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>frameworks/native/libs/binder/ProcessState.cpp</code></td>
+<td style="text-align:left">48</td>
+<td style="text-align:left">buffer 大小 <code>BINDER_VM_SIZE = 1MB - 2*PAGE_SIZE</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="建议添加的监控位置">建议添加的监控位置</h3>
+<h4 id="内核侧">内核侧</h4>
+<p><code>drivers/android/binder_alloc.c</code> 中 <code>binder_alloc_new_buf()</code> 失败时，dump 该进程所有 pending transaction 的来源（<code>from_proc</code>/<code>from_thread</code>）和大小。可以遍历 <code>binder_alloc.buffers</code> 链表输出每个 buffer 的 <code>data_size</code>、<code>offsets_size</code>、目标 node 信息。</p>
+<pre><code class="language-c">// binder_alloc.c — binder_alloc_new_buf() 失败时新增 dump 逻辑
+// 遍历 alloc-&gt;buffers 链表，输出每个已分配 buffer 的：
+//   - data_size / offsets_size
+//   - 目标进程 pid / 目标 node 的 ptr/cookie
+//   - is_async 标记（区分同步/异步 buffer）
+</code></pre>
+<h4 id="用户态补充">用户态补充</h4>
+<p>在 <code>IPCThreadState::logExtendedError()</code> 中，当错误码为 <code>-28 (ENOSPC)</code> 时，额外读取 <code>/proc/self/fd/&lt;binder_fd&gt;</code> 或通过 debugfs <code>/sys/kernel/debug/binder/proc/&lt;pid&gt;</code> dump buffer 使用明细。</p>
+<pre><code class="language-cpp">// IPCThreadState.cpp — logExtendedError() 中针对 ENOSPC 的增强
+if (error == -ENOSPC) {
+    // 选项1：读取 /proc/self/fd/&lt;binder_fd&gt; 获取该进程的 binder 统计
+    // 选项2：读取 /sys/kernel/debug/binder/proc/&lt;pid&gt;/ 下的 states 文件
+    ALOGE(&quot;Binder buffer exhausted, dump pending buffers from debugfs&quot;);
+}
+</code></pre>
+<hr />
+<h2 id="2-binder-线程耗尽">2. Binder 线程耗尽</h2>
+<h3 id="aosp-已有监控">AOSP 已有监控</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">机制</th>
+<th style="text-align:left">文件</th>
+<th style="text-align:left">位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">线程饥饿检测</td>
+<td style="text-align:left"><code>IPCThreadState.cpp:747-768</code></td>
+<td style="text-align:left">当 <code>mExecutingThreadsCount &gt;= mMaxThreads</code> 时记录饥饿开始时间，超过 100ms 打印 <code>ALOGE</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Watchdog 监控</td>
+<td style="text-align:left"><code>Watchdog.java:449-458</code></td>
+<td style="text-align:left"><code>BinderThreadMonitor</code> 调用 <code>Binder.blockUntilThreadAvailable()</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Native 阻塞等待</td>
+<td style="text-align:left"><code>IPCThreadState.cpp:713-728</code></td>
+<td style="text-align:left"><code>blockUntilThreadAvailable()</code> 打印 <code>Waiting for thread to be free</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认配置：</strong> <code>ProcessState.cpp:49</code> — <code>DEFAULT_MAX_BINDER_THREADS = 15</code></p>
+<h3 id="建议增强">建议增强</h3>
+<ul>
+<li>现有的 100ms 阈值可能太短（正常负载也会触发），但对长时间阻塞场景够用</li>
+<li>可以在饥饿日志中额外打印每个 binder 线程当前在处理什么 transaction（interface descriptor + code）</li>
+</ul>
+<pre><code class="language-cpp">// IPCThreadState.cpp:747-768 线程饥饿检测增强
+// 当 mExecutingThreadsCount &gt;= mMaxThreads 时，额外遍历线程列表，
+// 打印每个线程正在处理的：
+//   - target descriptor（如 &quot;android.app.IActivityManager&quot;）
+//   - transaction code（如 START_ACTIVITY_TRANSACTION）
+//   - 已执行时长
+</code></pre>
+<hr />
+<h2 id="3-binder-耗时超过-3s-打印日志">3. Binder 耗时超过 3s 打印日志</h2>
+<h3 id="aosp-已有的耗时统计框架">AOSP 已有的耗时统计框架</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">层级</th>
+<th style="text-align:left">机制</th>
+<th style="text-align:left">文件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Native</td>
+<td style="text-align:left">BinderObserver</td>
+<td style="text-align:left"><code>BinderObserver.cpp:28-70</code> — <code>onBeginTransaction()</code> / <code>onEndTransaction()</code> 记录每次 transaction 的开始和结束时间</td>
+</tr>
+<tr>
+<td style="text-align:left">Java 服务端</td>
+<td style="text-align:left">BinderCallsStats</td>
+<td style="text-align:left"><code>BinderCallsStats.java:220-264</code> — 记录 CPU 时间和 wall time</td>
+</tr>
+<tr>
+<td style="text-align:left">Java 服务端</td>
+<td style="text-align:left">BinderLatencyObserver</td>
+<td style="text-align:left"><code>BinderLatencyObserver.java:198-228</code> — 延迟直方图</td>
+</tr>
+<tr>
+<td style="text-align:left">Java 客户端</td>
+<td style="text-align:left">ProxyTransactListener</td>
+<td style="text-align:left"><code>BinderProxy.java:576-610</code> — <code>onTransactStarted()</code> / <code>onTransactEnded()</code> 回调</td>
+</tr>
+</tbody>
+</table></div>
+<p>但这些都不直接打印日志，只是统计上报 statsd。</p>
+<h3 id="最佳注入点">最佳注入点</h3>
+<h4 id="native-侧服务端">Native 侧（服务端）</h4>
+<p><code>IPCThreadState.cpp</code> 的 <code>doTransactBinder()</code> 方法（line 1719-1731），已有 <code>BinderObserver</code> 框架，可在 <code>onEndTransaction</code> 中加阈值判断：</p>
+<pre><code class="language-cpp">// IPCThreadState.cpp — doTransactBinder() 增强
+BinderObserver::CallInfo callInfo = mProcess-&gt;mBinderObserver-&gt;onBeginTransaction(...);
+status_t error = binder-&gt;transact(code, data, reply, flags);
+int64_t duration = mProcess-&gt;mBinderObserver-&gt;onEndTransaction(mBinderStatsQueue, callInfo);
+if (duration &gt; 3000) {
+    ALOGW(&quot;Slow binder transact(%d ms): %s code=%d&quot;, duration,
+          String8(binder-&gt;getInterfaceDescriptor()).string(), code);
+}
+</code></pre>
+<h4 id="java-侧客户端">Java 侧（客户端）</h4>
+<p><code>BinderProxy.java</code> 的 <code>transact()</code> 方法（line 541-617），在 <code>transactNative()</code> 前后加时间戳：</p>
+<pre><code class="language-java">// BinderProxy.java — transact() 增强
+long start = SystemClock.uptimeMillis();
+transactNative(code, data, reply, flags);  // line 599
+long duration = SystemClock.uptimeMillis() - start;
+if (duration &gt; 3000) {
+    Log.w(TAG, &quot;Slow binder call: &quot; + getInterfaceDescriptor() + &quot; code=&quot; + code
+          + &quot; took &quot; + duration + &quot;ms&quot;);
+}
+</code></pre>
+<hr />
+<h2 id="4-其他值得监控的-case">4. 其他值得监控的 Case</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">Case</th>
+<th style="text-align:left">说明</th>
+<th style="text-align:left">相关代码</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">BinderProxy 对象泄漏</td>
+<td style="text-align:left">单进程 BinderProxy 超过 25000 个直接 crash</td>
+<td style="text-align:left"><code>BinderProxy.java:89</code> <code>CRASH_AT_SIZE = 25_000</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Oneway Spam</td>
+<td style="text-align:left">内核检测到单向调用过多</td>
+<td style="text-align:left"><code>IPCThreadState.cpp:1184-1188</code> <code>BR_ONEWAY_SPAM_SUSPECT</code></td>
+</tr>
+<tr>
+<td style="text-align:left">DeadObject 频率</td>
+<td style="text-align:left">目标进程死亡导致的 <code>BR_DEAD_REPLY</code> 频率突增</td>
+<td style="text-align:left"><code>IPCThreadState.cpp:1197-1199</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Frozen 进程通信失败</td>
+<td style="text-align:left">向冻结进程发送 transaction</td>
+<td style="text-align:left"><code>IPCThreadState.cpp:1205-1208</code> <code>BR_FROZEN_REPLY</code></td>
+</tr>
+<tr>
+<td style="text-align:left">同步 Binder 调用阻塞主线程</td>
+<td style="text-align:left"><code>BinderProxy.mWarnOnBlocking</code> 机制</td>
+<td style="text-align:left"><code>BinderProxy.java:546-563</code> 已有，但默认只 warn 一次</td>
+</tr>
+<tr>
+<td style="text-align:left">Binder 异常传播</td>
+<td style="text-align:left">服务端抛异常但客户端无感知</td>
+<td style="text-align:left"><code>BinderCallsStats.java:384-400</code> <code>callThrewException()</code></td>
+</tr>
+<tr>
+<td style="text-align:left">大 Parcel 传输</td>
+<td style="text-align:left">单次 transaction 数据量过大逼近 buffer 上限</td>
+<td style="text-align:left">内核侧可在 <code>binder_alloc_new_buf()</code> 中对 <code>data_size</code> 加阈值告警</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="binderproxy-对象数量监控建议">BinderProxy 对象数量监控建议</h3>
+<p>当前 <code>CRASH_AT_SIZE = 25_000</code> 太高，建议降低告警阈值，在 5000 时就开始 warn：</p>
+<pre><code class="language-java">// BinderProxy.java — 新增 warn 阈值
+private static final int WARN_AT_SIZE = 5_000;
+
+// 在 sProxyMap 中添加元素时检查
+if (sProxyMap.size() &gt;= WARN_AT_SIZE) {
+    Log.w(TAG, &quot;BinderProxy count=&quot; + sProxyMap.size() + &quot;, approaching crash limit&quot;);
+}
+</code></pre>
+<hr />
+<h2 id="5-总结建议">5. 总结建议</h2>
+<p>按优先级排列：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:left">优先级</th>
+<th style="text-align:left">监控项</th>
+<th style="text-align:left">实施位置</th>
+<th style="text-align:left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">1</td>
+<td style="text-align:left">Binder buffer 满时 dump 占用明细</td>
+<td style="text-align:left">内核 <code>binder_alloc.c</code></td>
+<td style="text-align:left">需改内核，定位 buffer 耗尽问题最关键</td>
+</tr>
+<tr>
+<td style="text-align:left">2</td>
+<td style="text-align:left">同步 Binder 超时 &gt;3s 打印</td>
+<td style="text-align:left"><code>BinderProxy.transact()</code> / <code>doTransactBinder()</code></td>
+<td style="text-align:left">改动小，快速见效</td>
+</tr>
+<tr>
+<td style="text-align:left">3</td>
+<td style="text-align:left">线程饥饿持续时间</td>
+<td style="text-align:left"><code>IPCThreadState.cpp:747-768</code></td>
+<td style="text-align:left">已有 100ms 阈值，加 3s 级别的更严重告警</td>
+</tr>
+<tr>
+<td style="text-align:left">4</td>
+<td style="text-align:left">Oneway 积压数量</td>
+<td style="text-align:left">内核侧</td>
+<td style="text-align:left">对单个目标进程的 pending async transaction 数量加上限告警</td>
+</tr>
+<tr>
+<td style="text-align:left">5</td>
+<td style="text-align:left">BinderProxy 对象数量</td>
+<td style="text-align:left"><code>BinderProxy.java</code></td>
+<td style="text-align:left">降低告警阈值，5000 时就开始 warn</td>
+</tr>
+</tbody>
+</table></div>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

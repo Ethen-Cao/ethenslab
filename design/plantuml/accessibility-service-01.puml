@@ -1,0 +1,68 @@
+@startuml
+!theme plain
+
+top to bottom direction
+
+frame "Accessibility App Process (辅助服务进程)" {
+    [AccessibilityService\n(无障碍服务基类)] as A11yService
+    [AccessibilityInteractionClient\n(上行代理与 AccessibilityCache)] as A11yClientProxy
+}
+
+frame "Target App Process (目标应用进程)" {
+    [ViewRootImpl\n(目标应用视图根节点)] as ViewRoot
+    [AccessibilityNodeInfo\n(Parcelable 扁平节点快照)] as A11yNode
+}
+
+frame "Binder IPC 接口层" {
+    interface "IAccessibilityServiceClient\n(oneway 下行回调接口)" as IA11yClient
+    interface "IAccessibilityServiceConnection\n(上行控制与查询接口)" as IA11yConn
+    interface "IAccessibilityManager\n(系统服务总入口)" as IA11yManager
+    interface "IAccessibilityInteractionConnection\n(目标窗口视图树检索接口)" as IA11yInteract
+}
+
+frame "System Server (Java Framework)" {
+    [AccessibilityManagerService\n(AMS 核心中枢)] as AMS
+    [AccessibilityWindowManager\n(全局窗口连接路由)] as AWM
+    [AccessibilityServiceConnection\n(Per-Service 连接管理)] as Conn
+    [UiAutomationManager\n(自动化测试代理)] as UiTest
+    [AccessibilityInputFilter\n(输入事件过滤与责任链)] as InputFilter
+    [WindowManagerService\n(WMS 窗口管理)] as WMS
+    [InputManagerService\n(IMS 输入管理)] as InputManagerService
+}
+
+frame "Native C++ 层" {
+    [InputDispatcher\n(输入分发器)] as InputDispatcher
+    [NativeInputManager\n(JNI Bridge)] as NativeInputManager
+    [SurfaceFlinger\n(图层合成)] as SurfaceFlinger
+}
+
+IA11yClient -up-> A11yService : 回调事件/按键/手势\n(via ClientWrapper)
+A11yService -right-> A11yClientProxy : 调用查询/动作 API
+A11yClientProxy -down-> IA11yConn : 主动查询节点树 / 执行动作 /\nsetOnKeyEventResult
+IA11yInteract -up-> ViewRoot : 跨进程检索节点树
+ViewRoot -down-> IA11yManager : 注册窗口连接 /\nsendAccessibilityEvent
+
+ViewRoot .right.> A11yNode : 遍历生成快照
+A11yNode .up.> A11yClientProxy : 经 Callback 跨进程回传并缓存
+
+Conn -up-> IA11yClient : 持有下行代理
+IA11yConn -down-> Conn
+IA11yManager -down-> AMS
+AWM -up-> IA11yInteract : RemoteAccessibilityConnection
+
+AMS -right-> Conn : 管理与绑定
+AMS -up-> AWM : 委托管理窗口路由
+AMS -left-> UiTest : 测试服务托管
+InputFilter -up-> AMS : 上报按键/手势/运动事件
+InputFilter -left-> InputManagerService : sendInputEvent\n(via InputFilterHost)
+WMS -up-> AMS : 同步窗口焦点与可见区域\n(via WindowManagerInternal)
+AMS -down-> WMS : setInputFilter /\n窗口放大矩阵变换
+
+InputDispatcher -up-> NativeInputManager : filterInputEvent
+NativeInputManager -up-> InputManagerService : filterInputEvent (JNI)
+InputManagerService -up-> InputFilter : filterInputEvent\n(Handler 异步入队)
+
+InputManagerService --> NativeInputManager : injectInputEvent\n(FLAG_FILTERED)
+NativeInputManager --> InputDispatcher : injectInputEvent
+WMS -down-> SurfaceFlinger : SurfaceControl 图层缩放/变换
+@enduml

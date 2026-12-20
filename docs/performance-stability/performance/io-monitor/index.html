@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Linux 块设备与 UFS 分区的 I/O 监控指标 · 智能座舱工程知识库</title>
+<meta name="description" content="解释物理盘和逻辑分区各自的 I/O 统计口径，帮助选择系统吞吐与读写负载的观测对象。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/performance/io-monitor/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details">
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/diagnostics/#kb-hub-children"
+       aria-label="查看故障诊断全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details">
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/monitoring/#kb-hub-children"
+       aria-label="查看运行监控全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/gfxinfo-jank-analysis/">如何分析 dumpsys gfxinfo 卡顿数据</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/io-monitor/" aria-current="page">Linux 块设备与 UFS 分区的 I/O 监控指标</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details">
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-核心概念什么是io">1. 核心概念：什么是“IO”</a>
+</li>
+<li>
+  <a href="#2-监测系统的-io-到底监测什么">2. “监测系统的 IO” 到底监测什么</a>
+</li>
+<li>
+  <a href="#3-为什么分区后系统-io还是以物理设备为主">3. 为什么分区后“系统 IO”还是以物理设备为主？</a>
+</li>
+<li>
+  <a href="#4-实际监测时的推荐做法">4. 实际监测时的推荐做法</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/performance/io-monitor/">Linux 块设备与 UFS 分区的 I/O 监控指标</a>
+      </nav>
+
+      <h1 id="linux-块设备与-ufs-分区的-io-监控指标" class="doc-title">Linux 块设备与 UFS 分区的 I/O 监控指标</h1>
+        <p class="doc-lead">解释物理盘和逻辑分区各自的 I/O 统计口径，帮助选择系统吞吐与读写负载的观测对象。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">诊断方法</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2025-09-29</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>在 Linux 系统中，“一块 UFS”（通常指 Universal Flash Storage 这种闪存存储设备，在 Linux 下表现为一个块设备，如 <code>/dev/sda</code> 或 <code>/dev/nvme0n1</code>）被分区成多个分区后，<strong>监测系统的 IO</strong> 的含义是：</p>
+<p><strong>对存储子系统（block layer）中所有块设备进行读写操作的统计和观测</strong>，包括物理设备层面和逻辑分区层面。</p>
+<h2 id="1-核心概念什么是io">1. 核心概念：什么是“IO”</h2>
+<ul>
+<li><strong>IO = Input/Output</strong>，这里特指<strong>块设备（block device）的 I/O 操作</strong>，即数据从内存到存储设备（或反之）的读写请求。</li>
+<li>UFS 本身是物理硬件（闪存控制器 + NAND 颗粒），它被分区后：
+<ul>
+<li>整个 UFS 设备对应 <code>/dev/sda</code>（或类似）。</li>
+<li>每个分区对应 <code>/dev/sda1</code>、<code>/dev/sda2</code>……（逻辑块设备）。</li>
+</ul>
+</li>
+<li>所有分区共享<strong>同一套物理硬件资源</strong>（相同的控制器、相同的闪存通道、相同的队列），因此物理层面只有一个真实的 IO 通道。</li>
+</ul>
+<h2 id="2-监测系统的-io-到底监测什么">2. “监测系统的 IO” 到底监测什么</h2>
+<p>Linux 内核在 block layer 层面为每个块设备（无论物理盘还是分区）都维护独立的统计信息。你监测的“系统 IO”通常包含以下指标（常用工具 <code>iostat -x</code>、<code>iotop</code>、<code>sar -d</code>、<code>fio</code>、<code>blktrace</code> 等都可以看到）：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>监测维度</th>
+<th>具体含义</th>
+<th>对应哪个设备？</th>
+<th>实际意义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>tps / IOPS</strong></td>
+<td>每秒完成的 IO 操作次数（read + write）</td>
+<td>可选整个 UFS 或单个分区</td>
+<td>反映随机读写能力</td>
+</tr>
+<tr>
+<td><strong>kB_read/s</strong><br><strong>kB_wrtn/s</strong></td>
+<td>每秒读取/写入的数据量（吞吐量）</td>
+<td>可选整个 UFS 或单个分区</td>
+<td>反映顺序读写带宽</td>
+</tr>
+<tr>
+<td><strong>%util</strong></td>
+<td>设备繁忙时间百分比（队列非空时间占比）</td>
+<td><strong>通常看整个 UFS</strong></td>
+<td><strong>最重要</strong>：&gt;80% 就接近 IO 饱和</td>
+</tr>
+<tr>
+<td><strong>await / r_await / w_await</strong></td>
+<td>每个 IO 请求的平均等待时间（ms）</td>
+<td>可选整个 UFS 或单个分区</td>
+<td>反映延迟</td>
+</tr>
+<tr>
+<td><strong>avgqu-sz</strong></td>
+<td>平均 IO 队列长度</td>
+<td>可选整个 UFS 或单个分区</td>
+<td>队列越长，IO 压力越大</td>
+</tr>
+<tr>
+<td><strong>svctm</strong></td>
+<td>设备自身服务每个 IO 的平均时间</td>
+<td>整个 UFS</td>
+<td>硬件本身处理能力</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键点</strong>：</p>
+<ul>
+<li>当你用 <code>iostat -x 1</code> 看 <code>/dev/sda</code> 时，显示的是<strong>整个 UFS 的总 IO</strong>（所有分区 IO 之和 + 内核元数据 IO）。</li>
+<li>当你指定看 <code>/dev/sda1</code> 时，显示的是<strong>该分区单独的 IO</strong>。</li>
+<li>但<strong>物理瓶颈永远在整个 UFS 设备</strong>上：即使某个分区 IO 很低，只要总 IO 把 <code>%util</code> 打满，整个系统（包括其他分区）都会变慢。</li>
+</ul>
+<h2 id="3-为什么分区后系统-io还是以物理设备为主">3. 为什么分区后“系统 IO”还是以物理设备为主？</h2>
+<p>因为 Linux 的 IO 路径是：
+应用程序 → 文件系统（ext4/xfs/btrfs 等） → 块层（bio） → <strong>UFS 驱动</strong> → 硬件。</p>
+<p>分区只是<strong>逻辑划分</strong>，所有 bio 请求最终都会汇集到同一个物理队列（mq-deadline / bfq / none 等）。所以“系统 IO”最核心的指标永远是<strong>整个 UFS 设备的 %util 和 await</strong>，而不是某个分区的数值。</p>
+<h2 id="4-实际监测时的推荐做法">4. 实际监测时的推荐做法</h2>
+<ul>
+<li><strong>日常监控系统 IO</strong>：<code>iostat -x 1</code> 或 <code>iotop -o</code> 或 <code>sar -d 1</code>，<strong>重点看整个 UFS 设备</strong>（sda/nvme0n1）的 <code>%util</code> 和 <code>await</code>。</li>
+<li><strong>定位哪个分区占 IO</strong>：<code>iotop</code>（按进程/分区看）或 <code>blktrace</code> + <code>btt</code> 分析。</li>
+<li><strong>压力测试</strong>：用 <code>fio</code> 指定不同分区或整个设备，观察总 IO 是否达到 UFS 的规格（例如 UFS 3.1 典型 800MB/s 顺序读、几十万 IOPS）。</li>
+</ul>
+<p>总结一句话：<br />
+<strong>“监测系统的 IO” 就是监测这块 UFS 物理设备（以及其上所有分区）在 Linux 块设备层面的真实读写压力</strong>。分区只是逻辑概念，物理 IO 永远是共享的，总 IO 才是判断系统是否有 IO 瓶颈的根本依据。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

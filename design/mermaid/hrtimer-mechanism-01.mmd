@@ -1,0 +1,34 @@
+sequenceDiagram
+    participant App as 应用进程<br>(SCHED_NORMAL)
+    participant Syscall as 内核系统调用<br>(futex_wait/select)
+    participant Hrtimer as 核心 Hrtimer<br>子系统
+    participant HW as 硬件定时器<br>(Generic Timer)
+    participant IRQ as hrtimer_interrupt<br>(硬中断上下文)
+    participant Ktimers as ktimers/N<br>(软中断处理线程)
+
+    App->>Syscall: 调用带超时的阻塞函数
+    Syscall->>Hrtimer: __hrtimer_init_sleeper()
+    Note over Syscall,Hrtimer: 识别到非 RT 任务，分类为 Soft Hrtimer
+    Syscall->>Hrtimer: hrtimer_start_expires() (加入红黑树)
+    alt 若该定时器是红黑树中最早到期（leftmost）节点
+        Hrtimer->>HW: hrtimer_reprogram() -> 编程硬件时钟
+    end
+    Syscall->>Syscall: set_current_state(TASK_INTERRUPTIBLE)<br/>schedule() 主动让出 CPU
+    Note over App: 任务进入休眠 (S 状态)
+
+    Note over App,Ktimers: 等待物理时间流逝
+
+    HW->>IRQ: 物理时间达到，触发硬件时钟中断
+    IRQ->>IRQ: 遍历红黑树，发现 Soft Hrtimer 到期
+    IRQ->>Ktimers: raise_softirq_irqoff(HRTIMER_SOFTIRQ)
+    Note over IRQ: 仅触发软中断标记，不执行回调，硬中断立即退出
+
+    Note over App,Ktimers: 调度器等待时刻 (受系统 I/O 和抢占影响，可能产生极大延迟)
+
+    Ktimers->>Ktimers: 调度器分配 CPU，ktimers/N 线程开始运行
+    Ktimers->>Hrtimer: hrtimer_run_softirq()
+    Hrtimer->>Hrtimer: 调用 sleeper 绑定的回调: hrtimer_wakeup()
+    Hrtimer->>App: wake_up_process() -> 将应用进程放回 Runqueue
+    
+    App->>Syscall: 应用进程被调度器选中重新上 CPU，schedule() 唤醒返回
+    Syscall->>App: 系统调用返回 (如 ETIMEDOUT)

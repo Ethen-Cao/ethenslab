@@ -1,0 +1,41 @@
+sequenceDiagram
+    autonumber
+    participant AS as AccessibilityService<br/>(Service 进程)
+    participant AIC as AccessibilityInteractionClient<br/>(Service 进程)
+    participant ASC as AccessibilityServiceConnection<br/>(System Server)
+    participant AWM as AccessibilityWindowManager<br/>(System Server)
+    participant App as ViewRootImpl<br/>(Target App)
+    participant AppConn as AccessibilityInteractionConnection<br/>(Target App)
+
+    rect rgb(240, 248, 255)
+    Note over App, AWM: 1. 前置阶段：目标窗口注册连接
+    App->>App: ensureConnection()
+    App->>AppConn: 实例化 AccessibilityInteractionConnection
+    App->>AWM: IPC (经 AMS): addAccessibilityInteractionConnection()
+    AWM->>AWM: 分配 windowId，包装 RemoteAccessibilityConnection
+    end
+
+    rect rgb(255, 250, 240)
+    Note over AS, ASC: 2. 查询发起阶段：缓存检索与上行请求
+    AS->>AIC: getRootInActiveWindow()
+    AIC->>AIC: 优先检索进程内 AccessibilityCache
+    Note right of AIC: 缓存未命中，生成递增 interactionId，<br/>附带 Callback (Stub) 发起上行调用
+    AIC->>ASC: IPC: findAccessibilityNodeInfoByAccessibilityId(ACTIVE_WINDOW_ID, ..., interactionId, Callback)
+    end
+
+    rect rgb(255, 245, 245)
+    Note over ASC, AppConn: 3. 安全审计与路由转发阶段
+    ASC->>ASC: AccessibilitySecurityPolicy 校验权限<br/>(canRetrieveWindowContent / 窗口可见性)
+    ASC->>AWM: 解析真实 windowId 并调用 getConnectionLocked(userId, windowId)
+    AWM-->>ASC: 返回 RemoteAccessibilityConnection
+    ASC->>AppConn: oneway IPC: findAccessibilityNodeInfoByAccessibilityId(..., Callback)
+    Note left of ASC: 调用后立即返回，不阻塞 system_server 线程
+    end
+
+    rect rgb(245, 255, 245)
+    Note over AppConn, AS: 4. 视图树遍历与跨进程回调阶段
+    AppConn->>App: 切 UI 线程遍历 View 树，生成扁平 AccessibilityNodeInfo 列表
+    AppConn->>AIC: oneway IPC: callback.setFindAccessibilityNodeInfosResult(infos, interactionId)
+    AIC->>AIC: 校验 interactionId 唤醒等待锁，写入 AccessibilityCache
+    AIC-->>AS: 返回根 AccessibilityNodeInfo
+    end

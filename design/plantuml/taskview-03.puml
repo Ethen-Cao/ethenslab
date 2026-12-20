@@ -1,0 +1,62 @@
+@startuml
+!theme plain
+
+autonumber
+
+participant "Caller\n(e.g. ControlledCarTaskView)" as Caller
+participant "TaskView\n(WM Shell)" as TV
+participant ShellTaskOrganizer as STO
+participant "AMS\n(ActivityManagerService)" as AMS
+participant "WMS\n(WindowManagerService)" as WMS
+participant "TaskOrganizerController" as TOC
+
+== Phase 1: 准备启动参数 ==
+Caller -> TV : startActivity(pendingIntent,\nfillInIntent, options, launchBounds)
+TV -> TV : prepareActivityOptions(options, launchBounds)
+TV -> TV : launchCookie = new Binder()
+TV ->> STO : setPendingLaunchCookieListener(\nlaunchCookie, this)
+note right
+  注册到 mLaunchCookieToListener：
+  cookie → TaskView 的映射
+end note
+TV -> TV : options.setLaunchCookie(cookie)\noptions.setLaunchBounds(bounds)\noptions.setLaunchWindowingMode(MULTI_WINDOW)\noptions.setRemoveWithTaskOrganizer(true)
+
+== Phase 2: 发送 Intent ==
+TV -> AMS : pendingIntent.send(context, 0,\nfillInIntent, options.toBundle())
+
+== Phase 3: 系统侧创建任务 ==
+AMS -> AMS : 解析 PendingIntent\n创建或复用 Task\n(windowingMode = MULTI_WINDOW)
+AMS -> AMS : 创建目标 Activity
+AMS -> WMS : addWindow() → 创建 WindowState
+WMS -> WMS : 为 Task 创建 SurfaceControl (leash)
+WMS -> TOC : task 已创建，通知 TaskOrganizer
+
+== Phase 4: ShellTaskOrganizer 路由 ==
+TOC -> STO : onTaskAppeared(taskInfo, leash)
+STO -> STO : mTasks.put(taskId, info)
+STO -> STO : getTaskListener(taskInfo, true)
+note right
+  路由优先级：
+  ① launchCookie 匹配 → TaskView ✓
+  ② taskId 直接匹配
+  ③ parentTaskId 匹配
+  ④ windowingMode 匹配
+end note
+STO -> STO : mLaunchCookieToListener.remove(cookie)\nmTaskListeners.put(taskId, taskView)
+STO -> TV : onTaskAppeared(taskInfo, leash)
+
+== Phase 5: TaskView 嵌入任务 ==
+TV -> TV : mTaskInfo = taskInfo\nmTaskToken = taskInfo.token\nmTaskLeash = leash
+TV -> TV : mTransaction\n.reparent(mTaskLeash, getSurfaceControl())\n.show(mTaskLeash)\n.apply()
+note right
+  核心动作：
+  task surface leash 成为
+  TaskView SurfaceControl 的子节点
+  → 嵌入显示完成
+end note
+TV -> STO : setInterceptBackPressedOnTaskRoot(\nmTaskToken, true)
+TV -> TV : onLocationChanged()
+TV -> TV : wct.setBounds(mTaskToken, screenBounds)\nmSyncQueue.queue(wct)
+note right: 同步窗口边界到底层 task
+TV -> TV : mListener.onTaskCreated(taskId, baseActivity)
+@enduml

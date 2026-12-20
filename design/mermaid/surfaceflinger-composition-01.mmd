@@ -1,0 +1,82 @@
+sequenceDiagram
+    autonumber
+    
+    %% 定义参与者
+    participant HWC as HWC/Kernel
+    participant DisplayManagerService as DisplayManagerService
+    participant SF as SurfaceFlinger(MainThread)
+    participant CE as CompositionEngine
+    participant BQ as BufferQueue
+    participant VDS as VirtualDisplaySurface
+    participant FBS as FramebufferSurface
+    participant DD as DisplayDevice
+    participant Scheduler as Scheduler
+
+    box "触发源 (Triggers)" #f9f9f9
+        participant HWC
+        participant DisplayManagerService
+    end
+
+    box "SurfaceFlinger" #e1f5fe
+        participant SF
+        participant Scheduler
+        participant DD
+
+
+
+        participant CE
+        participant BQ
+        participant VDS
+        participant FBS
+    end
+
+    %% === 第一阶段：触发 ===
+    rect rgb(255, 240, 240)
+    note right of SF: 阶段 1: 触发创建 (物理 vs 虚拟)
+    
+    alt 物理屏幕插入 (Hotplug)
+        HWC ->> SF: onHotplugReceived(displayId, connected=true)
+        SF ->> SF: update mCurrentState (add Display)
+        SF ->> SF: setTransactionFlags(eDisplayTransactionNeeded)
+    else 虚拟屏幕请求 (Virtual)
+        DisplayManagerService ->> SF: createDisplay(name, secure)
+        SF ->> SF: update mCurrentState (add Display)
+        SF ->> SF: setTransactionFlags(eDisplayTransactionNeeded)
+    end
+    end
+
+    %% === 第二阶段：主循环处理 ===
+    SF ->> SF: onMessageInvalidate() -> handleMessageTransaction()
+    SF ->> SF: processDisplayChangesLocked()
+    note right of SF: 发现 mCurrentState 有新 token<br/>而 mDrawingState 没有
+
+    %% === 第三阶段：核心工厂方法 ===
+    rect rgb(255, 250, 230)
+    note right of SF: 阶段 2: 核心工厂 (processDisplayAdded)
+    SF ->> SF: processDisplayAdded(token, state)
+
+    %% 1. 创建 CE Display
+    SF ->> CE: createDisplay(args)
+    activate CE
+    CE -->> SF: return compositionDisplay
+    deactivate CE
+
+    %% 2. 创建 Buffer 管道
+    SF ->> BQ: createBufferQueue()
+    BQ -->> SF: return (producer, consumer)
+
+    %% 3. 创建 Surface (分叉逻辑)
+    note right of SF: 阶段 3: 注册与激活
+    
+    alt 物理屏幕
+        SF ->> Scheduler: registerDisplay(physicalId, refreshRateSelector)
+    end
+
+    SF ->> SF: mDisplays.add(token, displayDevice)
+    
+    opt 如果是物理屏幕
+        SF ->> HWC: setPowerMode(ON)
+        SF ->> SF: onActiveDisplayChangedLocked (如果是主屏)
+    end
+    end
+

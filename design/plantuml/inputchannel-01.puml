@@ -1,0 +1,54 @@
+@startuml
+!theme plain
+
+title InputChannel 创建流程
+
+participant "App Process\n(ViewRootImpl)" as App
+participant "IWindowSession\n(Session)" as IWS
+participant "WindowManagerService" as WMS
+participant "WindowState" as WS
+participant "InputManagerService" as IMS
+participant "InputDispatcher\n(C++)" as ID
+
+autonumber
+
+App -> IWS: addToDisplayAsUser(..., outInputChannel)
+activate IWS
+
+IWS -> WMS: addWindow(..., outInputChannel)
+activate WMS
+
+WMS -> WS: openInputChannel(outInputChannel)
+activate WS
+
+WS -> IMS: createInputChannel(name)
+activate IMS
+
+IMS -> ID: createInputChannel(name)
+activate ID
+
+ID -> ID: openInputChannelPair()\n→ socketpair(AF_UNIX, SOCK_SEQPACKET)
+ID -> ID: 创建 Connection 接管 serverChannel\n存入 mConnectionsByToken
+ID -> ID: mLooper->addFd(serverFd)\n注册 Looper 监听
+
+ID --> IMS: clientChannel
+deactivate ID
+
+IMS --> WS: Java InputChannel\n(client 端代理)
+deactivate IMS
+
+WS -> WS: mInputToWindowMap.put(token, this)
+WS -> WS: mInputChannel.copyTo(outInputChannel)
+
+WS --> WMS
+deactivate WS
+
+WMS --> IWS: outInputChannel
+deactivate WMS
+
+IWS --> App: outInputChannel\n(Binder 传输 client FD)
+deactivate IWS
+
+App -> App: new WindowInputEventReceiver(inputChannel, looper)
+App -> App: NativeInputEventReceiver\n通过 Looper.addFd(clientFd, ...) 监听
+@enduml

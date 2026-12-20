@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant Kernel
+    participant Init_FirstStage as FirstStageMain
+    participant Init_SelinuxSetup as SetupSelinux
+    participant Init_SecondStage as SecondStageMain
+
+    Kernel->>Init_FirstStage: 启动 init
+    Init_FirstStage->>Init_FirstStage: DoFirstStageMount() (挂载基础分区)
+    Init_FirstStage->>Init_SelinuxSetup: execv("/system/bin/init", "selinux_setup")
+    Init_SelinuxSetup->>Init_SelinuxSetup: LoadSelinuxPolicyAndroid() (校验哈希并加载 policy)
+    Init_SelinuxSetup->>Init_SelinuxSetup: selinux_android_restorecon("/system/bin/init")
+    Init_SelinuxSetup->>Init_SelinuxSetup: setexeccon("u:r:init:s0") (转入 init 域)
+    Init_SelinuxSetup->>Init_SecondStage: execv("/system/bin/init", "second_stage")
+    Init_SecondStage->>Init_SecondStage: PropertyInit() (加载各分区 property_contexts)
+    Init_SecondStage->>Init_SecondStage: SelabelInitialize() (加载各分区 file_contexts)
+    Init_SecondStage->>Init_SecondStage: SelinuxRestoreContext() (为 /dev 等内存目录打标)

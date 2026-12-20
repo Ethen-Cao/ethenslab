@@ -1,0 +1,38 @@
+@startuml
+!theme plain
+
+title Manifest 解析逻辑：如何计算最终 URL
+
+actor Dev as Dev
+rectangle "repo sync" as Sync
+database ".repo/manifest.xml" as Entry
+database ".repo/manifests/" as ManWork
+rectangle "ManifestMerger\n(解析器)" as Parser
+folder "Merged Manifest\n(逻辑展开后)" as Merged
+rectangle "Project Calculator\n(计算最终参数)" as Calc
+cloud "Gerrit (fetch base)" as FetchBase
+rectangle "Git Operations" as GitOps
+
+Dev --> Sync : 触发同步
+Sync --> Entry : 读取
+Entry --> Parser : 输入 root <manifest>
+Parser <--> ManWork : 递归解析 <include>
+Parser --> Merged : 生成统一逻辑对象
+
+Merged --> Calc : 遍历 <project> 列表
+note right of Calc
+  计算优先级规则：
+  1. Remote: Project > Default
+  2. Revision: Project > Default
+  3. Path: Project > Name
+  4. URL: Remote.fetch + Project.name
+end note
+
+Calc --> FetchBase : 提取 fetch base
+Calc --> GitOps : 生成执行指令
+note bottom of GitOps
+  Action:
+  git fetch <final_url> <final_revision>
+  git checkout <final_revision>
+end note
+@enduml

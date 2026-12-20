@@ -1,0 +1,89 @@
+classDiagram
+    direction TB
+
+    %% ==========================================
+    %% 核心控制器
+    %% ==========================================
+    class AidlComposer {
+        - mAidlComposerClient : IComposerClient
+        - mWriters : Map~DisplayId, ComposerClientWriter~
+        - mReaders : Map~DisplayId, ComposerClientReader~
+        + setLayerBuffer()
+        + execute()
+        + presentDisplay()
+    }
+
+
+    %% ==========================================
+    %% 写入侧 (Client -> Service)
+    %% ==========================================
+    class ComposerClientWriter {
+        - mDisplay : int64_t
+        - mCommands : vector~DisplayCommand~
+        - mDisplayCommand : optional~DisplayCommand~
+        - mLayerCommand : optional~LayerCommand~
+        + setLayerBuffer()
+        + setLayerColor()
+        + takePendingCommands() : vector~DisplayCommand~
+    }
+    note for ComposerClientWriter "<b>职责：命令缓冲</b><br/>将函数调用转换为AIDL结构体<br/>并缓存在 mCommands 中，不发生IPC"
+
+    %% ==========================================
+    %% 读取侧 (Service -> Client)
+    %% ==========================================
+    class ComposerClientReader {
+        - mReturnData : Map~DisplayId, ReturnData~
+        + parse(vector~CommandResultPayload~)
+        + takePresentFence()
+        + takeReleaseFences()
+    }
+    note for ComposerClientReader "<b>职责：结果解析</b><br/>解析 IPC 返回的 Payload<br/>按类型存入 mReturnData 供查询"
+
+
+    class CommandResultPayload {
+        <<AIDL Union>>
+        + presentFence
+        + releaseFences
+        + error
+    }
+
+    class ReturnData {
+        + presentFence : ScopedFileDescriptor
+        + releasedLayers : vector
+    }
+
+    class DisplayCommand {
+    <<AIDL Struct>>
+    + layers : vector~LayerCommand~
+    + clientTarget : ClientTarget
+    }
+
+
+    %% ==========================================
+    %% IPC 接口
+    %% ==========================================
+    class IComposerClient {
+        <<AIDL Interface>>
+        + executeCommands(commands, out results)
+    }
+
+
+
+    %% ==========================================
+    %% 关系连线
+    %% ==========================================
+    
+    %% 组合关系
+    AidlComposer "1" *-- "*" ComposerClientWriter : 拥有 (按Display管理)
+    AidlComposer "1" *-- "*" ComposerClientReader : 拥有 (按Display管理)
+    AidlComposer ..> IComposerClient : 代理调用 (Binder IPC)
+
+    %% 数据流向：写
+    ComposerClientWriter ..> DisplayCommand : 生成并缓存
+    DisplayCommand ..> IComposerClient : 作为参数发送
+
+    %% 数据流向：读
+    IComposerClient ..> CommandResultPayload : 返回结果
+    CommandResultPayload ..> ComposerClientReader : 输入解析
+    ComposerClientReader *-- ReturnData : 内部存储解析结果
+

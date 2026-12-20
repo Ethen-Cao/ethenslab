@@ -1,0 +1,118 @@
+sequenceDiagram
+    participant SS as SystemServer
+    participant PMS as PackageManagerService
+    participant Init as InitAppsHelper
+    participant IPH as InstallPackageHelper
+    participant SPU as ScanPackageUtils
+    participant Settings as Settings
+    participant PermMS as PermissionManagerService
+    participant ADH as AppDataHelper
+    participant Installer as Installer
+    participant installd as installd (Native)
+
+    SS->>PMS: PackageManagerService.main()
+    activate PMS
+    Note over PMS: PMS 构造函数开始
+
+    rect rgb(255, 250, 235)
+        Note over PMS,Settings: 阶段 0：加载历史持久化数据
+        PMS->>Settings: readLPw()
+        Settings-->>PMS: 解析 /data/system/packages.xml<br>恢复 PackageSetting / SharedUserSetting<br>恢复 mAppIds 已分配池
+        Note over PMS: 此时已有"旧 sharedUserId / 旧 appId"全景<br>是后续判断"离开 shared user"的信息源
+    end
+
+    rect rgb(245, 250, 255)
+        Note over PMS,IPH: 阶段 1：扫描 APEX 模块
+        PMS->>PMS: mApexManager.scanApexPackagesTraced()
+        Note over PMS: APEX 先于普通 system app 扫描<br>供后续解析使用
+    end
+
+    rect rgb(248, 255, 248)
+        Note over PMS,Settings: 阶段 2：扫描系统分区包
+        PMS->>Init: initSystemApps(...)
+        loop 每个系统分区目录<br>/system, /system_ext,<br>/vendor, /product, /odm,<br>/system/priv-app 等
+            Init->>IPH: scanDirTracedLI(dir, parseFlags, scanFlags)
+            IPH->>IPH: installPackagesFromDir(dir)
+
+            loop 每个 APK
+                IPH->>IPH: PackageParser2.parsePackage(apk)
+                IPH->>IPH: addForInitLI(parsedPackage, ...)
+                IPH->>IPH: scanSystemPackageLI(...)
+                IPH->>IPH: prepareInitialScanRequest(...)
+                Note over IPH,Settings: 拿出旧 PackageSetting<br>计算 oldSharedUserSetting / sharedUserSetting
+
+                IPH->>SPU: scanPackageOnlyLI(request)
+                Note over SPU: 核心决策点（详见阶段一时序图）<br>必要时 pkgSetting = null + createNewPackage = true
+                SPU-->>IPH: ScanResult(pkgSetting, mPreviousAppId)
+
+                IPH->>IPH: optimisticallyRegisterAppId(scanResult)
+                IPH->>Settings: registerAppIdLPw()
+                Note over Settings: appId == 0 → acquireAndRegisterNewAppId<br>否则复用旧 appId
+                Settings-->>IPH: appId
+
+                IPH->>IPH: commitReconciledScanResultLocked()
+                IPH->>Settings: insertPackageSettingLPw()<br>parsedPackage.setUid(appId)
+                Note over Settings: mPackages.put(pkg)<br>替换 / 新增 PackageSetting
+            end
+        end
+    end
+
+    rect rgb(255, 248, 240)
+        Note over PMS,Settings: 阶段 3：处理"消失"的系统包<br>（OTA 后被删除的 system app）
+        PMS->>PMS: 对照 packages.xml 中曾存在但本次未扫到的系统包
+        Note over PMS: 标记 disabled / 移除 PackageSetting<br>未来由 reconcileAppsData 销毁其数据目录
+    end
+
+    rect rgb(245, 245, 255)
+        Note over PMS,IPH: 阶段 4：扫描 /data/app 下第三方包
+        PMS->>Init: initNonSystemApps(...)
+        Init->>IPH: scanDirTracedLI(/data/app, ...)
+        Note over IPH: 复用同一套 scanPackageNewLI 流程<br>scanFlags 不带 SCAN_AS_SYSTEM<br>签名 / 版本不一致按 install 失败处理
+    end
+
+    rect rgb(252, 245, 255)
+        Note over PMS,PermMS: 阶段 5：权限 / 库 / Settings 收尾
+        PMS->>PMS: 解析 platform-permissions、updatePermissions
+        PMS->>PermMS: updateAllPermissions(volumeUuid, true)
+        PermMS-->>PMS: 重算所有包的运行时权限授予状态
+        PMS->>Settings: writeLPr() 持久化 packages.xml
+        Note over Settings: 新 appId / 新权限状态落盘
+    end
+
+    rect rgb(240, 255, 250)
+        Note over PMS,installd: 阶段 6：数据目录准备（fixAppsDataOnBoot）
+        PMS->>ADH: fixAppsDataOnBoot()
+        Note over ADH: 同步段：USER_SYSTEM 的 core apps
+        ADH->>ADH: reconcileAppsDataLI(UUID_PRIVATE_INTERNAL,<br>USER_SYSTEM, DE+CE, onlyCoreApps=true)
+
+        loop 每个 core pkg
+            ADH->>ADH: prepareAppDataAndMigrate
+            ADH->>Installer: batch.createAppData(args)
+        end
+        ADH->>Installer: executeBatchLI()
+        Installer->>installd: create_app_data(args)
+        Note over installd: 目录就位 / chown / restorecon<br>(本场景下因 previousAppId=0 触发恢复路径)
+        installd-->>Installer: ok / err
+        Installer-->>ADH: Future 完成（含失败回调）
+
+        ADH->>ADH: 把非 core 包收集为 deferPackages
+        ADH->>ADH: SystemServerInitThreadPool.submit { ... }
+        Note over ADH: 异步段：处理 deferPackages<br>同样调 prepareAppDataAndMigrate
+        ADH-->>PMS: Future<?>
+        PMS->>PMS: mPrepareAppDataFuture = future
+    end
+
+    PMS-->>SS: PMS 构造函数返回
+    deactivate PMS
+
+    rect rgb(255, 240, 240)
+        Note over SS,PMS: 阶段 7：第三方应用启动屏障
+        SS->>SS: startOtherServices(...) 继续推进系统服务
+        Note over SS: 推进到 PHASE_THIRD_PARTY_APPS_CAN_START 之前
+        SS->>PMS: waitForAppDataPrepared()
+        PMS->>PMS: ConcurrentUtils.waitForFutureNoInterrupt(<br>mPrepareAppDataFuture)
+        Note over PMS: 阻塞直到异步段（非 core 包）全部准备完
+        PMS-->>SS: 返回
+        SS->>SS: startBootPhase(PHASE_THIRD_PARTY_APPS_CAN_START)
+        Note over SS: 第三方 app 进程此刻才允许被拉起<br>保证其数据目录已就位
+    end

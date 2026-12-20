@@ -1,0 +1,73 @@
+flowchart TD
+    %% 样式定义
+    classDef kernel fill:#d5e8d4,stroke:#333,stroke-width:1px;
+    classDef sysjava fill:#ffe6cc,stroke:#333,stroke-width:1px;
+    classDef sysnative fill:#dae8fc,stroke:#333,stroke-width:1px;
+    classDef sf fill:#f8cecc,stroke:#333,stroke-width:1px;
+    classDef app fill:#e1d5e7,stroke:#333,stroke-width:1px;
+
+    subgraph KernelSpace [Kernel Space]
+        Driver[Touch Driver]:::kernel
+        DevNode([/dev/input/event*]):::kernel
+    end
+
+    subgraph SystemServerJava [System Server Java]
+        WMS[WindowManagerService]:::sysjava
+        IMS[InputManagerService]:::sysjava
+    end
+
+    subgraph SurfaceFlingerSpace [SurfaceFlinger Process]
+        SF[SurfaceFlinger]:::sf
+    end
+
+    subgraph SystemServerNative [System Server Native InputFlinger]
+        subgraph ReaderThread [InputReader Thread]
+            EventHub[EventHub]:::sysnative
+            InputReader[InputReader]:::sysnative
+            Mapper[MultiTouchInputMapper
+解析 Slot/TrackingID]:::sysnative
+        end
+
+        subgraph Pipeline [Processing Chain - Listener]
+            Blocker[UnwantedInteractionBlocker
+掌误触抑制]:::sysnative
+            Choreo[PointerChoreographer
+光标/坐标转换]:::sysnative
+            Processor[InputProcessor]:::sysnative
+            Filter[InputFilter]:::sysnative
+        end
+
+        subgraph DispatcherThread [InputDispatcher Thread]
+            Dispatcher[InputDispatcher]:::sysnative
+            InQueue[(InboundQueue)]:::sysnative
+            OutQueue[(OutboundQueue)]:::sysnative
+        end
+    end
+
+    subgraph AppSpace [App Process]
+        ClientChannel[InputChannel Client]:::app
+        ViewRoot[ViewRootImpl]:::app
+    end
+
+    %% --- 事件流 (Event Flow) ---
+    Driver --> DevNode
+    DevNode -- "read()" --> EventHub
+    EventHub -- "RawEvents" --> InputReader
+    InputReader <-->|"process() / Cooked Data"| Mapper
+    
+    InputReader -- "notifyMotion()" --> Blocker
+    Blocker -- "notifyMotion()" --> Choreo
+    Choreo -- "notifyMotion()" --> Processor
+    Processor -- "notifyMotion()" --> Filter
+    Filter -- "notifyMotion()" --> Dispatcher
+
+    Dispatcher -- "enqueue" --> InQueue
+    InQueue -- "dispatch" --> OutQueue
+    OutQueue -. "SocketPair (InputChannel)" .-> ClientChannel
+    ClientChannel -- "onInputEvent()" --> ViewRoot
+
+    %% --- 控制流 (Control Flow - Window & Config) ---
+    WMS -. "1. 同步焦点与拦截规则" .-> IMS
+    IMS == "2. JNI 下发配置 (DisplayViewport等)" ==> InputReader
+    WMS == "3. WindowHandle (SurfaceControl Transaction)" ==> SF
+    SF == "4. 跨进程更新可见窗口列表 (setInputWindows)" ==> Dispatcher

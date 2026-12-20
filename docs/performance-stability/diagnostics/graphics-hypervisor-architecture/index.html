@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>虚拟化图形内存与 QNX 黑屏排查 · 智能座舱工程知识库</title>
+<meta name="description" content="区分 Android Guest 图像缓冲区和 QNX Host 的 GPU 上下文内存，结合黑屏现场及 pmemtbl 快照排查资源耗尽。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details" open>
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/" aria-current="page">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/native-crash-process/">Android 原生崩溃处理与现场采集</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/protolog/">Android ProtoLog 结构化日志机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/pvm-panic-boot-firmware-minidump-rawdump/">SA8797 PVM panic 后的 Minidump 与 rawdump 流程</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-android-rawdump/">QNX 与 Android 的 Rawdump 采集和存储</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-openwfd-oem-secure-port-analysis/">SA8295P OpenWFD 安全视频输出拦截排查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-ram-dump-analysis/">QNX RAM Dump 实战：现场获取、离线解析与 ASINFO 崩溃分析</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/vmm-ramdump-service/">VMM Ramdump 服务与 GVM 转储归档</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details">
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/monitoring/#kb-hub-children"
+       aria-label="查看运行监控全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details">
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/performance/#kb-hub-children"
+       aria-label="查看性能分析全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details">
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-核心架构gpu-虚拟化与职责划分">1. 核心架构：GPU 虚拟化与职责划分</a>
+  <ul><li>
+  <a href="#11-架构拓扑">1.1 架构拓扑</a>
+</li>
+<li>
+  <a href="#12-核心模块职责矩阵">1.2 核心模块职责矩阵</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#2-内存与控制路径解析">2. 内存与控制路径解析</a>
+  <ul><li>
+  <a href="#21-路径-1guest-分配普通图形内存">2.1 路径 1：Guest 分配普通图形内存</a>
+</li>
+<li>
+  <a href="#22-路径-11内存导出与-gpu-访问映射">2.2 路径 1.1：内存导出与 GPU 访问映射</a>
+</li>
+<li>
+  <a href="#23-路径-2host-本地-pmem-分配">2.3 路径 2：Host 本地 PMEM 分配</a>
+</li>
+<li>
+  <a href="#24-context-创建命令提交与同步">2.4 Context 创建、命令提交与同步</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-跨域资源依赖与耗尽连锁反应">3. 跨域资源依赖与耗尽连锁反应</a>
+  <ul><li>
+  <a href="#31-context-的真实存储开销">3.1 Context 的真实存储开销</a>
+</li>
+<li>
+  <a href="#32-区分全局空闲与池级空闲">3.2 区分全局空闲与池级空闲</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-故障还原黑屏链路与错误传播机制">4. 故障还原：黑屏链路与错误传播机制</a>
+  <ul><li>
+  <a href="#41-qnx物理资源分配防线的崩溃">4.1 QNX：物理资源分配防线的崩溃</a>
+</li>
+<li>
+  <a href="#42-android从分配异常到进程自杀">4.2 Android：从分配异常到进程自杀</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-pmem-资源溯源与快照分析方法">5. PMEM 资源溯源与快照分析方法</a>
+  <ul><li>
+  <a href="#51-捕获排查快照">5.1 捕获排查快照</a>
+</li>
+<li>
+  <a href="#52-多维统计口径辨析">5.2 多维统计口径辨析</a>
+</li>
+<li>
+  <a href="#53-快照字段释义与高阶过滤">5.3 快照字段释义与高阶过滤</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+      </nav>
+
+      <h1 id="虚拟化图形内存与-qnx-黑屏排查" class="doc-title">虚拟化图形内存与 QNX 黑屏排查</h1>
+        <p class="doc-lead">区分 Android Guest 图像缓冲区和 QNX Host 的 GPU 上下文内存，结合黑屏现场及 pmemtbl 快照排查资源耗尽。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">诊断方法</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-09-21</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>在 QNX Host 与 Android Guest 共用 GPU 的座舱系统架构中，Android 侧出现的界面黑屏，其根因未必源于 Android 自身的内存枯竭。尽管像素 Buffer 的物理存储可能完全分配在 Guest 侧，但只要触发创建新的 GPU 渲染上下文 (Context)，就必然依赖 Host 侧的底层资源。一旦 Host 侧某个关键的专用内存池耗尽，这种资源匮乏就会沿着跨虚拟机的调用链向上传递，最终导致 Android 渲染进程异常退出。</p>
+<p>本文旨在系统性地剖析 Graphics Hypervisor Architecture 的内存与控制链路，通过还原一次真实的桌面黑屏故障，并结合 <code>pmemtbl_control.txt</code> 快照，建立一套标准化的资源溯源与占用分析方法。</p>
+<blockquote class="callout callout-note">
+<p>说明
+<strong>适用范围声明</strong>：本文解析基于 Qualcomm GPU 虚拟化架构及特定软件版本的实现。常规、非受保护且无特殊 Heap 属性的 Android Buffer 遵循 Guest 默认分配路径；涉及安全内存 (Secure Memory)、特殊 Heap、以及 Camera/Video 的外部 Buffer，必须独立查证。</p>
+</blockquote>
+<h2 id="1-核心架构gpu-虚拟化与职责划分">1. 核心架构：GPU 虚拟化与职责划分</h2>
+<p>该虚拟化架构的核心思想是：将 Android 侧 (Guest) 的 GPU 前端请求，通过 HAB (Hypervisor Access Bus) 安全可靠地透传给 QNX 侧 (Host) 的 GPU 后端执行。理解这套架构的切入点，在于明确以下三大职责的归属：</p>
+<ol>
+<li><strong>物理存储分配</strong>：由谁提供真实的物理页面？可能是 Guest 的页分配器，也可能是 QNX 侧的 PMEM 分配器。</li>
+<li><strong>GPU 映射与访问控制</strong>：由谁建立 GPU 对这些物理页的访问权限？QNX GPU 后端及相关的 SMMU 驱动负责地址的映射管理。</li>
+<li><strong>命令提交与执行同步</strong>：由谁负责发起和等待完成？Guest 前端与 Host 后端协作，最终将指令投递至底层的同一块物理 GPU。</li>
+</ol>
+<blockquote class="callout callout-decision">
+<p>关键约束
+“Host 后端能看到一个 Buffer”仅仅意味着 Host 参与了该 Buffer 的映射或管理，<strong>不能直接等同于该 Buffer 的物理存储是由 Host 侧内存池分配的</strong>。</p>
+</blockquote>
+<h3 id="11-架构拓扑">1.1 架构拓扑</h3>
+<p><img src="/ethenslab/assets/legacy/graphics-hypervisor-architecture.png" alt="GPU 虚拟化内存通路。路径 1 为 Guest 分配，路径 1.1 为跨虚拟机导出与映射，路径 2 为 Host 分配。" /></p>
+<p>GPU 虚拟化内存通路。路径 1 为 Guest 分配，路径 1.1 为跨虚拟机导出与映射，路径 2 为 Host 分配。</p>
+<p>图中展示了 GPU 虚拟化环境下的逻辑交互关系，并非完整的显示合成流。需注意，图中的 KGSL 模块并非直接运行在 QNX 微内核空间，现场实际存在独立的 <code>kgsl</code> 用户态服务进程。</p>
+<h3 id="12-核心模块职责矩阵">1.2 核心模块职责矩阵</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>模块组件</th>
+<th>架构职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>LA GVM</strong></td>
+<td>Linux/Android Guest 系统，承载 Launcher、SystemUI、App 及其图形渲染前端。</td>
+</tr>
+<tr>
+<td><strong>QNX PVM</strong></td>
+<td>Host 侧特权执行环境，不仅运行本地图形客户端，还承载着共享 GPU 的后端核心服务。</td>
+</tr>
+<tr>
+<td><strong>OpenGL ES / EGL</strong></td>
+<td>GL 负责渲染状态与绘图命令的管理；EGL 负责 Context 与 Surface 的平台原生连接。</td>
+</tr>
+<tr>
+<td><strong>GSL Client / HGSL</strong></td>
+<td>Guest 侧图形系统层及虚拟化前端，负责封装 GPU 操作、内存导出协议和 Context 请求。</td>
+</tr>
+<tr>
+<td><strong>KHAB / HAB / UHAB</strong></td>
+<td>跨虚拟机通信与内存共享的基础设施，负责高速传输请求、句柄及附带数据。</td>
+</tr>
+<tr>
+<td><strong>GSL HAB Server</strong></td>
+<td>运行于 Host 上接收 Guest 图形 RPC 的服务端代理，负责将请求路由给后端。</td>
+</tr>
+<tr>
+<td><strong>GSL / KGSL (RGS)</strong></td>
+<td>GPU 后端资源核心管理者，掌控上下文、内存描述符、SMMU 映射、命令提交与时序同步。</td>
+</tr>
+<tr>
+<td><strong>Kernel / SMMU</strong></td>
+<td>负责建立和约束设备侧 (GPU) 的地址访问视图。</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote class="callout callout-warning">
+<p>警告
+Guest sysram、QNX <code>/sysram</code> 与 QNX <code>/mm_dma</code> 是截然不同的内存归属对象。虽然它们在硬件层面都位于同一块物理 DDR 内，但在架构排查时，绝不能混淆统计口径。</p>
+</blockquote>
+<h2 id="2-内存与控制路径解析">2. 内存与控制路径解析</h2>
+<h3 id="21-路径-1guest-分配普通图形内存">2.1 路径 1：Guest 分配普通图形内存</h3>
+<p>对于常规的 Android <code>GraphicBuffer</code>，Gralloc 通常将其标记为 <code>qcom,system</code>（Legacy 分支映射至 <code>ION_SYSTEM_HEAP_ID</code>）。这种 System Heap 优先消耗 Guest 系统本身的页池，当资源不足时才会向下调用 Android 内核的 <code>alloc_pages()</code>。</p>
+<pre><code class="language-text">Android GraphicBuffer / Gralloc
+    → 选用 qcom,system / ION_SYSTEM_HEAP_ID
+    → 消耗 Guest System Heap 页池 / 调用 alloc_pages()
+    → 返回 DMA-BUF / fd
+</code></pre>
+<p>HGSL 自行分配普通图形内存时，同样遵循 Guest 分配路径：</p>
+<pre><code class="language-text">hgsl_ioctl_mem_alloc()
+    → hgsl_sharedmem_alloc()
+    → hgsl_alloc_pages() / alloc_pages()
+    → hgsl_hyp_mem_map_smmu()
+</code></pre>
+<p>在此路径下，物理页面完全从属于 <strong>LA Guest OS memory</strong>。</p>
+<h3 id="22-路径-11内存导出与-gpu-访问映射">2.2 路径 1.1：内存导出与 GPU 访问映射</h3>
+<p>Guest 虽然分配了物理内存，但这块内存要被底层物理 GPU 访问，必须通过 Host 后端在 SMMU 中建立映射。该路径的核心是将已有 Buffer 的描述信息（fd, size, offset）通过 HAB 总线导出。</p>
+<pre><code class="language-text">Guest 已持有 DMA-BUF / fd
+    → HGSL 封装导出请求
+    → habmm_export() 发起跨域共享
+    → KHAB → Hypervisor → Host HAB / GSL HAB Server 接收请求
+    → RPC_MEMORY_MAP_EXT_FD_PURE
+    → Host 后端指令 SMMU 建立 GPU 虚拟地址映射
+</code></pre>
+<p>这里传递的仅仅是<strong>共享与映射关系</strong>，Host 端绝不会为此再申请一份同等大小的像素存储。这就解释了排查中的两个核心现象：</p>
+<ol>
+<li>Android 的 Buffer 记录会出现在 Host 后端的客户端明细中，但这绝对不代表它是由 QNX <code>/mm_dma</code> 分配的。</li>
+<li>同一份物理内存可能被 SurfaceFlinger、Launcher 甚至硬件合成器同时引用。若简单相加各个客户端的视角大小，必然导致统计严重失真。</li>
+</ol>
+<h3 id="23-路径-2host-本地-pmem-分配">2.3 路径 2：Host 本地 PMEM 分配</h3>
+<p>对于 QNX 本地的图形客户端，以及 GPU 后端（KGSL）在管理工作时自身必需的资源，分配请求将走向 Host 侧路径：</p>
+<pre><code class="language-text">QNX 侧本地客户端 / GPU 后端内部需求
+    → GSL / KGSL
+    → PMEM Allocator 模块
+    → 依据 PMEM ID、Flags、VMID 与平台配置解析策略
+    → 从 Typed Memory / 普通物理页 / Carveout 提取内存
+</code></pre>
+<blockquote class="callout callout-note">
+<p>提示
+<strong>概念澄清</strong>：PMEM 是一种分配与管理机制，而 <code>/mm_dma</code> 仅仅是该平台上存在的一个具体内存池。不能将所有的 PMEM 请求或所有的后端记录一概而论。在实际故障分析中，必须查阅日志明确当前失败申请的目标对象。</p>
+</blockquote>
+<h3 id="24-context-创建命令提交与同步">2.4 Context 创建、命令提交与同步</h3>
+<p>除了像素数据 Buffer 外，GPU 还需要维持一份上下文状态 (Context)、命令队列及同步对象。当 Android 层发起 EGL Context 创建时，驱动会向 Host 侧发起跨域请求：</p>
+<pre><code class="language-text">eglCreateContext()
+    → Guest 侧 EGL / GSL 驱动打包请求
+    → HGSL_IOCTL_CTXT_CREATE
+    → hgsl_hyp_ctxt_create_v1() (或 legacy 路径)
+    → RPC_CONTEXT_CREATE
+    → Host 侧执行 rgs_context_create_common()
+    → 后端从本地池分配 Context 所需资源
+</code></pre>
+<p>Context 建立完毕后，Guest 的渲染命令及其资源引用进入提交流水线，由 Host GPU 后端统筹调度执行。</p>
+<h2 id="3-跨域资源依赖与耗尽连锁反应">3. 跨域资源依赖与耗尽连锁反应</h2>
+<p>基于上述架构，我们就能理解：一次成功的跨域渲染操作，往往强依赖于多个完全独立的资源域。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>资源类别</th>
+<th>架构归属</th>
+<th>是否属于像素存储范畴</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>常规 GraphicBuffer / HGSL 内存</td>
+<td>LA Guest 分配器</td>
+<td>是（承载实际画面像素）</td>
+</tr>
+<tr>
+<td>跨域导出、导入及 GPU 地址映射</td>
+<td>Guest 与 Host 协同维护</td>
+<td>否（仅代表访问权限与映射表）</td>
+</tr>
+<tr>
+<td>GPU 后端 Context Records</td>
+<td>QNX 侧 <code>/mm_dma</code> 内存池</td>
+<td>否（属于后端管理上下文资源）</td>
+</tr>
+<tr>
+<td>Context 队列、时间戳缓冲管理</td>
+<td>按具体 FE/BE 分支策略分配</td>
+<td>否（需要独立核算）</td>
+</tr>
+</tbody>
+</table></div>
+<p>因此，<strong>哪怕 Guest 端拥有充沛的空闲内存页面，哪怕旧有的纹理完全可以正常访问，只要新建 Context 时宿主侧 (Host) 的专属管理池资源耗尽，该次渲染启动依然会遭遇滑铁卢</strong>。</p>
+<h3 id="31-context-的真实存储开销">3.1 Context 的真实存储开销</h3>
+<p>在一次典型的分配失败现场中，日志清晰地指明了 QNX 后端的 Context Records 路径正试图请求 <strong><code>0x30000 (192 KiB)</code></strong> 的空间。</p>
+<p>提取本地 <code>GSLKernel.so</code> 的机器码进行逆向印证：</p>
+<pre><code class="language-asm">0x1883c: mov  x0, #196608    // 预装入此次分配的大小参数 (192 KiB)
+0x18844: bl   0x339c8        // 跳转进入 PMEM 分配器封装
+0x1884c: cbnz w0, 0x188f0    // 捕获非零返回码，跳转错误分支
+</code></pre>
+<p>而 Android HGSL 的源码侧还揭示了其他潜在开销（如 Shadow Timestamp 缓冲、Context Doorbell Queue 等）。这警示我们，Context 的开销并不是一个静态常量，不同驱动版本和队列模型下的资源消耗存在波动，且各部分的内存池归属也不尽相同。</p>
+<h3 id="32-区分全局空闲与池级空闲">3.2 区分全局空闲与池级空闲</h3>
+<p>排查内存耗尽时，必须区分整机 RAM 剩余量与专属内存池的剩余量。即使系统级统计显示尚有 1.5 GiB 的空闲，但特定的 <code>/mm_dma</code> 内存池在连续或非连续块上的可分配余量极有可能已经归零。
+因此，<code>mmap64(sz=0x30000, non-contig)</code> 宣告失败并抛出池容量枯竭是完全合理的底层行为，不能用“系统还有很多内存”来轻易否定。</p>
+<h2 id="4-故障还原黑屏链路与错误传播机制">4. 故障还原：黑屏链路与错误传播机制</h2>
+<p>在一场真实的桌面黑屏故障中，一条完整的因果错误链被清晰地记录了下来：</p>
+<pre><code class="language-text">QNX /mm_dma 内存池无可用额度
+    ↓
+GPU 后端试图申请 192 KiB Context Records 遭拒
+    ↓
+RPC_CONTEXT_CREATE 跨域应答失败
+    ↓
+Android EGL 返回 EGL_BAD_ALLOC 错误
+    ↓
+Android HWUI 触发致命异常 (Fatal / Abort)
+    ↓
+com.tuanjie.voyahrenderservice 渲染进程非正常退出
+    ↓
+Launcher 监听到渲染服务断连、SurfaceTexture 被强制销毁
+    ↓
+桌面 UI 组件丢失画面载体，陷入黑屏
+</code></pre>
+<h3 id="41-qnx物理资源分配防线的崩溃">4.1 QNX：物理资源分配防线的崩溃</h3>
+<p>提取关键的 QNX 侧现场日志：</p>
+<pre><code class="language-text">15:15:27.063 PMEM: mmap64(sz=0x30000,non-contig)
+             id=PMEM_GRAPHICS_FRAMEBUFFER_ID
+             fd=13(&quot;/mm_dma&quot;), err=Not enough memory
+15:15:27.063 Free memory: 1599740 KB
+15:15:27.063 info(/mm_dma): contig len=0 KB
+15:15:27.063 info(/mm_dma): non-contig len=0 KB
+15:15:27.063 rgs_context_create_common[785]:
+             alloc_user_ctxt_records() FAILED, status=-4
+15:15:27.066 [ahrenderservice|7069846|2]:
+             RPC Fn 21 ('rpc_context_create') failed ret -1
+</code></pre>
+<p>日志证明：池名匹配 (<code>/mm_dma</code>)、分配尺寸匹配 (<code>0x30000</code>)、连续与非连续碎片耗尽。此处的 <code>7069846</code> 是后端侧虚拟化客户端 ID，绝非 Android 侧真实的 PID。</p>
+<h3 id="42-android从分配异常到进程自杀">4.2 Android：从分配异常到进程自杀</h3>
+<p>接收到跨域的失败应答后，Android 侧随即发生雪崩：</p>
+<pre><code class="language-text">15:15:27.072 3383 31702 Adreno-GSL_RPC:
+             HGSL_IOCTL_CTXT_CREATE failed
+15:15:27.073 3383 31702 OpenGLRenderer:
+             Failed to create context, error = EGL_BAD_ALLOC
+15:15:27.424 3383 31702 libc:
+             Fatal signal 6 (SIGABRT), tid 31702 (RenderThread)
+</code></pre>
+<p>审查 HWUI 中的 <code>EglManager::createContext()</code> 机制，其对 EGL 失败配置了刚性的拦截策略：</p>
+<pre><code class="language-cpp">LOG_ALWAYS_FATAL_IF(
+        mEglContext == EGL_NO_CONTEXT,
+        &quot;Failed to create context, error = %s&quot;,
+        eglErrorString());
+</code></pre>
+<p>这表明，并非“EGL 报错本身会杀进程”，而是高层框架 HWUI 判定 Context 缺失属于无法挽回的重症，主动通过 abort 终止了整个渲染进程。</p>
+<h2 id="5-pmem-资源溯源与快照分析方法">5. PMEM 资源溯源与快照分析方法</h2>
+<p>确认了 <code>/mm_dma</code> 发生 OOM，下一步则是精准定位资源的“持仓大户”。对于 GPU 资源，QNX 标准的系统内存分析工具只能将账目粗略算在 <code>kgsl</code> 进程名下，此时必须依赖驱动级的内部调试表盘 <code>pmemtbl</code>。</p>
+<h3 id="51-捕获排查快照">5.1 捕获排查快照</h3>
+<p>在拥有较高系统权限的 QNX 控制台中触发快照转储：</p>
+<pre><code class="language-bash">echo pmemtbl &gt; /dev/kgsl-control
+</code></pre>
+<p>快照文件将安全落地至 QNX 文件系统：<code>/var/log/pmemtbl_control.txt</code>。</p>
+<p>为了构建绝对严谨的时间横断面证据链，建议执行以下标准作业组合指令：</p>
+<pre><code class="language-bash"># 1. 抓取 QNX 侧各内存池的物理映射范围与当前水位
+pidin syspage=asinfo
+showmem -t mm_dma
+
+# 2. 强制触发 GPU 后端客户端明细落盘
+echo pmemtbl &gt; /dev/kgsl-control
+</code></pre>
+<h3 id="52-多维统计口径辨析">5.2 多维统计口径辨析</h3>
+<p>快照文件的顶部记录了总览信息：</p>
+<pre><code class="language-text">pmem table dump: total entries=21914,
+ total size alloc'd=997956712(0x3b7b9c68), time=172026640.00ms
+RGS release: 0x74725000, GMU FW release: 0x30020006
+</code></pre>
+<p>随后输出按客户端聚合的宏观账单：</p>
+<pre><code class="language-text">index process name       host pid   total size(bytes) peak size(bytes)
+34    ClusterLVGL        979677219   943304784         943304784
+21    ahrenderservice     11387026   621998160         623046736
+</code></pre>
+<p>在阅读此报告时，必须牢记三者不可混用：</p>
+<ul>
+<li><strong><code>showmem</code> 池级统计</strong>：提供指定 <code>/mm_dma</code> 的确切物理容量使用率。</li>
+<li><strong>全局头部 <code>total size alloc'd</code></strong>：表征底层驱动在该统计口径下的账面划拨总量。</li>
+<li><strong>客户端明细相加总和</strong>：该数值通常会大大多于全局 Alloc 量，这是因为其包含了大量从 Guest 映射过来的、甚至在多客户端间被重复引用的共享 Buffer。<strong>决不能将某客户端持有的总量直接等价于其对 <code>/mm_dma</code> 的独占消耗</strong>。</li>
+</ul>
+<h3 id="53-快照字段释义与高阶过滤">5.3 快照字段释义与高阶过滤</h3>
+<p>在快照的最底层明细中，包含了单笔资源的具体信息：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>关键字段</th>
+<th>排查价值与应用禁忌</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tbl[index]</code></td>
+<td>直接关联至前文的客户端宏观账单，比短缺的进程名更精确可靠。</td>
+</tr>
+<tr>
+<td><code>size</code></td>
+<td>当前记录在案的字节数，请注意一笔记录不绝对对应上层的一个完整的纹理对象。</td>
+</tr>
+<tr>
+<td><code>va</code> / <code>uva</code></td>
+<td>位于不同域的虚拟地址游标，不具备推导物理池归属的证据效力。</td>
+</tr>
+<tr>
+<td><code>pa</code></td>
+<td><strong>物理地址字段</strong>。当 PA 为 0 时并非意味着没有物理内存，而是该层级暂未记录。<strong>但通过非零 PA 的筛选，配合 <code>asinfo</code> 地址区间过滤，是逼近物理归属真相的最强手段。</strong></td>
+</tr>
+<tr>
+<td><code>da</code></td>
+<td>设备地址视图，专供 GPU 侧定位，不应与 CPU 物理地址混淆。</td>
+</tr>
+<tr>
+<td><code>pid</code></td>
+<td>GPU 后端内部的逻辑追踪号。</td>
+</tr>
+<tr>
+<td><code>usage</code> / <code>info</code></td>
+<td>提供资源分类的黄金线索，如 <code>TEXTUR</code> (纹理)、<code>COMMAND</code> (指令环)、<code>ARRAY</code> 等。</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>排查总结</strong>：要证实某进程掏空了特定的 <code>/mm_dma</code>，单凭一份表格是不够的。必须将调用栈、运行时的 <code>asinfo</code> 物理段范围、池级水位监控以及非零 PA 的精确过滤数据形成证据闭环。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

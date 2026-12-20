@@ -1,0 +1,25 @@
+flowchart LR
+    APP["VoiceService / SDK"] --> API["libasr_inference.so\nAPI + FeaturePipeline + Manager"]
+    API --> PCM["PCM16 音频帧"]
+    PCM --> FEAT["Fbank / Mel 特征"]
+    FEAT --> MGR["Manager\nchunk + context + cache"]
+
+    MGR --> QMODEL["QnnAsrModel"]
+    MGR --> OMODEL["OnnxAsrModel"]
+
+    QMODEL -. "dlopen / function pointers" .-> QSYS["libQnnSystem.so"]
+    QMODEL -. "dlopen HTP backend" .-> QHTP["libQnnHtp.so"]
+    QHTP --> STUB["libQnnHtpV81Stub.so"]
+    STUB --> RPC["libcdsprpc.so"]
+    RPC --> DEV["/dev/fastrpc-nsp1000…nsp1003"]
+    DEV --> HTP["HTP / NSP"]
+
+    OMODEL --> ORT["libonnxruntime.so"]
+    ORT --> CPU["CPU 或其他 ORT EP"]
+
+    QMODEL --> OUT["encoder output / CTC probs"]
+    OMODEL --> OUT
+    OUT --> API
+    API --> RESULT["queue_pop / score / 上层解码"]
+
+    CT["libcodetransfor.so\n模型转换/解密等辅助能力"] -. "按产品集成" .-> API

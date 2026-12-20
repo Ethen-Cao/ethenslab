@@ -1,0 +1,22 @@
+sequenceDiagram
+    participant D as Dispatcher
+    participant HC as HostConnector
+    participant PQ as PendingQueue
+    participant H as Linux Host
+    Note over HC: Host 连接断开, 进入重连循环
+
+    D->>HC: forwardCommand(cmd1, seqId=101)
+    HC->>PQ: enqueue(cmd1)
+    D->>HC: forwardCommand(cmd2, seqId=102)
+    HC->>PQ: enqueue(cmd2)
+
+    Note over PQ: cmd1 排队超过 10s
+    PQ->>PQ: 超时丢弃 cmd1
+
+    Note over D: cmd1 在 Dispatcher 侧 15s 超时
+    D->>HC: cancelPending(seqId=101)
+    D->>D: 回送 TIMEOUT 给 App
+
+    Note over HC: Host 重连成功
+    HC->>HC: drain PendingQueue (仅剩 cmd2)
+    HC->>H: 发送 cmd2 到 Host

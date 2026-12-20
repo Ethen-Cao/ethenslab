@@ -1,0 +1,47 @@
+@startuml
+!theme plain
+
+package "OEM 雲服務" {
+    [主題商店後端] as Server
+    [使用者帳戶與同步服務] as AccountServer
+}
+
+package "設備端" {
+    package "應用層 (User)" {
+        [主題商店 App (特權應用)] as StoreApp
+    }
+
+    package "框架層 (Framework)" {
+        [ThemeManagerService (TMS, OEM自研)] as TMS
+        [OverlayManagerService (OMS)] as OMS
+        [PackageManagerService (PMS)] as PMS
+        [AssetManager] as AssetMgr
+    }
+
+    package "底層 (Native)" {
+        database "已安裝 RRO APKs" as RRO_APKs
+    }
+
+    package "資料儲存" {
+        database "主題資料庫 (SQLite)" as ThemeDB
+    }
+}
+
+Server <-down-> StoreApp : (1) 下載主題包
+AccountServer <.down.> StoreApp : (10) 跨裝置同步
+
+StoreApp <.down.> TMS : (2) [AIDL] 業務請求，權限校驗
+
+StoreApp --> TMS : (2a) 安裝/卸載主題包請求
+TMS --> PMS : (2b) 請求安裝/卸載主題 APK
+PMS --> TMS : (2c) 返回安裝/卸載結果
+TMS --> ThemeDB : (2d) 更新主題元資料
+TMS --> OMS : (2e) 啟用/停用對應的 RRO
+
+TMS .down.> PMS : (3) 監聽 APK 狀態
+TMS .down.> OMS : (4) 核心啟用/停用 RROs
+TMS .down.> ThemeDB : (5) 讀寫主題元資料
+
+OMS .down.> AssetMgr : (6) 透過資源管理訪問 RRO 資源
+AssetMgr .down.> RRO_APKs : (7) 讀取已安裝的 RRO APK 檔案
+@enduml

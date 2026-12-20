@@ -1,0 +1,56 @@
+flowchart TD
+    classDef java fill:#e8f4fd,stroke:#3b82f6,stroke-width:1px,color:#1e3a8a;
+    classDef dms fill:#fef3c7,stroke:#d97706,stroke-width:1px,color:#78350f;
+    classDef native fill:#e0f2fe,stroke:#0284c7,stroke-width:1px,color:#0c4a6e;
+    classDef hal fill:#ede9fe,stroke:#7c3aed,stroke-width:1px,color:#4c1d95;
+    classDef kernel fill:#dcfce7,stroke:#16a34a,stroke-width:1px,color:#14532d;
+
+    subgraph AppWMS ["应用与窗口管理层 (Java)"]
+        direction TB
+        App["Application / ViewRootImpl"]:::java -->|"请求挂载窗口"| WMS["WindowManagerService (WMS)"]:::java
+        WMS --> RWC["RootWindowContainer → DisplayContent<br/>(每个逻辑屏独立的窗口树)"]:::java
+        WMS --> SetLS["SurfaceControl.setLayerStack(windowLayerStack)"]:::java
+    end
+
+    subgraph DMSLayer ["显示策略中枢：DisplayManagerService (Java)"]
+        direction TB
+        DMS["DisplayManagerService"]:::dms
+        DMS --> LDM["LogicalDisplayMapper<br/>DisplayGroup 0 (Driver): LogicalDisplay 0 (中控) / 2 (仪表)<br/>DisplayGroup 1 (Passenger): LogicalDisplay 1 (副驾)"]:::dms
+        DMS --> Repo["DisplayDeviceRepository & DisplayAdapters<br/>LocalDisplayAdapter / VirtualDisplayAdapter / WifiDisplayAdapter"]:::dms
+        DMS --> DMD["DisplayModeDirector<br/>(60/120Hz 刷新率与分辨率投票仲裁)"]:::dms
+        DMS --> DPC["DisplayPowerController<br/>(DisplayPowerState / PhotonicModulator / ColorFade)"]:::dms
+    end
+
+    subgraph SFLayer ["合成核心：SurfaceFlinger & CompositionEngine (Native)"]
+        direction TB
+        SF["SurfaceFlinger<br/>mDisplays: map&lt;IBinder, sp&lt;DisplayDevice&gt;&gt;"]:::native
+        DD["DisplayDevice (Native 端点)<br/>持有 displayToken / DisplayId / PowerMode / ActiveMode<br/>聚合 shared_ptr&lt;compositionengine::Display&gt;"]:::native
+        Out["compositionengine::Output (合成输出基类)<br/>Output::State.layerStack / Viewport &amp; Projection 矩阵 / RenderSurface"]:::native
+        Layer["Layer (窗口缓冲图层)"]:::native
+        OL["OutputLayer<br/>(Layer 在目标 Output 上的投影实例)"]:::native
+
+        SF --> DD
+        DD -->|"is-a (Display 继承 Output)"| Out
+        Out -->|"Layer.layerStack == Output.layerStack"| OL
+        Layer --> OL
+    end
+
+    subgraph HALLayer ["硬件合成器与高通 SDM HAL 层"]
+        direction TB
+        HWC["HWComposer (SF 侧管理类)"]:::hal -->|"AIDL / HIDL IComposerClient"| Aidl["AidlComposer (BnComposer)"]:::hal
+        Aidl --> CM["ConcurrencyMgr (SDM 单例中枢)"]:::hal
+        CM --> Builder["SDMDisplayBuilder → DisplayBuiltIn → DPUMultiCore (Mux)"]:::hal
+        CM --> Core["CoreImpl → HWInfoInterface (/dev/dri/card0)"]:::hal
+        Builder --> HWDRM["HWPeripheralDRM → HWDeviceDRM::Init()"]:::hal
+    end
+
+    subgraph KernelLayer ["内核驱动与显示硬件"]
+        direction TB
+        DRM["Linux DRM/KMS 驱动 (msm_drm / DPU Driver)<br/>DPU 硬件扫描引擎 → 物理面板 (DSI-0 仪表 / DP-0 中控 / DP-1 副驾)"]:::kernel
+    end
+
+    SetLS --> Layer
+    DMSLayer -->|"SurfaceControl.Transaction<br/>setDisplayLayerStack / setDisplayProjection / setDisplayPowerMode"| SFLayer
+    OL -->|"提交合成计划与显示模式"| HWC
+    HWDRM -->|"DRM/KMS IOCTL"| DRM
+    Core -->|"探测 DRM Caps"| DRM

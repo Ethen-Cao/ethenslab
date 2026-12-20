@@ -1,0 +1,26 @@
+sequenceDiagram
+  autonumber
+  participant SD as "systemd"
+  participant Unit as "sleep-notify@video-driver"
+  participant Notify as "pm-notify"
+  participant Video as "videoCore / pm_monitor"
+  participant VIDC as "VIDC session / clocks"
+  participant Rollback as "failure-resume"
+
+  SD->>Unit: 启动休眠 notifier
+  Unit->>Notify: pm-notify video-driver pm-enter
+  Notify->>Video: pm_event(pm-enter, S2R)
+  Video->>VIDC: vidc_lpm_suspend()
+  alt 存在 active session
+    VIDC-->>Video: return -1
+  else 时钟 vote 未降到 disable level
+    VIDC-->>Video: return -1
+  end
+  Video-->>Notify: failed / NACK
+  Notify-->>Unit: main return -1，进程状态 255
+  Unit-->>SD: unit failed
+  SD->>Rollback: OnFailure
+  Rollback->>SD: stop sleep-bounds.target
+  SD->>Unit: 停止已启动的 notifier
+  Unit->>Notify: ExecStopPost: pm-exit
+  Note over SD: 本轮不进入 PVM kernel suspend

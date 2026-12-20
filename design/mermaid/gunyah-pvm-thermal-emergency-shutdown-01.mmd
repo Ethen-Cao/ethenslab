@@ -1,0 +1,51 @@
+sequenceDiagram
+    autonumber
+    participant S as TSENS
+    participant TZ as thermal zone
+    participant TE as thermal-engine
+    participant GOV as thermal governor / cooling device
+    participant TC as thermal core
+    participant HP as hw_protection_shutdown
+    participant OW as orderly poweroff work
+    participant DW as 10s delayed work
+    participant US as /sbin/poweroff / systemd
+    participant KP as kernel_power_off
+    participant HW as platform power-off handler
+
+    S-->>TZ: 更新 hotspot 温度 T
+    TE->>TZ: 周期读取对应 thermal sensor
+    TZ-->>TE: 返回当前温度 T
+
+    alt 105℃ ≤ T < 114℃
+        TZ->>GOV: passive trip，执行已绑定的热缓解
+        TE->>TE: WARN_LEVEL5
+        TE-->>TE: safecom + report
+    else 114℃ ≤ T < 115℃（指定 CPU zone）
+        TZ->>GOV: trip-point1
+        GOV->>GOV: CPU idle cooling state = 100
+    else T ≥ 115℃
+        TZ->>TC: THERMAL_TRIP_CRITICAL
+        TC->>HP: hw_protection_shutdown("Temperature too high", 10000)
+        HP->>HP: 原子门控，只允许首次请求继续
+        HP->>DW: 调度 10 秒强制关机兜底
+        HP->>OW: orderly_poweroff(true)
+
+        par 用户态关机路径
+            OW->>US: call_usermodehelper(/sbin/poweroff)
+            alt 命令启动成功
+                US->>US: poweroff.target 与服务收尾
+                US->>KP: reboot(RB_POWER_OFF)
+                KP->>HW: machine_power_off()
+            else 命令启动失败
+                OW->>KP: emergency_sync() + kernel_power_off()
+                KP->>HW: machine_power_off()
+            end
+        and 超时兜底路径
+            DW-->>KP: 10 秒后仍未掉电则 kernel_power_off()
+            KP->>HW: machine_power_off()
+        end
+
+        opt platform power-off 异常返回
+            KP->>KP: emergency_restart()
+        end
+    end

@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android Visualizer：从播放 PCM 到波形和频谱 · 智能座舱工程知识库</title>
+<meta name="description" content="追踪播放样本如何转换为波形和频谱，说明应用使用 Visualizer 实现音乐律动时能采集到哪些数据。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/android-audio-visualizer/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details" open>
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+  <details class="nav-details">
+    <summary aria-label="AAOS 车载音频机制与集成导读子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/caraudio-01-architecture/">AAOS 车载音频 01 · 总体架构与音频职责边界</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/caraudio-02-startup-and-configuration/">AAOS 车载音频 02 · 启动流程与配置生效机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/caraudio-03-application-contracts/">AAOS 车载音频 03 · 应用播放契约与焦点状态管理</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/aaos/#kb-hub-children"
+       aria-label="查看AAOS 车载音频机制与集成导读全部 24 项">查看全部 24 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-audio-visualizer/" aria-current="page">Android Visualizer：从播放 PCM 到波形和频谱</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/audioflinger-playback-capture/">Android 13 播放音频捕获机制与应用接入</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#播放-pcm-在哪里变成波形">播放 PCM 在哪里变成波形？</a>
+</li>
+<li>
+  <a href="#一次采集的时序">一次采集的时序</a>
+</li>
+<li>
+  <a href="#应用怎样读取数据">应用怎样读取数据？</a>
+</li>
+<li>
+  <a href="#用于音乐律动时能观察到多少音频">用于音乐律动时，能观察到多少音频？</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/audio/">音频系统</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/audio/android-audio-visualizer/">Android Visualizer：从播放 PCM 到波形和频谱</a>
+      </nav>
+
+      <h1 id="android-visualizer从播放-pcm-到波形和频谱" class="doc-title">Android Visualizer：从播放 PCM 到波形和频谱</h1>
+        <p class="doc-lead">追踪播放样本如何转换为波形和频谱，说明应用使用 Visualizer 实现音乐律动时能采集到哪些数据。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-11-28</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p><code>android.media.audiofx.Visualizer</code> 让应用从正在播放的音频中取一小段数据，用来画波形或频谱。以播放器的音乐律动为例，Android 提供波形采集和快速傅里叶变换（FFT），应用决定哪一刻算一次鼓点，以及如何用它驱动动画。下面沿 AOSP <code>android17-release</code> 的 AIDL 软件效果实现追踪一次采集。<a href="https://developer.android.com/reference/android/media/audiofx/Visualizer">Android API 文档</a></p>
+<h2 id="播放-pcm-在哪里变成波形">播放 PCM 在哪里变成波形？</h2>
+<p>转换发生在效果 HAL 的 <strong><code>VisualizerContext::process()</code></strong>。AudioFlinger 处理播放音频时，通过快速消息队列（FMQ）把一块浮点 PCM 交给效果。以立体声为例，<code>process()</code> 读取同一时刻的左右声道样本，求和、缩放，再量化成一个无符号 8 位样本，写入效果自己的环形缓冲区。原来的浮点 PCM 同时被复制到输出，继续参与播放。<a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/libeffects/visualizer/aidl/VisualizerContext.cpp#253">波形转换与播放输出源码</a></p>
+<pre><code class="language-cpp">float smp = 0.f;
+for (uint32_t i = 0; i &lt; mChannelCount; ++i) {
+    smp += in[inIdx++];
+}
+mCaptureBuf[captIdx] = clamp8_from_float(smp * fscale);
+</code></pre>
+<p>图中<strong>绿色</strong>跟踪播放链上的浮点 PCM，<strong>紫色</strong>跟踪从这次写入开始的 8 位单声道 waveform。waveform 本身也是 PCM，只是声道数、精度和用途发生了变化。默认的 <code>SCALING_MODE_NORMALIZED</code> 按当前音频块的峰值缩放，较轻的声音也能画出明显起伏。<code>SCALING_MODE_AS_PLAYED</code> 则按声道数取平均，保留输入电平的相对变化。做音量阈值判断时，这个差别会直接影响结果。<a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/libeffects/visualizer/aidl/VisualizerContext.cpp#253">缩放模式实现</a></p>
+<p><img src="/ethenslab/assets/images/aosp-visualizer-architecture.png" alt="AOSP Visualizer 架构图。绿色播放 PCM 经效果 HAL 继续播放，紫色 8 位波形从环形缓冲区经 Binder 返回应用。" /></p>
+<h2 id="一次采集的时序">一次采集的时序</h2>
+<ol>
+<li><strong>建立会话。</strong> 应用用播放器的 <code>audioSessionId</code> 创建 <code>Visualizer</code>，设置窗口大小和所需数据类型，再启用效果。此后每处理一个播放块，效果都会更新环形缓冲区。</li>
+<li><strong>请求波形。</strong> 应用可主动调用 <code>getWaveForm()</code>，也可注册监听器，让应用进程里的原生 <code>CaptureThread</code> 定时发起采集。两种方式最终都由原生客户端通过 Binder 向 AudioFlinger 发送 <code>VISUALIZER_CMD_CAPTURE</code>。</li>
+<li><strong>返回一个窗口。</strong> AudioFlinger 的 AIDL 适配层将命令转换为效果 HAL 的 <code>getParameter(captureSampleBuffer)</code>。HAL 的 <code>capture()</code> 从已有波形中复制一个窗口，经 Binder 应答返回。图上的 <code>process()</code>、<code>capture()</code> 表示函数调用，FMQ 箭头标出播放数据，Binder 的请求与应答分别标出命令和返回的数据。<a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/libaudiohal/impl/effectsAidlConversion/AidlConversionVisualizer.cpp#142">命令转换</a> · <a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/libeffects/visualizer/aidl/VisualizerContext.cpp#177">读取波形窗口</a></li>
+<li><strong>按需计算 FFT 并交付。</strong> 请求频谱时，<strong>应用进程内的 AOSP 原生客户端</strong>对返回的波形调用 <code>doFft()</code>。同时订阅波形和频谱时，一轮定时采集只取一次波形，两种结果来自同一个窗口。JNI 把结果交给 Java 层，再由 <code>Handler</code> 分发给监听器。首次注册监听器时优先使用注册线程的 Looper，缺省时使用主线程的 Looper。<a href="https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/jni/audioeffect/Visualizer.cpp#306">原生采集与 FFT</a> · <a href="https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/audiofx/Visualizer.java#646">Java 回调注册</a></li>
+</ol>
+<h2 id="应用怎样读取数据">应用怎样读取数据？</h2>
+<p>普通应用先声明并取得 <code>RECORD_AUDIO</code> 运行时权限。观察自己的播放器时，给构造函数传入 <code>MediaPlayer.getAudioSessionId()</code> 或 <code>AudioTrack.getAudioSessionId()</code>。传 <code>0</code> 表示观察输出混音，还需要声明 <code>MODIFY_AUDIO_SETTINGS</code>。<a href="https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/audiofx/Visualizer.java#34">会话与权限</a></p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>应用拿到的数据</th>
+<th>Java 中的读法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>波形 <code>byte[N]</code></td>
+<td>每字节是一个无符号采样点，范围 0～255，静音为 128。画图时用 <code>(waveform[i] &amp; 0xff) - 128</code> 得到以 0 为中心的振幅。</td>
+</tr>
+<tr>
+<td>FFT <code>byte[N]</code></td>
+<td>各分量是有符号数。<code>fft[0]</code> 存直流分量，<code>fft[1]</code> 存奈奎斯特频率分量。其余频点 <code>1 ≤ k &lt; N/2</code> 的幅值用 <code>Math.hypot(fft[2*k], fft[2*k+1])</code> 计算。</td>
+</tr>
+<tr>
+<td>回调参数 <code>samplingRate</code></td>
+<td>表示音频采样率，单位是 mHz。第 <code>k</code> 个频点对应 <code>k * (samplingRate / 1000.0) / N</code> Hz。<code>setDataCaptureListener()</code> 的 <code>rate</code> 同样用 mHz，控制的是每秒采集几次。</td>
+</tr>
+</tbody>
+</table></div>
+<p>在效果停用时设置 <code>setCaptureSize(N)</code>，按 <code>getCaptureSizeRange()</code> 选择范围内的 2 的幂。注册监听后调用 <code>setEnabled(true)</code>，检查各步返回值是否为 <code>Visualizer.SUCCESS</code>。仅画波形时，注册参数可用 <code>waveform=true, fft=false</code>，这样客户端会跳过 FFT。回调数组只在本次回调期间有效，若留到下一帧绘制或交给其他线程，应先复制。结束时调用 <code>setEnabled(false)</code> 和 <code>release()</code>。<a href="https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/audiofx/Visualizer.java#492">FFT 数组布局</a> · <a href="https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/audiofx/Visualizer.java#605">回调数组的生命周期</a></p>
+<h2 id="用于音乐律动时能观察到多少音频">用于音乐律动时，能观察到多少音频？</h2>
+<p>这个分支支持 128、256、512、1024 点窗口，定时采集上限为 20,000 mHz，即每秒 20 次。假设音频采样率为 48 kHz，1024 点窗口只覆盖约 <strong>21.3 ms</strong>。即使按上限采集，两次请求的名义间隔也有 <strong>50 ms</strong>。短促的鼓点可能落在两个窗口之间。调低回调频率可以减少应用唤醒、窗口读取和按需 FFT 的次数。效果启用期间，播放侧仍按音频块更新波形。<a href="https://android.googlesource.com/platform/system/media/+/440eb272fd3da0ca7bdae932e61e7fd9be1fd324/audio/include/system/audio_effects/effect_visualizer.h#32">窗口大小常量</a> · <a href="https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/jni/audioeffect/Visualizer.h#154">定时采集频率上限</a></p>
+<p>画频谱柱时，应用可以直接把频点幅值映射成柱高。做节拍灯效时，应用还要比较多个窗口的变化，例如检测低频能量的突然上升，并设置最小触发间隔，避免一个鼓点反复触发。若算法依赖连续 PCM 或逐帧定位瞬态，可参考站内的 <a href="/ethenslab/platform/audio/audioflinger-playback-capture/">AudioPlaybackCapture 实现</a>。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

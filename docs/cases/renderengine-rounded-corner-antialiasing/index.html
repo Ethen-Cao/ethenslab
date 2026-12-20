@@ -1,0 +1,843 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>RenderEngine 自由窗口圆角锯齿的分析与修复 · 智能座舱工程知识库</title>
+<meta name="description" content="还原高对比背景下自由窗口圆角锯齿的成因，比较备选方案并说明基于设备像素覆盖率的修复方法。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/cases/renderengine-rounded-corner-antialiasing/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">工程案例</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/" aria-current="true">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details" open>
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/" aria-current="page">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/windowinfo-update-flow/">Android 13 窗口信息更新积压与发送端背压修复</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-需求与验收标准">1. 需求与验收标准</a>
+</li>
+<li>
+  <a href="#2-先理解-freeform-窗口是怎样被画出来的">2. 先理解 Freeform 窗口是怎样被画出来的</a>
+  <ul><li>
+  <a href="#21-从应用-buffer-到屏幕像素">2.1 从应用 Buffer 到屏幕像素</a>
+</li>
+<li>
+  <a href="#22-内容和-coverage-是两件事">2.2 内容和 coverage 是两件事</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-问题的根本原因">3. 问题的根本原因</a>
+  <ul><li>
+  <a href="#31-几何正确不等于采样足够平滑">3.1 几何正确，不等于采样足够平滑</a>
+</li>
+<li>
+  <a href="#32-下层高亮内容会放大-coverage-量化">3.2 下层高亮内容会放大 coverage 量化</a>
+</li>
+<li>
+  <a href="#33-为什么这不是应用问题">3.3 为什么这不是应用问题</a>
+</li>
+<li>
+  <a href="#34-为什么限制-11-变换也不对">3.4 为什么限制 1:1 变换也不对</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-几种看似可行但不充分的方案">4. 几种看似可行但不充分的方案</a>
+</li>
+<li>
+  <a href="#5-解决方案设备空间-gaussian-coverage">5. 解决方案：设备空间 Gaussian Coverage</a>
+  <ul><li>
+  <a href="#51-设计目标">5.1 设计目标</a>
+</li>
+<li>
+  <a href="#52-将-rrect-化为归一化圆角问题">5.2 将 RRect 化为归一化圆角问题</a>
+</li>
+<li>
+  <a href="#53-距离必须在设备坐标中计算">5.3 距离必须在设备坐标中计算</a>
+</li>
+<li>
+  <a href="#54-gaussian-cdf-作为圆弧-coverage">5.4 Gaussian CDF 作为圆弧 coverage</a>
+</li>
+<li>
+  <a href="#55-为什么直线不一起变宽">5.5 为什么直线不一起变宽</a>
+</li>
+<li>
+  <a href="#56-不改变几何边界">5.6 不改变几何边界</a>
+</li>
+<li>
+  <a href="#57-affine-变换的稳定性与回退条件">5.7 affine 变换的稳定性与回退条件</a>
+</li>
+<li>
+  <a href="#58-快速路径与代价">5.8 快速路径与代价</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-renderengine-中的接入方式">6. RenderEngine 中的接入方式</a>
+  <ul><li>
+  <a href="#61-选择哪些-rrect">6.1 选择哪些 RRect</a>
+</li>
+<li>
+  <a href="#62-不能双重应用-coverage">6.2 不能双重应用 coverage</a>
+</li>
+<li>
+  <a href="#63-runtimeeffect-延迟创建与失败回退">6.3 RuntimeEffect 延迟创建与失败回退</a>
+</li>
+<li>
+  <a href="#64-调试属性">6.4 调试属性</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-代码组织">7. 代码组织</a>
+</li>
+<li>
+  <a href="#8-如何验证算法而不只是比两张图">8. 如何验证算法，而不只是比两张图</a>
+  <ul><li>
+  <a href="#81-自动化测试覆盖">8.1 自动化测试覆盖</a>
+</li>
+<li>
+  <a href="#82-设备-ab-验证">8.2 设备 A/B 验证</a>
+</li>
+<li>
+  <a href="#83-验收清单">8.3 验收清单</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#9-边界参数与后续改进">9. 边界、参数与后续改进</a>
+  <ul><li>
+  <a href="#91-sigma-不是越大越好">9.1 sigma 不是越大越好</a>
+</li>
+<li>
+  <a href="#92-当前明确不处理的情况">9.2 当前明确不处理的情况</a>
+</li>
+<li>
+  <a href="#93-关于颜色空间">9.3 关于颜色空间</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#10-这个案例带来的描画管线认知">10. 这个案例带来的描画管线认知</a>
+</li>
+<li>
+  <a href="#11-patch-使用说明">11. Patch 使用说明</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/cases/">工程案例</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+      </nav>
+
+      <h1 id="renderengine-自由窗口圆角锯齿的分析与修复" class="doc-title">RenderEngine 自由窗口圆角锯齿的分析与修复</h1>
+        <p class="doc-lead">还原高对比背景下自由窗口圆角锯齿的成因，比较备选方案并说明基于设备像素覆盖率的修复方法。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">实践案例</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-08-01</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>本文记录一个 Android Freeform 窗口圆角锯齿问题的完整分析过程。现象是：窗口几何形状正确，但四个圆角在高对比背景上仍能看到明显的阶梯状边缘。最终修复不针对某个应用，也不依赖 1:1 变换，而是在 RenderEngine 中重建一条以设备像素为度量的圆角 coverage 路径。</p>
+<p>配套代码见同目录的 <a href="/ethenslab/assets/android-dev/display/renderengine-rounded-corner-antialiasing.patch">renderengine-rounded-corner-antialiasing.patch</a>。Patch 以 <code>frameworks/native</code> 为仓库根目录，包含 RenderEngine 接入、SkSL RuntimeEffect、容错与回归测试。</p>
+<h2 id="1-需求与验收标准">1. 需求与验收标准</h2>
+<p>需求表面上是“消除 Freeform 窗口圆角锯齿”，但实际上包含几个很强的约束：</p>
+<ul>
+<li>对任意应用生效，不使用包名白名单。</li>
+<li>不只支持 1:1 的 layer-to-display 变换；普通缩放、旋转和轻度 shear 也要保持相同的物理边缘宽度。</li>
+<li>上层是深色或灰度画面、下层是高亮画面时，也不应出现明显阶梯。</li>
+<li>不能通过改大圆角、移动几何边界或模糊整个内容来“遮住”问题。</li>
+<li>直线边仍然要清晰，圆弧与直线的切点不能收紧或鼓包。</li>
+<li>不支持的几何与数值情况必须回到原有描画路径，不影响正常合成。</li>
+</ul>
+<p>最终验收标准是：在实际显示尺寸与正常观看距离下，高对比场景中四个圆角的阶梯感肉眼基本不可见；同时圆角的 50% coverage 轮廓不偏移。</p>
+<h2 id="2-先理解-freeform-窗口是怎样被画出来的">2. 先理解 Freeform 窗口是怎样被画出来的</h2>
+<p>要分析圆角，不能只看应用窗口的 Buffer。Freeform 的圆角往往是 SurfaceFlinger 合成 Layer 时附加的几何 coverage，而不是应用已经画进 Buffer 的透明像素。</p>
+<h3 id="21-从应用-buffer-到屏幕像素">2.1 从应用 Buffer 到屏幕像素</h3>
+<figure><img src="/ethenslab/cases/images/renderengine-rounded-corner-antialiasing-m01.svg" alt="2.1 从应用 Buffer 到屏幕像素" /><figcaption>图 1　2.1 从应用 Buffer 到屏幕像素</figcaption></figure>
+<p>这条链路中，与本问题最直接相关的是 <code>LayerSettings::geometry</code>：</p>
+<ul>
+<li><code>boundaries</code>：Layer 内容的局部边界。</li>
+<li><code>roundedCornersCrop</code>：圆角 crop 作用的矩形。</li>
+<li><code>roundedCornersRadii</code>：四个角的 x/y 半径。</li>
+<li><code>cornerSmoothness</code>：非标准圆角路径的平滑参数。</li>
+<li><code>positionTransform</code>：Layer 局部坐标到目标显示坐标的变换。</li>
+</ul>
+<p><code>SkiaRenderEngine::drawLayersInternal()</code> 会先将这些信息整理成：</p>
+<ul>
+<li><code>bounds</code>：实际要画的边界，可能是 <code>SkRect</code>，也可能是 <code>SkRRect</code>。</li>
+<li><code>roundRectClip</code>：需要额外应用的圆角裁剪。</li>
+<li><code>boundsPath</code>：内容的 Skia Path。</li>
+<li><code>clipPath</code>：裁剪的 Skia Path。</li>
+</ul>
+<p>因此，同一个可见圆角可能来自两种描画方式：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>可见形状</th>
+<th><code>bounds</code></th>
+<th><code>roundRectClip</code></th>
+<th>描画要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Layer 边界本身是圆角</td>
+<td>RRect</td>
+<td>Empty</td>
+<td>coverage 直接描述内容边界</td>
+</tr>
+<tr>
+<td>矩形 Layer 被圆角 crop</td>
+<td>Rect</td>
+<td>RRect</td>
+<td>coverage 作为 clip 乘到内容上</td>
+</tr>
+<tr>
+<td>复杂路径或非统一圆角</td>
+<td>Path</td>
+<td>可能存在</td>
+<td>保留 Skia 通用 Path AA</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="22-内容和-coverage-是两件事">2.2 内容和 coverage 是两件事</h3>
+<p>RenderEngine 会先为 Layer 内容构造 <code>SkPaint</code>和内容 Shader，其中包含 Buffer 采样、dataspace 转换、颜色变换、Layer alpha 等。圆角 coverage 是另一层几何掩码，决定当前目标像素有多少比例被上层覆盖。</p>
+<p>若忽略颜色空间变换，一个边缘像素的直观混合可写成：</p>
+<pre><code class="language-text">effectiveAlpha = layerAlpha * coverage
+Cout = effectiveAlpha * Cforeground
+     + (1 - effectiveAlpha) * Cbackground
+</code></pre>
+<p>这也解释了为什么“上层是灰度画面，下层是高亮画面”时问题特别明显：眼睛看到的不是 coverage 本身，而是 coverage 将两层高对比颜色混合后的结果。</p>
+<h2 id="3-问题的根本原因">3. 问题的根本原因</h2>
+<h3 id="31-几何正确不等于采样足够平滑">3.1 几何正确，不等于采样足够平滑</h3>
+<p>理想圆弧是连续几何，而显示屏是离散像素网格。光栅化阶段必须估计每个像素内有多少面积位于曲线内部，这个比例就是 coverage。</p>
+<p>常规 analytic AA 通常将过渡压缩在大约一个目标像素内。对水平或垂直直线，这样能得到非常清晰的边缘；但对于斜率很小的圆弧片段，曲线穿过像素网格的位置变化很慢，多个相邻像素会量化成相同或近似的 coverage。结果就是水平或垂直方向上的长条状阶梯。</p>
+<pre><code class="language-text">理想连续圆弧:       ········
+                      ·
+                   ·
+                ·
+
+量化后的浅角边缘:  ______
+                         |____
+                              |___
+</code></pre>
+<p>所以，问题不是“圆角半径错了”，而是“在高对比条件下，圆弧的边缘重建带宽不足”。</p>
+<h3 id="32-下层高亮内容会放大-coverage-量化">3.2 下层高亮内容会放大 coverage 量化</h3>
+<p>假设上层深灰码值为 20，下层亮色码值为 240：</p>
+<pre><code class="language-text">coverage = 0.25 -&gt; output = 0.25 * 20 + 0.75 * 240 = 185
+coverage = 0.50 -&gt; output = 0.50 * 20 + 0.50 * 240 = 130
+</code></pre>
+<p>相邻 coverage 只变化 0.25，最终像素已经相差 55 个码值。如果前后景颜色接近，同样的 coverage 误差很难被看见；高亮背景与深色窗口组合则会把它放大为明显的明暗台阶。</p>
+<p>这个现象也说明，分析抗锯齿不能只看纯 alpha 图，还必须在真实的前后景混合上验证最终 RGB。</p>
+<h3 id="33-为什么这不是应用问题">3.3 为什么这不是应用问题</h3>
+<p>当不同应用在同一 Freeform 窗口形态下都出现同样的四角阶梯，而应用内容只改变了边缘内侧的颜色，这个证据已经指向合成阶段的共用圆角 coverage。</p>
+<p>使用包名条件只会把同一个系统问题切成多个应用特例，既不能解释新应用为什么也会复现，也会让后续维护变成不断追加白名单。</p>
+<h3 id="34-为什么限制-11-变换也不对">3.4 为什么限制 1:1 变换也不对</h3>
+<p>1:1 只表示一个 Layer 局部单位恰好映射为一个目标像素，它不能消除圆弧和像素网格之间的相位与斜率问题。即使是单位矩阵，浅角圆弧仍会在离散像素上形成阶梯。</p>
+<p>反过来，如果把 feather 宽度定义在 Layer 局部坐标，那么缩放 2 倍后边缘也会变宽 2 倍。正确的约束不是“只允许 1:1”，而是“无论 Layer 怎样参数化，相同的目标几何必须得到相同的设备像素 coverage”。</p>
+<h2 id="4-几种看似可行但不充分的方案">4. 几种看似可行但不充分的方案</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>为什么不充分</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>按应用包名开启</td>
+<td>问题位于共用合成路径，新应用仍会复现，条件会无限扩张</td>
+</tr>
+<tr>
+<td>只在 1:1 时开启</td>
+<td>不能解决单位矩阵下的浅角量化，也放弃了正常 Freeform 缩放</td>
+</tr>
+<tr>
+<td>在边缘再画一条半透明宽描边</td>
+<td>会修改边缘颜色和总 alpha，容易出现 halo；与新 coverage 叠加时还会双重描画</td>
+</tr>
+<tr>
+<td>改大圆角或改变 crop</td>
+<td>移动了业务几何，没有修复采样问题</td>
+</tr>
+<tr>
+<td>对整层做模糊</td>
+<td>内容和直线边都会变软，还需要额外中间 Buffer</td>
+</tr>
+<tr>
+<td>整屏超采样</td>
+<td>能提高质量，但显存、带宽和 GPU 代价过高，不应为局部圆角付出整帧成本</td>
+</tr>
+</tbody>
+</table></div>
+<p>“增加更宽的 edge feather”的正确含义是：不移动理想轮廓，只修改理想轮廓两侧如何重建 coverage。它本质上是一个采样核设计问题，不是额外画一条带颜色的边。</p>
+<h2 id="5-解决方案设备空间-gaussian-coverage">5. 解决方案：设备空间 Gaussian Coverage</h2>
+<h3 id="51-设计目标">5.1 设计目标</h3>
+<p>新路径遵循六个原则：</p>
+<ol>
+<li>coverage 的宽度以目标设备像素定义。</li>
+<li>理想几何边界上 coverage 始终等于 0.5，不移动轮廓。</li>
+<li>圆弧使用较宽的平滑重建，直线仍保留约一像素的清晰过渡。</li>
+<li>在合理的 affine 变换下，相同设备几何得到近似相同的 coverage。</li>
+<li>只处理可以稳定建模的 simple RRect 和 oval，其他形状回退。</li>
+<li>RuntimeEffect 创建失败时不影响描画服务，直接回到已有路径。</li>
+</ol>
+<h3 id="52-将-rrect-化为归一化圆角问题">5.2 将 RRect 化为归一化圆角问题</h3>
+<p>设局部矩形中心为 <code>c</code>，宽高为 <code>w/h</code>，圆角半径为 <code>rx/ry</code>，局部点为 <code>p</code>。先将坐标归一化：</p>
+<pre><code class="language-text">u = (p - c) / (rx, ry)
+stretch = 1 - (w / (2 * rx), h / (2 * ry))
+q = max(abs(u) + stretch, 0)
+F(q) = dot(q, q) - 1
+</code></pre>
+<ul>
+<li><code>F &lt; 0</code>：点在 RRect 内。</li>
+<li><code>F = 0</code>：点在理想边界上。</li>
+<li><code>F &gt; 0</code>：点在 RRect 外。</li>
+</ul>
+<p><code>max(..., 0)</code> 把圆角之间的区域压缩成直线段；到达角部时，问题则转化为单位圆/椭圆的边界计算。四个角通过 <code>abs()</code> 共享同一组方程，天然保证对称性。</p>
+<h3 id="53-距离必须在设备坐标中计算">5.3 距离必须在设备坐标中计算</h3>
+<p>设 Layer 局部坐标到设备坐标的线性部分为：</p>
+<pre><code class="language-text">    [ a  b ]
+M = [ c  d ]
+</code></pre>
+<p>若只在局部坐标中对 <code>F</code> 做 feather，边缘宽度就会被 <code>M</code> 一起缩放。新 shader 通过逆矩阵导数把隐式函数的梯度转换到设备空间：</p>
+<pre><code class="language-text">gradientDevice = transpose(inverse(M)) * gradientLocal
+normalDevice = normalize(gradientDevice)
+</code></pre>
+<p>接着沿设备空间法线向理想椭圆求交，解一个二次方程得到带符号距离 <code>d</code>：内部为负，外部为正。</p>
+<p>这比直接使用 <code>F / fwidth(F)</code> 更符合本需求：<code>fwidth</code> 适合构造局部一像素 analytic AA，而本方案需要的是明确以设备像素表示、可调且在 affine 参数化下稳定的距离。</p>
+<h3 id="54-gaussian-cdf-作为圆弧-coverage">5.4 Gaussian CDF 作为圆弧 coverage</h3>
+<p>对带符号设备距离 <code>d</code>，圆弧 coverage 定义为：</p>
+<pre><code class="language-text">coverage(d) = 0.5 * erfc(d / (sqrt(2) * sigma))
+</code></pre>
+<p>其关键性质是：</p>
+<ul>
+<li><code>d = 0</code> 时 <code>coverage = 0.5</code>，所以不移动理想轮廓。</li>
+<li><code>d &lt; 0</code> 越靠内，coverage 越接近 1。</li>
+<li><code>d &gt; 0</code> 越靠外，coverage 越接近 0。</li>
+<li><code>sigma</code> 直接表示设备像素中的过渡尺度。</li>
+</ul>
+<p>默认 <code>sigma = 1.0 px</code>。10% 到 90% 的过渡宽度约为 <code>2.56 * sigma</code>，即约 2.56 个目标像素。它足以把浅角圆弧分散成多个独立 coverage 等级，又没有将边缘扩张成明显的柔焦。</p>
+<p>实现在 <code>+/- 3 * sigma</code> 之外截断为全内或全外，并用 erf 近似避免额外查找纹理。</p>
+<h3 id="55-为什么直线不一起变宽">5.5 为什么直线不一起变宽</h3>
+<p>如果对整个 RRect 无条件使用 Gaussian，水平和垂直边也会变成约 2.56 px 的过渡，界面会显得发虚。</p>
+<p>新 shader 因此同时实现了 <code>pixelBoxCoverage()</code>，它计算局部线性化边界切过一个轴对齐目标像素时的面积 coverage。</p>
+<ul>
+<li>在圆弧与直线的精确切点，使用一像素 box coverage。</li>
+<li>沿圆弧离开切点的前 2 个设备像素，用 <code>smoothstep</code> 逐步混合到 Gaussian coverage。</li>
+<li>oval 没有直线段，因此整个轮廓都使用 Gaussian，避免在上下左右四个基数点出现“突然变窄”的 pinch。</li>
+</ul>
+<h3 id="56-不改变几何边界">5.6 不改变几何边界</h3>
+<p>Gaussian 会在理想轮廓外产生一小段非零 coverage。如果仍然只画原 RRect 内部，外侧核会被几何边界截断，50% 轮廓也会被第二次 AA 修改。</p>
+<p>对“bounds 本身就是 RRect”的情况，新路径因此：</p>
+<ol>
+<li>将 coverage shader 安装为 <code>clipShader</code>。</li>
+<li>将 draw bounds 向外扩大到容纳完整 <code>3 * sigma</code> support。</li>
+<li>画一个不带额外 Path AA 的矩形。</li>
+</ol>
+<p>这样唯一决定边缘 alpha 的就是 Gaussian coverage，不会再乘上 Skia 的一像素 RRect AA。</p>
+<p>对“矩形 bounds + 圆角 crop”的情况，coverage shader 只作为 clip，内容仍按原 <code>boundsPath</code> 描画。两条路径最终应产生近似相同的 alpha。</p>
+<h3 id="57-affine-变换的稳定性与回退条件">5.7 affine 变换的稳定性与回退条件</h3>
+<p>将圆角半径编入线性变换：</p>
+<pre><code class="language-text">A = M * diag(rx, ry)
+</code></pre>
+<p>设 <code>A</code> 的最大、最小奇异值为 <code>smax/smin</code>，那么：</p>
+<ul>
+<li><code>smax / smin</code> 表示椭圆的条件数。</li>
+<li><code>smin</code> 表示较小的设备空间半轴。</li>
+</ul>
+<p>代码不需要完整 SVD，而是从 <code>A * transpose(A)</code> 的迹、特征值差和行列式推出两个量。当出现以下情况时返回 <code>nullopt</code>，让调用者使用原有路径：</p>
+<ul>
+<li>透视变换。</li>
+<li>矩阵非有限、接近奇异或行列式过小。</li>
+<li><code>smax / smin &gt; 4</code>，法线射线不再是足够稳定的距离近似。</li>
+<li><code>smin &lt; 3 * sigma</code>，完整滤波 support 已经达到椭圆中心。</li>
+<li>复杂的每角独立半径、非标准 smooth corner 或无效尺寸。</li>
+</ul>
+<p>回退是算法设计的一部分，而不是异常情况。对于无法保证距离质量的几何，使用成熟的通用 Path AA 比继续输出不可控的 coverage 更可靠。</p>
+<h3 id="58-快速路径与代价">5.8 快速路径与代价</h3>
+<p>Gaussian 需要 <code>exp</code>、<code>sqrt</code> 和法线计算，比普通一像素 AA 更贵。Shader 通过 <code>u_maxSampleRadius</code> 将 <code>3 * sigma</code> support 换算为归一化圆角坐标，并在主函数开头做两个相干性较好的快速分支：</p>
+<ul>
+<li>support 完全在形状内，直接返回 1。</li>
+<li>support 完全在形状外，直接返回 0。</li>
+<li>只有靠近圆角边界的 fragment 执行完整距离和 Gaussian 计算。</li>
+</ul>
+<p>该方案不创建全屏超采样 Buffer，也不需要额外模糊 pass。它的主要成本是合格圆角 Layer 上的 fragment shader ALU，应结合 GPU counter 和真实层数进一步测量。</p>
+<h2 id="6-renderengine-中的接入方式">6. RenderEngine 中的接入方式</h2>
+<h3 id="61-选择哪些-rrect">6.1 选择哪些 RRect</h3>
+<p><code>SkiaRenderEngine::drawLayersInternal()</code> 只在以下两种情况尝试新 shader：</p>
+<pre><code class="language-cpp">if (roundRectClip.isEmpty() &amp;&amp; !bounds.isRect()) {
+    // Layer bounds 本身是 RRect
+} else if (bounds.isRect() &amp;&amp; !roundRectClip.isEmpty()) {
+    // 矩形 bounds 使用 RRect clip
+}
+</code></pre>
+<p>同时要求 <code>cornerSmoothness &lt;= 0</code>。<code>RoundedCornerShaderFactory</code> 还会验证 RRect 是 simple 或 oval、半径有效、变换无透视且数值稳定。</p>
+<h3 id="62-不能双重应用-coverage">6.2 不能双重应用 coverage</h3>
+<p>新 shader 成功时，它已经完整描述边缘 coverage。如果后面再无条件执行一次 <code>drawPath(boundsPath, paint)</code>，或再叠加一条半透明宽描边，都会造成双重描画、边缘颜色偏移或 coverage 变形。</p>
+<p>合并代码时应保证：</p>
+<pre><code class="language-cpp">if (roundedCornerShader) {
+    // 新 coverage 路径，只画一次
+} else {
+    // 保留现有 Path AA / 产品回退路径
+}
+</code></pre>
+<p>如果当前分支已有额外边缘描边，它只能在 <code>!roundedCornerShader</code> 的旧路径执行，不能与 Gaussian coverage 叠加。</p>
+<h3 id="63-runtimeeffect-延迟创建与失败回退">6.3 RuntimeEffect 延迟创建与失败回退</h3>
+<p>圆角 effect 不加入 <code>RuntimeEffectManager</code> 的全局已知 effect 数组，而是在第一个合格圆角出现时由 factory 局部创建：</p>
+<pre><code class="language-cpp">static const sk_sp&lt;SkRuntimeEffect&gt; effect = [] {
+    auto [effect, error] = SkRuntimeEffect::MakeForShader(source, options);
+    if (!effect) {
+        ALOGE(&quot;... using existing AA path: %s&quot;, error.c_str());
+    }
+    return effect;
+}();
+</code></pre>
+<p>C++ 函数局部 static 保证线程安全地只初始化一次。失败结果也会被缓存，既不会重复编译、刷屏日志，也不会中断 RenderEngine；<code>createShader()</code> 返回 <code>nullopt</code> 后，调用者自然进入现有路径。</p>
+<h3 id="64-调试属性">6.4 调试属性</h3>
+<pre><code class="language-text">debug.renderengine.enhanced_rounded_corner_aa
+debug.renderengine.rounded_corner_aa_sigma_x100
+</code></pre>
+<ul>
+<li>增强开关默认为 <code>true</code>。</li>
+<li>sigma 默认为 <code>100</code>，即 <code>1.00 px</code>。</li>
+<li>调试范围限制为 <code>75..125</code>，即 <code>0.75..1.25 px</code>。</li>
+<li>两个属性都在进程中只读取一次，修改后需要让 SurfaceFlinger 重新创建 RenderEngine。</li>
+</ul>
+<p><code>dumpsys SurfaceFlinger</code> 会输出当前开关和 sigma，便于确认测试组合：</p>
+<pre><code class="language-text">RenderEngine enhanced rounded-corner AA: enabled
+(device-space Gaussian coverage, sigma 1.00 px)
+</code></pre>
+<h2 id="7-代码组织">7. 代码组织</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>文件</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>libs/renderengine/include/renderengine/RenderEngine.h</code></td>
+<td>定义开关和 sigma 调试属性</td>
+</tr>
+<tr>
+<td><code>libs/renderengine/skia/filters/RoundedCornerShaderFactory.h</code></td>
+<td>定义 coverage shader 输出与保守 draw bounds</td>
+</tr>
+<tr>
+<td><code>libs/renderengine/skia/filters/RoundedCornerShaderFactory.cpp</code></td>
+<td>SkSL、设备距离计算、Gaussian CDF、几何验证与回退</td>
+</tr>
+<tr>
+<td><code>libs/renderengine/skia/SkiaRenderEngine.h</code></td>
+<td>持有 factory</td>
+</tr>
+<tr>
+<td><code>libs/renderengine/skia/SkiaRenderEngine.cpp</code></td>
+<td>选择合格 RRect，在 bounds/clip 两条路径中接入 coverage</td>
+</tr>
+<tr>
+<td><code>libs/renderengine/Android.bp</code></td>
+<td>将 factory 加入 RenderEngine 源文件</td>
+</tr>
+<tr>
+<td><code>libs/renderengine/tests/RenderEngineTest.cpp</code></td>
+<td>coverage、对称、相位、混合、变换不变性和回退测试</td>
+</tr>
+</tbody>
+</table></div>
+<p>一个重要的边界是：该 effect 故意不修改 <code>RuntimeEffects.inl</code>。它是 factory 局部、延迟创建的 effect，不需要全局 known-effect ID。</p>
+<h2 id="8-如何验证算法而不只是比两张图">8. 如何验证算法，而不只是比两张图</h2>
+<h3 id="81-自动化测试覆盖">8.1 自动化测试覆盖</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>测试</th>
+<th>验证内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>drawLayers_roundedCornerUsesGaussianArcCoverage</code></td>
+<td>圆弧上有多个独立 coverage 区间，直线仍保持约一像素过渡，四角对称</td>
+</tr>
+<tr>
+<td><code>drawLayers_roundedCornerGaussianPreservesHalfCoverageContour</code></td>
+<td>理想圆弧和直线边界上的 coverage 都约为 128/255</td>
+</tr>
+<tr>
+<td><code>drawLayers_roundedCornerOvalHasNoTangencyPinch</code></td>
+<td>oval 的基数点仍保持完整 Gaussian 过渡</td>
+</tr>
+<tr>
+<td><code>drawLayers_roundedCornerGaussianIsStableAcrossSubpixelPhases</code></td>
+<td>4x4 个亚像素相位下，实际 alpha 与解析 Gaussian 一致</td>
+</tr>
+<tr>
+<td><code>drawLayers_roundedCornerGaussianCompositesSmoothlyOverBrightBackground</code></td>
+<td>不只检查 alpha，还检查深色前景在亮色背景上的最终 RGB 过渡</td>
+</tr>
+<tr>
+<td><code>drawLayers_roundedCornerBoundsAndClipCoverageMatch</code></td>
+<td>bounds RRect 和 rounded clip 两条路径的 coverage 等价</td>
+</tr>
+<tr>
+<td><code>drawLayers_roundedCornerCoverageIsDeviceSpaceInvariant</code></td>
+<td>相同设备几何用 1x 和 2x Layer 参数化时结果一致</td>
+</tr>
+<tr>
+<td><code>drawLayers_roundedCornerCoverageIsStableUnderAffineReparameterization</code></td>
+<td>带 shear 的同一设备 RRect 在不同局部参数化下结果一致</td>
+</tr>
+<tr>
+<td><code>drawLayers_roundedCornerDebugSwitchUsesExistingPathWhenDisabled</code></td>
+<td>开关关闭时进入现有描画路径，不使用 Gaussian 分布</td>
+</tr>
+</tbody>
+</table></div>
+<p>亚像素相位测试不只检查一个 50% 点，而是对 16 个 phase 中的 5500 个以上边缘样本与解析 <code>erfc</code> 参考比较：</p>
+<pre><code class="language-text">phase max error &lt;= 0.015
+phase mean error &lt;= 0.004
+global max error &lt;= 0.015
+global mean error &lt;= 0.004
+</code></pre>
+<p>这类测试能捕获“某个截图看起来不错，但窗口移动 0.25 px 就重新出现阶梯”的问题。</p>
+<h3 id="82-设备-ab-验证">8.2 设备 A/B 验证</h3>
+<p>属性在进程中只读取一次，所以每次修改后都要重新创建 SurfaceFlinger。以下命令只展示通用流程，实际重启方式应遵循设备的调试约定：</p>
+<pre><code class="language-bash">adb -s &lt;serial&gt; shell setprop debug.renderengine.enhanced_rounded_corner_aa false
+# 重新创建 SurfaceFlinger
+
+adb -s &lt;serial&gt; shell setprop debug.renderengine.enhanced_rounded_corner_aa true
+adb -s &lt;serial&gt; shell setprop debug.renderengine.rounded_corner_aa_sigma_x100 100
+# 再次重新创建 SurfaceFlinger
+
+adb -s &lt;serial&gt; shell dumpsys SurfaceFlinger \
+    | grep &quot;enhanced rounded-corner AA&quot;
+</code></pre>
+<p>多屏设备应显式指定 display ID，避免 <code>screencap</code> 在 PNG 前输出警告文本：</p>
+<pre><code class="language-bash">adb -s &lt;serial&gt; shell dumpsys SurfaceFlinger --display-id
+adb -s &lt;serial&gt; exec-out screencap -p -d &lt;display-id&gt; &gt; rounded-corner-on.png
+</code></pre>
+<p>建议的 A/B 场景：</p>
+<ol>
+<li>固定 Freeform 窗口位置和尺寸，避免两张截图的亚像素 phase 不同。</li>
+<li>前景使用深灰或暗色，背景使用高亮、细节丰富的画面。</li>
+<li>同时检查四个角，不要只选对比最弱的一个角。</li>
+<li>以 1x 截图完成肉眼验收，放大图只用于定位 coverage 变化，不能替代实际观感。</li>
+<li>拖动和改变窗口大小，观察不同亚像素相位下是否稳定。</li>
+<li>检查直线边、圆弧与直线的切点，确认没有变糊、收紧、暗边或外发光。</li>
+</ol>
+<h3 id="83-验收清单">8.3 验收清单</h3>
+<ul>
+<li>[ ] 任意应用的 Freeform 圆角都走同一系统路径。</li>
+<li>[ ] 高亮背景 + 深色/灰度前景时，四角肉眼基本看不到阶梯。</li>
+<li>[ ] 窗口移动、缩放后效果稳定，不依赖某个像素对齐位置。</li>
+<li>[ ] 圆弧的 50% coverage 轮廓没有改变可见半径。</li>
+<li>[ ] 直线边依然清晰，切点无 pinch。</li>
+<li>[ ] bounds RRect 与 rounded clip 的可见边缘一致。</li>
+<li>[ ] 无透视的常见 affine 变换下 coverage 宽度保持设备像素不变。</li>
+<li>[ ] 不支持的形状和数值条件正常回退，不出现丢层、黑屏或边界截断。</li>
+<li>[ ] 无明显额外 GPU 帧耗时、shader 编译抖动或显存增长。</li>
+</ul>
+<h2 id="9-边界参数与后续改进">9. 边界、参数与后续改进</h2>
+<h3 id="91-sigma-不是越大越好">9.1 sigma 不是越大越好</h3>
+<ul>
+<li>sigma 过小：重新接近一像素 AA，浅角阶梯重新显现。</li>
+<li>sigma 过大：边缘变软，可能被感知为暗边或模糊。</li>
+<li>因为轮廓中心不变，调 sigma 主要改变的是过渡斜率，但验收仍应同时看 alpha 和最终 RGB。</li>
+</ul>
+<p><code>1.00 px</code> 是本案例在“平滑浅角阶梯”和“保持边缘清晰”之间的折中起点，不应脱离具体屏幕、观看距离与内容对比度当成通用常数。</p>
+<h3 id="92-当前明确不处理的情况">9.2 当前明确不处理的情况</h3>
+<ul>
+<li>perspective transform。</li>
+<li>高度偏心或条件数过大的变换椭圆。</li>
+<li>support 比物理半径还大的小圆角。</li>
+<li>四角半径无法归约为 simple RRect 的复杂几何。</li>
+<li><code>cornerSmoothness &gt; 0</code> 生成的非标准路径。</li>
+<li>自带独立 clip 的 backdrop、blur 或其他 pre-pass；当前接入点只覆盖最终 Layer content draw。</li>
+</ul>
+<p>如果未来要扩展这些情况，应先建立相应的解析或高精度参考，再扩大 shader 适用范围，而不是删除条件数和小半径保护。</p>
+<h3 id="93-关于颜色空间">9.3 关于颜色空间</h3>
+<p>coverage 是几何量，但人眼看到的是颜色空间中的合成结果。本 patch 不改变 RenderEngine 现有的 dataspace 和混合策略，测试中的高对比 RGB 参考也明确依赖当前管线。如果平台未来切换为不同的线性光混合策略，应更新最终 RGB 参考，但不应改变 coverage 几何测试的 50% 轮廓和设备空间不变性。</p>
+<h2 id="10-这个案例带来的描画管线认知">10. 这个案例带来的描画管线认知</h2>
+<ol>
+<li><strong>窗口的可见形状不一定在应用 Buffer 里。</strong> 系统合成器可以在 Layer 阶段附加 crop、RRect、alpha 和变换。</li>
+<li><strong>抗锯齿是 coverage 重建，不是修改几何。</strong> 理想边界、采样核和最终混合应分开思考。</li>
+<li><strong>设备像素是最终质量约束。</strong> 局部坐标中的固定宽度会被 transform 改变，不能用 1:1 特例代替正确的坐标变换。</li>
+<li><strong>最终合成图比单层 alpha 更能暴露问题。</strong> 高对比背景会将微小 coverage 台阶放大为可见色差。</li>
+<li><strong>不要只测一个像素相位。</strong> 圆弧和像素网格的相位会随窗口拖动改变，需要多 phase 回归。</li>
+<li><strong>新 coverage 和旧边缘技巧不能双重叠加。</strong> 任何额外 stroke、Path AA 或 clip AA 都可能再次修改已计算好的 alpha。</li>
+<li><strong>回退和数值保护属于算法本身。</strong> 只在能证明质量的几何上启用专用 shader，比强行覆盖所有情况更稳健。</li>
+</ol>
+<h2 id="11-patch-使用说明">11. Patch 使用说明</h2>
+<p>将同目录 patch 传递给目标源码树后，从 <code>frameworks/native</code> 仓库根目录执行：</p>
+<pre><code class="language-bash">git apply --check /path/to/renderengine-rounded-corner-antialiasing.patch
+git apply /path/to/renderengine-rounded-corner-antialiasing.patch
+</code></pre>
+<p>Patch 包含产品分支中既有边缘路径的集成上下文。如果目标分支描画块不同，应按本文的控制流原则手工合并：新 shader 成功时只生成一次边缘 coverage；否则完整保留目标分支的现有路径。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,35 @@
+@startuml
+!theme plain
+
+hide footbox
+autonumber "[00]"
+title 远程密钥预置 (RKP) 流程
+
+box "工厂生产线 (一次性操作)"
+participant "OEM 工厂工具" as Factory
+participant "设备 TEE\n(生成硬件绑定密钥)" as TEE
+end box
+participant "Google RKP 服务器" as RKP
+
+== 阶段一：工厂端公钥提取 ==
+Factory -> TEE: 发起公钥提取请求
+TEE -> TEE: 内部生成唯一密钥对\n(私钥永不导出)
+TEE --> Factory: 仅返回设备公钥 (DK_PUB)
+Factory -> RKP: 批量上传 DK_PUB 进行云端注册
+RKP -> RKP: 校验合法性并保存设备公钥
+RKP --> Factory: 注册成功响应
+
+== 阶段二：用户端远程激活 (首次使用) ==
+box "用户端 (首次联网 OTA)"
+participant "App / MediaDrm" as App
+end box
+
+App -> TEE: 触发 DRM 操作\n(发现尚未具备合法凭证)
+TEE -> TEE: 生成 CSR 并使用内部私钥签名
+TEE --> App: 返回签名的 CSR (凭证签名请求)
+App -> RKP: 通过 HTTPS 透传 CSR
+RKP -> RKP: 验证签名并与云端注册的公钥比对
+RKP --> App: 动态颁发短期设备证书链
+App -> TEE: 注入设备证书
+TEE -> TEE: 验证并激活 Widevine L1 资格
+@enduml

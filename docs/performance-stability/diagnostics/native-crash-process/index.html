@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android 原生崩溃处理与现场采集 · 智能座舱工程知识库</title>
+<meta name="description" content="沿崩溃信号处理、进程外现场采集和转储文件生成追踪原生崩溃，说明相关进程的协作关系。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/performance-stability/diagnostics/native-crash-process/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">性能与稳定性</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/" aria-current="true">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details" open>
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+  <details class="nav-details" open>
+    <summary aria-label="故障诊断子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-event-log/">Android EventLog 写入与读取路径</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/android-exception-handler/">Android 应用 Java 崩溃的捕获与上报</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/graphics-hypervisor-architecture/">虚拟化图形内存与 QNX 黑屏排查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/native-crash-process/" aria-current="page">Android 原生崩溃处理与现场采集</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/protolog/">Android ProtoLog 结构化日志机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/pvm-panic-boot-firmware-minidump-rawdump/">SA8797 PVM panic 后的 Minidump 与 rawdump 流程</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-android-rawdump/">QNX 与 Android 的 Rawdump 采集和存储</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-openwfd-oem-secure-port-analysis/">SA8295P OpenWFD 安全视频输出拦截排查</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/qnx-ram-dump-analysis/">QNX RAM Dump 实战：现场获取、离线解析与 ASINFO 崩溃分析</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/vmm-ramdump-service/">VMM Ramdump 服务与 GVM 转储归档</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+  <details class="nav-details">
+    <summary aria-label="运行监控子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/android-binderproxy-detection/">Android Binder 代理数量限制与保护机制</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/binder-monitoring/">Android Binder 空间、线程与慢调用监测方案</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/bindercallsstatsservice/">BinderCallsStatsService 的采集原理与配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/monitoring/#kb-hub-children"
+       aria-label="查看运行监控全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+  <details class="nav-details">
+    <summary aria-label="性能分析子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-frame-timeline/">用 Perfetto 追踪 Android 单帧渲染与显示</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-cpu-accounting/">SA8797 上的虚拟机 CPU 分配与利用率核对</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/android-guest-dma-buf-memory/">SA8397 Android Guest 的 DMA-BUF 内存调查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/performance/#kb-hub-children"
+       aria-label="查看性能分析全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/polaris/">Polaris 监控平台</a>
+  <details class="nav-details">
+    <summary aria-label="Polaris 监控平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/polaris/polarisd-design/">polarisd 守护进程架构设计（v1.0）</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-系统组件架构-architectural-overview">1. 系统组件架构 (Architectural Overview)</a>
+</li>
+<li>
+  <a href="#2-详细交互流程-sequence-diagram">2. 详细交互流程 (Sequence Diagram)</a>
+</li>
+<li>
+  <a href="#3-关键技术实现深度解析">3. 关键技术实现深度解析</a>
+  <ul><li>
+  <a href="#31-信号劫持层-sigchain--handler">3.1 信号劫持层 (Sigchain &amp; Handler)</a>
+</li>
+<li>
+  <a href="#32-伪线程-pseudothread-的设计精髓">3.2 伪线程 (Pseudothread) 的设计精髓</a>
+</li>
+<li>
+  <a href="#33-vm-process无锁镜像技术">3.3 VM Process：无锁镜像技术</a>
+</li>
+<li>
+  <a href="#34-运行时元数据注入-crashinfo-v4">3.4 运行时元数据注入 (CrashInfo V4)</a>
+</li>
+<li>
+  <a href="#35-信号重发与状态还原">3.5 信号重发与状态还原</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/performance-stability/diagnostics/native-crash-process/">Android 原生崩溃处理与现场采集</a>
+      </nav>
+
+      <h1 id="android-原生崩溃处理与现场采集" class="doc-title">Android 原生崩溃处理与现场采集</h1>
+        <p class="doc-lead">沿崩溃信号处理、进程外现场采集和转储文件生成追踪原生崩溃，说明相关进程的协作关系。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">诊断方法</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2024-07-29</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>在 Android 系统中，Native Crash 的处理是一个高度解耦且极其鲁棒的多进程协作闭环。其核心哲学是：<strong>在损坏的现场外（Out-of-Process）进行安全重建</strong>。</p>
+<h2 id="1-系统组件架构-architectural-overview">1. 系统组件架构 (Architectural Overview)</h2>
+<p>下图展示了参与 Crash 处理的关键组件及其静态拓扑关系：</p>
+<figure><img src="/ethenslab/performance-stability/diagnostics/images/native-crash-process-m01.svg" alt="1. 系统组件架构 (Architectural Overview)" /><figcaption>图 1　1. 系统组件架构 (Architectural Overview)</figcaption></figure>
+<hr />
+<h2 id="2-详细交互流程-sequence-diagram">2. 详细交互流程 (Sequence Diagram)</h2>
+<p>基于 <code>system/core/debuggerd</code> 源码深度还原的交互细节，涵盖了信号劫持、双重握手及内存镜像逻辑：</p>
+<figure><img src="/ethenslab/performance-stability/diagnostics/images/native-crash-process-p01.svg" alt="2. 详细交互流程 (Sequence Diagram)" /><figcaption>图 2　2. 详细交互流程 (Sequence Diagram)</figcaption></figure>
+<hr />
+<h2 id="3-关键技术实现深度解析">3. 关键技术实现深度解析</h2>
+<h3 id="31-信号劫持层-sigchain--handler">3.1 信号劫持层 (Sigchain &amp; Handler)</h3>
+<ul>
+<li><strong>代码位置</strong>：<code>art/sigchainlib/sigchain.cc</code></li>
+<li><strong>机制</strong>：<code>libsigchain</code> 劫持了 <code>sigaction</code>。ART 注册其处理程序以处理虚函数表修复等逻辑，而 <code>debuggerd_signal_handler</code> 被注册为 <strong>Special Handler</strong>。</li>
+<li><strong>自愈模式</strong>：Android 14+ 引入 <code>android_handle_signal</code>。对于可恢复的 MTE 或 GWP-ASan 故障，调试器生成报告后会修改线程上下文（如禁用 MTE），使信号处理程序返回并恢复应用执行。</li>
+</ul>
+<h3 id="32-伪线程-pseudothread-的设计精髓">3.2 伪线程 (Pseudothread) 的设计精髓</h3>
+<ul>
+<li><strong>资源回收</strong>：崩溃现场可能已耗尽 FD（<code>EMFILE</code>）。伪线程通过 <code>clone</code> 且不共享 FD 表，进入后执行 <code>syscall(__NR_close, i)</code> 暴力腾出空间，确保调试所需的管道和 Socket 能成功创建。</li>
+<li><strong>死锁规避</strong>：不使用 <code>pthread_create</code> 是为了避免触发 <code>atfork</code> 钩子，因为主进程的 <code>Loader</code> 锁或堆锁此时可能已被破坏或死锁。</li>
+</ul>
+<h3 id="33-vm-process无锁镜像技术">3.3 VM Process：无锁镜像技术</h3>
+<ul>
+<li><strong>实现</strong>：通过 <code>double-fork</code> 产生的孤儿进程充当“物理内存快照”。</li>
+<li><strong>价值</strong>：<code>unwindstack</code> 在回溯损坏的栈帧时需要频繁读取内存。在 VM 进程中读取可以完全规避主进程中因 <code>dl_lock</code> 或 <code>malloc</code> 锁竞争导致的调试器挂死问题。</li>
+</ul>
+<h3 id="34-运行时元数据注入-crashinfo-v4">3.4 运行时元数据注入 (CrashInfo V4)</h3>
+<ul>
+<li><strong>注入点</strong>：Linker 在启动时通过 <code>linker_debuggerd_init</code> 将 <code>__libc_shared_globals()</code> 地址传递给 Handler。</li>
+<li><strong>内容</strong>：V4 协议不仅传输 <code>ucontext</code>，还包含了 <strong>Scudo 分配器状态</strong>、<strong>GWP-ASan 详情</strong>以及 <strong>fdsan 表地址</strong>。这使得 <code>crash_dump</code> 能够精准定位 Use-After-Free 或 FD Double Close 等深层内存安全问题。</li>
+</ul>
+<h3 id="35-信号重发与状态还原">3.5 信号重发与状态还原</h3>
+<ul>
+<li><strong>rt_tgsigqueueinfo</strong>：调试结束后，Handler 使用此系统调用重发导致崩溃的信号。</li>
+<li><strong>意义</strong>：这确保了父进程（Init 或 Zygote）能捕获到真实的退出原因（Exit Status），触发正确的系统重启逻辑。</li>
+</ul>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

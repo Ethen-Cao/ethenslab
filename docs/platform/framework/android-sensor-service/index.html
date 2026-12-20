@@ -1,0 +1,1329 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Android 13 SensorService 控制与采样数据路径 · 智能座舱工程知识库</title>
+<meta name="description" content="沿 IMU 启用与采样率配置向下追踪控制请求，再沿驱动、传感器 HAL 和系统服务向上跟踪样本分发。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/framework/android-sensor-service/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details" open>
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+  <details class="nav-details">
+    <summary aria-label="输入与输入法子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/android-window-focus-and-ime-disconnect/">Android 悬浮窗抢占焦点与输入法连接断开</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/input/input-channel/">Android InputChannel 原理与生命周期详解</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/input/input-method-manager-service/">Android 输入法管理服务与多屏输入</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/input/#kb-hub-children"
+       aria-label="查看输入与输入法全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+  <details class="nav-details">
+    <summary aria-label="窗口与任务子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/window/activity-pip/">Android Activity 启动时进入画中画的流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/activity-reparent/">Android Activity 跨屏迁移与生命周期</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/insets-animation-flow/">Android WindowInsets 动画与输入法联动</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/window/#kb-hub-children"
+       aria-label="查看窗口与任务全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/android-sensor-service/" aria-current="page">Android 13 SensorService 控制与采样数据路径</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/android-theme/">Android 主题加载与属性查找</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/location-manager-service-design/">Android LocationManagerService 分层设计与数据流</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/packagemanagerservice-quickstart/">PackageManagerService 快速上手：从源码结构到客制化调试</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/visualquerydetector/">VisualQueryDetector 与注视唤醒</a>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/wmshell/">WMShell 架构与源码导读</a>
+  <details class="nav-details">
+    <summary aria-label="WMShell 架构与源码导读子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/wmshell/splitscreen-wmshell/">WMShell 分屏控制器时序与调试</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/wmshell/taskview/">Android 13 TaskView 实现机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/wmshell/wmshell-architecture/">WMShell 在 Android 窗口架构中的职责</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#一整体软件架构与分层边界">一、整体软件架构与分层边界</a>
+</li>
+<li>
+  <a href="#二端到端时序控制面与数据面">二、端到端时序：控制面与数据面</a>
+  <ul><li>
+  <a href="#21-控制面注册频率仲裁与寄存器配置">2.1 控制面：注册、频率仲裁与寄存器配置</a>
+</li>
+<li>
+  <a href="#22-数据面中断采集fmq-传输与客户端回调">2.2 数据面：中断采集、FMQ 传输与客户端回调</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#三硬件与内核驱动交互结合源码解析">三、硬件与内核驱动交互（结合源码解析）</a>
+  <ul><li>
+  <a href="#31-spi-寄存器读写机制">3.1 SPI 寄存器读写机制</a>
+</li>
+<li>
+  <a href="#32-iio-触发器中断注册与-kfifo-绑定">3.2 IIO 触发器、中断注册与 kfifo 绑定</a>
+</li>
+<li>
+  <a href="#33-硬件-odr采样率仲裁与软抽稀分频">3.3 硬件 ODR、采样率仲裁与软抽稀分频</a>
+</li>
+<li>
+  <a href="#34-寄存器直读模式-vs-硬件-fifo-batching-模式">3.4 寄存器直读模式 vs 硬件 FIFO Batching 模式</a>
+</li>
+<li>
+  <a href="#35-数据解包24-字节-kfifo-封装与时间戳漂移校准">3.5 数据解包、24 字节 kfifo 封装与时间戳漂移校准</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#四sensors-multi-hal-21从-deviiodevice0-到-event-fmq">四、Sensors Multi-HAL 2.1：从 /dev/iio:device0 到 Event FMQ</a>
+  <ul><li>
+  <a href="#41-控制面sysfs-频率与使能写入">4.1 控制面：sysfs 频率与使能写入</a>
+</li>
+<li>
+  <a href="#42-数据面iio-读取物理量换算与-fmq-写入">4.2 数据面：IIO 读取、物理量换算与 FMQ 写入</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#五system_server-内部架构java-sensorservice-与原生-so-分工">五、system_server 内部架构：Java SensorService 与原生 .so 分工</a>
+  <ul><li>
+  <a href="#51-多客户端频率仲裁sensordeviceselectbatchparams">5.1 多客户端频率仲裁：SensorDevice::selectBatchParams()</a>
+</li>
+<li>
+  <a href="#52-fmq-读取虚拟传感器与-sensorfusion-200-hz-机制">5.2 FMQ 读取、虚拟传感器与 SensorFusion 200 Hz 机制</a>
+</li>
+<li>
+  <a href="#53-sensoreventconnectionsendevents-无抽稀广播与-bittube">5.3 SensorEventConnection::sendEvents() 无抽稀广播与 BitTube</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#六应用层接收机制systemsensormanager-与线程归属">六、应用层接收机制：SystemSensorManager 与线程归属</a>
+</li>
+<li>
+  <a href="#七典型工程案例与排障实践">七、典型工程案例与排障实践</a>
+  <ul><li>
+  <a href="#71-脱敏案例10-hz-业务被集体拉升至-200-hz-的级联放大">7.1 脱敏案例：10 Hz 业务被集体拉升至 200 Hz 的级联放大</a>
+</li>
+<li>
+  <a href="#72-常用诊断与验证命令">7.2 常用诊断与验证命令</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/framework/android-sensor-service/">Android 13 SensorService 控制与采样数据路径</a>
+      </nav>
+
+      <h1 id="android-13-sensorservice-控制与采样数据路径" class="doc-title">Android 13 SensorService 控制与采样数据路径</h1>
+        <p class="doc-lead">沿 IMU 启用与采样率配置向下追踪控制请求，再沿驱动、传感器 HAL 和系统服务向上跟踪样本分发。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-12-09</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>Android 传感器子系统在运行时天然分裂为两条方向相反的链路：<strong>控制面</strong>自应用进程向下，经 Binder、HIDL 2.1 与 <code>sysfs</code> 完成使能、采样率仲裁并最终写入芯片寄存器；<strong>数据面</strong>自硬件中断向上，经 SPI 总线、Linux IIO <code>kfifo</code>、共享内存 <code>Event FMQ</code> 与每客户端独立的 <code>BitTube</code> socket 投递到应用 <code>Looper</code> 回调。本文基于 Android 13 与典型 SPI 6 轴 IMU（InvenSense IAM-20680，<code>inv-mpu-iio</code> 驱动 + Sensors Multi-HAL 2.1）源码，完整拆解从硬件到应用的实现细节，并结合脱敏工程案例剖析高频唤醒与融合仲裁的典型陷阱。</p>
+<h2 id="一整体软件架构与分层边界">一、整体软件架构与分层边界</h2>
+<p>下图展示 Android 13 传感器子系统从客户端应用到 SPI IMU 硬件的各软件层次、进程边界、IPC/共享内存通道以及控制流与数据流走向。本文聚焦标准非唤醒连续型 IMU 路径，Direct Channel、Dynamic Sensor 热插拔与 Wake-up 传感器的 WakeLock ACK 回路未展开。</p>
+<p><img src="/ethenslab/assets/legacy/android-sensor-service-architecture.png" alt="Android SensorService 控制与数据通路。IMU、内核驱动、传感器 HAL、融合服务与应用之间的事件传递。" /></p>
+<p>Android SensorService 控制与数据通路。IMU、内核驱动、传感器 HAL、融合服务与应用之间的事件传递。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>架构层级</th>
+<th>运行载体（进程 / 上下文）</th>
+<th>核心组件与接口</th>
+<th>主要职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>应用层</td>
+<td>客户端应用进程（如导航、媒体、记录仪、诊断）</td>
+<td><code>SensorEventListener</code>、自定义 <code>HandlerThread</code> 或主线程 <code>Looper</code></td>
+<td>调用 <code>registerListener()</code> 注册监听，并在指定 <code>Looper</code> 线程消费 <code>onSensorChanged()</code> 回调</td>
+</tr>
+<tr>
+<td>Java API 框架层</td>
+<td>客户端应用进程（<code>framework.jar</code>、<code>libandroid_runtime.so</code>）</td>
+<td><code>SystemSensorManager</code>、<code>SensorEventQueue</code>、JNI <code>Receiver</code></td>
+<td>维护本地监听映射，经 Binder 直连原生 <code>ISensorServer</code>；将 <code>BitTube</code> fd 挂入目标 <code>Looper</code> 的 <code>epoll</code> 并派发事件</td>
+</tr>
+<tr>
+<td>系统进程（Java + Native <code>.so</code>）</td>
+<td><code>system_server</code>（<code>services.jar</code>、<code>libandroid_servers.so</code>、<code>libsensorservice.so</code>）</td>
+<td>Java <code>SensorService.java</code>；JNI <code>libandroid_servers.so</code>；Native <code>libsensorservice.so</code>（<code>android::SensorService</code>、<code>SensorDevice</code>、<code>SensorFusion</code>、<code>SensorEventConnection</code>）</td>
+<td>Java <code>SensorService</code> 随 <code>SystemServer</code> 启动并经 <code>libandroid_servers.so</code> 实例化且发布原生 <code>&quot;sensorservice&quot;</code>；<code>libsensorservice.so</code> 负责 <code>threadLoop</code> 读 FMQ、软件融合、周期仲裁与 <code>BitTube</code> 广播</td>
+</tr>
+<tr>
+<td>硬件抽象层</td>
+<td><code>android.hardware.sensors@2.1-service.multihal</code></td>
+<td><code>HalProxy</code>、<code>SensorsSubHalV2_1</code>、<code>sensors.invensense.so</code> (<code>MPLSensor</code>)</td>
+<td>暴露 HIDL 2.1 <code>ISensors</code>；<code>pollThread</code> 阻塞读 <code>/dev/iio:device0</code> 24 字节包并换算物理量，经 <code>Event FMQ</code> + <code>EventFlag</code> 通知服务层</td>
+</tr>
+<tr>
+<td>Linux 内核层</td>
+<td><code>inv-mpu-iio</code>、<code>spi-geni-qcom</code>、硬中断 <code>inv_mpu</code>、IIO 线程 <code>irq/&lt;N&gt;-iam20680_consumer0</code></td>
+<td><code>/dev/iio:device0</code>、<code>sysfs</code>、<code>iio_kfifo</code>、<code>spi_sync()</code></td>
+<td>响应 <code>sysfs</code> 写入配置分频/FIFO/中断；DRDY 上升沿触发线程化中断，通过 SPI 读取原始数据、校准时间戳并压入 IIO <code>kfifo</code></td>
+</tr>
+<tr>
+<td>硬件层</td>
+<td>6 轴 IMU 芯片 <code>IAM-20680</code></td>
+<td>SPI 从设备接口、GPIO DRDY 中断线、512 B 硬件 FIFO</td>
+<td>按内部采样分频器以固定 ODR 采集三轴加速度与陀螺仪，数据就绪后拉高 DRDY 引脚</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="二端到端时序控制面与数据面">二、端到端时序：控制面与数据面</h2>
+<h3 id="21-控制面注册频率仲裁与寄存器配置">2.1 控制面：注册、频率仲裁与寄存器配置</h3>
+<p>当应用调用 <code>SensorManager.registerListener()</code> 时，请求并不会直接修改硬件频率，而是在 <code>SensorDevice</code> 与内核驱动中经历两次“取最快”仲裁。如果应用订阅了线性加速度（<code>Linear Acceleration</code>）等虚拟传感器，<code>SensorFusion</code> 会沿用该虚拟传感器订阅者的 <code>ident</code> 向 <code>SensorDevice</code> 强制提交 200 Hz 陀螺仪请求。</p>
+<figure><img src="/ethenslab/platform/framework/images/android-sensor-service-m01.svg" alt="2.1 控制面：注册、频率仲裁与寄存器配置" /><figcaption>图 1　2.1 控制面：注册、频率仲裁与寄存器配置</figcaption></figure>
+<h3 id="22-数据面中断采集fmq-传输与客户端回调">2.2 数据面：中断采集、FMQ 传输与客户端回调</h3>
+<p>硬件进入工作状态后，每产生一帧有效采样（或达到批量条件），整条数据链路涉及 <strong>4 次跨上下文切换与 3 种跨边界缓冲机制</strong>（IIO <code>kfifo</code>、HIDL <code>Event FMQ</code>、Unix Socket <code>BitTube</code>）：</p>
+<figure><img src="/ethenslab/platform/framework/images/android-sensor-service-m02.svg" alt="2.2 数据面：中断采集、FMQ 传输与客户端回调" /><figcaption>图 2　2.2 数据面：中断采集、FMQ 传输与客户端回调</figcaption></figure>
+<h2 id="三硬件与内核驱动交互结合源码解析">三、硬件与内核驱动交互（结合源码解析）</h2>
+<p>在典型车载 Android 13 平台上，6 轴 IMU <code>IAM-20680</code> 通过 SPI 挂载在主控 SoC 的 SPI 控制器（<code>spi-geni-qcom</code>）下，由内核驱动 <code>inv-mpu-iio</code> 纳入 Linux IIO（Industrial I/O）框架管理。驱动核心代码位于 <code>drivers/iio/imu/inv_mpu/</code>。</p>
+<h3 id="31-spi-寄存器读写机制">3.1 SPI 寄存器读写机制</h3>
+<p>IAM-20680 的 SPI 协议约定：首字节为 7 位寄存器地址，最高位（bit 7）为读写方向标志——写操作置 <code>0</code>，读操作置 <code>1</code>（<code>INV_SPI_READ = 0x80</code>）。驱动在 <code>inv_mpu_spi.c</code> 中通过同步接口 <code>spi_sync()</code> 封装单字节写与突发读：</p>
+<pre><code class="language-c">// drivers/iio/imu/inv_mpu/inv_mpu_spi.c
+#define INV_SPI_READ 0x80
+
+static int inv_spi_single_write(struct inv_mpu_state *st, u8 reg, u8 data)
+{
+    struct spi_message msg;
+    u8 d[2] = { reg, data };
+    struct spi_transfer xfers = {
+        .tx_buf = d,
+        .bits_per_word = 8,
+        .len = 2,
+    };
+
+    spi_message_init(&amp;msg);
+    spi_message_add_tail(&amp;xfers, &amp;msg);
+    return spi_sync(to_spi_device(st-&gt;dev), &amp;msg);
+}
+
+static int inv_spi_read(struct inv_mpu_state *st, u8 reg, int len, u8 *data)
+{
+    struct spi_message msg;
+    u8 d[1] = { reg | INV_SPI_READ };
+    struct spi_transfer xfers[] = {
+        { .tx_buf = d,    .bits_per_word = 8, .len = 1   },
+        { .rx_buf = data, .bits_per_word = 8, .len = len },
+    };
+
+    spi_message_init(&amp;msg);
+    spi_message_add_tail(&amp;xfers[0], &amp;msg);
+    spi_message_add_tail(&amp;xfers[1], &amp;msg);
+    return spi_sync(to_spi_device(st-&gt;dev), &amp;msg);
+}
+</code></pre>
+<p>需要注意两个工程要点：</p>
+<ol>
+<li><code>inv_spi_read()</code> 把“发地址字节”和“收 <code>len</code> 字节数据”组织在同一个 <code>spi_message</code> 中，在一次片选（CS 拉低）周期内连续完成寄存器突发读（Burst Read），利用芯片内部地址自动递增，一次性取出连续的加速度/温度/陀螺仪寄存器，避免同一帧数据高低字节撕裂。</li>
+<li><code>spi_sync()</code> 会睡眠等待 SPI 控制器 DMA/FIFO 完成回调，因此<strong>不能在硬中断上下文直接调用</strong>，必须放入 IIO 线程化中断（Bottom Half）或工作队列中执行。</li>
+</ol>
+<h3 id="32-iio-触发器中断注册与-kfifo-绑定">3.2 IIO 触发器、中断注册与 kfifo 绑定</h3>
+<p>驱动 <code>probe</code> 阶段在 <code>inv_mpu_ring.c</code> 的 <code>inv_mpu_configure_ring()</code> 中完成触发式缓冲区（Triggered Buffer）与 GPIO DRDY 中断线的装配：</p>
+<pre><code class="language-c">// drivers/iio/imu/inv_mpu/inv_mpu_ring.c（关键路径节选，省略错误处理与条件编译分支）
+int inv_mpu_configure_ring(struct iio_dev *indio_dev)
+{
+    struct inv_mpu_state *st = iio_priv(indio_dev);
+    ...
+    /* 注册 IIO 触发式缓冲区：Bottom Half 回调指向 inv_read_fifo */
+    ret = iio_triggered_buffer_setup(indio_dev, NULL, inv_read_fifo, NULL);
+
+    /* Linux 5.13+ 额外挂接 kfifo 缓冲区，支持并发读取 */
+    buffer = iio_kfifo_allocate();
+    iio_device_attach_buffer(indio_dev, buffer);
+
+    /* 分配 IIO trigger 并挂载 GPIO DRDY 上升沿硬中断 */
+    st-&gt;trig = iio_trigger_alloc(st-&gt;dev, &quot;%s-dev%d&quot;, indio_dev-&gt;name, iio_device_id(indio_dev));
+    st-&gt;trig-&gt;dev.parent = st-&gt;dev;
+    st-&gt;trig-&gt;ops = &amp;inv_mpu_trigger_ops;
+    iio_trigger_set_drvdata(st-&gt;trig, indio_dev);
+
+    ret = request_irq(st-&gt;irq, &amp;iio_trigger_generic_data_rdy_poll,
+                      IRQF_TRIGGER_RISING, &quot;inv_mpu&quot;, st-&gt;trig);
+    iio_trigger_register(st-&gt;trig);
+    iio_trigger_get(st-&gt;trig);
+    indio_dev-&gt;trig = st-&gt;trig;
+    return 0;
+}
+</code></pre>
+<p>这里构建了标准的 Linux IIO 中断上下半部模型：</p>
+<ul>
+<li><strong>Top Half（硬中断 <code>inv_mpu</code>）</strong>：GPIO DRDY 拉高触发注册名为 <code>&quot;inv_mpu&quot;</code> 的硬中断处理函数 <code>iio_trigger_generic_data_rdy_poll()</code>，该函数不做任何总线读写，仅调用 <code>iio_trigger_poll()</code> 派发虚拟子中断唤醒绑定的 IIO <code>pollfunc</code> 线程；</li>
+<li><strong>Bottom Half（线程化中断 <code>irq/&lt;N&gt;-iam20680_consumer0</code>）</strong>：<code>iio_triggered_buffer_setup_ext()</code> 以 <code>&quot;%s_consumer%d&quot;</code> 命名 <code>pollfunc</code>（<code>drivers/iio/buffer/industrialio-triggered-buffer.c:63-69</code>），其中 <code>indio_dev-&gt;name</code> 由 <code>inv_mpu_spi.c:205,403</code> 赋值为 <code>&quot;iam20680&quot;</code>，经 <code>iio_trigger_attach_poll_func()</code> 调用 <code>request_threaded_irq(..., pf-&gt;name, ...)</code>（<code>drivers/iio/industrialio-trigger.c:297-299</code>）生成内核线程 <strong><code>irq/&lt;N&gt;-iam20680_consumer0</code></strong>（受 Linux <code>TASK_COMM_LEN = 16</code> 限制，trace / <code>ps</code> 中通常截断显示为 <code>irq/&lt;N&gt;-iam2068</code>）。该线程运行 <code>inv_read_fifo()</code> → <code>_inv_read_fifo()</code> → <code>inv_process_20680_data()</code>，安全地调用 <code>spi_sync()</code> 采集数据并推入 <code>/dev/iio:device0</code> 背后的 <code>iio_kfifo</code>。</li>
+</ul>
+<h3 id="33-硬件-odr采样率仲裁与软抽稀分频">3.3 硬件 ODR、采样率仲裁与软抽稀分频</h3>
+<p><strong>硬件 ODR（Output Data Rate，输出数据速率）</strong> 指 IMU 芯片内部 ADC 与数字低通滤波器完成采样并更新输出寄存器的物理频率。在 IAM-20680 常规模式（<code>BASE_SAMPLE_RATE = 1000 Hz</code>）下，硬件 ODR 由分频寄存器 <code>REG_SAMPLE_RATE_DIV (0x19)</code> 决定：</p>
+<pre><code class="language-text">ODR = 1000 Hz / (1 + SMPLRT_DIV)
+</code></pre>
+<p>当上层通过 <code>sysfs</code>（如 <code>in_anglvel_rate</code>、<code>in_accel_rate</code>）写入期望频率（Hz）时，驱动依次执行三步：</p>
+<ol>
+<li><strong>离散档位规整 (<code>inv_rate_convert</code>)</strong>：按基准频率（<code>&lt;= 200 Hz</code> 用 <code>MPU_DEFAULT_DMP_FREQ = 200</code>，否则用 <code>1000</code>）将任意请求值规整为合法整除档位（例如请求 <code>60 Hz</code> 时，<code>t = 200 / 60 = 3</code>，<code>out1 = 50 Hz</code>、<code>out2 = 66 Hz</code>，最终向上取 <code>66 Hz</code> 或按容差择优）。</li>
+<li><strong>多传感器共享 ODR 仲裁 (<code>inv_check_sensor_on</code>)</strong>：IAM-20680 的加速度计与陀螺仪共享同一个 <code>REG_SAMPLE_RATE_DIV</code> 分频器，因此物理硬件必须按所有开启传感器中的最大频率 <code>max_rate</code> 运行；对要求更低频率的逻辑传感器，驱动计算软件抽稀因子 <code>st-&gt;sensor_l[i].div = max_rate / sensor_l[i].rate</code>。</li>
+<li><strong>写分频与低通滤波器 (<code>inv_determine_engine</code> &amp; <code>inv_set_rate</code>)</strong>：计算 <code>divider = 1000 / running_rate</code>，将 <code>div = divider - 1</code> 写入 <code>REG_SAMPLE_RATE_DIV (0x19)</code>，并按奈奎斯特准则同步调整 <code>REG_CONFIG</code> 中的数字低通滤波器（DLPF）截止频率。</li>
+</ol>
+<pre><code class="language-c">// drivers/iio/imu/inv_mpu/inv_mpu_common.c
+for (i = 0; i &lt; SENSOR_NUM_MAX; i++) {
+    if (st-&gt;sensor[i].on)
+        max_rate = max(max_rate, st-&gt;sensor[i].rate);
+}
+for (i = 0; i &lt; SENSOR_NUM_MAX; i++) {
+    if (st-&gt;sensor[i].on)
+        st-&gt;sensor[i].rate = max_rate;
+}
+/* 为每个逻辑传感器计算软件抽稀比例：物理 ODR / 逻辑期望频率 */
+for (i = 0; i &lt; SENSOR_L_NUM_MAX; i++) {
+    if (st-&gt;sensor_l[i].on &amp;&amp; st-&gt;sensor_l[i].rate)
+        st-&gt;sensor_l[i].div = st-&gt;sensor[st-&gt;sensor_l[i].base].rate / st-&gt;sensor_l[i].rate;
+}
+</code></pre>
+<pre><code class="language-c">// drivers/iio/imu/inv_mpu/iam20680/inv_mpu_setup_20680.c
+static int inv_set_div(struct inv_mpu_state *st, int a_d, int g_d)
+{
+    int div = st-&gt;chip_config.gyro_enable ? g_d : a_d;
+    if (st-&gt;chip_config.eis_enable)
+        div = 0;
+    st-&gt;smplrt_div = div;
+    return inv_plat_single_write(st, REG_SAMPLE_RATE_DIV, div);
+}
+</code></pre>
+<blockquote class="callout callout-note">
+<p>说明
+驱动初始化 <code>inv_mpu_init()</code> 阶段通常会给 <code>REG_SAMPLE_RATE_DIV</code> 写入默认值 <code>9</code>（对应 <code>1000 / (1 + 9) = 100 Hz</code>）。但这只是上电静态初值；一旦 <code>SensorService</code> 下发 <code>batch()</code> 并由 HAL 写入 <code>sysfs</code>，<code>set_inv_enable()</code> 会立刻以运行时仲裁出的 <code>max_rate</code> 覆盖该寄存器。</p>
+</blockquote>
+<h3 id="34-寄存器直读模式-vs-硬件-fifo-batching-模式">3.4 寄存器直读模式 vs 硬件 FIFO Batching 模式</h3>
+<p>IAM-20680 芯片内置 <strong>512 字节硬件 FIFO</strong>，但在驱动头文件 <code>iam20680/inv_mpu_iio_reg_20680.h</code> 中，是否启用硬件 FIFO 与批量定时读取由编译宏严格控制：</p>
+<pre><code class="language-c">// drivers/iio/imu/inv_mpu/iam20680/inv_mpu_iio_reg_20680.h
+#define TIMER_BASED_BATCHING
+#define SENSOR_DATA_FROM_REGISTERS
+
+#ifdef SENSOR_DATA_FROM_REGISTERS
+#undef TIMER_BASED_BATCHING   /* 直读寄存器模式强制关闭定时批量模式 */
+#endif
+</code></pre>
+<p>这个宏开关在硬件配置（<code>inv_turn_on_fifo</code>）与数据读取（<code>inv_process_20680_data</code>）两处产生决定性分叉：</p>
+<pre><code class="language-c">// drivers/iio/imu/inv_mpu/iam20680/inv_mpu_setup_20680.c（关键路径节选）
+static int inv_turn_on_fifo(struct inv_mpu_state *st)
+{
+    ...
+#ifdef TIMER_BASED_BATCHING
+    if (st-&gt;chip_config.eis_enable)
+        int_en |= BIT_FSYNC_INT_EN;
+    if (!st-&gt;batch_timeout)
+        int_en |= BIT_DATA_RDY_EN;     /* 仅无批量时开 DRDY；批量时由 hrtimer 定期读 FIFO */
+#else
+    if (st-&gt;batch.timeout) {
+        if (!st-&gt;batch.fifo_wm_th)     /* inv_set_batch() 将 fifo_wm_th 置 0，故仍开启 DRDY */
+            int_en = BIT_DATA_RDY_EN;
+    } else {
+        int_en = BIT_DATA_RDY_EN;
+        if (st-&gt;chip_config.eis_enable)
+            int_en |= BIT_FSYNC_INT_EN;
+    }
+#endif
+    inv_plat_single_write(st, REG_FIFO_EN, fifo_en);
+    inv_plat_single_write(st, REG_INT_ENABLE, int_en);
+
+#ifdef SENSOR_DATA_FROM_REGISTERS
+    user = 0;                          /* 仅清零 FIFO 使能位；下方仍会按位或上 st-&gt;i2c_dis */
+#else
+    user = BIT_FIFO_EN;                /* 置位 BIT_FIFO_EN (0x40) 开启硬件 FIFO */
+#endif
+    /* SPI 模式下 inv_mpu_spi.c 将 st-&gt;i2c_dis 设为 BIT_I2C_IF_DIS (0x10) */
+    inv_plat_single_write(st, REG_USER_CTRL, user | st-&gt;i2c_dis);
+}
+</code></pre>
+<p>而在中断下半部读取数据时：</p>
+<pre><code class="language-c">// drivers/iio/imu/inv_mpu/iam20680/inv_mpu_parsing_20680.c（关键路径节选）
+#ifdef SENSOR_DATA_FROM_REGISTERS
+    /* 按已开启的传感器确定起始数据寄存器与连续读取长度（Accel+Temp+Gyro 共 14B） */
+    if (st-&gt;sensor[SENSOR_ACCEL].on) { reg = REG_RAW_ACCEL; len += 6; }
+    ...
+    res = inv_plat_read(st, reg, len, data);
+    /* 跳过不需要的 Temp 2B，重排成与 FIFO 相同的紧凑字节流写入 dptr */
+#else
+    /* 硬件 FIFO 模式：先读 REG_FIFO_COUNT_H (0x72) 取累计包数，再循环突发读 REG_FIFO_R_W (0x74) */
+    while (total_bytes &gt; 0) {
+        tmp = min(total_bytes, pk_size * MAX_FIFO_PACKET_READ);
+        res = inv_plat_read(st, REG_FIFO_R_W, tmp, dptr);
+        dptr += tmp;
+        total_bytes -= tmp;
+    }
+#endif
+</code></pre>
+<p>两种工作模式的对比如下（SPI 模式下 <code>inv_mpu_spi.c:200</code> 对 IAM-20680 置 <code>st-&gt;i2c_dis = BIT_I2C_IF_DIS = 0x10</code>）：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th><code>SENSOR_DATA_FROM_REGISTERS</code>（寄存器直读）</th>
+<th>硬件 FIFO + <code>TIMER_BASED_BATCHING</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>REG_USER_CTRL (0x6A)</code></td>
+<td><code>user = 0</code>，实际写入 <code>user | st-&gt;i2c_dis = 0x10</code>（保持禁用 I2C，关闭片内 FIFO）</td>
+<td><code>user = BIT_FIFO_EN (0x40)</code>，实际写入 <code>0x40 | 0x10 = 0x50</code>（启用 512 B FIFO 且禁用 I2C）</td>
+</tr>
+<tr>
+<td>触发机制</td>
+<td>每帧触发一次 GPIO DRDY 中断（200 Hz = 每 5 ms 一次中断）</td>
+<td>当 <code>batch_timeout &gt; 采样周期</code> 时关闭 DRDY，由内核 <code>hrtimer</code> 定时唤醒批量排空 FIFO</td>
+</tr>
+<tr>
+<td>读取寄存器</td>
+<td>直接突发读 <code>REG_RAW_ACCEL (0x3B)</code>..<code>REG_RAW_GYRO (0x43)</code></td>
+<td>先读 <code>REG_FIFO_COUNT_H (0x72)</code>，再批量读 <code>REG_FIFO_R_W (0x74)</code></td>
+</tr>
+<tr>
+<td>延迟与功耗特征</td>
+<td>单帧延迟最低，但高 ODR 下无法合并 SPI 事务，CPU 唤醒频率 = 硬件 ODR</td>
+<td>显著降低中断与 SPI 事务频次，但需在片内 512 B 容量内控制超时避免溢出</td>
+</tr>
+</tbody>
+</table></div>
+<p>IAM-20680 关键交互寄存器速查：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>寄存器名</th>
+<th>地址</th>
+<th>方向</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>REG_SAMPLE_RATE_DIV</code></td>
+<td><code>0x19</code></td>
+<td>W</td>
+<td>采样分频器 <code>SMPLRT_DIV</code>，决定硬件 ODR（<code>1000 / (1 + div)</code>）</td>
+</tr>
+<tr>
+<td><code>REG_FIFO_EN</code></td>
+<td><code>0x23</code></td>
+<td>W</td>
+<td>选择哪些通道（Gyro / Accel）写入片内 FIFO</td>
+</tr>
+<tr>
+<td><code>REG_INT_ENABLE</code></td>
+<td><code>0x38</code></td>
+<td>W</td>
+<td>控制 <code>BIT_DATA_RDY_EN</code>（数据就绪中断）与 WOM 中断使能</td>
+</tr>
+<tr>
+<td><code>REG_RAW_ACCEL</code></td>
+<td><code>0x3B</code></td>
+<td>R</td>
+<td>加速度计 X/Y/Z 原始数据（6 字节，16 位大端补码）</td>
+</tr>
+<tr>
+<td><code>REG_RAW_TEMP</code></td>
+<td><code>0x41</code></td>
+<td>R</td>
+<td>片内温度原始数据（2 字节）</td>
+</tr>
+<tr>
+<td><code>REG_RAW_GYRO</code></td>
+<td><code>0x43</code></td>
+<td>R</td>
+<td>陀螺仪 X/Y/Z 原始数据（6 字节，16 位大端补码）</td>
+</tr>
+<tr>
+<td><code>REG_USER_CTRL</code></td>
+<td><code>0x6A</code></td>
+<td>W</td>
+<td><code>BIT_FIFO_EN (0x40)</code> 启停片内 FIFO、<code>BIT_I2C_IF_DIS (0x10)</code> 禁用 I2C、<code>BIT_FIFO_RST (0x04)</code> 复位 FIFO</td>
+</tr>
+<tr>
+<td><code>REG_FIFO_COUNT_H</code></td>
+<td><code>0x72</code></td>
+<td>R</td>
+<td>当前硬件 FIFO 中已缓存字节数（2 字节大端）</td>
+</tr>
+<tr>
+<td><code>REG_FIFO_R_W</code></td>
+<td><code>0x74</code></td>
+<td>R</td>
+<td>片内 FIFO 读写数据口</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="35-数据解包24-字节-kfifo-封装与时间戳漂移校准">3.5 数据解包、24 字节 kfifo 封装与时间戳漂移校准</h3>
+<p>SPI 读回的原始数据是 16 位有符号大端整数。<code>inv_push_20680_data()</code> 按传感器逐一调用 <code>inv_get_dmp_ts()</code> 计算单调平滑时间戳，随后经 <code>inv_push_sensor()</code> 完成字节序转换并分派软抽稀：<strong>加速度计</strong>经 <code>inv_push_16bytes_buffer()</code>、<strong>陀螺仪</strong>经 <code>inv_push_gyro_data()</code> → <code>inv_s32_gyro_push()</code>（<code>inv_mpu_ring.c:333-366</code>）分别执行 <code>counter &gt;= div</code> 抽稀，最终共同调用 <code>inv_push_16bytes_final()</code> 写入 IIO <code>kfifo</code>：</p>
+<pre><code class="language-c">// drivers/iio/imu/inv_mpu/iam20680/inv_mpu_parsing_20680.c（关键路径节选）
+static int inv_push_sensor(struct iio_dev *indio_dev, int ind, u64 t, u8 *d)
+{
+    s32 raw[3];
+    s32 calib[3] = { 0, 0, 0 };
+    for (int i = 0; i &lt; 3; i++)
+        raw[i] = (s16)be16_to_cpup((__be16 *)(d + i * 2));
+
+    if (ind == SENSOR_ACCEL)
+        inv_push_16bytes_buffer(indio_dev, ind, t, raw, 0);
+    else if (ind == SENSOR_GYRO)
+        inv_push_gyro_data(indio_dev, raw, calib, t); // 内部经 inv_s32_gyro_push() 软抽稀
+    return 0;
+}
+</code></pre>
+<pre><code class="language-c">// drivers/iio/imu/inv_mpu/inv_mpu_ring.c
+/* Accel 抽稀入口（Gyro 对应走 inv_push_gyro_data() -&gt; inv_s32_gyro_push()，计数抽稀逻辑相同） */
+int inv_push_16bytes_buffer(struct iio_dev *indio_dev, u16 sensor,
+                            u64 t, int *q, s16 accur)
+{
+    struct inv_mpu_state *st = iio_priv(indio_dev);
+    for (int j = 0; j &lt; SENSOR_L_NUM_MAX; j++) {
+        if (st-&gt;sensor_l[j].on &amp;&amp; (st-&gt;sensor_l[j].base == sensor)) {
+            st-&gt;sensor_l[j].counter++;
+            /* 仅当累计样本数达到软抽稀分频比 div 时，才推入 kfifo */
+            if (st-&gt;sensor_l[j].div != 0xffff &amp;&amp;
+                st-&gt;sensor_l[j].counter &gt;= st-&gt;sensor_l[j].div) {
+                inv_push_16bytes_final(indio_dev, j, q, t, accur);
+            }
+        }
+    }
+    return 0;
+}
+
+static int inv_push_16bytes_final(struct iio_dev *indio_dev, int j,
+                                  s32 *q, u64 t, s16 accur)
+{
+    struct inv_mpu_state *st = iio_priv(indio_dev);
+    u8 buf[IIO_BUFFER_BYTES]; /* 8 字节切片，连续写 3 次组成 24 字节事件包 */
+
+    memcpy(buf,     &amp;st-&gt;sensor_l[j].header, 2);
+    memcpy(buf + 2, &amp;accur,                  2);
+    memcpy(buf + 4, &amp;q[0],                   4);
+    iio_push_to_buffers(indio_dev, buf);         /* Slice 0: [hdr(2B), acc(2B), x(4B)] */
+
+    memcpy(buf,     &amp;q[1],                   4);
+    memcpy(buf + 4, &amp;q[2],                   4);
+    iio_push_to_buffers(indio_dev, buf);         /* Slice 1: [y(4B), z(4B)] */
+
+    inv_push_timestamp(indio_dev, t);            /* Slice 2: [timestamp(8B)] */
+    st-&gt;sensor_l[j].counter = 0;
+    return 0;
+}
+</code></pre>
+<p>由此在内核与用户态 HAL 之间形成了固定 <strong>24 字节</strong> 的二进制流协议：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字节偏移</th>
+<th>长度</th>
+<th>字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>0 .. 1</code></td>
+<td>2 B</td>
+<td><code>header</code></td>
+<td>传感器类型标识（如 <code>DATA_FORMAT_ACCEL</code>、<code>DATA_FORMAT_RAW_GYRO</code>、Flush Marker）</td>
+</tr>
+<tr>
+<td><code>2 .. 3</code></td>
+<td>2 B</td>
+<td><code>accuracy</code></td>
+<td>校准精度等级（<code>s16</code>）</td>
+</tr>
+<tr>
+<td><code>4 .. 15</code></td>
+<td>12 B</td>
+<td><code>x, y, z</code></td>
+<td>符号扩展后的 3 轴原始计数值（3 × <code>s32</code>）</td>
+</tr>
+<tr>
+<td><code>16 .. 23</code></td>
+<td>8 B</td>
+<td><code>timestamp</code></td>
+<td>宿主机 <code>CLOCK_BOOTTIME</code> 纳秒时间戳（<code>u64</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>时间戳漂移校准 (<code>inv_mpu_timestamp.c</code>)</strong>：由于 IMU 片内振荡器与 SoC 时钟存在频偏，且中断调度存在抖动，驱动并不直接拿 <code>get_time_ns()</code> 作为每帧时间戳，而是采用“启动期对齐 + 每帧递增与上下限钳制 + 固定周期窗口平均”的三段机制：</p>
+<ul>
+<li><strong>启动期批量对齐 (<code>inv_bound_timestamp</code>, <code>inv_mpu_timestamp.c:240-259</code>)</strong>：仅在 <code>calib_counter &lt; 2</code>（<code>INV_TIME_CALIB_THRESHOLD_1 = 2</code>）的前两次中断中，由 <code>inv_process_20680_data()</code>（<code>inv_mpu_parsing_20680.c:294-295</code>）调用，按 <code>last_run_time - dur * count</code> 回推各传感器的初始时间戳基准，不是每帧上限；</li>
+<li><strong>每帧递增与上下限钳制 (<code>inv_get_dmp_ts</code>, <code>inv_mpu_timestamp.c:176-214</code>)</strong>：每次消费一帧就给上一次时间戳累加当前周期 <code>dur</code>，并由 <code>inv_get_dmp_ts()</code> 自身完成双向钳制——下限以 <code>thresh = last_run_time - dur * (count + 10)</code> 兜底，上限以实时读取的 <code>current_time = get_time_ns()</code> 封顶；</li>
+<li><strong>周期窗口平均 (<code>inv_update_dmp_ts</code>, <code>inv_mpu_timestamp.c:37-118</code>)</strong>：每满 <code>2 s</code>（1 kHz 模式下为 <code>0.25 s</code>），用实际流逝的宿主机时间除以累计样本数 <code>div_u64(ts, counter)</code> 计算窗口平均周期，反推出芯片晶振相对宿主机时钟的真实基准 <code>base_time</code> 并刷新 <code>dur</code>，动态消除晶振温漂与批量读取时的时间戳聚集失真。</li>
+</ul>
+<h2 id="四sensors-multi-hal-21从-deviiodevice0-到-event-fmq">四、Sensors Multi-HAL 2.1：从 <code>/dev/iio:device0</code> 到 Event FMQ</h2>
+<p>Android 10 引入的 Sensors HAL 2.0/2.1 用 <strong>HIDL Fast Message Queue（FMQ）</strong> 取代了 HAL 1.0 中跨进程的 <code>poll()</code> Binder/HIDL 调用，大幅降低了高频传感器事件穿越进程边界的序列化与上下文切换开销。在 Multi-HAL 2.1 架构中，守护进程 <code>android.hardware.sensors@2.1-service.multihal</code> 加载厂商 sub-HAL 动态库（IAM-20680 实现位于厂商目录 <code>vendor/&lt;vendor&gt;/hardware/invensense/</code>，与 AOSP 旧版 <code>hardware/invensense/</code> 区分，由 <code>SensorsSubHalV2_1</code> 封装 <code>sensors.invensense.so</code>）。</p>
+<h3 id="41-控制面sysfs-频率与使能写入">4.1 控制面：sysfs 频率与使能写入</h3>
+<p>当 <code>SensorDevice</code> 通过 HIDL 2.1 调用 <code>HalProxy::batch()</code> → <code>SensorsSubHalV2_1::batch()</code> → <code>MPLSensor::batch()</code> 时，HAL 将纳秒级采样周期换算为整型频率（Hz），直接写入 IIO 设备的 <code>sysfs</code> 属性节点：</p>
+<pre><code class="language-cpp">// vendor/&lt;vendor&gt;/hardware/invensense/sensors/MPLSensor.cpp（脱敏厂商路径）
+void MPLSensor::inv_write_sysfs(uint32_t delay, char *sysfs_rate)
+{
+    write_sysfs_int(sysfs_rate, NS_PER_SECOND_FLOAT / delay);
+}
+
+void MPLSensor::setGyroRate(uint64_t delay)
+{
+    inv_write_sysfs(delay, mpu.gyro_rate);  // 写入 in_anglvel_rate
+}
+
+void MPLSensor::setAccelRate(uint64_t delay)
+{
+    inv_write_sysfs(delay, mpu.accel_rate); // 写入 in_accel_rate
+}
+</code></pre>
+<h3 id="42-数据面iio-读取物理量换算与-fmq-写入">4.2 数据面：IIO 读取、物理量换算与 FMQ 写入</h3>
+<p>数据面由 <code>SensorsSubHalV2_1::pollThread()</code> 独立线程持续驱动：</p>
+<ol>
+<li>调用 <code>sensors_poll_context_t::pollEvents()</code> 对 <code>/dev/iio:device0</code> 执行 <code>poll()</code> 阻塞等待内核 <code>kfifo</code> 可读；</li>
+<li>唤醒后进入 <code>MPLSensor::readMpuEvents()</code>，通过 <code>read(iio_fd, ...)</code> 批量拉取字节流并按前述 <strong>24 字节格式</strong> 拆包还原原始三轴与时间戳：</li>
+</ol>
+<pre><code class="language-cpp">// vendor/&lt;vendor&gt;/hardware/invensense/sensors/MPLSensor.cpp（脱敏厂商路径）
+case DATA_FORMAT_RAW_GYRO:
+    if ((mIIOReadSize - ptr) &lt; DATA_FORMAT_RAW_GYRO_SZ) {
+        left_over = mIIOReadSize - ptr;
+        break;
+    }
+    mCachedGyroData[0]   = *((int *)(rdata + 4));
+    mCachedGyroData[1]   = *((int *)(rdata + 8));
+    mCachedGyroData[2]   = *((int *)(rdata + 12));
+    mGyroSensorTimestamp = *((long long *)(rdata + 16));
+    ptr += DATA_FORMAT_RAW_GYRO_SZ;
+    break;
+</code></pre>
+<ol start="3">
+<li><code>accelHandler()</code> / <code>gyroHandler()</code> 依据芯片安装方向矩阵做坐标系映射，并乘以量程缩放系数（LSB → m/s² 或 rad/s），生成标准 <code>sensors_event_t</code>；</li>
+<li><code>SensorsSubHalV2_1</code> 将其转换为 HIDL <code>V2_1::Event</code>，回调 <code>HalProxyCallback::postEvents()</code>，进入 <code>HalProxy::postEventsToMessageQueue()</code>（<code>HalProxy.cpp:658-687</code>）：常规热路径下（<code>mPendingWriteEventsQueue</code> 为空），优先调用非阻塞 <strong><code>mEventQueue-&gt;write()</code></strong> 写入跨进程共享内存环形队列（FMQ），并触发 <code>mEventQueueFlag-&gt;wake(EventQueueFlagBits::READ_AND_PROCESS)</code>（底层基于 futex，无 Binder 事务开销）唤醒 <code>system_server</code>；仅当待写队列非空或 FMQ 写满存在剩余事件时，才压入 <code>mPendingWriteEventsQueue</code> 并交由后台写线程调用 <code>mEventQueue-&gt;writeBlocking()</code>（<code>HalProxy.cpp:582</code>）阻塞补写。</li>
+</ol>
+<h2 id="五system_server-内部架构java-sensorservice-与原生-so-分工">五、<code>system_server</code> 内部架构：Java <code>SensorService</code> 与原生 <code>.so</code> 分工</h2>
+<p>在 <code>system_server</code> 进程内部，传感器服务由 <strong>Java 启动壳</strong> 与 <strong>两个核心原生 <code>.so</code></strong> 协同构成，二者边界清晰：</p>
+<ol>
+<li><strong>Java 层 <code>com.android.server.sensors.SensorService</code>（<code>services.jar</code>）</strong>：继承自 <code>SystemService</code>，由 <code>SystemServer</code> 通过 <code>mSystemServiceManager.startService(SensorService.class)</code> 拉起。它在构造函数中向 <code>SystemServerInitThreadPool</code> 提交异步任务调用 <code>startSensorServiceNative()</code>，在 <code>onStart()</code> 中向 <code>LocalServices</code> 注册 <code>SensorManagerInternal</code>（供同进程服务如显示电源管理监听接近光状态），并在 <code>PHASE_WAIT_FOR_SENSOR_SERVICE</code> 启动阶段等待原生服务就绪；</li>
+<li><strong>JNI 桥接层 <code>libandroid_servers.so</code>（<code>com_android_server_sensor_SensorService.cpp</code>）</strong>：实现 <code>startSensorServiceNative()</code>，在 <code>NativeSensorService</code> 构造时实例化 <code>new android::SensorService()</code> 并向 <code>ServiceManager</code> 发布 <code>&quot;sensorservice&quot;</code> Binder 服务；</li>
+<li><strong>原生核心层 <code>libsensorservice.so</code>（<code>frameworks/native/services/sensorservice/</code>）</strong>：承载 <code>android::SensorService</code>（实现 <code>ISensorServer</code>）、<code>SensorDevice</code>、<code>SensorFusion</code> 与 <code>SensorEventConnection</code>。主事件线程启动时通过 <code>run(&quot;SensorService&quot;, PRIORITY_URGENT_DISPLAY)</code> 并调用 <code>enableSchedFifoMode()</code> 以实时调度策略运行。<strong>应用进程侧的 <code>SystemSensorManager</code> 经 JNI 查找到 <code>&quot;sensorservice&quot;</code> 后，直接通过 Binder（<code>ISensorServer</code>）与 <code>libsensorservice.so</code> 通信，Java <code>SensorService</code> 并不位于高频事件热路径上。</strong></li>
+</ol>
+<pre><code class="language-cpp">// frameworks/base/services/core/jni/com_android_server_sensor_SensorService.cpp (libandroid_servers.so)
+NativeSensorService::NativeSensorService(JNIEnv* env, jobject listener) {
+    if (base::GetBoolProperty(&quot;system_init.startsensorservice&quot;, true)) {
+        sp&lt;IServiceManager&gt; sm(defaultServiceManager());
+        mService = new SensorService(); // 实例化 libsensorservice.so 中的 android::SensorService
+        sm-&gt;addService(String16(SensorService::getServiceName()), mService,
+                       false /* allowIsolated */, IServiceManager::DUMP_FLAG_PRIORITY_CRITICAL);
+    }
+}
+</code></pre>
+<h3 id="51-多客户端频率仲裁sensordeviceselectbatchparams">5.1 多客户端频率仲裁：<code>SensorDevice::selectBatchParams()</code></h3>
+<p>物理硬件只有一个采样率，但系统内可能同时存在多个客户端以不同频率订阅同一个传感器。<code>SensorDevice</code> 为每个传感器维护一张 <code>batchParams</code> 映射表（键为客户端连接指针 <code>ident</code>），每次有客户端新增、变更或取消订阅，都会遍历所有活跃客户端执行 <code>selectBatchParams()</code>：</p>
+<pre><code class="language-cpp">// frameworks/native/services/sensorservice/SensorDevice.cpp
+void SensorDevice::Info::selectBatchParams() {
+    BatchParams bestParams; // 默认初始化为最大 Tsample 与最大 Tbatch
+    SensorDevice&amp; device(SensorDevice::getInstance());
+
+    for (size_t i = 0; i &lt; batchParams.size(); ++i) {
+        if (device.isClientDisabledLocked(batchParams.keyAt(i))) {
+            continue;
+        }
+        bestParams.merge(batchParams[i]); // 逐项取 min(mTSample) 与 min(mTBatch)
+    }
+    // 当最大上报延迟不大于采样周期时，退化为流式模式（batch = 0）
+    if (bestParams.mTBatch &lt;= bestParams.mTSample) {
+        bestParams.mTBatch = 0;
+    }
+    bestBatchParams = bestParams;
+}
+</code></pre>
+<p>规则非常直接：<strong>采样周期 <code>mTSample</code> 取全局最小值（最高频率胜出），批量延迟 <code>mTBatch</code> 同样取全局最小值（只要任一客户端要求实时流式 <code>0</code>，全局即禁用批处理）</strong>。仲裁结果随后通过 <code>mHalWrapper-&gt;batch()</code> 下发至 HAL。</p>
+<h3 id="52-fmq-读取虚拟传感器与-sensorfusion-200-hz-机制">5.2 FMQ 读取、虚拟传感器与 <code>SensorFusion</code> 200 Hz 机制</h3>
+<p><code>SensorService::threadLoop()</code> 阻塞在 <code>SensorDevice::poll()</code> → <code>HidlSensorHalWrapper::pollFmq()</code> 上：</p>
+<pre><code class="language-cpp">// frameworks/native/services/sensorservice/HidlSensorHalWrapper.cpp（关键路径节选）
+size_t availableEvents = mSensors-&gt;getEventQueue()-&gt;availableToRead();
+if (availableEvents == 0) {
+    uint32_t eventFlagState = 0;
+    if (mEventQueueFlag != nullptr) {
+        mEventQueueFlag-&gt;wait(asBaseType(EventQueueFlagBits::READ_AND_PROCESS) |
+                              asBaseType(INTERNAL_WAKE), &amp;eventFlagState);
+    }
+    availableEvents = mSensors-&gt;getEventQueue()-&gt;availableToRead();
+}
+size_t eventsToRead = std::min({availableEvents, maxNumEventsToRead, mEventBuffer.size()});
+if (eventsToRead &gt; 0 &amp;&amp; mSensors-&gt;getEventQueue()-&gt;read(mEventBuffer.data(), eventsToRead)) {
+    if (mEventQueueFlag != nullptr) {
+        mEventQueueFlag-&gt;wake(asBaseType(EventQueueFlagBits::EVENTS_READ));
+    }
+    for (size_t i = 0; i &lt; eventsToRead; i++) {
+        convertToSensorEvent(mEventBuffer[i], &amp;buffer[i]);
+    }
+}
+</code></pre>
+<p>拿到一批硬件事件后，<code>threadLoop()</code> 依次完成以下处理：</p>
+<ol>
+<li>若存在活跃虚拟传感器，先将数据喂给 <code>SensorFusion::process(event[i])</code> 更新四元数姿态 <code>q</code> 与零偏估计 <code>b</code>；</li>
+<li>遍历 <code>mActiveVirtualSensors</code>，调用各虚拟传感器（如 <code>LinearAccelerationSensor</code>、<code>GravitySensor</code>、<code>GameRotationVectorSensor</code>）的 <code>si-&gt;process(&amp;out, event[i])</code> 合成衍生事件并追加到 <code>mSensorEventBuffer</code>；</li>
+<li>调用 <code>sortEventBuffer()</code> 按时间戳重新排序；</li>
+<li>遍历全部 <code>activeConnections</code>，逐一调用 <code>connection-&gt;sendEvents()</code>。</li>
+</ol>
+<p>这里隐藏着一个极易引发性能问题的 AOSP 设计细节：当硬件 HAL 未直接实现融合虚拟传感器时，<code>SensorService</code> 会使用软件 <code>SensorFusion</code> 引擎。在 <code>SensorFusion</code> 构造与 <code>setDelay()</code> 中：</p>
+<pre><code class="language-cpp">// frameworks/native/services/sensorservice/SensorFusion.cpp（关键路径节选）
+SensorFusion::SensorFusion() {
+    ...
+    // 为保证积分精度，软件融合默认将陀螺仪目标频率写死为 200 Hz（5 ms）
+    mEstimatedGyroRate = 200;
+    mTargetDelayNs = 1000000000LL / mEstimatedGyroRate; // 5,000,000 ns
+}
+
+status_t SensorFusion::setDelay(int mode, void* ident, int64_t ns) {
+    if (ns &gt; (int64_t)5e7) {
+        ns = (int64_t)(5e7); // 加速度计采样周期上限被钳制在 50 ms（&gt;= 20 Hz）
+    }
+    mSensorDevice.batch(ident, mAcc.getHandle(), 0, ns, 0);
+    if (mode != FUSION_NOMAG) {
+        mSensorDevice.batch(ident, mMag.getHandle(), 0, ms2ns(10), 0);
+    }
+    if (mode != FUSION_NOGYRO) {
+        // 无论上层请求虚拟传感器多少 Hz，陀螺仪一律沿用订阅者 ident 以 5 ms (200 Hz)、batch = 0 请求
+        mSensorDevice.batch(ident, mGyro.getHandle(), 0, mTargetDelayNs, 0);
+    }
+    return NO_ERROR;
+}
+</code></pre>
+<p>只要系统中<strong>任意一个客户端</strong>激活了依赖 6 轴软件融合（<code>FUSION_NOMAG</code>）或 9 轴软件融合（<code>FUSION_9AXIS</code>）的虚拟传感器，无论它只申请了 20 Hz 还是 60 Hz，<code>SensorService</code> 都会把该订阅者的 <code>connection.get()</code> 作为 <code>ident</code> 透传给虚拟传感器及 <code>SensorFusion::setDelay()</code>（<code>SensorService.cpp:1832</code> → <code>GravitySensor.cpp:82-84</code> → <code>SensorFusion.cpp:162-174</code>），直接向 <code>SensorDevice</code> 提交 <strong><code>Gyro = 5 ms (200 Hz), maxBatchLatency = 0</code></strong> 的请求（并无独立的 fusion <code>ident</code>；若同一应用为物理与虚拟传感器分别创建了不同监听连接，<code>dumpsys</code> 中就会呈现出对应的多条激活记录）。</p>
+<h3 id="53-sensoreventconnectionsendevents-无抽稀广播与-bittube">5.3 <code>SensorEventConnection::sendEvents()</code> 无抽稀广播与 BitTube</h3>
+<p>事件生成完毕后，<code>SensorService</code> 通过每客户端持有的 <code>SensorEventConnection</code> 将事件写入对应的 <code>BitTube</code>（底层为一对非阻塞 <code>AF_UNIX</code> <code>SOCK_SEQPACKET</code> socketpair）：</p>
+<pre><code class="language-cpp">// frameworks/native/services/sensorservice/SensorEventConnection.cpp（关键路径节选，省略 flush/wakelock 与缓存分支）
+status_t SensorService::SensorEventConnection::sendEvents(
+        sensors_event_t const* buffer, size_t numEvents,
+        sensors_event_t* scratch,
+        wp&lt;const SensorEventConnection&gt; const * mapFlushEventsToConnections) {
+    int count = 0;
+    Mutex::Autolock _l(mConnectionLock);
+    for (size_t i = 0; i &lt; numEvents; ) {
+        int32_t sensor_handle = buffer[i].sensor;
+        /* 仅检查该连接是否注册了此 handle，不做任何基于请求周期的软件抽稀 */
+        if (mSensorInfo.count(sensor_handle) == 0) {
+            ++i;
+            continue;
+        }
+        ...
+        if (hasSensorAccess() &amp;&amp; noteOpIfRequired(buffer[i])) {
+            scratch[count++] = buffer[i];
+        }
+        ++i;
+    }
+    if (count == 0) return status_t(NO_ERROR);
+
+    /* 直接通过 BitTube socketpair 写入客户端接收端 */
+    ssize_t size = SensorEventQueue::write(
+            mChannel, reinterpret_cast&lt;ASensorEvent const*&gt;(scratch), count);
+    if (size &lt; 0) {
+        /* 写满（EAGAIN）时暂存本地 mEventCache，并注册到 SensorService::mLooper 等待可写补发 */
+        appendEventsToCacheLocked(scratch, count);
+        updateLooperRegistrationLocked(mService-&gt;getLooper());
+        return size;
+    }
+    return status_t(NO_ERROR);
+}
+</code></pre>
+<p>这段逻辑揭示了 Android 传感器机制中一个常被误解的核心契约：</p>
+<ul>
+<li><code>SensorEventConnection::sendEvents()</code> <strong>只按 <code>sensor_handle</code> 过滤，不按客户端各自注册的 <code>samplingPeriodUs</code> 做软件降频抽稀</strong>；</li>
+<li>这与 <code>SensorManager.java</code> 的官方文档契约完全一致——<code>samplingPeriodUs</code> 只是建议值（hint），当其他客户端或系统融合引擎拉高物理传感器频率时，所有订阅同一传感器的低频客户端都会按实际高速率收到全部事件。</li>
+</ul>
+<h2 id="六应用层接收机制systemsensormanager-与线程归属">六、应用层接收机制：<code>SystemSensorManager</code> 与线程归属</h2>
+<p>应用进程侧的接收路径位于 <code>SystemSensorManager.java</code> 与 <code>android_hardware_SensorManager.cpp</code>。很多开发者容易误以为 <code>SensorManager</code> 内部会自建一条专用后台线程来分发传感器数据，但查看源码即可明确：</p>
+<pre><code class="language-java">// frameworks/base/core/java/android/hardware/SystemSensorManager.java
+synchronized (mSensorListeners) {
+    SensorEventQueue queue = mSensorListeners.get(listener);
+    if (queue == null) {
+        Looper looper = (handler != null) ? handler.getLooper() : mMainLooper;
+        queue = new SensorEventQueue(listener, looper, this, fullClassName);
+        if (!queue.addSensor(sensor, delayUs, maxBatchReportLatencyUs)) {
+            queue.dispose();
+            return false;
+        }
+        mSensorListeners.put(listener, queue);
+    }
+}
+</code></pre>
+<p><code>SensorEventQueue</code> 构造时会通过 JNI 创建 <code>Receiver</code>（继承自 <code>LooperCallback</code>），调用 <code>mMessageQueue-&gt;getLooper()-&gt;addFd(bitTubeFd, ..., ALOOPER_EVENT_INPUT, this, ...)</code>，把 <code>BitTube</code> 的读端文件描述符直接挂到该 <code>Looper</code> 底层的 <code>epoll</code> 实例中：</p>
+<ol>
+<li><strong>传入自定义 <code>Handler</code>（如业务创建的 <code>HandlerThread</code>）</strong>：<code>BitTube</code> 读端绑定到业务 <code>HandlerThread</code> 的 <code>Looper</code>，所有 <code>Receiver::handleEvent()</code> 读取与 <code>onSensorChanged()</code> 回调均直接运行在业务线程上；</li>
+<li><strong>未传 <code>Handler</code>（或传 <code>null</code>）</strong>：默认回退到 <code>mMainLooper</code>，事件回调直接占用应用 UI 主线程；若此时被其他进程拉高至 200 Hz，极易导致 UI 线程丢帧卡顿。</li>
+</ol>
+<p>当 <code>SensorService</code> 往 <code>BitTube</code> 写入数据时，目标线程从 <code>epoll_wait</code> 唤醒并进入 JNI 回调：</p>
+<pre><code class="language-cpp">// frameworks/base/core/jni/android_hardware_SensorManager.cpp（关键路径节选，省略 meta/additional_info 及 status 映射分支）
+int handleEvent(int fd, int events, void* data) {
+    ASensorEvent buffer[16];
+    ssize_t n;
+    while ((n = mSensorQueue-&gt;read(buffer, 16)) &gt; 0) {
+        for (int i = 0; i &lt; n; i++) {
+            env-&gt;SetFloatArrayRegion(mFloatScratch, 0, 16, buffer[i].data);
+            env-&gt;CallVoidMethod(receiverObj.get(),
+                                gBaseEventQueueClassInfo.dispatchSensorEvent,
+                                buffer[i].sensor, mFloatScratch, status, buffer[i].timestamp);
+        }
+        mSensorQueue-&gt;sendAck(buffer, n);
+    }
+    return 1;
+}
+</code></pre>
+<h2 id="七典型工程案例与排障实践">七、典型工程案例与排障实践</h2>
+<h3 id="71-脱敏案例10-hz-业务被集体拉升至-200-hz-的级联放大">7.1 脱敏案例：10 Hz 业务被集体拉升至 200 Hz 的级联放大</h3>
+<p>在某车载平台的性能排查中，观察到导航、行车记录等多个业务进程的传感器线程以及内核 IIO 中断线程（该现场运行态 IRQ 号为 237，对应线程 <code>irq/237-iam20680_consumer0</code>，在 trace 中截断显示为 <code>irq/237-iam2068</code>）均以 <strong>每 5 ms 一次（200 Hz）</strong> 的节奏高频唤醒，带动整机 <code>sys</code> CPU 占用显著偏高，但业务侧均确认自己只申请了 5–10 Hz。结合 <code>dumpsys sensorservice</code>（以下包名均已脱敏）与上述源码链路，还原出完整的五级级联因果链：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>客户端（脱敏包名）</th>
+<th>注册的传感器类型</th>
+<th>业务申请周期 / 频率</th>
+<th>实际收到回调频率</th>
+<th>关键影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>com.example.nav</code>（导航）</td>
+<td><code>Accelerometer</code>、<code>Gyroscope</code></td>
+<td>100 ms（10 Hz）</td>
+<td><strong>200 Hz（5 ms）</strong></td>
+<td>受害者：被无抽稀广播唤醒</td>
+</tr>
+<tr>
+<td><code>com.example.dvr</code>（行车记录）</td>
+<td><code>Accelerometer</code></td>
+<td>100 ms（10 Hz）</td>
+<td><strong>200 Hz（5 ms）</strong></td>
+<td>受害者：共享硬件 ODR + 无抽稀广播</td>
+</tr>
+<tr>
+<td><code>com.example.diag</code>（诊断服务）</td>
+<td><code>Accelerometer</code>、<code>Gyroscope</code></td>
+<td>200 ms（5 Hz）</td>
+<td><strong>200 Hz（5 ms）</strong></td>
+<td>受害者：高频唤醒自身线程</td>
+</tr>
+<tr>
+<td><code>com.example.media</code>（媒体 WebView）</td>
+<td><code>Linear Acceleration</code>（虚拟传感器）</td>
+<td>16.67 ms（60 Hz）</td>
+<td>60–200 Hz</td>
+<td><strong>源头触发者</strong>：激活软件 <code>SensorFusion</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>根因链路恰好串联了前文分析的全部核心机制：</p>
+<ol>
+<li><strong>源头触发</strong>：<code>com.example.media</code> 中的 WebView 页面通过浏览器 Sensor API 注册了虚拟传感器 <code>Linear Acceleration</code>（60 Hz）；</li>
+<li><strong>融合强拉</strong>：平台硬件 HAL 未直接提供该虚拟传感器，<code>SensorService</code> 启动 <code>SensorFusion (game fusion, no mag)</code>，在 <code>SensorFusion::setDelay()</code> 中硬编码向 <code>SensorDevice</code> 申请 <strong><code>Gyro = 5 ms (200 Hz), batch = 0</code></strong>；</li>
+<li><strong>驱动共频与无 FIFO 合并</strong>：<code>SensorDevice::selectBatchParams()</code> 仲裁出全局最短周期 5 ms；内核驱动 <code>inv_check_sensor_on()</code> 将共享分频器的 6 轴硬件 ODR 统一拉到 200 Hz；又因驱动编译开启了 <code>SENSOR_DATA_FROM_REGISTERS</code> 关闭硬件 FIFO Batching，导致每 5 ms 产生一次 GPIO DRDY 中断与 <code>spi_sync()</code> 事务；</li>
+<li><strong>广播放大</strong>：<code>SensorEventConnection::sendEvents()</code> 不做客户端降频抽稀，将 200 Hz 物理样本无差别广播给 <code>com.example.nav</code>、<code>com.example.dvr</code> 与 <code>com.example.diag</code>，造成多进程同时高频调度；</li>
+<li><strong>衍生日志开销</strong>：若驱动调试阶段的 <code>sensor_debug_enable</code> 默认置 <code>true</code>（每 30 帧调用一次 <code>pr_err</code>），在 200 Hz 下每秒会额外输出近 7 条内核错误日志，进一步放大 <code>printk</code> 与 <code>klogd</code> CPU 负载。</li>
+</ol>
+<p><strong>优化方向</strong>：</p>
+<ul>
+<li><strong>应用/框架侧</strong>：检查 WebView 或非核心页面是否在后台/播放期间误注册 <code>Linear Acceleration</code> / <code>Rotation Vector</code> 等融合传感器；无需高精度姿态解算的场景避免触发 200 Hz 软件 <code>SensorFusion</code>；</li>
+<li><strong>驱动侧</strong>：关闭量产固件中默认开启的 <code>sensor_debug_enable</code> 调试打印；对允许一定上报延迟的 6 轴场景，评估关闭 <code>SENSOR_DATA_FROM_REGISTERS</code>、启用硬件 FIFO 与 <code>TIMER_BASED_BATCHING</code> 以合并 SPI 事务与中断；</li>
+<li><strong>系统集成侧</strong>：如业务端确实存在 10 Hz 与 200 Hz 长期混跑需求，需在高频敏感的业务接收线程内做好轻量节流，并避免将高频 <code>SensorEventListener</code> 注册到应用 UI 主线程。</li>
+</ul>
+<h3 id="72-常用诊断与验证命令">7.2 常用诊断与验证命令</h3>
+<pre><code class="language-bash"># 1. 查看活跃传感器、各客户端 requested/actual 周期以及 SensorFusion 状态
+adb shell dumpsys sensorservice
+
+# 2. 查看内核 IIO 驱动当前实际生效的硬件采样率与缓冲区状态
+adb shell &quot;cat /sys/bus/iio/devices/iio:device0/in_anglvel_rate \
+               /sys/bus/iio/devices/iio:device0/in_accel_rate \
+               /sys/bus/iio/devices/iio:device0/buffer/enable&quot;
+
+# 3. 间隔 1 秒采样两次 /proc/interrupts，核算 IMU DRDY 实际硬中断频率
+adb shell &quot;grep -i inv_mpu /proc/interrupts; sleep 1; grep -i inv_mpu /proc/interrupts&quot;
+</code></pre>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

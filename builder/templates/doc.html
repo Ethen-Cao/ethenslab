@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% macro all_items(node) %}
+<li><a class="nav-more" href="{{ base_prefix }}{{ node.url }}#{{ node.more.anchor }}"
+       aria-label="查看{{ node.title }}全部 {{ node.more.total }} 项">查看全部 {{ node.more.total }} 项 →</a></li>
+{% endmacro %}
+
+{% macro nav_node(node) %}
+<li{% if node.children %} class="nav-branch"{% endif %}>
+  <a href="{{ base_prefix }}{{ node.url }}"{% if node.is_current %} aria-current="page"{% endif %}>{{ node.short_title or node.title }}</a>
+  {% if node.children %}
+  <details class="nav-details"{% if node.is_open %} open{% endif %}>
+    <summary aria-label="{{ node.title }}子目录"></summary>
+    <ul>
+      {% if node.more and node.more.before %}{{ all_items(node) }}{% endif %}
+      {% for child in node.children %}{{ nav_node(child) }}{% endfor %}
+      {% if node.more and node.more.after %}{{ all_items(node) }}{% endif %}
+    </ul>
+  </details>
+  {% endif %}
+</li>
+{% endmacro %}
+
+{% macro outline_item(item) %}
+<li>
+  <a href="#{{ item.id }}">{{ item.name }}</a>
+  {% if item.children %}
+  <ul>{% for child in item.children %}{{ outline_item(child) }}{% endfor %}</ul>
+  {% endif %}
+</li>
+{% endmacro %}
+
+{% block body %}
+<a class="skip-to-main" href="#{{ main_anchor }}">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      {% for group in sidebar_groups %}
+      <div class="nav-group">
+        {% if group.label %}<div class="nav-group-label">{{ group.label }}</div>{% endif %}
+        <ul class="nav-tree">
+          {% for node in group.nodes %}{{ nav_node(node) }}{% endfor %}
+        </ul>
+      </div>
+      {% endfor %}
+    </nav>
+  </details>
+
+  {% if doc.toc and not hub_children %}
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+      {% for item in doc.toc %}{{ outline_item(item) }}{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+
+  <main class="kb-main" id="{{ main_anchor }}" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="{{ base_prefix }}/">首页</a>
+        {% for crumb in breadcrumbs %}
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="{{ base_prefix }}{{ crumb.url }}">{{ crumb.title }}</a>
+        {% endfor %}
+      </nav>
+
+      <h1{% if doc and doc.title_anchor %} id="{{ doc.title_anchor }}"{% endif %} class="doc-title">{{ doc.title }}</h1>
+      {% if not hub_children %}
+        {% if doc.description %}
+        <p class="doc-lead">{{ doc.description }}</p>
+        {% endif %}
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">{{ doc.type_label }}</span>
+          <span class="meta-pill status-{{ doc.status }}">
+            <span class="dot" aria-hidden="true"></span>
+            <span>{{ doc.status_label }}</span>
+          </span>
+          {% if doc.software_scope %}
+          <span class="meta-pill mono" title="适用软件基线">{{ doc.software_scope }}</span>
+          {% endif %}
+          {% if doc.hardware_scope %}
+          <span class="meta-pill" title="适用硬件范围">{{ doc.hardware_scope }}</span>
+          {% endif %}
+          {% if doc.updated %}
+          <span class="meta-pill" data-updated>更新于 {{ doc.updated }}</span>
+          {% endif %}
+        </div>
+      {% endif %}
+    </header>
+
+    {% if hub_children %}
+    {% if doc.guide_anchor %}
+    <article class="md-body topic-guide" id="{{ doc.guide_anchor }}">
+      {{ doc.html_body | safe }}
+      <a href="#{{ hub_anchor }}">返回本专题收录文档</a>
+    </article>
+    {% endif %}
+    <article class="md-body topic-list">
+      <h2 id="{{ hub_anchor }}">本专题收录文档</h2>
+      <div class="hub-grid">
+        {% if doc.guide_anchor and not doc.has_intro %}
+        <a class="hub-card" href="#{{ doc.guide_anchor }}">
+          <div>
+            <div class="task-stage">{{ doc.type_label }}</div>
+            <h3>{{ doc.short_title }}</h3>
+            <p>{{ doc.description }}</p>
+          </div>
+          <div class="hub-card-foot">阅读 →</div>
+        </a>
+        {% endif %}
+        {% for item in hub_children %}
+        <a class="hub-card" href="{{ base_prefix }}{{ item.url }}">
+          <div>
+            <div class="task-stage">{{ item.type_label }} · {{ item.status_label }}</div>
+            <h3>{{ item.short_title }}</h3>
+            <p>{{ item.description }}</p>
+          </div>
+          <div class="hub-card-foot">
+            <span>{{ item.software_scope or item.hardware_scope or '查看正文' }}</span>
+            <span>阅读 →</span>
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+    </article>
+    {% else %}
+    <article class="md-body">
+      {{ doc.html_body | safe }}
+    </article>
+
+    <footer class="kb-footer">
+      {% if doc.backlinks %}
+      <section class="backlinks-box" aria-label="反向引用">
+        <h2 class="backlinks-title">
+          <span>引用本文的文档（{{ doc.backlinks | length }}）</span>
+        </h2>
+        <div class="backlinks-grid">
+          {% for bl in doc.backlinks %}
+          <a class="backlink-card" href="{{ base_prefix }}{{ bl.url }}">
+            <div class="backlink-card-type">{{ bl.type_label }} · {{ bl.status_label }}</div>
+            <div class="backlink-card-name">{{ bl.short_title }}</div>
+          </a>
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+
+      {% if doc.prev_doc or doc.next_doc %}
+      <nav class="series-nav" aria-label="同系列上下篇">
+        {% if doc.prev_doc %}
+        <a class="series-card prev" rel="prev" href="{{ base_prefix }}{{ doc.prev_doc.url }}">
+          <span class="series-label">← 上一篇</span>
+          <span class="series-title">{{ doc.prev_doc.short_title }}</span>
+        </a>
+        {% endif %}
+        {% if doc.next_doc %}
+        <a class="series-card next" rel="next" href="{{ base_prefix }}{{ doc.next_doc.url }}">
+          <span class="series-label">下一篇 →</span>
+          <span class="series-title">{{ doc.next_doc.short_title }}</span>
+        </a>
+        {% endif %}
+      </nav>
+      {% endif %}
+    </footer>
+    {% endif %}
+  </main>
+</div>
+{% endblock %}

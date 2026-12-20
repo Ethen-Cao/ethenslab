@@ -1,0 +1,33 @@
+sequenceDiagram
+    participant WMS as WindowManagerService<br>(System Server Java)
+    participant Disp as InputDispatcher<br>(System Server Native)
+    participant ConnMgr as ConnectionManager<br>(Dispatcher 内部)
+    participant App as App Process<br>(ViewRootImpl)
+
+    Note over WMS, App: 1. 创建通信对 (Channel Pair)
+    WMS ->> Disp: 请求创建 InputChannel<br>(如 createInputChannel / createFocusInputMonitor)
+    activate Disp
+    Disp ->> Disp: openInputChannelPair()<br>底层调用 socketpair(AF_UNIX)
+    Note right of Disp: 产生一对 Socket FD:<br>1. serverChannel<br>2. clientChannel
+    
+    Note over Disp, ConnMgr: 2. Server 侧监听 (Dispatcher)
+    Disp ->> ConnMgr: 传递 serverChannel<br>(携带 handleReceiveCallback)
+    activate ConnMgr
+    ConnMgr ->> ConnMgr: 封装为 Connection 对象
+    ConnMgr ->> ConnMgr: Looper->addFd(serverChannel的fd)<br>监听 EPOLLIN 读取 App 的 FINISHED 信号
+    deactivate ConnMgr
+
+    Disp -->> WMS: 返回 clientChannel
+    deactivate Disp
+
+    Note over WMS, App: 3. 跨进程传递与 App 侧监听
+    WMS ->> App: 通过 Binder 传递 clientChannel<br>(实现 Parcelable)
+    activate App
+    App ->> App: 提取 clientChannel 的 fd
+    App ->> App: 构造 WindowInputEventReceiver
+    App ->> App: UI Thread Looper->addFd(clientChannel的fd)<br>监听 EPOLLIN 读取 Dispatcher 发来的事件
+    
+    Note over Disp, App: 4. 全双工异步通信建立完成
+    Disp ->> App: publishMotionEvent()<br>向 serverChannel 写入事件
+    App ->> Disp: finishInputEvent()<br>向 clientChannel 回写消费完毕信号
+    deactivate App

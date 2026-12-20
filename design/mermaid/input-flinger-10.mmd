@@ -1,0 +1,53 @@
+sequenceDiagram
+    autonumber
+
+    participant Hardware as Touch Panel
+
+    box LightCyan LatencyTracker (性能测速大盘)
+    participant Tracker as mTimelines<br>[字典集合]
+    end
+
+    box LightYellow System Server (Native)
+    participant Reader as InputReader
+    participant Disp as InputDispatcher
+    end
+
+    box LightPink System Server (Java)
+    participant JavaFilter as A11y InputFilter / OEM 输入策略
+    end
+
+    participant App as 前台焦点 App
+
+    %% --- 1. 事件诞生 ---
+    Note over Hardware, Disp: 1. 原始事件诞生 (ID = X)
+    Hardware ->> Reader: 物理中断
+    Reader ->> Disp: notifyMotion(args, id=X)
+    Note right of Reader: Source: INPUT_READER
+
+    %% --- 2. notifyMotion 上半段：被 Filter 短路 ---
+    rect rgb(255, 230, 230)
+    Note over Disp, JavaFilter: 2. notifyMotion 上半段：filterInputEvent 拦截后 return
+    Disp ->> JavaFilter: mPolicy.filterInputEvent(event=X)
+    JavaFilter -->> Disp: return false (消费)
+    Note right of Disp: 函数体直接 return，<br>下半段的 trackListener(X) 永远不会执行！<br>mTimelines 中没有 id=X 的档案。
+    end
+
+    %% --- 3. Java 侧重新注入，ID 保持为 X ---
+    rect rgb(230, 255, 230)
+    Note over JavaFilter, Disp: 3. Java 侧 inject，ID 仍然是 X
+    JavaFilter ->> Disp: injectInputEvent(event=X) [policyFlags |= INJECTED]
+    Note right of Disp: 走的是 injectInputEvent() 路径，<br>不经过 notifyMotion，也不调用 trackListener。<br>直接构造 MotionEntry 入队。
+    Disp ->> App: Socket 派发 (id=X)
+    end
+
+    %% --- 4. 结账时找不到档案 ---
+    rect rgb(240, 240, 240)
+    Note over App, Tracker: 4. 结账失败：mTimelines 里压根没建过 X 的档
+    App ->> App: 渲染送显
+    App -->> Disp: Socket: Finished (id=X)
+    App -->> Disp: Socket: Timeline (id=X, presentTime)
+
+    Disp ->> Tracker: trackFinishedEvent(X) / trackGraphicsLatency(X)
+    Tracker ->> Tracker: mTimelines.find(X) → miss
+    Note right of Tracker: 找不到档案，直接 return。<br>没有任何 timeline 进入 isComplete 状态，<br>processSlowEvent 也无从触发 ALOGW / StatsD。
+    end

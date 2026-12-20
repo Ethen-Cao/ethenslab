@@ -1,0 +1,62 @@
+@startuml
+!theme plain
+
+hide footbox
+
+participant "SurfaceFlinger\n(Output)" as SF
+participant "RenderEngine\n(Threaded)" as Threaded
+participant "Task Queue" as Queue
+participant "Worker Thread" as Worker
+participant "SkiaGLRenderEngine\n(GLES Backend)" as GLImpl
+participant "Skia\n(Library)" as Skia
+
+== 1. 提交绘制任务 ==
+
+SF ->> Threaded: drawLayers(layers, buffer, fence)
+activate Threaded
+note right of Threaded
+    非阻塞调用
+    仅打包任务
+end note
+
+Threaded ->> Queue: push(Task)
+Threaded -->> SF: Future<Fence>
+deactivate Threaded
+
+== 2. 异步执行 ==
+
+Worker ->> Queue: wait & pop()
+activate Worker
+
+Worker ->> GLImpl: drawLayers(layers, buffer)
+activate GLImpl
+
+GLImpl ->> GLImpl: mapBuffer(buffer) -> SkSurface
+GLImpl ->> Skia: getCanvas()
+
+loop For each Layer
+    GLImpl ->> GLImpl: setupMatrix & Clip
+
+    alt is Texture Layer
+        GLImpl ->> Skia: canvas->drawImageRect(image, paint)
+    else is Solid Color
+        GLImpl ->> Skia: canvas->drawRect(rect, paint)
+    end
+
+    opt has Shadow/Blur
+        GLImpl ->> Skia: SkShadowUtils::DrawShadow / Paint.setImageFilter
+    end
+end
+
+GLImpl ->> Skia: context->flushAndSubmit()
+activate Skia
+Skia -->> GLImpl: Submit
+deactivate Skia
+
+GLImpl ->> GLImpl: createFence()
+GLImpl -->> Worker: DrawFence
+deactivate GLImpl
+
+Worker ->> SF: Future.set(DrawFence)
+deactivate Worker
+@enduml

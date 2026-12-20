@@ -1,0 +1,49 @@
+@startuml
+!theme plain
+
+autonumber
+
+participant A as "线程 A\nhabmm_socket_open(MMID)"
+participant U as "libuhab"
+participant K as "HAB driver\nctx + openq + forbidden list"
+participant B as "线程 B\nhabmm_socket_close(MMID)"
+participant R as "远端 VM"
+
+A -> U : habmm_socket_open(MMID)
+U -> K : IOCTL_HAB_VC_OPEN
+K -> K : hab_vchan_open()\nfrontend_open()/backend_listen()
+K -> K : hab_open_listen()\nwait_event(openq,\n hab_open_request_find(...))
+
+note right of K
+线程 A 此时阻塞等待：
+1. 远端 INIT/INIT_ACK/INIT_DONE
+2. 或本地取消信号
+end note
+
+B -> U : habmm_socket_close(MMID)\n[这里传的是 MMID，不是 vcid]
+U -> K : IOCTL_HAB_VC_CLOSE(vcid=MMID)
+K -> K : hab_vchan_close()
+K -> K : 当前 ctx 中找不到已建立 vchan
+K -> K : hab_stop(ctx, MMID)
+K -> K : 把 MMID 加入 forbidden_chans
+K -> K : wake_up_interruptible(openq)
+
+alt 远端还没有任何 open 响应
+  K -> K : hab_open_request_find()\n虽然 openq 里没有请求\n但发现 MMID 已 forbidden
+  K -> A : hab_open_listen() 返回 -ENXIO
+  A <-- U : open 失败\nlocal open cancelled
+else 远端 INIT_ACK 恰好同时到达
+  R -> K : INIT_ACK / INIT_DONE 入 openq
+  K -> K : hab_open_request_find()\n可能已经拿到 recv_request
+  K -> K : hab_open_listen() 再次检查\nhab_is_forbidden() == true
+  K -> A : 仍返回 -ENXIO
+  A <-- U : cancel 优先于晚到的 ACK
+end
+
+note right of K
+forbidden list 的作用：
+1. 让“取消 open”变成可观测状态，不只是一次 wake_up
+2. 让 wait 条件真正成立，线程 A 能醒来退出
+3. 在 cancel 与远端 ACK 竞争时，让 cancel 胜出
+end note
+@enduml

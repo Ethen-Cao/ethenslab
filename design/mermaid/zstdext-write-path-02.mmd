@@ -1,0 +1,29 @@
+sequenceDiagram
+    participant App as zstdext
+    participant VFS as VFS与块设备文件
+    participant Page as Page Cache
+    participant Map as 地址映射
+    participant BIO as blk mq BIO队列
+    participant RQ as blk mq Request队列
+    participant UFS as UFS Host Controller
+    participant IRQ as IRQ线程
+
+    Note over App,Page: 256MiB seg size 窗口内持续写入 64KiB 预填零 128KiB 解压输出
+    App->>VFS: write 或 fwrite
+    VFS->>Page: copy_from_user 并标记 dirty folio
+    Page-->>App: write 返回
+
+    App->>VFS: fsync 要求当前窗口完成持久化
+    VFS->>Page: write_cache_pages
+    Page->>Map: 将脏页转换为 LBA 区间
+    Note over Map: folio 到 LBA 区间
+    Map->>BIO: submit_bio
+    Note right of BIO: block_bio_queue 每窗口 65537 到 65538 个 BIO 主峰 8 sectors 等于 4KiB
+    BIO->>RQ: 依据连续 LBA 合并
+    Note right of RQ: block_rq_issue 每窗口 512 到 552 个写 request 主峰 1024 sectors 等于 512KiB
+    RQ->>UFS: UTRD Doorbell 与 DMA
+
+    UFS-->>IRQ: IO 完成中断
+    IRQ->>RQ: block_rq_complete 与 blk_mq_complete_request
+    RQ->>Page: bio_endio 再到 folio_end_writeback
+    Note over IRQ,Page: 单窗口完成回调约 512 次 时间范围 145ms 到 167ms 若叠加 folio 锁竞争 会放大 PREEMPT_RT 上的 IRQ 与 BH 路径延迟

@@ -1,0 +1,38 @@
+@startuml
+!theme plain
+
+hide stereotype
+
+hide footbox
+
+title EGL / OpenGL ES：绘制与窗口提交
+participant "Application\n(App)" as App <<ext>>
+box "应用进程内的图形接口"
+participant "libGLESv2\n(GL API)" as GLES
+participant "libEGL.so\n(Context)" as EGL
+end box
+participant "GPU HW\n(Render)" as GPU <<ext>>
+box "窗口与呈现服务"
+participant "screen\n(Server)" as Screen
+end box
+
+autonumber "[00]"
+App -> GLES : glClear() / glDraw*()
+GLES -> GLES : 记录 / 排队绘制工作
+GLES --> App : GL API 返回
+par GPU 命令执行
+    GLES ->> GPU : 按驱动策略提交绘制命令
+    GPU -> GPU : 执行绘制\n写入 Window Buffer
+else 窗口帧提交
+    App -> EGL : eglSwapBuffers()
+    EGL -> GLES : 发起本帧所需的 flush
+    GLES --> EGL : 完成命令提交准备
+    EGL -> Screen : 提交窗口新帧
+end
+note over GPU, Screen
+    消费像素前须满足渲染同步；
+    具体等待方与同步机制由平台实现。
+end note
+Screen -> Screen : 合成 / 复制\n或配置直显
+Screen -> Screen : 消费完成后\n释放 Buffer 持有
+@enduml

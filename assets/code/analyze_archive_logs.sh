@@ -1,1 +1,0 @@
-../../tools/logcat/analyze_archive_logs.sh

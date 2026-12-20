@@ -1,0 +1,52 @@
+sequenceDiagram
+    autonumber
+    
+    box LightCyan InputReader Thread (Native)
+    participant Reader as InputReader<br>及 Listener Chain
+    end
+    
+    box LightYellow System Server (Dispatcher Thread)
+    participant Disp as InputDispatcher
+    participant Policy as NativeInputManager
+    participant PWM as PhoneWindowManager<br>(Java)
+    end
+    
+    box LightPink App / System Components
+    participant JavaFilter as InputFilter<br>(Accessibility 等)
+    end
+    
+    participant Queue as InboundQueue
+
+    Note over Reader, PWM: 1. 硬件读取与 PhoneWindowManager 特权拦截
+    Reader ->> Disp: notifyKey()
+    Note right of Disp: 此时无锁 (No mLock)，防止阻塞 Reader 线程
+    Disp ->> Policy: interceptKeyBeforeQueueing()
+    Policy ->> PWM: JNI: interceptKeyBeforeQueueing()
+    Note right of PWM: 处理特权按键<br>(如电源键亮屏、音量键调节)
+    PWM -->> Policy: 返回 policyFlags
+    Policy -->> Disp: 决定是否放行或转为虚拟键
+
+    %% --- 2. 无障碍拦截与过滤 (InputFilter) ---
+    rect rgb(240, 240, 240)
+    Note over Disp, JavaFilter: 2. 检查全局输入过滤器 (mInputFilterEnabled)
+    Disp ->> Disp: mLock.lock()
+    alt 启用了全局无障碍过滤器
+        Disp ->> Disp: shouldSendKeyToInputFilterLocked() == true
+        Disp ->> Disp: mLock.unlock() // 【防死锁释放】
+        Disp ->> Policy: filterInputEvent()
+        Policy ->> JavaFilter: 跨进程 Java 过滤
+        JavaFilter -->> Policy: return true(放行) 或 false(拦截)
+        Policy -->> Disp: boolean result
+        Disp ->> Disp: mLock.lock() // 【重新上锁】
+        Note right of Disp: 若被拦截，提前 return 吞噬事件
+    end
+    end
+
+    %% --- 3. 入队排队 ---
+    Note over Disp, Queue: 3. 延迟打点与排队
+    Disp ->> Disp: mLatencyTracker.trackListener()
+    Note right of Disp: 仅开启 mPerDeviceInputLatencyMetricsFlag 且未被过滤时统计
+    Disp ->> Queue: enqueueInboundEventLocked()
+    Disp ->> Disp: mLooper->wake()
+    Note right of Disp: 唤醒 Dispatcher Thread 分发
+    Disp ->> Disp: mLock.unlock()

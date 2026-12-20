@@ -1,0 +1,29 @@
+sequenceDiagram
+    participant App as PolarisAgent
+    participant AS as AppSession
+    participant Q as EventQueue
+    participant D as Dispatcher
+    participant HC as HostConnector
+    participant HS as HostSession
+    participant H as Linux Host
+
+    App->>AS: CMD_REQ (target=HOST)
+    AS->>Q: push(TYPE_APP_CMD_REQ<br/>[weak_ptr IResponder])
+    Q->>D: pop()
+
+    Note over D: target==HOST<br/>生成 PLP seqId<br/>挂起到 pendingHostCommands_
+
+    D->>HC: IHostForwarder::forwardCommand(cmd, seqId)
+    HC->>HS: enqueueWrite(PLP CMD_REQ_G2H)
+    HS->>H: PLP 编码 → VSOCK
+
+    Note over H: Host 执行命令...
+
+    H->>HS: PLP CMD_RESP_H2G (同 seqId)
+    HS->>Q: push(TYPE_CMD_EXEC_RESULT<br/>resultData + seqId)
+    Q->>D: pop()
+
+    Note over D: 匹配 pendingHostCommands_[seqId]<br/>取出 originalRequester + appReqId
+
+    D->>AS: IResponder::sendResult()
+    AS->>App: CMD_RESP (LSP)

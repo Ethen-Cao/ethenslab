@@ -1,0 +1,78 @@
+@startuml
+!theme plain
+
+title QNN HTP Architecture: Full Lifecycle
+
+legend right
+    | 步骤 | 阶段 / 含义 |
+    | 1–8 | Phase 1: 初始化与建图 (只运行一次) |
+    | 9–13 | Side-load 回环 (驱动加载 Skel 文件) |
+    | Run 和 14–17 | Phase 2: 推理执行 (每帧运行, 高频) |
+endlegend
+
+node "Qualcomm SoC" {
+
+    rectangle "CPU Subsystem (Application Processor)" as CPU_DOMAIN {
+
+        rectangle "1. App Process Space" as LAYER_APP {
+            component "App Code" as AppCode
+            file "Assets/model.onnx" as Model
+
+            rectangle "Native Libraries" {
+                component "ONNX Runtime" as ORT
+                component "QNN EP" as QNN_EP
+
+                package "QNN SDK" {
+                    component "Backend Manager\n(libQnnHtp.so)" as QnnHtp
+                    component "Stub(CPU Proxy)" as QnnStub
+                }
+
+                file "libQnnHtpVxxSkel.so\n(Disk Artifact)" as SkelFile
+            }
+        }
+
+        rectangle "2. System / Kernel" as LAYER_SYS {
+            component "FastRPC Lib" as FastRPC
+            component "FastRPC Driver" as Driver
+            database "Shared Memory\n(ION / DMA-BUF)" as Mem
+        }
+    }
+
+    rectangle "DSP Subsystem" as DSP_DOMAIN {
+        component "QuRT OS" as QuRT
+
+        package "Signed PD" {
+            component "Skel Instance\n(Running Code)" as SkelRun
+            component "HTP Hardware\n(NPU)" as HTP_HW
+        }
+    }
+}
+
+AppCode -down-> ORT : 1. CreateSession
+ORT .right.> Model : 2. Parse
+ORT -down-> QNN_EP : 3. Delegate
+QNN_EP -down-> QnnHtp : 4. Init
+QnnHtp -down-> QnnStub : 5. Load Stub
+
+QnnStub -down-> FastRPC : 6. Open Session
+FastRPC -down-> Driver : 7. ioctl
+
+Driver -down-> QuRT : 8. WakeUp & Create PD
+
+QuRT .up.> Driver : 9. Request Load
+Driver .up.> FastRPC : 10. Upcall
+FastRPC .left.> SkelFile : 11. READ FILE
+FastRPC .down.> Mem : 12. Map to Shared Mem
+Mem .down.> SkelRun : 13. Load into DSP Mem
+
+AppCode -right-> ORT : Run(Input)
+ORT -down-> QNN_EP : Run
+QNN_EP -down-> QnnStub : Run
+
+QnnStub .right.> Mem : 14. Write Input Tensor\n(Zero-Copy)
+
+QnnStub -down-> FastRPC : 15. Invoke Execute
+FastRPC -down-> Driver : Run
+Driver -down-> SkelRun : 16. Signal
+SkelRun -down-> HTP_HW : 17. Compute
+@enduml

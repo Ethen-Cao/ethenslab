@@ -1,0 +1,44 @@
+sequenceDiagram
+    actor User as 用户
+    participant CA as 捕获App
+    participant PA as 播放App
+    participant APM as AudioPolicyManager
+    participant AF as AudioFlinger
+    participant HAL as r_submix HAL
+
+    rect rgb(230,240,255)
+        Note over CA,APM: === 注册阶段 ===
+        CA->>APM: registerPolicyMixes(AudioMix)
+        Note over APM: ① 创建 AUDIO_DEVICE_OUT_REMOTE_SUBMIX<br/>② 创建 AUDIO_DEVICE_IN_REMOTE_SUBMIX<br/>③ 在 r_submix 模块注册 profile<br/>④ 标记设备可用
+    end
+
+    rect rgb(255,245,230)
+        Note over PA,APM: === 播放App开始播放 ===
+        PA->>APM: startOutput(MEDIA)
+        Note over APM: 检查 mPolicyMixes 匹配<br/>路由到 REMOTE_SUBMIX_OUT<br/>+ secondary 物理设备
+        APM->>AF: openOutput(REMOTE_SUBMIX_OUT) [secondary]
+        Note over AF: 播放 Track 留在主 MixerThread<br/>updateSecondaryOutputsForTrack_l<br/>设置 TeePatch 旁路到 secondary REMOTE_SUBMIX
+    end
+
+    rect rgb(230,255,230)
+        Note over CA,APM: === 捕获App开始录制 ===
+        CA->>APM: getInputForAttr(source=REMOTE_SUBMIX)
+        Note over APM: tags="addr=..." 匹配<br/>AudioPolicyMix
+        CA->>APM: startInput()
+        APM->>AF: createAudioPatch(IN_REMOTE_SUBMIX → RecordThread)
+        Note over AF: Device↔Mix 补丁, 经 sendCreateAudioPatchConfigEvent<br/>RecordThread 从 r_submix HAL StreamIn 读取<br/>(非 createConnections 软件桥)
+    end
+
+    rect rgb(240,240,240)
+        Note over PA,CA: === 运行时 (每个 Mixer 周期) ===
+        loop 每 5-20ms
+            PA->>AF: AudioTrack::write(PCM)
+            AF->>AF: AudioMixer 混音
+            AF->>AF: Track::releaseBuffer()<br/>TeePatches memcpy 到 PatchRecord
+            AF->>AF: PatchTrack getNextBuffer<br/>从 PatchRecord 环缓读取
+            AF->>HAL: REMOTE_SUBMIX_OUT write
+            Note over HAL: r_submix 内部桥接
+            HAL->>AF: REMOTE_SUBMIX_IN read
+            AF->>CA: AudioRecord::read(PCM)
+        end
+    end

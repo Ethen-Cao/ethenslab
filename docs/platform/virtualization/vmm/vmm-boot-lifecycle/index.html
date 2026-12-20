@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>VMM 虚拟机启动与生命周期管理 · 智能座舱工程知识库</title>
+<meta name="description" content="说明 vmm-boot-lcm 如何发起虚拟机首次启动、确认成功，以及在失败时选择重试或进入恢复模式。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/virtualization/vmm/vmm-boot-lifecycle/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS 车载音频机制与集成导读</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details">
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/os/#kb-hub-children"
+       aria-label="查看操作系统与运行时全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details" open>
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+  <details class="nav-details" open>
+    <summary aria-label="Gunyah VMM 服务子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-boot-lifecycle/" aria-current="page">VMM 虚拟机启动与生命周期管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-service-architecture/">VMM Service 架构总览</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-service-configuration/">VMM Service 配置机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-service-ipc/">VMM Service IPC 与客户端模型</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/vmm-service-runtime/">VMM Service 运行时架构</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-vidc-architecture/">SA8397 Gunyah 的 VIDC 编解码架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-virtio-blk/">Gunyah Virtio-blk 虚拟块设备机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/hab-communication-mechanism/">HAB 通信机制与原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/qnx-hypervisor-net/">QNX-Android IVI 架构中的 virtio-net 通信</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/sa8397-hab-service-development/">SA8397 HAB 通信机制与服务开发</a>
+</li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/plantuml-diagram-style/">PlantUML plain 主题绘图规范与模板</a>
+</li>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-组件职责">1. 组件职责</a>
+</li>
+<li>
+  <a href="#2-初始化流程">2. 初始化流程</a>
+</li>
+<li>
+  <a href="#3-vm-上下文">3. VM 上下文</a>
+</li>
+<li>
+  <a href="#4-启动控制">4. 启动控制</a>
+</li>
+<li>
+  <a href="#5-retry-与-recovery">5. Retry 与 Recovery</a>
+</li>
+<li>
+  <a href="#6-事件循环">6. 事件循环</a>
+</li>
+<li>
+  <a href="#7-启动成功握手">7. 启动成功握手</a>
+</li>
+<li>
+  <a href="#8-相关文档">8. 相关文档</a>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/virtualization/vmm/vmm-boot-lifecycle/">VMM 虚拟机启动与生命周期管理</a>
+      </nav>
+
+      <h1 id="vmm-虚拟机启动与生命周期管理" class="doc-title">VMM 虚拟机启动与生命周期管理</h1>
+        <p class="doc-lead">说明 vmm-boot-lcm 如何发起虚拟机首次启动、确认成功，以及在失败时选择重试或进入恢复模式。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台实现</span>
+          <span class="meta-pill status-unreviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>未审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-08-26</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>本文说明 <code>vmm-boot-lcm</code> 如何管理 GVM 的首次启动、运行状态确认、自动重启和 recovery 入口。</p>
+<h2 id="1-组件职责">1. 组件职责</h2>
+<p><code>vmm-boot-lcm</code> 是 VMM Service 的 <code>LEVEL_0</code> 客户端。其职责包括：</p>
+<ul>
+<li>启动启用了 LCM 的 GVM。</li>
+<li>监听 VM up/down 及 shutdown 类事件。</li>
+<li>根据 <code>la_misc</code> 中的启动成功状态维护 retry counter。</li>
+<li>连续启动未成功时写入 recovery BCB。</li>
+<li>在 VM down 后重新发起 START 请求。</li>
+</ul>
+<p>VM 是否由 LCM 管理由 <code>/etc/vm_config.xml</code> 中的 <code>vmm_boot_lcm_enable</code> 决定。</p>
+<h2 id="2-初始化流程">2. 初始化流程</h2>
+<pre><code class="language-text">vmm_boot_lcm_init()
+  -&gt; libabctl_getBootSlot()
+  -&gt; vm_config_init()
+  -&gt; load enabled VM contexts
+  -&gt; vmm_client_connect(&quot;vmm-boot-lcm&quot;)
+  -&gt; subscribe lifecycle events
+  -&gt; create one event-loop thread per managed VM
+</code></pre>
+<p>LCM 订阅以下事件：</p>
+<pre><code class="language-c">GVM_SHUTDOWN_LEVEL_0 |
+GVM_SHUTDOWN_LEVEL_1 |
+GVM_EVENT_UP |
+GVM_EVENT_DOWN |
+GVM_EVENT_FATAL_ERROR
+</code></pre>
+<h2 id="3-vm-上下文">3. VM 上下文</h2>
+<p>每个受管 VM 保存以下信息：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>数据</th>
+<th>来源</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>vmid</code>、<code>vm_name</code></td>
+<td><code>vm_config.xml</code></td>
+<td>标识 VM</td>
+</tr>
+<tr>
+<td><code>retry_cnt</code></td>
+<td><code>lcm_retry_count</code></td>
+<td>当前剩余重试次数</td>
+</tr>
+<tr>
+<td><code>misc_partition_path</code></td>
+<td><code>misc_partition</code></td>
+<td>读取启动状态、写 recovery BCB</td>
+</tr>
+<tr>
+<td><code>slot_switch_config</code></td>
+<td><code>slot_switch_config</code></td>
+<td>Slot 模式</td>
+</tr>
+<tr>
+<td><code>host_boot_slot</code></td>
+<td><code>libabctl_getBootSlot()</code></td>
+<td>记录 PVM 当前 slot</td>
+</tr>
+<tr>
+<td><code>lcm_socket_fd</code></td>
+<td>VMM subscription</td>
+<td>接收 VM 生命周期事件</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="4-启动控制">4. 启动控制</h2>
+<p><code>control_vm(START_GUEST)</code> 在发送 START 前调用 <code>check_gvm_boot_slot_info()</code>：</p>
+<pre><code class="language-c">struct boot_slot_info {
+    int  recovery_flag;
+    char current_slot;
+    char target_slot;
+    char bootable_status;
+};
+</code></pre>
+<p>其中 <code>bootable_status</code> 对应 <code>bootloader_message.reserved[2]</code>，是 LCM 启动判定实际使用的字段：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>值</th>
+<th>LCM 行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>'y'</code></td>
+<td>上次启动成功，恢复 <code>retry_cnt</code> 为配置值</td>
+</tr>
+<tr>
+<td>其他</td>
+<td>上次启动尚未确认成功，递减 <code>retry_cnt</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>current_slot</code>、<code>target_slot</code> 和 <code>recovery_flag</code> 在当前 START 分支中用于状态记录，不参与 START 请求决策。</p>
+<p>VMM 控制消息只包含 VM ID 和命令：</p>
+<pre><code class="language-c">typedef struct vmm_vm_ctrl_msg {
+    uint32_t vmid;
+    vm_state_ctrl_t vm_cmd;
+} vmm_vm_ctrl_msg_t;
+</code></pre>
+<p>Slot 不通过 VMM IPC 传递。qcrosvm 的磁盘参数和 GVM firmware 共同完成启动分区选择。</p>
+<h2 id="5-retry-与-recovery">5. Retry 与 Recovery</h2>
+<pre><code class="language-text">START_GUEST
+  -&gt; read reserved[2]
+  -&gt; 'y'     : reset retry counter
+  -&gt; not 'y' : decrement retry counter
+       -&gt; counter &gt; 0 : send VM_CONTROL_START
+       -&gt; counter = 0 : write recovery BCB
+                        send VM_CONTROL_START
+</code></pre>
+<p>retry counter 耗尽时，<code>do_failure_recovery()</code> 调用 <code>set_gvm_recovery_cmd(&quot;recovery&quot;)</code>，向 <code>la_misc</code> 写入：</p>
+<pre><code class="language-text">command  = &quot;boot-recovery&quot;
+recovery = &quot;recovery&quot;
+</code></pre>
+<p>GVM ABL 的 <code>RecoveryInit()</code> 检查 <code>command</code>。匹配 <code>boot-recovery</code> 后设置 recovery 启动模式；普通 recovery 入口不要求 <code>recovery</code> 字段包含 wipe 参数。</p>
+<h2 id="6-事件循环">6. 事件循环</h2>
+<pre><code class="language-text">vmm_lcm_event_loop
+  -&gt; control_vm(START_GUEST)
+  -&gt; wait for lifecycle event
+  -&gt; GVM_EVENT_DOWN
+       -&gt; control_vm(START_GUEST)
+  -&gt; repeat
+</code></pre>
+<p>LCM 负责“何时重新启动”，<code>vmm-drv</code> 状态机负责“如何执行 START/STOP/RESTART 并通知其他客户端”。</p>
+<h2 id="7-启动成功握手">7. 启动成功握手</h2>
+<p>GVM userspace 的 QTI boot control HAL 在 <code>mark_boot_successful()</code> 中写入：</p>
+<ul>
+<li><code>reserved[2]='y'</code>：供 Boot LCM 判断启动成功。</li>
+<li>Slot A 使用 <code>reserved[3]='y'</code>。</li>
+<li>Slot B 使用 <code>reserved[5]='y'</code>。</li>
+</ul>
+<p>下一次 LCM 启动检查读到 <code>reserved[2]='y'</code> 后恢复 retry counter。</p>
+<h2 id="8-相关文档">8. 相关文档</h2>
+<ul>
+<li><a href="/ethenslab/platform/virtualization/vmm/vmm-service-architecture/">VMM Service 架构总览</a></li>
+<li><a href="/ethenslab/platform/virtualization/vmm/vmm-service-ipc/">VMM Service IPC</a></li>
+<li><a href="/ethenslab/platform/storage/gvm-slot-management/">GVM Slot 管理</a></li>
+<li><a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 接口</a></li>
+</ul>
+
+    </article>
+
+    <footer class="kb-footer">
+      <section class="backlinks-box" aria-label="反向引用">
+        <h2 class="backlinks-title">
+          <span>引用本文的文档（6）</span>
+        </h2>
+        <div class="backlinks-grid">
+          <a class="backlink-card" href="/ethenslab/platform/storage/gvm-slot-management/">
+            <div class="backlink-card-type">平台实现 · 未审阅</div>
+            <div class="backlink-card-name">GVM A/B Slot 管理机制</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/storage/la-misc-interface/">
+            <div class="backlink-card-type">平台实现 · 未审阅</div>
+            <div class="backlink-card-name">la_misc 分区接口与 BCB 机制</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/virtualization/vmm/vmm-service-architecture/">
+            <div class="backlink-card-type">平台实现 · 未审阅</div>
+            <div class="backlink-card-name">VMM Service 架构总览</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/virtualization/vmm/vmm-service-configuration/">
+            <div class="backlink-card-type">平台实现 · 未审阅</div>
+            <div class="backlink-card-name">VMM Service 配置机制</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/virtualization/vmm/vmm-service-ipc/">
+            <div class="backlink-card-type">平台实现 · 未审阅</div>
+            <div class="backlink-card-name">VMM Service IPC 与客户端模型</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/virtualization/vmm/vmm-service-runtime/">
+            <div class="backlink-card-type">平台实现 · 未审阅</div>
+            <div class="backlink-card-name">VMM Service 运行时架构</div>
+          </a>
+        </div>
+      </section>
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>
