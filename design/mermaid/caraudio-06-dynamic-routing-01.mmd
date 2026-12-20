@@ -1,17 +1,21 @@
 %%{init: {"sequence": {"useMaxWidth": false}}}%%
 sequenceDiagram
     participant Car as CarAudioService
-    participant Build as CarAudioDynamicRouting
     participant AS as AudioService
-    participant APM as AudioPolicyManager
     participant AF as AudioFlinger
-    Car->>Build: 从音区模型构建 AudioMix
-    Build-->>Car: 带用途规则的 AudioPolicy
-    Car->>AS: registerAudioPolicy
-    AS->>APM: 注册 policy mixes
-    APM-->>AS: 注册结果
-    AS-->>Car: policy 注册结果
-    Note over AF,APM: 后续某个播放器创建轨道
-    AF->>APM: 请求按属性选择输出
-    APM->>APM: 结合规则、身份和设备选择
-    APM-->>AF: 输出结果
+    participant APS as AudioPolicyService
+    participant APM as AudioPolicyManager
+    Note over Car,APM: 策略注册
+    Car->>Car: 先加入镜像规则，再按音区构建 mix
+    Car->>AS: 经 AudioManager 注册 AudioPolicy
+    AS->>APS: 经 AudioSystem 注册 mixes
+    APS->>APM: registerPolicyMixes
+    APM-->>APS: 注册结果
+    APS-->>AS: 返回状态
+    AS-->>Car: 注册 ID 或空值，经 AudioManager 转为状态
+    Note over AF,APM: 注册成功后创建播放轨道
+    AF->>APS: 经 AudioSystem 查询 getOutputForAttr
+    APS->>APM: getOutputForAttr
+    APM->>APM: 按属性、身份与设备约束选择输出
+    APM-->>APS: 状态、输出句柄与设备端口
+    APS-->>AF: 返回选路结果

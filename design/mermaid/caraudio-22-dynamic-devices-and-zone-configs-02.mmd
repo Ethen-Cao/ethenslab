@@ -1,18 +1,18 @@
-%%{init: {"sequence": {"useMaxWidth": false}}}%%
 sequenceDiagram
-    participant U as 系统音频设置界面
+    participant U as 请求方
     participant C as CarAudioService
-    participant F as 音区焦点管理
-    participant R as 路由与音量配置
-    U->>C: switchAudioZoneToConfig
-    C->>C: 校验可用性、用户和共享冲突
-    C->>F: 暂时移出当前焦点持有者
-    C->>R: 设置配置并更新路由、用户音量
-    alt 配置处理成功
-        C->>F: 重新评估并恢复焦点请求
-        C-->>U: 新配置与 success=true
-    else 出现异常
-        C->>C: 还原当前配置引用并清理临时政策
-        C->>F: 重新评估焦点请求
-        C-->>U: 最新配置与 success=false
+    participant H as Handler
+    U->>C: 指定目标配置
+    C->>C: 同步预检
+    C->>H: 校验通过后投递
+    H->>C: handleSwitchZoneConfig
+    alt 目标已是当前配置
+        C-->>H: true
+    else 用户或冲突条件已变化
+        C-->>H: 不允许时返回 false
+    else 尝试更新配置与路由
+        C->>C: 捕获异常时恢复原配置引用
+        C->>C: 重新评估焦点
+        C-->>H: 执行结果
     end
+    H-->>U: 更新后的目标信息与布尔值

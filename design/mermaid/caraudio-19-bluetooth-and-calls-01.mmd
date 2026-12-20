@@ -1,17 +1,26 @@
-%%{init: {"sequence": {"useMaxWidth": false}}}%%
 sequenceDiagram
-    participant P as 手机媒体源
-    participant B as A2DP Sink 处理器
-    participant C as AudioManager / 车载焦点策略
-    participant N as 蓝牙 native 播放路径
-    participant M as 媒体会话与 AVRCP
-    P-->>B: 流开始或远端播放事件
-    B->>B: 检查是否应该自动请求焦点
-    B->>C: MEDIA / GAIN 请求
-    C-->>B: granted 或 failed
-    alt 获得焦点
-        B->>N: informAudioFocusState / gain=1
-        B->>M: 关联媒体键与会话状态
-    else 未获焦点
-        B->>B: 保留请求结果用于状态处理
+    participant M as 手机
+    participant S as A2DP Sink
+    participant H as HFP Client
+    participant A as AudioManager
+    M-->>S: 音乐流
+    H->>H: Connected 处理 SCO 接通
+    H->>A: 设置采样率并打开 HFP 路由
+    H->>A: 请求 GAIN_TRANSIENT
+    A-->>H: 返回申请结果
+    H->>A: 设置通话音量
+    H->>H: 进入 AudioOn
+    opt 音乐收到暂时失焦
+        A-->>S: LOSS_TRANSIENT
+        S->>S: 本地增益置零
+        opt 手机响应暂停命令
+            M->>M: 暂停播放
+        end
+    end
+    H->>H: AudioOn 处理 SCO 断开
+    H->>A: 关闭 HFP 路由并按需归还焦点
+    H->>H: 回到 Connected
+    opt 音乐重新获焦
+        A-->>S: GAIN
+        S->>S: 恢复本地增益
     end

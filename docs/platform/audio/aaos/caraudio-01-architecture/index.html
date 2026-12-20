@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="c7e129fcd361c2d1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>AAOS 车载音频 01 · 总体架构与音频职责边界 · 智能座舱工程知识库</title>
-<meta name="description" content="把一次车载播放拆成控制、数据和配置等路径，对照进程边界定位 CarAudioService、音频框架和两类 HAL 的职责。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-01-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="从 car_service 注册到首条播放轨道，区分车载策略、框架服务、原生音频进程和两类 HAL 的职责。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-01-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -499,44 +499,16 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#一先给结论四个平面不是一条链路">一、先给结论：四个平面，不是一条链路</a>
+  <a href="#三个就绪信号">三个就绪信号</a>
 </li>
 <li>
-  <a href="#二源码地图先确认进程再确认类">二、源码地图：先确认进程，再确认类</a>
-  <ul><li>
-  <a href="#关键类与职责">关键类与职责</a>
-</li>
-</ul>
+  <a href="#一次播放涉及哪些进程">一次播放涉及哪些进程</a>
 </li>
 <li>
-  <a href="#三总体架构图怎么读">三、总体架构图怎么读</a>
+  <a href="#焦点申请和失焦通知">焦点申请和失焦通知</a>
 </li>
 <li>
-  <a href="#四caraudioservice-的四组对象">四、CarAudioService 的四组对象</a>
-</li>
-<li>
-  <a href="#五控制面一次焦点请求如何跨进程">五、控制面：一次焦点请求如何跨进程</a>
-</li>
-<li>
-  <a href="#六数据面pcm-如何到达-hal">六、数据面：PCM 如何到达 HAL</a>
-</li>
-<li>
-  <a href="#七配置面默认值与真实来源">七、配置面：默认值与真实来源</a>
-</li>
-<li>
-  <a href="#八两类-hal-的契约边界">八、两类 HAL 的契约边界</a>
-</li>
-<li>
-  <a href="#九运行观测先取快照再做定向过滤">九、运行观测：先取快照，再做定向过滤</a>
-</li>
-<li>
-  <a href="#十失败模式矩阵">十、失败模式矩阵</a>
-</li>
-<li>
-  <a href="#十一验收三条最小用例">十一、验收：三条最小用例</a>
-</li>
-<li>
-  <a href="#十二这一篇在系列中的位置">十二、这一篇在系列中的位置</a>
+  <a href="#选路和送数">选路和送数</a>
 </li>
 <li>
   <a href="#系列导航">系列导航</a>
@@ -559,7 +531,7 @@
       </nav>
 
       <h1 id="aaos-车载音频-01--总体架构与音频职责边界" class="doc-title">AAOS 车载音频 01 · 总体架构与音频职责边界</h1>
-        <p class="doc-lead">把一次车载播放拆成控制、数据和配置等路径，对照进程边界定位 CarAudioService、音频框架和两类 HAL 的职责。</p>
+        <p class="doc-lead">从 car_service 注册到首条播放轨道，区分车载策略、框架服务、原生音频进程和两类 HAL 的职责。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台机制</span>
@@ -567,508 +539,97 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill mono" title="适用软件基线">android-16.0.0_r4</span>
-          <span class="meta-pill" data-updated>更新于 2026-12-09</span>
+          <span class="meta-pill mono" title="适用软件基线">android17-release</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-20</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<p>一辆车可以同时播放驾驶员的音乐、后排乘客的视频和导航提示。它们可能来自同一台 Android 主机，却需要不同的输出设备、音量控制和并发规则。遇到“播放器正在运行，但指定座位没有声音”时，只查看播放器状态或总音量通常不够：播放请求、焦点决定、路由选择和硬件输出是四件相关但独立的事。</p>
-<p>AAOS 在 Android 通用音频栈之上增加了座舱语义。理解它的关键，是分清 CarAudioService 管理哪些策略、Android 音频服务执行哪些机制，以及厂商硬件承担哪些实际处理。本文以本地 <code>android-16.0.0_r4</code> 源码为基线，先给出结论，再沿着进程、类和控制/数据路径逐层展开。</p>
-<h2 id="一先给结论四个平面不是一条链路">一、先给结论：四个平面，不是一条链路</h2>
-<p>把 AAOS 音频拆成四个平面，可以避免把“API 调用成功”误认为“声音已经正确输出”。</p>
+<p>车机冷启动后，应用已经拿到车载音频服务，第一首音乐却建轨失败。<code>CarAudioService</code> 有一条启动分支专门处理这种时间差。检测到 <code>audioserver</code> 未运行时，它保留服务器状态回调，将 <code>mInitSuccess</code> 写为真，随后直接返回。音区和路由策略还要等服务恢复。</p>
+<h2 id="三个就绪信号">三个就绪信号</h2>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>平面</th>
-<th>拥有什么状态</th>
-<th>典型入口</th>
-<th>不能替代什么</th>
+<th>观测点</th>
+<th>已经完成的动作</th>
+<th>仍需核对</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>应用契约面</td>
-<td><code>AudioAttributes</code>、焦点请求、播放器生命周期</td>
-<td><code>AudioManager</code>、<code>AudioTrack</code>、<code>MediaPlayer</code></td>
-<td>不能决定音区或设备</td>
+<td>服务管理器中出现 <code>car_service</code></td>
+<td>车载总服务已注册</td>
+<td>音频功能是否启用，子服务能否取得</td>
 </tr>
 <tr>
-<td>车载策略面</td>
-<td>音区、zone config、音量组、焦点规则、duck 集合</td>
-<td><code>CarAudioManager</code>、<code>CarAudioService</code></td>
-<td>不能直接产生 PCM 或改硬件增益</td>
+<td><code>getCarService(Car.AUDIO_SERVICE)</code> 返回 Binder</td>
+<td>音频服务查询已通过相应检查</td>
+<td>初始化是否处于等待音频服务器恢复的分支</td>
 </tr>
 <tr>
-<td>Android 音频执行面</td>
-<td>输出选择、轨道、混音线程、patch</td>
-<td><code>AudioService</code>、<code>AudioPolicyService</code>、<code>AudioFlinger</code></td>
-<td>不能解释座舱业务语义</td>
-</tr>
-<tr>
-<td>设备控制面</td>
-<td>流、端口、设备、duck/mute/gain/fade</td>
-<td>Audio HAL、AudioControl HAL</td>
-<td>不能替代应用焦点或路由策略</td>
+<td><code>AudioFlinger::createTrack</code> 返回有效轨道</td>
+<td>策略选出可用输出，服务端已建轨</td>
+<td>是否启动并交付样本，目标设备增益是否可用</td>
 </tr>
 </tbody>
 </table></div>
-<p>最重要的边界是：<strong>PCM 数据不会因为启用了车载音频就逐帧经过 CarAudioService 的 Java 对象。</strong> CarAudioService 建立模型、做策略决定，再把决定转换成 <code>AudioManager</code>、<code>AudioPolicy</code> 或 AudioControl HAL 调用。排障时，路由规则错误应查策略；写入阻塞和 underrun 应查数据通路。</p>
-<h2 id="二源码地图先确认进程再确认类">二、源码地图：先确认进程，再确认类</h2>
-<p>AAOS 的 CarService 有两种构建方式，阅读源码时不能只凭目录名判断进程：</p>
-<ul>
-<li><code>service</code> APK 的包名是 <code>com.android.car.updatable</code>。<code>CarServiceImpl</code> 在 <code>onCreate()</code> 中创建 <code>ICarImpl</code>，并把 <code>car_service</code> 注册到 ServiceManager，见 <code>packages/services/Car/service/src/com/android/car/CarServiceImpl.java:54</code>。</li>
-<li><code>service-builtin</code> 的包名是 <code>com.android.car</code>。<code>CarService extends ServiceProxy</code>，从 updatable 包加载 <code>com.android.car.CarServiceImpl</code> 并在 builtin 进程内运行，见 <code>packages/services/Car/service-builtin/src/com/android/car/CarService.java:24</code> 与 <code>packages/services/Car/service-builtin/src/com/android/car/ServiceProxy.java:35</code>。</li>
-<li><code>system_server</code> 通过 <code>CarServiceHelperService</code> 连接 CarService，见 <code>frameworks/base/services/java/com/android/server/SystemServer.java:390</code>；<code>AudioService</code> 本身也运行在 <code>system_server</code>。</li>
-<li><code>audioserver</code> 运行 <code>AudioPolicyService</code> 与 <code>AudioFlinger</code>。</li>
-</ul>
-<p>因此，“CarService 在哪个进程”取决于构建与启动方式。设备上应先用 <code>ps -A</code> 或 <code>dumpsys activity processes</code> 确认，再对照源码。把 <code>com.android.car</code> 当成唯一进程名，会把 updatable 构建的日志和 dump 找错地方。</p>
-<h3 id="关键类与职责">关键类与职责</h3>
+<p>系统启动入口 <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service-builtin/src/com/android/car/CarService.java#24">CarService</a> 继承 <code>ServiceProxy</code>。<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/CarServiceImpl.java#54">CarServiceImpl.onCreate</a> 构建并初始化 <code>ICarImpl</code>，再将它发布为 <code>car_service</code>。音频、座椅等业务通过这个总入口查询。</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/ICarImpl.java#656">ICarImpl.getCarService</a> 先查功能开关。请求音频服务时传入 10 秒等待上限。功能禁用、等待未就绪或线程中断都可能返回空值。这里的 10 秒是一次服务查询的等待参数，不能当作从开机到能听见第一声的时间保证。</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#599">initCarAudioService</a> 的提前返回有对应单测。<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#1165">init_withAudioServerDown_asyncInit</a> 同时检查等待成功、音频服务器状态回调已注册、设备回调尚未注册。三条断言放在一起，恰好解释了为什么拿到服务后还要检查<a href="/ethenslab/platform/audio/aaos/caraudio-02-startup-and-configuration/">音区配置</a>和<a href="/ethenslab/platform/audio/aaos/caraudio-23-power-and-recovery/">服务器恢复</a>。</p>
+<h2 id="一次播放涉及哪些进程">一次播放涉及哪些进程</h2>
+<p><img src="/ethenslab/assets/legacy/aaos-audio-overview.png" alt="播放控制关系。图中省略 PCM 和中间适配器，底部两个 AIDL 接口的实际宿主由产品决定。" /></p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>边界</th>
-<th>关键类/接口</th>
-<th>职责</th>
-<th>源码锚点</th>
+<th>进程或接口</th>
+<th>保存或操作的对象</th>
+<th>后排媒体无声时可核查的状态</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>应用进程</td>
-<td><code>AudioManager</code></td>
-<td>焦点、音量、设备查询的公共 API</td>
-<td><code>frameworks/base/media/java/android/media/AudioManager.java:4755</code></td>
+<td><code>AudioManager</code>、<code>AudioTrack</code> 客户端</td>
+<td>UID、用途、会话、写入返回值</td>
 </tr>
 <tr>
-<td>应用进程</td>
-<td><code>AudioTrack</code></td>
-<td>创建轨道、写入 PCM、播放状态</td>
-<td><code>frameworks/av/media/libaudioclient/AudioTrack.cpp:1765</code></td>
+<td><code>com.android.car</code></td>
+<td><code>CarAudioService</code>、分区焦点、音量组</td>
+<td><a href="/ethenslab/platform/audio/aaos/caraudio-05-zones-users-and-occupants/">用户对应的音区</a>、设备地址、组限制</td>
 </tr>
 <tr>
-<td>应用进程</td>
-<td><code>CarAudioManager</code></td>
-<td>音区、音量组、镜像、主区共享等车载 API</td>
-<td><code>packages/services/Car/car-lib/src/android/car/media/CarAudioManager.java:1218</code></td>
+<td><code>system_server</code></td>
+<td><code>AudioService</code>、<code>MediaFocusControl</code>、策略代理</td>
+<td>焦点请求来源、外部策略回调、mix 注册结果</td>
 </tr>
 <tr>
-<td>system_server</td>
-<td><code>AudioService</code></td>
-<td>焦点入口、音量与设备策略的系统侧协调</td>
-<td><code>frameworks/base/services/core/java/com/android/server/audio/AudioService.java:11901</code></td>
+<td><code>audioserver</code></td>
+<td><code>AudioPolicyService</code>、<code>AudioPolicyManager</code>、<code>AudioFlinger</code></td>
+<td>输出句柄、设备端口、线程与轨道状态</td>
 </tr>
 <tr>
-<td>system_server</td>
-<td><code>MediaFocusControl</code></td>
-<td>焦点栈、焦点回调、延迟请求</td>
-<td><code>frameworks/base/services/core/java/com/android/server/audio/MediaFocusControl.java:1162</code></td>
+<td>Audio HAL 的 <code>IModule</code></td>
+<td>音频端口、patch、输入输出流</td>
+<td>输出流是否可用，数据队列是否持续传输</td>
 </tr>
 <tr>
-<td>com.android.car</td>
-<td><code>CarAudioService</code></td>
-<td>车载音频模型、路由/焦点/音量策略的拥有者</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioService.java:433</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarZonesAudioFocus</code></td>
-<td>把系统焦点请求分发到各音区</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarZonesAudioFocus.java:238</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarAudioFocus</code></td>
-<td>单个音区内的 holders/losers 仲裁</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioFocus.java:754</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarAudioDynamicRouting</code></td>
-<td>把 zone/config/volume group 转换成 <code>AudioMix</code></td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioDynamicRouting.java:55</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarVolumeGroup</code></td>
-<td>音量索引、静音、gain 的组模型</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarVolumeGroup.java:95</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>AudioControlWrapper</code></td>
-<td>AudioControl HAL 的版本适配与回调桥接</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/AudioControlWrapper.java:69</code></td>
-</tr>
-<tr>
-<td>audioserver</td>
-<td><code>AudioPolicyService</code></td>
-<td>输出选择、mix、设备策略的服务端入口</td>
-<td><code>frameworks/av/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp:360</code></td>
-</tr>
-<tr>
-<td>audioserver</td>
-<td><code>AudioFlinger</code></td>
-<td>创建轨道、管理线程、混音与输出</td>
-<td><code>frameworks/av/services/audioflinger/AudioFlinger.cpp:1038</code></td>
-</tr>
-<tr>
-<td>audioserver</td>
-<td><code>PlaybackThread</code></td>
-<td>混音/直出线程，向 Audio HAL 供数</td>
-<td><code>frameworks/av/services/audioflinger/Threads.h:1064</code></td>
-</tr>
-<tr>
-<td>HAL</td>
-<td><code>IAudioControl</code></td>
-<td>车载控制：duck、mute、focus、gain、fade、配置</td>
-<td><code>hardware/interfaces/automotive/audiocontrol/aidl/android/hardware/automotive/audiocontrol/IAudioControl.aidl:96</code></td>
-</tr>
-<tr>
-<td>HAL</td>
-<td>Audio HAL <code>IModule</code></td>
-<td>流、端口、patch 与设备能力</td>
-<td><code>hardware/interfaces/audio/aidl/android/hardware/audio/core/IModule.aidl</code></td>
+<td>车载 <code>IAudioControl</code></td>
+<td>外部声音焦点、设备压低或静音等控制</td>
+<td><a href="/ethenslab/platform/audio/aaos/caraudio-14-audio-control-hal/">音区和地址是否送达对应实现</a></td>
 </tr>
 </tbody>
 </table></div>
-<p>全系列后续文章会分别展开这些类，本文只建立它们之间的边界。表中路径均相对本地 AOSP 树；需要在线打开时，可用导读“源码基线”表中的 <code>android-16.0.0_r4</code> 标签定位对应项目，再按路径和行号查找。</p>
-<h2 id="三总体架构图怎么读">三、总体架构图怎么读</h2>
-<p>下图按真实进程和 HAL 契约展开，而不是只画“应用 → 框架 → HAL”三层。蓝色实线是控制/IPC，绿色实线是 PCM 数据，虚线是回调或配置关系。图外说明：</p>
-<ul>
-<li><code>system_server</code> 只画 <code>AudioService</code> 与 <code>MediaFocusControl</code>；<code>CarServiceHelperService</code> 的启动关系在正文说明，避免把服务启动路径画成音频调用路径。</li>
-<li><code>com.android.car</code> 画 <code>CarAudioService</code> 及其四个代表对象：<code>CarAudioFocus</code>、<code>CarAudioDynamicRouting</code>、<code>CarVolumeGroup</code>、<code>AudioControlWrapper</code>。音量组与 HAL 适配器的细节在第 11、14 篇展开。</li>
-<li><code>audioserver</code> 画 <code>AudioPolicyService</code>、<code>AudioFlinger</code>、<code>PlaybackThread</code>；<code>AudioPolicyManager</code> 作为 <code>AudioPolicyService</code> 的内部实现不在图中重复。</li>
-<li>Audio HAL 与 AudioControl HAL 可能位于同一或不同 vendor 进程，AOSP 不规定统一进程拓扑；图中按契约分开，不宣称进程归属。</li>
-<li>厂商 DSP、功放和物理扬声器不在软件视图内；它们的行为必须由产品配置、HAL 实现和实测证明。</li>
-</ul>
-<p><img src="/ethenslab/assets/legacy/aaos-audio-overview.png" alt="AAOS 音频运行时架构。音量组内部字段、AudioControl 回调细节和供应商进程拓扑分别见第 11 篇、第 14 篇及产品配置。" /></p>
-<p>AAOS 音频运行时架构。音量组内部字段、AudioControl 回调细节和供应商进程拓扑分别见第 11 篇、第 14 篇及产品配置。</p>
-<h2 id="四caraudioservice-的四组对象">四、CarAudioService 的四组对象</h2>
-<p>CarAudioService 不是“车载混音器”，而是一个策略与状态协调器。它的字段可以按四组职责理解：</p>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>组</th>
-<th>代表对象</th>
-<th>回答的问题</th>
-<th>生命周期/所有权</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>配置模型</td>
-<td><code>CarAudioContext</code>、<code>CarAudioZone</code>、<code>CarAudioZoneConfig</code>、<code>CarVolumeGroup</code></td>
-<td>这是什么声音、属于哪个音区、用哪套输出配置、归哪个音量组</td>
-<td>初始化时从 HAL 或 XML 建立；配置切换时替换或更新</td>
-</tr>
-<tr>
-<td>策略</td>
-<td><code>CarZonesAudioFocus</code>、<code>CarAudioFocus</code>、<code>CarAudioDynamicRouting</code>、音量策略回调</td>
-<td>谁可以播放、多个声音如何并发、播放落到哪个输出</td>
-<td>初始化时注册；用户/设备/焦点变化时更新</td>
-</tr>
-<tr>
-<td>HAL 适配</td>
-<td><code>AudioControlWrapper</code>、<code>HalAudioFocus</code>、<code>HalAudioGainCallback</code>、<code>HalAudioModuleChangeCallback</code></td>
-<td>如何把车载控制意图传给 HAL、如何接收 HAL 回调</td>
-<td>与 HAL 绑定；Binder 死亡时重连或降级</td>
-</tr>
-<tr>
-<td>运行协调</td>
-<td>用户切换、设备回调、播放监控、电源/恢复</td>
-<td>系统状态变化后，前面的模型如何保持一致</td>
-<td>跟随 CarService 生命周期；audioserver 重启后重建</td>
-</tr>
-</tbody>
-</table></div>
-<p>这四组对象的存在，解释了一个常见误判：<strong>音量面板显示非零，不代表硬件非静音；焦点已授予，不代表播放器已 started；路由配置存在，不代表轨道已经落到该输出。</strong> 每个对象只回答一部分问题，必须联合观察。</p>
-<h2 id="五控制面一次焦点请求如何跨进程">五、控制面：一次焦点请求如何跨进程</h2>
-<p>焦点是应用契约与车载策略的交汇点。当前基线的真实路径不是“应用直接调用 CarAudioFocus”，而是：</p>
-<ol>
-<li>应用调用 <code>AudioManager.requestAudioFocus()</code>。</li>
-<li><code>AudioService.requestAudioFocus()</code> 把请求交给 <code>MediaFocusControl.requestAudioFocus()</code>，见 <code>AudioService.java:11901</code> 与 <code>MediaFocusControl.java:1162</code>。</li>
-<li>CarAudioService 在初始化时通过 <code>AudioPolicy.Builder.setIsAudioFocusPolicy(true)</code> 注册了一个焦点策略，监听器是 <code>CarZonesAudioFocus</code>，见 <code>CarAudioService.java:2368</code> 与 <code>CarAudioService.java:2373</code>。</li>
-<li><code>CarZonesAudioFocus.onAudioFocusRequest()</code> 根据 <code>AudioFocusInfo</code> 找到对应音区，再调用该音区的 <code>CarAudioFocus.onAudioFocusRequest()</code>，见 <code>CarZonesAudioFocus.java:238</code> 与 <code>CarAudioFocus.java:754</code>。</li>
-<li><code>CarAudioFocus</code> 在 <code>mFocusHolders</code> / <code>mFocusLosers</code> 中维护结果，并把 GRANTED、LOSS、DELAYED 等结果回传。</li>
-</ol>
-<p>这条路径有一个容易漏掉的事实：<strong>CarAudioService 注册的是“焦点策略”，不是普通的路由 mix。</strong> 因此它能接管焦点仲裁，绕开 framework 默认的 ducking 逻辑；但焦点策略注册失败会抛出 <code>IllegalStateException</code>。异步初始化路径会捕获该异常并记录 <code>car audio service initialization failed</code>，随后仍把 <code>mInitCompleted</code> 置为 true，见 <code>CarAudioService.java:542</code>。所以“初始化完成”不等于所有策略都注册成功，必须结合日志和 dump 判断。</p>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-01-architecture-m01.svg" alt="五、控制面：一次焦点请求如何跨进程" /><figcaption>图 1　五、控制面：一次焦点请求如何跨进程</figcaption></figure>
-<p>图中省略了 <code>AudioPolicy</code> 注册和 Binder 线程切换；注册入口在 <code>CarAudioService.setupFocusControlAudioPolicyLocked()</code>，焦点栈字段在 <code>CarAudioFocus</code> 的 <code>mFocusHolders</code>、<code>mFocusLosers</code> 与 <code>mDelayedRequest</code>。这些细节会在第 08 篇展开。</p>
-<h2 id="六数据面pcm-如何到达-hal">六、数据面：PCM 如何到达 HAL</h2>
-<p>数据面与控制面是两条不同的路径。当前基线的普通流式播放顺序是：</p>
-<ol>
-<li>应用创建 <code>AudioTrack</code>，native 侧进入 <code>AudioTrack::createTrack_l()</code>，见 <code>AudioTrack.cpp:1765</code>。</li>
-<li><code>AudioTrack</code> 通过 Binder 请求 <code>AudioFlinger::createTrack()</code>，见 <code>AudioFlinger.cpp:1038</code>。</li>
-<li>AudioFlinger 在创建轨道的过程中调用 <code>AudioPolicyService::getOutputForAttr()</code> 选择输出，见 <code>AudioPolicyInterfaceImpl.cpp:360</code>；策略实现继续进入 <code>AudioPolicyManager</code>。</li>
-<li>AudioFlinger 在选定的输出线程上创建/挂接 track，<code>PlaybackThread</code> 负责混音或直出。</li>
-<li>应用写入的 PCM 进入 AudioFlinger 的共享缓冲/轨道，由 <code>PlaybackThread</code> 周期性送到 Audio HAL。</li>
-</ol>
-<p>因此，不能把顺序画成“应用先调用 AudioPolicyService，再由 APS 创建 AudioFlinger 轨道”。<strong>AudioTrack 先进入 AudioFlinger，AudioFlinger 在 createTrack 内部向 APS 要输出选择</strong>，这是当前实现的关键顺序。</p>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-01-architecture-m02.svg" alt="六、数据面：PCM 如何到达 HAL" /><figcaption>图 2　六、数据面：PCM 如何到达 HAL</figcaption></figure>
-<p>图中的 <code>PlaybackThread</code> 可能是普通混音线程、直出线程或 mmap 线程；具体类型取决于格式、flags、设备能力和策略，第 15、16 篇会展开。本文只需要记住：<strong>CarAudioService 不在 PCM 路径上，AudioControl HAL 也不在 PCM 路径上。</strong></p>
-<h2 id="七配置面默认值与真实来源">七、配置面：默认值与真实来源</h2>
-<p>音频行为首先由资源开关决定。当前基线的基础 <code>config.xml</code> 默认值如下（产品 overlay/RRO 可以覆盖）：</p>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>资源</th>
-<th style="text-align:right">默认值</th>
-<th>影响</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>audioUseDynamicRouting</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>false 时走 legacy 模式，不建立动态 zone/mix</td>
-</tr>
-<tr>
-<td><code>audioUseCoreVolume</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>是否使用 core audio volume group</td>
-</tr>
-<tr>
-<td><code>audioUseCoreRouting</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>是否使用 core audio routing/ProductStrategy</td>
-</tr>
-<tr>
-<td><code>audioUseCarVolumeGroupMuting</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>是否启用音量组静音模型</td>
-</tr>
-<tr>
-<td><code>audioUseHalDuckingSignals</code></td>
-<td style="text-align:right"><code>true</code></td>
-<td>是否把 duck 请求发给 AudioControl HAL</td>
-</tr>
-<tr>
-<td><code>audioEnableAudioFocusEnforcement</code></td>
-<td style="text-align:right"><code>true</code></td>
-<td>是否启用焦点强制执行</td>
-</tr>
-<tr>
-<td><code>audioFocusEnforcementRelaxedWhileParked</code></td>
-<td style="text-align:right"><code>true</code></td>
-<td>停车时是否放宽执行</td>
-</tr>
-<tr>
-<td><code>audioUseFadeManagerConfiguration</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>是否使用 fade manager 配置</td>
-</tr>
-<tr>
-<td><code>audioUseIsolatedAudioFocusForDynamicDevices</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>动态设备是否使用隔离焦点</td>
-</tr>
-</tbody>
-</table></div>
-<p>这些默认值来自 <code>packages/services/Car/service/res/values/config.xml:27</code> 起的资源定义。<strong>基础资源默认 <code>audioUseDynamicRouting=false</code>，不等于所有 AAOS 产品都运行在 legacy 模式</strong>；模拟器和产品通常通过 overlay 打开。分析设备时必须同时看：资源覆盖、aconfig flag、HAL 能力和实际运行日志。</p>
-<p>配置加载顺序也不是“只读一个 XML”：</p>
-<ul>
-<li>先尝试通过 AudioControl HAL 获取音区配置，前提是 <code>Flags.audioControlHalConfiguration()</code> 打开且 HAL 支持 <code>AUDIOCONTROL_FEATURE_AUDIO_CONFIGURATION</code>。</li>
-<li>条件不满足或 HAL 没有返回配置时，回退到 <code>car_audio_configuration.xml</code>。</li>
-<li>加载后必须通过 <code>CarAudioZonesValidator.validate()</code> 校验；校验失败会阻止后续策略注册。</li>
-</ul>
-<p>对应入口是 <code>CarAudioService.loadAndInitCarAudioZonesLocked()</code>，见 <code>CarAudioService.java:2152</code>；更完整的解析、校验和失败分类在第 02 篇展开。</p>
-<h2 id="八两类-hal-的契约边界">八、两类 HAL 的契约边界</h2>
-<p>Audio HAL 与 AudioControl HAL 都带 “Audio”，但职责不同：</p>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>能力</th>
-<th>Audio HAL</th>
-<th>AudioControl HAL</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>流/端口/patch</td>
-<td>是，核心契约</td>
-<td>否</td>
-</tr>
-<tr>
-<td>PCM 传输</td>
-<td>是，AudioFlinger 通过流写入</td>
-<td>否</td>
-</tr>
-<tr>
-<td>duck 设备列表</td>
-<td>否</td>
-<td>是，<code>onDevicesToDuckChange()</code></td>
-</tr>
-<tr>
-<td>mute 设备列表</td>
-<td>否</td>
-<td>是，<code>onDevicesToMuteChange()</code></td>
-</tr>
-<tr>
-<td>外部音源焦点请求</td>
-<td>否</td>
-<td>是，<code>registerFocusListener()</code> / <code>IFocusListener</code></td>
-</tr>
-<tr>
-<td>设备 gain 反馈</td>
-<td>否</td>
-<td>是，<code>setAudioDeviceGainsChanged()</code> / <code>registerGainCallback()</code></td>
-</tr>
-<tr>
-<td>前后声场 fade</td>
-<td>否</td>
-<td>是，<code>setFadeTowardFront()</code></td>
-</tr>
-<tr>
-<td>音区配置下发</td>
-<td>否</td>
-<td>可选，<code>getCarAudioZones()</code> 等配置接口</td>
-</tr>
-</tbody>
-</table></div>
-<p>关键方法在 <code>hardware/interfaces/automotive/audiocontrol/aidl/android/hardware/automotive/audiocontrol/IAudioControl.aidl</code>：<code>onDevicesToDuckChange</code> 第 96 行、<code>onDevicesToMuteChange</code> 第 108 行、<code>registerFocusListener</code> 第 120 行、<code>setFadeTowardFront</code> 第 142 行、<code>setAudioDeviceGainsChanged</code> 第 175 行、<code>registerGainCallback</code> 第 189 行、<code>setModuleChangeCallback</code> 第 202 行、<code>getCarAudioZones</code> 第 248 行。</p>
-<p>需要特别区分三种“fade”：</p>
-<ul>
-<li><strong>ducking</strong>：为了并存而临时压低某路声音，导航结束后恢复。</li>
-<li><strong>fade-out/fade-in</strong>：焦点切换时播放器增益随时间的曲线。</li>
-<li><strong>fader</strong>：AudioControl HAL 的前后声场分布，参数不是时间。</li>
-</ul>
-<p>把三者都叫 “fade”，会在配置评审和排障中直接产生责任错配。</p>
-<h2 id="九运行观测先取快照再做定向过滤">九、运行观测：先取快照，再做定向过滤</h2>
-<p>一次播放问题，建议按“进程 → 模型 → 策略 → 数据 → 设备”的顺序取证据：</p>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>观察层</th>
-<th>命令</th>
-<th>看什么</th>
-<th>不能单独证明什么</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>进程</td>
-<td>`adb shell ps -A | grep -E 'car</td>
-<td>audioserver'`</td>
-<td>CarService 实际进程名、audioserver 是否存在</td>
-</tr>
-<tr>
-<td>车载模型</td>
-<td><code>adb shell dumpsys car_service</code></td>
-<td>zones、zone config、volume groups、focus enforcement、HAL 状态</td>
-<td>不能证明应用已获得焦点</td>
-</tr>
-<tr>
-<td>系统焦点/音量</td>
-<td><code>adb shell dumpsys audio</code></td>
-<td>focus stack、播放器、音量、mute</td>
-<td>不能证明轨道落到哪个设备</td>
-</tr>
-<tr>
-<td>播放线程</td>
-<td><code>adb shell dumpsys media.audio_flinger</code></td>
-<td>tracks、threads、patches、underrun 计数</td>
-<td>不能证明策略为什么选这个输出</td>
-</tr>
-<tr>
-<td>策略/mix</td>
-<td><code>adb shell dumpsys media.audio_policy</code></td>
-<td>mixes、outputs、devices、策略</td>
-<td>不能证明 HAL 已实际发声</td>
-</tr>
-<tr>
-<td>用户</td>
-<td><code>adb shell am get-current-user</code> / <code>dumpsys activity</code></td>
-<td>当前用户、前台应用</td>
-<td>不能证明 occupant zone 映射正确</td>
-</tr>
-</tbody>
-</table></div>
-<p><code>CarAudioService.dump()</code> 的入口在 <code>CarAudioService.java:917</code>。不同产品可能增删字段，阅读时应以当前实现的 dump 代码为准，不要只记某次输出的固定文本。</p>
-<p>一个可复用的判断顺序：</p>
-<ol>
-<li>播放器是否真正 started，并持续写入？</li>
-<li>焦点请求结果是什么？是 GRANTED、LOSS、DELAYED，还是应用根本没有请求？</li>
-<li>属性映射到哪个 <code>CarAudioContext</code>、哪个音区、哪个 zone config？</li>
-<li>轨道被 APS/AudioFlinger 选到哪个 output/device？</li>
-<li>对应音量组的 index、mute、gain 限制是什么？</li>
-<li>数据是否持续到达 HAL？设备是否接通？HAL 控制回调是否成功？</li>
-</ol>
-<p>第一处与预期不一致的状态，通常比最后一条错误日志更接近问题边界。</p>
-<h2 id="十失败模式矩阵">十、失败模式矩阵</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>症状</th>
-<th>第一证据</th>
-<th>更可能的层</th>
-<th>下一步</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>播放器显示播放但完全无声</td>
-<td>焦点结果、音量组 index/mute</td>
-<td>应用契约 / 音量</td>
-<td>查 <code>dumpsys audio</code> 与 <code>dumpsys car_service</code> 的组状态</td>
-</tr>
-<tr>
-<td>后排媒体从驾驶舱出声</td>
-<td>当前用户、occupant zone、zone 映射</td>
-<td>身份/音区</td>
-<td>查 <code>CarAudioZone</code> 与用户绑定，不要先调功放</td>
-</tr>
-<tr>
-<td>导航播报后音乐不恢复</td>
-<td>焦点 holders、duck 设备列表</td>
-<td>焦点 / duck</td>
-<td>查 <code>CarAudioFocus</code> 状态与 HAL unduck 回调</td>
-</tr>
-<tr>
-<td>通话结束后音乐不恢复</td>
-<td>失焦/恢复回调、应用播放状态</td>
-<td>应用 / 焦点</td>
-<td>区分永久失焦、transient loss 与 duck</td>
-</tr>
-<tr>
-<td>音量键变化但声音不变</td>
-<td>选中的 volume group、mute、gain 限制</td>
-<td>音量 / HAL</td>
-<td>查组选择与 <code>CarAudioGainMonitor</code>，不要只看音量条</td>
-</tr>
-<tr>
-<td>切换用户后声音错位</td>
-<td>当前用户、zone/user 映射</td>
-<td>音区/用户</td>
-<td>查用户切换回调与 <code>setZoneIdForUid()</code> 结果</td>
-</tr>
-<tr>
-<td>audioserver 重启后无声</td>
-<td><code>dumpsys car_service</code> 的恢复状态</td>
-<td>生命周期</td>
-<td>查 <code>CarAudioServerStateCallback</code> 与策略重注册，见第 23 篇</td>
-</tr>
-</tbody>
-</table></div>
-<p>这张表不是排障手册的替代品；它只规定“先看哪一层”。第 24 篇会把五类案例展开成完整的证据链。</p>
-<h2 id="十一验收三条最小用例">十一、验收：三条最小用例</h2>
-<p>在进入具体功能前，建议先建立三条可重复用例：</p>
-<ol>
-<li><strong>单应用媒体播放</strong>：固定用户、固定音区、固定 usage。记录属性、context、zone、output device、volume group、焦点结果和实际可闻输出。</li>
-<li><strong>两个媒体应用切换</strong>：观察焦点 holders/losers、旧应用是否收到 LOSS、新应用是否真正 started；不要把“新应用开始播放”直接当成“旧应用已停止”。</li>
-<li><strong>后排媒体</strong>：指定后排用户/乘员，验证 occupant zone → audio zone → zone config → device 的映射；再验证音量键是否作用于正确的组。</li>
-</ol>
-<p>每条用例至少记录：源码基线、构建号、设备、用户、应用包名/UID、<code>AudioAttributes</code>、焦点结果、zone/group/device 标识、观测命令与时间点。只记录“听起来正常/不正常”，无法支持后续回归。</p>
-<h2 id="十二这一篇在系列中的位置">十二、这一篇在系列中的位置</h2>
-<p>前八篇先建立模型和调用链：02 讲启动与配置，03 讲应用契约，04 讲属性与 context，05 讲音区/用户/乘员，06 讲动态路由，07 讲 core routing/volume，08 讲焦点。随后进入 duck/fade、执行、音量、HAL、播放、录音、语音、蓝牙、外源、共享、动态设备、电源恢复与排障。</p>
-<p>读完后应能回答三个问题：</p>
-<ul>
-<li>一个播放请求在哪些进程、哪些类之间流转？</li>
-<li>哪些状态属于应用、哪些属于 CarAudioService、哪些属于 Android 音频栈或 HAL？</li>
-<li>遇到“没声音/走错音区/被压低/音量无效”时，第一份证据应该取什么？</li>
-</ul>
-<p>如果这三个问题还答不清，先不要进入具体配置调优；否则很容易把策略问题当成数据问题，或把 HAL 问题当成应用问题。</p>
+<p><a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/audioserver/main_audioserver.cpp#76">main_audioserver.cpp</a> 在同一个原生进程中创建 AudioFlinger 和 AudioPolicyService，分别发布服务。AudioFlinger 向 AudioPolicyService 查询输出时，两端都在 <code>audioserver</code>。选路只传控制参数，策略服务不经手 PCM。</p>
+<h2 id="焦点申请和失焦通知">焦点申请和失焦通知</h2>
+<p>假设后排音乐已经在播放，导航申请短暂焦点。启用车载外部焦点策略时，框架把请求转给 <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarZonesAudioFocus.java#238">CarZonesAudioFocus</a>，由目标音区的 <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioFocus.java#754">CarAudioFocus</a> 评估，再调用 <code>setFocusRequestResult</code> 把结果交回框架。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-01-architecture-m01.svg" alt="外部策略收到请求回调后，通过 AudioManager 提交结果。申请方等待仲裁结果，原持有者可能另外收到焦点变化。" /><figcaption>图 1　外部策略收到请求回调后，通过 AudioManager 提交结果。申请方等待仲裁结果，原持有者可能另外收到焦点变化。</figcaption></figure>
+<p><a href="https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioManager.java#5095">AudioManager</a> 对外部策略等待状态另行处理。调用方要检查获批、失败或延迟。<code>LOSS_TRANSIENT</code> 是已有持有者可能收到的事件，不能当作申请失败的返回值。导航和音乐能否同时播放，还取决于<a href="/ethenslab/platform/audio/aaos/caraudio-08-audio-focus/">当前音区的仲裁条件</a>。</p>
+<h2 id="选路和送数">选路和送数</h2>
+<p><a href="/ethenslab/platform/audio/aaos/caraudio-06-dynamic-routing/">动态路由策略</a> 已经注册时，后排音乐创建轨道仍需执行一次输出选择。<a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audioflinger/AudioFlinger.cpp#1092">AudioFlinger</a> 通过 <code>AudioSystem</code> 按属性查询输出，句柄无效即终止。取得输出后，还要找到对应的播放线程。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-01-architecture-m02.svg" alt="普通混音路径的两次交付。应用写轨道共享缓冲，混音线程将输出样本送给 Audio HAL。" /><figcaption>图 2　普通混音路径的两次交付。应用写轨道共享缓冲，混音线程将输出样本送给 Audio HAL。</figcaption></figure>
+<p>应用持续写入时，PCM 不需要绕经车载服务。后排总线已经选对但没有声音，继续查<a href="/ethenslab/platform/audio/aaos/caraudio-15-playback-pipeline-and-audio-hal/">轨道是否被消费</a>和<a href="/ethenslab/platform/audio/aaos/caraudio-12-muting-gain-and-activation/">设备是否受限</a>。如果故障只发生在开机后第一次播放，保留服务器状态变化、设备回调注册和建轨返回的时间，避免重试成功覆盖首次失败的现场。</p>
+<p>以上基于 <code>android17-release</code> 的框架实现与测试源码，未执行单测或测量车型启动时延。</p>
 <h2 id="系列导航">系列导航</h2>
 <p><a href="/ethenslab/platform/audio/aaos/">系列目录</a></p>
 <p><a href="/ethenslab/platform/audio/aaos/caraudio-02-startup-and-configuration/">下一篇：启动流程与配置体系</a></p>

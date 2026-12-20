@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="c7e129fcd361c2d1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>AAOS 车载音频 22 · 动态设备与音区配置切换 · 智能座舱工程知识库</title>
-<meta name="description" content="以耳机插拔为例，检查动态设备如何改变音区配置的可用性，以及切换失败时路由、焦点和音量组怎样回退。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-22-dynamic-devices-and-zone-configs/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="对照手动请求回调和设备移除通知，核对配置可用性、选中状态和最终播放地址。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-22-dynamic-devices-and-zone-configs/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -499,43 +499,16 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#源码地图">源码地图</a>
+  <a href="#同一份配置的三个状态">同一份配置的三个状态</a>
 </li>
 <li>
-  <a href="#一一个音区可以拥有多个配置">一、一个音区可以拥有多个配置</a>
+  <a href="#自动通知为何不足以证明成功">自动通知为何不足以证明成功</a>
 </li>
 <li>
-  <a href="#配置状态机">配置状态机</a>
+  <a href="#手动请求有单独的执行结果">手动请求有单独的执行结果</a>
 </li>
 <li>
-  <a href="#二设备通知怎样变成配置可用性">二、设备通知怎样变成配置可用性</a>
-</li>
-<li>
-  <a href="#三配置切换是异步的协调操作">三、配置切换是异步的协调操作</a>
-</li>
-<li>
-  <a href="#四路由音量和焦点为什么要一起变化">四、路由、音量和焦点为什么要一起变化</a>
-</li>
-<li>
-  <a href="#五动态设备焦点隔离是可选政策">五、动态设备焦点隔离是可选政策</a>
-</li>
-<li>
-  <a href="#六音量键是否影响动态设备也有独立开关">六、音量键是否影响动态设备也有独立开关</a>
-</li>
-<li>
-  <a href="#七一个系统设置页的实现要点">七、一个系统设置页的实现要点</a>
-</li>
-<li>
-  <a href="#运行观测与失败矩阵">运行观测与失败矩阵</a>
-</li>
-<li>
-  <a href="#八用插拔冲突和失败构建验收矩阵">八、用插拔、冲突和失败构建验收矩阵</a>
-</li>
-<li>
-  <a href="#九区分设备增删与-hal-增益能力变化">九、区分设备增删与 HAL 增益能力变化</a>
-</li>
-<li>
-  <a href="#十配置设计应从回退体验反向校验">十、配置设计应从回退体验反向校验</a>
+  <a href="#快速拔插时怎样还原现场">快速拔插时怎样还原现场</a>
 </li>
 <li>
   <a href="#系列导航">系列导航</a>
@@ -558,7 +531,7 @@
       </nav>
 
       <h1 id="aaos-车载音频-22--动态设备与音区配置切换" class="doc-title">AAOS 车载音频 22 · 动态设备与音区配置切换</h1>
-        <p class="doc-lead">以耳机插拔为例，检查动态设备如何改变音区配置的可用性，以及切换失败时路由、焦点和音量组怎样回退。</p>
+        <p class="doc-lead">对照手动请求回调和设备移除通知，核对配置可用性、选中状态和最终播放地址。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台机制</span>
@@ -566,288 +539,66 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill mono" title="适用软件基线">android-16.0.0_r4</span>
-          <span class="meta-pill" data-updated>更新于 2026-12-09</span>
+          <span class="meta-pill mono" title="适用软件基线">android17-release</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-20</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<p>后排乘客插入耳机，希望声音从座椅扬声器转到耳机；拔出后又希望恢复到原来的播放位置。这个动作看似只是更换输出设备，车载系统还要维护音区、用户、音量组、焦点和配置可用性。如果只更新播放器偏好，音量界面与车载路由可能仍保留旧状态。</p>
-<p>AAOS 用音区配置表示同一音区的不同设备与音量组织方式，并用动态设备事件更新哪些配置当前可用。本文依据<a href="/ethenslab/platform/audio/aaos/">固定源码基线</a>解释这套机制。这里的动态设备是可变化的设备状态，不应与“动态 AudioMix 路由”混为同一个概念；采用 Core Audio routing 时同样需要正确处理配置状态。</p>
-<h2 id="源码地图">源码地图</h2>
+<p>后排蓝牙耳机断开后，应用收到了 <code>CONFIG_STATUS_AUTO_SWITCHED</code>。这时能否继续播放私密媒体，取决于接下来的实际输出。仅凭这条通知，无法确认默认配置已被选中，更无法判断公共扬声器是否会出声。</p>
+<h2 id="同一份配置的三个状态">同一份配置的三个状态</h2>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioZoneConfig.java#498">CarAudioZoneConfig</a> 将可用、选中和默认分别写入配置信息。三个字段可以同时为真，也可能只变化其中一项。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>阶段</th>
-<th>类/方法</th>
-<th>作用</th>
-<th>源码锚点</th>
+<th>字段</th>
+<th>判断依据</th>
+<th>后排耳机示例</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>音区模型</td>
-<td><code>CarAudioZone.validateZoneConfigs()</code></td>
-<td>默认/当前/唯一 config 校验</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioZone.java:167</code></td>
+<td><code>active</code></td>
+<td>逐个检查音量组，有组未激活就返回假</td>
+<td>耳机接入后还要看其余组是否可用</td>
 </tr>
 <tr>
-<td>配置状态</td>
-<td><code>CarAudioZoneConfig.isActive()</code></td>
-<td>所有组 active 才 active</td>
-<td><code>.../CarAudioZoneConfig.java:504</code></td>
+<td><code>selected</code></td>
+<td>这份配置是否已被选中</td>
+<td>设备接入不等于乘客选择该设备</td>
 </tr>
 <tr>
-<td>设备回调</td>
-<td><code>CarAudioDeviceCallback.onAudioDevicesAdded/Removed()</code></td>
-<td>转发动态输出增删</td>
-<td><code>.../CarAudioDeviceCallback.java:41</code>、<code>49</code></td>
-</tr>
-<tr>
-<td>设备过滤</td>
-<td><code>CarAudioService.filterBusDevices()</code></td>
-<td>排除输入/BUS 设备</td>
-<td><code>.../CarAudioService.java:4459</code></td>
-</tr>
-<tr>
-<td>移除处理</td>
-<td><code>handleDevicesRemoved()</code></td>
-<td>更新 config 可用性/触发回退</td>
-<td><code>.../CarAudioService.java:4397</code></td>
-</tr>
-<tr>
-<td>切换入口</td>
-<td><code>CarAudioService.switchZoneToConfig()</code></td>
-<td>校验并投递切换</td>
-<td><code>.../CarAudioService.java:3464</code></td>
-</tr>
-<tr>
-<td>切换执行</td>
-<td><code>handleSwitchZoneConfig()</code></td>
-<td>配置/路由/焦点/音量协调</td>
-<td><code>.../CarAudioService.java:3591</code></td>
-</tr>
-<tr>
-<td>路由更新</td>
-<td><code>setupRoutingAudioPolicyLocked()</code></td>
-<td>重建路由 policy</td>
-<td><code>.../CarAudioService.java:3683</code></td>
-</tr>
-<tr>
-<td>应用 API</td>
-<td><code>CarAudioManager.switchAudioZoneToConfig()</code></td>
-<td>系统界面调用入口</td>
-<td><code>packages/services/Car/car-lib/src/android/car/media/CarAudioManager.java:1095</code></td>
-</tr>
-<tr>
-<td>焦点隔离</td>
-<td><code>AUDIO_FEATURE_ISOLATED_DEVICE_FOCUS</code></td>
-<td>动态设备焦点隔离能力</td>
-<td><code>.../CarAudioService.java:2384</code></td>
-</tr>
-<tr>
-<td>按键策略</td>
-<td><code>mUseKeyEventsForDynamicDevices</code></td>
-<td>音量键是否影响动态设备</td>
-<td><code>.../CarAudioService.java:494</code></td>
+<td><code>default</code></td>
+<td>这份配置是否承担默认配置角色</td>
+<td>耳机断开时可能尝试回到车内扬声器配置</td>
 </tr>
 </tbody>
 </table></div>
-<p>表中 <code>.../</code> 指 <code>packages/services/Car/service/src/com/android/car/audio/</code>；完整路径以表格首行为准。</p>
-<h2 id="一一个音区可以拥有多个配置">一、一个音区可以拥有多个配置</h2>
-<p>audio zone 表示声音服务的空间与用户边界，zone configuration 表示该音区某一种具体输出组织。例如同一后排音区可以有默认扬声器配置和耳机配置，每种配置包含各自音量组与设备。选择配置会改变当前服务使用的设备集合，不是创建一个新的乘员或用户。</p>
-<p><code>CarAudioZone</code> 校验至少有配置、当前配置存在、配置所属 zone 一致，以及恰好一个默认配置。默认配置是启动和回退设计的重要基础，不能把多个配置都标为默认，以为系统会随机选一个可用的。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioZone.java#167">音区校验</a>明确表达这些不变量。</p>
-<p>配置对象有三个应分开的状态：default 表示默认候选，active 表示当前具备所需可用条件，selected 表示当前被选中。一个耳机配置可以存在但未 active；一个扬声器配置可以 active 却未 selected。界面若只保留“启用/禁用”两个状态，就无法清楚表达“可选择”和“正在使用”。</p>
-<p>本地 <code>CarAudioZoneConfig.isActive()</code> 遍历音量组，要求所有组都 active。不能因为配置中的一个设备出现，就认为整个配置可用；配置包含的其他组仍可能缺失所需设备。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioZoneConfig.java#504">配置状态实现</a>是理解按钮何时应可点击的依据。</p>
-<h2 id="配置状态机">配置状态机</h2>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-22-dynamic-devices-and-zone-configs-m01.svg" alt="配置状态机" /><figcaption>图 1　配置状态机</figcaption></figure>
-<p><code>Available</code> 表示配置存在；<code>Active</code> 表示 <code>isActive()</code> 为 true（所有音量组都具备所需设备）；<code>Selected</code> 表示当前被选中。一个配置可以 active 但未 selected，也可以 selected 后在设备移除时变为 inactive 并触发默认配置回退。界面至少应区分这三态，不能只做“启用/禁用”二值。</p>
-<h2 id="二设备通知怎样变成配置可用性">二、设备通知怎样变成配置可用性</h2>
-<p>CarAudioService 注册 AudioDeviceCallback，<code>CarAudioDeviceCallback</code> 直接把设备加入和移除转交给服务。服务先检查 audioserver 是否处于 down 状态，再过滤设备；本地过滤函数排除输入设备和 BUS 设备，主要处理这条动态输出路径。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioDeviceCallback.java#41">回调转发</a>与<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#4459">过滤实现</a>说明它并不是所有 HAL 端口变化的统一入口。</p>
-<p>设备加入后，服务遍历相关音区更新配置，重新检查动态 mix 使用条件，并通过配置变化回调通知客户端。这个过程使一个已经在配置中声明的动态输出能力变得可用，不等于任意新设备插入都自动创建新的音区。业务列表应从系统重新查询当前配置，而不是自己根据设备类型拼出一个配置对象。</p>
-<p>设备移除更复杂。如果受影响配置不是当前选中配置，通常只是更新可用性；如果当前选中配置已变为不可用，则服务尝试切回默认配置，并发送带 <code>CONFIG_STATUS_AUTO_SWITCHED</code> 的通知。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#4397">移除处理</a>解释了为什么拔掉耳机会引起配置和音量组同时变化。</p>
-<p>“尝试自动回退”也不应写成无条件成功保证。切换仍可能遇到用户、共享或路由状态变化，调查时应读取回调携带的最新配置和实际 selected 状态。设备通知、切换执行与页面更新不是一个跨进程原子操作，界面必须接受中间状态并最终向系统状态收敛。</p>
-<h2 id="三配置切换是异步的协调操作">三、配置切换是异步的协调操作</h2>
-<p>系统应用通过 <code>CarAudioManager.getAudioZoneConfigInfos()</code> 枚举配置，再调用 <code>switchAudioZoneToConfig</code>。调用需要 <code>CAR_CONTROL_AUDIO_SETTINGS</code> 权限、非 legacy 路由模式以及有效配置。服务检查配置存在、active、音区有活动用户，并且没有共享到主音区或参与镜像。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3464">切换入口与校验</a>定义了操作前提。</p>
-<p>入口检查通过后，真正操作被投递到服务线程，最终通过 callback 返回更新后的配置和成功标志。因此方法返回不能直接作为切换完成依据。等待期间设备可能被拔出、用户可能退出、共享状态可能变化，执行路径还会重新检查关键条件。</p>
-<p>如果目标就是当前配置，处理可以直接成功返回；它不会仅为重复选择重建一切。这种行为有利于界面重新绑定后收敛状态，但业务仍应避免无意义地连续发送相同请求。持续的重复请求会让真实失败更难识别，也会造成回调与界面选择之间的竞争。</p>
-<p>下面是切换的主要概念时序。图中路由更新代表动态路由或 Core Audio 对应机制，不能理解为所有产品都注册新的 AudioPolicy。</p>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-22-dynamic-devices-and-zone-configs-m02.svg" alt="三、配置切换是异步的协调操作" /><figcaption>图 2　三、配置切换是异步的协调操作</figcaption></figure>
-<h2 id="四路由音量和焦点为什么要一起变化">四、路由、音量和焦点为什么要一起变化</h2>
-<p><code>handleSwitchZoneConfig</code> 先取得当前音区，保存旧配置，并让该音区焦点持有者暂时失焦。接着切换当前配置、改变路由政策、加载该用户的音量组设置、更新相关 fade 配置并重置激活音量类型。最后重新评估焦点，发出音量组变化事件。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3591">切换执行</a>体现了配置不是一个单独的设备字段。</p>
-<p>动态 AudioMix 方案会建立新路由 AudioPolicy，为所有用户设置 affinity，再替换旧政策；Core Audio routing 分支不使用这条政策注册方式，方法直接返回相应结果，由配置变化对应机制处理路由。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3683">路由分支</a>解释了为什么调试时不能在 CAP 产品上强求出现同样的 AudioMix 变化。</p>
-<p>切换异常时，服务会还原当前配置引用，按条件清理临时政策，并重新评估焦点请求。这里不能泛化成所有层次都具备完整事务回滚。HAL、音量和客户端回调涉及不同组件，故障调查仍应分别检查实际输出与记录是否一致。一个失败回调最有价值的附加信息，是系统最后实际选中了什么。</p>
-<p>重新获得焦点也不是简单恢复此前布尔状态。等待切换期间可能有新的高优先级请求，设备关系也发生变化，因此服务重新评估请求。应用应该按正常焦点契约决定继续播放，不把短暂失焦当作用户主动停止，也不因为曾经获得焦点而忽略重新仲裁的结果。</p>
-<p>音量组还可能在不同配置中拥有不同范围或不同设备。界面不能只替换设备名称而沿用旧滑块上下限，更不能把旧 group ID 当全局稳定语义。应在切换结果及音量组事件后重新读取当前组信息，更新范围、当前值、静音与可操作状态。</p>
-<h2 id="五动态设备焦点隔离是可选政策">五、动态设备焦点隔离是可选政策</h2>
-<p>基础资源 <code>audioUseIsolatedAudioFocusForDynamicDevices</code> 默认为 false。启用时，相关焦点请求除了同音区，还要根据目标播放设备关系判断是否交互；未启用时仍以同音区交互为基础。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/res/values/config.xml#111">资源说明</a>说明同一后排的扬声器与耳机是否彼此打断，并不是插入设备后天然固定的行为。</p>
-<p>CarAudioService 将该开关转换为 <code>AUDIO_FEATURE_ISOLATED_DEVICE_FOCUS</code>，交给车载焦点管理。此能力需要结合实际路由才能解释：若两个请求最终仍指向同一设备，就不能因它们来自不同应用而认为应完全隔离。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#2384">特性传递</a>连接了资源与焦点策略。</p>
-<p>隔离焦点也不会自动隔离每条硬件处理链。设备逻辑上不同，底层仍可能共享 DSP 资源或功放；焦点允许并发只说明政策不要求它们互相打断。产品需要验证并发输出资源和增益控制是否真正独立，特别是某些动态设备会与固定音区共享处理能力。</p>
-<p>对应用来说，应同时记录自己的实际 routed device 和焦点事件。只根据当前选中配置猜测设备，遇到播放器偏好、政策变化或切换中的短暂状态时容易误判。配置提供系统期望，实际路由提供当前执行结果，二者吻合才是完整证据。</p>
-<h2 id="六音量键是否影响动态设备也有独立开关">六、音量键是否影响动态设备也有独立开关</h2>
-<p><code>audioEnableVolumeKeyEventsToDynamicDevices</code> 默认同样是 false。启用后，音量键选择可考虑包含动态设备的音量组，并继续服从配置的音量优先级；禁用时相关动态设备用途会被排除在这条候选路径之外。<a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioService.java#3869">按键选择实现</a>把这项条件应用到音量上下文选择。</p>
-<p>因此，“耳机正在响但方向盘音量键仍调扬声器”不一定是按键丢失，可能是产品有意限制驾驶员按键影响乘客设备。是否合理取决于座舱控制设计，调查之前应先核对资源值与目标用户。不能为了让某个用例通过而把全部动态设备无条件加入主音量控制。</p>
-<p>动态设备自身还可能有本地音量控制。Android 音量组值、协议音量和设备物理旋钮之间是否同步，需要产品明确。观察到界面滑块变化，只能证明框架控制值发生变化；若听感未变，还要看实际控制目标与设备是否支持对应增益路径。</p>
-<h2 id="七一个系统设置页的实现要点">七、一个系统设置页的实现要点</h2>
-<p>以下教学伪代码强调状态管理。接口查询、配置回调和切换回调应在同一业务状态模型中收敛，页面应区分“可用”“当前选中”和“正在切换”。不要从名称猜测默认配置，也不要手工构造系统未返回的 config ID。</p>
-<pre><code class="language-text">进入页面：
-  查询目标音区当前用户与配置列表
-  注册配置变化、音量组事件回调
-  用 isActive 控制可选状态，用 isSelected 显示当前选择
-
-选择配置：
-  保存目标 zoneId、configId 与业务请求序号
-  调用 switchAudioZoneToConfig，显示处理中
-
-切换回调：
-  核对请求序号，读取返回的最新配置
-  重新获取音量组及范围
-  失败时显示真实 selected 配置，不保留乐观勾选
-
-设备或用户变化：
-  丢弃过期选择，重新读取配置列表
-  收到自动回退时刷新播放位置与音量界面
-</code></pre>
-<p>注册全局配置变化回调有助于捕获设备移除触发的自动切换；仅监听自己发起的那次 switch callback，会漏掉外部状态变化。反过来，收到全局变化也不代表当前用户请求已成功，必须结合 zone、config 与 selected 状态判断。页面退出时清理回调，用户变化时重新建立对应上下文。</p>
-<h2 id="运行观测与失败矩阵">运行观测与失败矩阵</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>观察对象</th>
-<th>命令/入口</th>
-<th>看什么</th>
-<th>不能证明什么</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>配置列表</td>
-<td><code>adb shell dumpsys car_service</code></td>
-<td>default/active/selected、组、设备地址</td>
-<td>不能证明设备回调已处理</td>
-</tr>
-<tr>
-<td>切换结果</td>
-<td><code>CarAudioManager</code> 回调、logcat</td>
-<td>success、最新 config、失败原因</td>
-<td>不能证明物理输出已切换</td>
-</tr>
-<tr>
-<td>设备事件</td>
-<td><code>dumpsys audio</code>、HAL/内核日志</td>
-<td>设备增删、地址、类型</td>
-<td>不能证明配置已回退</td>
-</tr>
-<tr>
-<td>焦点</td>
-<td><code>dumpsys audio</code>/<code>car_service</code></td>
-<td>焦点是否重新评估</td>
-<td>不能证明应用已恢复播放</td>
-</tr>
-<tr>
-<td>音量</td>
-<td><code>dumpsys car_service</code></td>
-<td>新组范围/index/mute</td>
-<td>不能证明声学响度一致</td>
-</tr>
-</tbody>
-</table></div>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>症状</th>
-<th>第一证据</th>
-<th>更可能的层</th>
-<th>下一步</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>插入设备但配置不可选</td>
-<td><code>isActive()</code>、组设备</td>
-<td>配置可用性</td>
-<td>查所有组所需设备是否齐全</td>
-</tr>
-<tr>
-<td>切换返回成功但声音未变</td>
-<td>最新 selected、实际 output</td>
-<td>执行/路由</td>
-<td>查 <code>handleSwitchZoneConfig</code> 与路由分支</td>
-</tr>
-<tr>
-<td>拔出后未回退</td>
-<td>当前 config、默认 config</td>
-<td>回退</td>
-<td>查 <code>handleDevicesRemoved()</code> 与默认配置</td>
-</tr>
-<tr>
-<td>切换期间用户退出</td>
-<td>回调失败原因</td>
-<td>用户/切换竞争</td>
-<td>重新读取当前用户与 config</td>
-</tr>
-<tr>
-<td>共享/镜像期间切换失败</td>
-<td>冲突校验</td>
-<td>共享状态</td>
-<td>先解除共享/镜像再切换</td>
-</tr>
-<tr>
-<td>音量键不影响耳机</td>
-<td><code>audioEnableVolumeKeyEventsToDynamicDevices</code></td>
-<td>配置</td>
-<td>确认产品是否允许按键控制动态设备</td>
-</tr>
-</tbody>
-</table></div>
-<h2 id="八用插拔冲突和失败构建验收矩阵">八、用插拔、冲突和失败构建验收矩阵</h2>
-<p>从默认配置稳定播放开始，插入目标设备，确认备用配置由不可用变为可用，但不要预设插入一定自动选中。随后手动切换，记录焦点回调、当前配置、音量组和实际输出设备。成功后拔出，观察回退目标与声音恢复位置，以及用户界面是否跟随。</p>
-<p>重复测试时不要只看最终有声。每一轮都要检查旧设备是否还有残留输出、音量是否误继承、播放进度是否异常跳变、焦点是否重复获得或永久丢失。切换到耳机前的扬声器大音量尤其需要明确映射策略，不能把相同整数索引当成相同声学响度。</p>
-<p>加入共享与镜像后，应验证配置切换被正确拒绝，且原模式继续保持一致。解除共享或镜像后再切换，不能因先前失败留下半更新的按钮状态。相关机制见<a href="/ethenslab/platform/audio/aaos/caraudio-21-media-sharing-and-mirroring/">媒体共享与镜像</a>。</p>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>场景</th>
-<th>主要观察点</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>插入动态设备</td>
-<td>配置 active 变化、未必自动 selected</td>
-</tr>
-<tr>
-<td>切换到可用配置</td>
-<td>路由更新、焦点重新评估、音量组刷新</td>
-</tr>
-<tr>
-<td>拔出当前设备</td>
-<td>默认回退尝试、最新 selected 与实际输出</td>
-</tr>
-<tr>
-<td>切换期间用户退出</td>
-<td>请求失败或重新校验、旧用户状态不残留</td>
-</tr>
-<tr>
-<td>共享或镜像期间切换</td>
-<td>冲突处理与原有状态保持</td>
-</tr>
-<tr>
-<td>audioserver 恢复期间插拔</td>
-<td>服务恢复后的设备重新识别与配置收敛</td>
-</tr>
-</tbody>
-</table></div>
-<h2 id="九区分设备增删与-hal-增益能力变化">九、区分设备增删与 HAL 增益能力变化</h2>
-<p>AudioControl HAL 的端口变化回调还可以报告设备增益信息改变。CarAudioZoneConfig 的 <code>onAudioPortsChanged</code> 按地址更新设备资料，重新计算音量组增益阶段并生成音量事件。它与本文的 AudioDeviceCallback 动态输出增删不是同一条通知路径：一个更偏向已有设备能力，另一个涉及当前设备存在性。</p>
-<p>调试时应先判断收到的是哪类变化。若设备地址始终存在、只是音量范围改变，应关注增益重新计算与 UI 范围刷新；若耳机消失导致配置 inactive，应关注配置回退。把二者都记录为“设备变了”，会让团队在错误方向寻找路由问题。</p>
-<p>设计良好的配置切换，应能解释每个状态的所有者：设备服务报告存在性，车载音区模型判断配置，路由政策执行去向，焦点服务重新仲裁，音量组表达控制范围，界面展示最终事实。这样即使设备变化发生在播放、通话或用户切换期间，系统仍有清楚的恢复路径。</p>
-<h2 id="十配置设计应从回退体验反向校验">十、配置设计应从回退体验反向校验</h2>
-<p>为耳机配置设计默认回退时，先考虑拔出瞬间用户希望在哪里继续听。若回到座椅扬声器，必须确认当前用户仍占用该音区、目标音量采用什么设置，以及私人内容是否需要先暂停。框架提供默认配置回退机制，产品仍需决定业务播放器是否继续；不能用“系统自动切回”代替完整的隐私与体验设计。</p>
-<p>配置名称也应体现用户可理解的输出位置，而系统标识保持独立。名称可以本地化和调整，配置编号与设备类型承担程序关联。界面把名称当键值后，语言切换或配置改名就可能误认同一对象，因此回调匹配应使用系统标识，展示时再读取最新名称。</p>
-<p>另一个验收重点是短时间反复插拔。设备加入、移除和切换请求可能交错到达，应用不应按收到一条事件就假定完整状态已经稳定。应重新读取配置快照，以最新 selected 和 active 为准，并丢弃过期请求的乐观界面。问题复现记录需要保留事件顺序和请求编号，避免只比较两次截图。</p>
-<p>如果产品需要支持多只同类型动态设备，还应仔细核对当前设备匹配能力。源码在动态设备加入处理处保留了有关同类型多设备扩展的说明，不能据“类型可配置”推导任意数量设备均可独立分配。实际设计应验证匹配标识、冲突处理和音区排他占用，再开放相应设置入口。</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioDeviceCallback.java#41">设备回调</a> 把增删事件交给 CarAudioService。设备移除后，服务更新受影响的音区。若当前配置仍被选中但已经失活，才需要考虑自动切换。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-22-dynamic-devices-and-zone-configs-m01.svg" alt="设备移除后的分支。普通配置变更通知与自动切换通知使用不同状态值。" /><figcaption>图 1　设备移除后的分支。普通配置变更通知与自动切换通知使用不同状态值。</figcaption></figure>
+<h2 id="自动通知为何不足以证明成功">自动通知为何不足以证明成功</h2>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#4433">handleDevicesRemoved</a> 跳过 <code>zonesToSkip</code> 指定的音区。对于其他受影响的音区，当前配置未选中或仍活动时，收集配置状态用于普通变更通知。如果已选配置失活，且跳过列表非空，方法也会跳过这次自动切换，避免递归。</p>
+<p>在允许自动切换的分支中，服务依次执行以下操作。</p>
+<ol>
+<li>取当前音区的默认配置，调用 <code>handleSwitchZoneConfig(defaultConfig)</code>。</li>
+<li>不检查该调用的布尔返回值，重新读取默认配置与原配置的信息。</li>
+<li>将两份信息加入 <code>CONFIG_STATUS_AUTO_SWITCHED</code> 通知，交给 Handler 分发。</li>
+</ol>
+<p>如果切换函数返回 <code>false</code>，后面的通知构造仍可能执行。收到通知后按音区和配置 ID 区分两条记录，比较各自的 <code>selected</code> 与 <code>active</code>，再核对当前策略的设备地址和<a href="/ethenslab/platform/audio/aaos/caraudio-05-zones-users-and-occupants/">用户亲和性</a>。</p>
+<h2 id="手动请求有单独的执行结果">手动请求有单独的执行结果</h2>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3495">switchZoneToConfig</a> 先验证权限、运行模式和配置。<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3581">请求校验</a> 还会检查目标是否存在、是否可用、有无用户以及<a href="/ethenslab/platform/audio/aaos/caraudio-21-media-sharing-and-mirroring/">共享和镜像冲突</a>。同步校验抛出异常时，任务尚未投递。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-22-dynamic-devices-and-zone-configs-m02.svg" alt="手动切换通过预检后异步执行。回调带有更新后的目标配置信息与实际执行结果。" /><figcaption>图 2　手动切换通过预检后异步执行。回调带有更新后的目标配置信息与实际执行结果。</figcaption></figure>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#3622">执行阶段</a> 若目标已是当前配置，直接返回真。排队期间用户离开或新增共享、镜像冲突时，执行可能返回假。进入变更分支后，服务切换配置，更新音频策略和用户音量组设置，再重新评估焦点。</p>
+<p>若变更期间捕获异常，服务恢复原配置引用。新建策略非空且不同于当前路由策略时，还会异步注销新策略。此时仅能从代码确认这些恢复动作，设备端路由、音量及焦点仍需逐项核实。</p>
+<h2 id="快速拔插时怎样还原现场">快速拔插时怎样还原现场</h2>
+<p>按时间保留拔出前、收到自动通知、重新连接后和再次播放时的配置记录。每条记录附上音区、配置 ID、三个状态位和实际输出地址。</p>
+<ul>
+<li>原配置失活，默认配置仍未选中。查切换返回路径、活动用户及冲突状态。</li>
+<li>默认配置已选中，轨道仍指向旧设备。对齐<a href="/ethenslab/platform/audio/aaos/caraudio-06-dynamic-routing/">策略发布和建轨时刻</a>，查旧轨道是否已经重选输出。</li>
+<li>耳机重新可用，播放仍在扬声器。确认是否有切回耳机的请求，以及产品是否允许自动恢复。隐私验收要覆盖拔出到暂停之间的短暂外放。</li>
+</ul>
+<p><code>android17-release</code> 的 <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#5682">设备移除单测</a> 断言回调状态和原蓝牙配置失活，未断言默认设备已出声。本篇仅核对测试源码，未执行拔插或实车隐私测试。</p>
 <h2 id="系列导航">系列导航</h2>
 <p><a href="/ethenslab/platform/audio/aaos/">系列目录</a></p>
 <p><a href="/ethenslab/platform/audio/aaos/caraudio-21-media-sharing-and-mirroring/">上一篇：媒体共享与音区镜像</a></p>
@@ -858,16 +609,20 @@
     <footer class="kb-footer">
       <section class="backlinks-box" aria-label="反向引用">
         <h2 class="backlinks-title">
-          <span>引用本文的文档（4）</span>
+          <span>引用本文的文档（6）</span>
         </h2>
         <div class="backlinks-grid">
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/">
             <div class="backlink-card-type">专题导读 · 未审阅</div>
             <div class="backlink-card-name">AAOS 车载音频机制与集成导读</div>
           </a>
-          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-14-audio-control-hal/">
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-05-zones-users-and-occupants/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
-            <div class="backlink-card-name">AAOS 车载音频 14 · AudioControl HAL 的车载控制契约</div>
+            <div class="backlink-card-name">AAOS 车载音频 05 · 音区与多用户乘员映射</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-06-dynamic-routing/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 06 · 动态路由与音频策略注册</div>
           </a>
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-21-media-sharing-and-mirroring/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
@@ -876,6 +631,10 @@
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-23-power-and-recovery/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
             <div class="backlink-card-name">AAOS 车载音频 23 · 电源策略与服务恢复</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-24-debugging-and-integration/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 24 · 系统集成与故障定位实战</div>
           </a>
         </div>
       </section>

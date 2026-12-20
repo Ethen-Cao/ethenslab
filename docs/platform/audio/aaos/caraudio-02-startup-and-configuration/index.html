@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="c7e129fcd361c2d1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>AAOS 车载音频 02 · 启动流程与配置生效机制 · 智能座舱工程知识库</title>
-<meta name="description" content="从服务初始化追踪配置来源、运行模式和能力开关，检查音区配置修改后未生效的原因。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-02-startup-and-configuration/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="区分 HAL 配置加载失败、XML 解析失败和统一校验失败，核对资源开关与运行时音区。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-02-startup-and-configuration/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -499,40 +499,13 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#一结论初始化是状态机--多来源配置">一、结论：初始化是“状态机 + 多来源配置”</a>
+  <a href="#哪些启动路径会读取音区">哪些启动路径会读取音区</a>
 </li>
 <li>
-  <a href="#二源码地图">二、源码地图</a>
+  <a href="#hal-返回什么才会改读-xml">HAL 返回什么才会改读 XML</a>
 </li>
 <li>
-  <a href="#三构造函数只建立初始条件">三、构造函数只建立初始条件</a>
-</li>
-<li>
-  <a href="#四init-与-waitforinitcomplete">四、init 与 waitForInitComplete</a>
-</li>
-<li>
-  <a href="#五配置来源hal-优先xml-回退">五、配置来源：HAL 优先，XML 回退</a>
-</li>
-<li>
-  <a href="#六xml-解析顺序与版本">六、XML 解析顺序与版本</a>
-</li>
-<li>
-  <a href="#七验证器保护哪些不变量">七、验证器保护哪些不变量</a>
-</li>
-<li>
-  <a href="#八资源xml-与-aconfig-的覆盖关系">八、资源、XML 与 aconfig 的覆盖关系</a>
-</li>
-<li>
-  <a href="#九为什么先建立模型再注册策略">九、为什么先建立模型再注册策略</a>
-</li>
-<li>
-  <a href="#十启动失败的分类与观测">十、启动失败的分类与观测</a>
-</li>
-<li>
-  <a href="#十一最小配置验证闭环">十一、最小配置验证闭环</a>
-</li>
-<li>
-  <a href="#十二小结">十二、小结</a>
+  <a href="#vendor-和-system-同时存在时">vendor 和 system 同时存在时</a>
 </li>
 <li>
   <a href="#系列导航">系列导航</a>
@@ -555,7 +528,7 @@
       </nav>
 
       <h1 id="aaos-车载音频-02--启动流程与配置生效机制" class="doc-title">AAOS 车载音频 02 · 启动流程与配置生效机制</h1>
-        <p class="doc-lead">从服务初始化追踪配置来源、运行模式和能力开关，检查音区配置修改后未生效的原因。</p>
+        <p class="doc-lead">区分 HAL 配置加载失败、XML 解析失败和统一校验失败，核对资源开关与运行时音区。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台机制</span>
@@ -563,359 +536,57 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill mono" title="适用软件基线">android-16.0.0_r4</span>
-          <span class="meta-pill" data-updated>更新于 2026-12-09</span>
+          <span class="meta-pill mono" title="适用软件基线">android17-release</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-20</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<p>修改 <code>car_audio_configuration.xml</code> 后音区没有变化；打开某个资源开关后功能仍不可用；开机时第一次获取车载音频服务偶尔失败。这些现象都涉及同一个问题：配置如何变成已经注册、可以执行的运行状态。</p>
-<p>CarAudioService 启动并非简单读取 XML。它要读取资源默认值、确认 audioserver 状态、选择配置来源、建立逻辑模型、验证约束、注册音量/焦点/路由策略，再连接用户、硬件和设备变化。阅读这条链路，可以判断问题发生在配置输入、模型验证、策略注册还是生命周期阶段。</p>
-<h2 id="一结论初始化是状态机--多来源配置">一、结论：初始化是“状态机 + 多来源配置”</h2>
-<p>当前基线的初始化可以分成六步：</p>
+<p>同一套 vendor XML，在 AudioControl HAL 返回空音区时能生效，换成一份包含错误设备地址的 HAL 配置后却可能连启动都失败。差别在于错误发生在加载期间，还是发生在两种来源共用的音区校验阶段。</p>
+<h2 id="哪些启动路径会读取音区">哪些启动路径会读取音区</h2>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#459">构造阶段</a> 保存文件路径，从资源取得 <code>audioUseDynamicRouting</code>、<code>audioUseCoreRouting</code> 和 <code>audioUseCoreVolume</code> 的初值。调试产品镜像时要核对实际资源覆盖值。<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#4363">runInLegacyMode()</a> 只看前两个路由开关。同时关闭才返回真，单独打开核心音量不会使服务进入多音区加载流程。</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#543">init()</a> 的同步路径直接执行初始化。异步路径捕获运行时异常，最终写入完成标记并唤醒等待方。异步模式下 <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#570">waitForInitComplete()</a> 需要完成和成功两个条件同时成立才返回真。同步模式的等待方法直接返回真，初始化本身的异常另行传播。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-02-startup-and-configuration-m01.svg" alt="异步初始化的完成与成功分开记录。音频服务器未运行时先保留回调，当前初始化可以成功返回。" /><figcaption>图 1　异步初始化的完成与成功分开记录。音频服务器未运行时先保留回调，当前初始化可以成功返回。</figcaption></figure>
+<p>处于等待 <code>audioserver</code> 恢复的分支时，单看成功位无法确认音区已加载。对应的启动用例见<a href="/ethenslab/platform/audio/aaos/caraudio-01-architecture/">总体架构</a>。</p>
+<h2 id="hal-返回什么才会改读-xml">HAL 返回什么才会改读 XML</h2>
+<p>进入非传统模式的音区加载后，<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2152">loadAndInitCarAudioZonesLocked</a> 先尝试 HAL。切换到文件路径必须同时满足两个条件，HAL 加载结果为 <code>null</code>，且 <code>mCarAudioConfigurationPath</code> 不为 <code>null</code>。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-02-startup-and-configuration-m02.svg" alt="两种来源共用音区校验。模型到达校验阶段后，失败不会回到文件选择分支。" /><figcaption>图 2　两种来源共用音区校验。模型到达校验阶段后，失败不会回到文件选择分支。</figcaption></figure>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>步骤</th>
-<th>入口</th>
-<th>产出</th>
-<th>失败后的可见状态</th>
+<th>现场条件</th>
+<th>本机实现的处理</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>构造</td>
-<td><code>CarAudioService</code> 构造函数</td>
-<td>资源默认值、依赖对象</td>
-<td>对象存在但未初始化</td>
+<td><code>audioControlHalConfiguration</code> 关闭</td>
+<td>不加载 HAL 音区</td>
 </tr>
 <tr>
-<td>等待 audioserver</td>
-<td><code>initCarAudioService()</code></td>
-<td>运行/等待状态</td>
-<td>注册状态回调，等待恢复</td>
+<td>功能开启，AIDL 接口版本不高于 4，或读取版本发生远程异常</td>
+<td><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/AudioControlWrapper.java#173">supportsFeature</a> 对配置能力返回假</td>
 </tr>
 <tr>
-<td>选择配置来源</td>
-<td><code>loadAudioZonesUsingAudioControlLocked()</code> / XML</td>
-<td>音区模型候选</td>
-<td>回退 XML 或失败</td>
+<td>HAL 音区集合为空，或加载阶段抛出被捕获的异常</td>
+<td><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2179">HAL 加载方法</a> 返回 <code>null</code>，有文件路径时尝试 XML</td>
 </tr>
 <tr>
-<td>模型验证</td>
-<td><code>CarAudioZonesValidator.validate()</code></td>
-<td>可注册的音区模型</td>
-<td>抛异常，初始化未成功</td>
+<td>HAL 加载成功，返回非空模型</td>
+<td>记录 HAL 来源，直接进入统一校验</td>
 </tr>
 <tr>
-<td>注册策略</td>
-<td>volume / focus / routing policy</td>
-<td>可执行的系统规则</td>
-<td>初始化失败或部分注册</td>
-</tr>
-<tr>
-<td>运行协调</td>
-<td>用户、设备、电源、播放回调</td>
-<td>动态状态</td>
-<td>需要后续事件修复</td>
+<td>HAL 未得到模型，文件路径也为空</td>
+<td>跳过文件读取。后续校验没有可用音区，无法正常完成初始化</td>
 </tr>
 </tbody>
 </table></div>
-<p>关键点：<strong>“初始化完成”与“初始化成功”是两件事。</strong> <code>waitForInitComplete()</code> 返回的是 <code>mInitCompleted &amp;&amp; mInitSuccess</code>；异步初始化捕获异常后会把 <code>mInitCompleted</code> 置为 true，但如果 <code>mInitSuccess</code> 仍为 false，等待方会得到 false。界面上不能把“服务对象已连接”当成“音频子服务已就绪”。</p>
-<h2 id="二源码地图">二、源码地图</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>阶段</th>
-<th>类/方法</th>
-<th>作用</th>
-<th>源码锚点</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>构造</td>
-<td><code>CarAudioService(Context, CarOccupantZoneService)</code></td>
-<td>读取资源默认值、创建依赖</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioService.java:433</code></td>
-</tr>
-<tr>
-<td>初始化</td>
-<td><code>init()</code></td>
-<td>选择同步/异步初始化</td>
-<td><code>.../CarAudioService.java:542</code></td>
-</tr>
-<tr>
-<td>等待</td>
-<td><code>waitForInitComplete()</code></td>
-<td>等待完成并检查成功标志</td>
-<td><code>.../CarAudioService.java:569</code></td>
-</tr>
-<tr>
-<td>主流程</td>
-<td><code>initCarAudioService()</code></td>
-<td>检查 audioserver、加载模型、注册策略</td>
-<td><code>.../CarAudioService.java:598</code></td>
-</tr>
-<tr>
-<td>运行模式</td>
-<td><code>runInLegacyMode()</code></td>
-<td>动态路由和核心路由都关闭才 legacy</td>
-<td><code>.../CarAudioService.java:4331</code></td>
-</tr>
-<tr>
-<td>配置路径</td>
-<td><code>AUDIO_CONFIGURATION_PATHS</code></td>
-<td>vendor 优先、system 次之</td>
-<td><code>.../CarAudioService.java:195</code></td>
-</tr>
-<tr>
-<td>加载音区</td>
-<td><code>loadAndInitCarAudioZonesLocked()</code></td>
-<td>HAL 配置优先、XML 回退、验证</td>
-<td><code>.../CarAudioService.java:2152</code></td>
-</tr>
-<tr>
-<td>HAL 配置</td>
-<td><code>loadAudioZonesUsingAudioControlLocked()</code></td>
-<td>flag + 能力 + 版本检查</td>
-<td><code>.../CarAudioService.java:2178</code></td>
-</tr>
-<tr>
-<td>XML 解析</td>
-<td><code>CarAudioZonesHelperImpl.parseCarAudioZones()</code></td>
-<td>版本、根节点、子节点顺序</td>
-<td><code>.../CarAudioZonesHelperImpl.java:293</code></td>
-</tr>
-<tr>
-<td>校验</td>
-<td><code>CarAudioZonesValidator.validate()</code></td>
-<td>zone/config/group/address 约束</td>
-<td><code>.../CarAudioZonesValidator.java:67</code></td>
-</tr>
-<tr>
-<td>策略注册</td>
-<td><code>setupControlAndRoutingAudioPoliciesLocked()</code></td>
-<td>volume、focus、routing 注册</td>
-<td><code>.../CarAudioService.java:2232</code></td>
-</tr>
-</tbody>
-</table></div>
-<p>表中 <code>.../</code> 指 <code>packages/services/Car/service/src/com/android/car/audio/</code>。需要在线打开时，用导读“源码基线”表中的 <code>android-16.0.0_r4</code> 标签定位项目，再按路径查找。</p>
-<h2 id="三构造函数只建立初始条件">三、构造函数只建立初始条件</h2>
-<p>构造函数读取 <code>audioUseDynamicRouting</code>、<code>audioUseCoreVolume</code>、<code>audioUseCoreRouting</code> 等资源，并创建 <code>CarAudioSettings</code>、<code>CarAudioMirrorRequestHandler</code>、<code>CarVolumeEventHandler</code> 等对象。此时还没有加载音区，也没有注册路由策略，见 <code>CarAudioService.java:433</code>。</p>
-<p>资源值会经过产品 overlay/RRO，源码基础值不等于设备最终值。当前基础配置的默认值包括：</p>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>资源</th>
-<th style="text-align:right">默认值</th>
-<th>影响</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>audioUseDynamicRouting</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>false 时动态 zone/mix 不启用</td>
-</tr>
-<tr>
-<td><code>audioUseCoreVolume</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>是否使用 core volume group</td>
-</tr>
-<tr>
-<td><code>audioUseCoreRouting</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>是否使用 core routing/ProductStrategy</td>
-</tr>
-<tr>
-<td><code>audioUseCarVolumeGroupMuting</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>是否启用组静音模型</td>
-</tr>
-<tr>
-<td><code>audioUseHalDuckingSignals</code></td>
-<td style="text-align:right"><code>true</code></td>
-<td>是否把 duck 请求发给 AudioControl HAL</td>
-</tr>
-<tr>
-<td><code>audioUseFadeManagerConfiguration</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>是否使用 fade manager 配置</td>
-</tr>
-<tr>
-<td><code>audioUseMinMaxActivationVolume</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>是否启用激活音量上下界</td>
-</tr>
-<tr>
-<td><code>audioUseIsolatedAudioFocusForDynamicDevices</code></td>
-<td style="text-align:right"><code>false</code></td>
-<td>动态设备是否使用隔离焦点</td>
-</tr>
-</tbody>
-</table></div>
-<p>这些值定义在 <code>packages/services/Car/service/res/values/config.xml</code> 第 27 行起。<strong>基础默认 <code>audioUseDynamicRouting=false</code> 不代表所有产品都运行 legacy</strong>；产品通常通过 overlay 打开。分析设备时，要同时看资源覆盖、aconfig flag、HAL 能力和运行日志。</p>
-<p><code>runInLegacyMode()</code> 的条件是“动态路由和核心路由都没有启用”：</p>
-<pre><code class="language-java">private boolean runInLegacyMode() {
-    synchronized (mImplLock) {
-        return !mUseDynamicRouting &amp;&amp; !mUseCoreAudioRouting;
-    }
-}
-</code></pre>
-<p>所以关闭动态路由并不自动等于 legacy；核心路由打开时仍走非 legacy 初始化。产品 overlay 若只改一个开关，可能进入与预期不同的分支。</p>
-<h2 id="四init-与-waitforinitcomplete">四、init 与 waitForInitComplete</h2>
-<p><code>init()</code> 根据 <code>asyncAudioServiceInit</code> 选择直接执行或投递到 handler。异步分支在 <code>finally</code> 中把 <code>mInitCompleted</code> 置为 true 并唤醒等待者；<code>waitForInitComplete()</code> 再结合 <code>mInitSuccess</code> 返回最终结果，见 <code>CarAudioService.java:542</code> 与 <code>569</code>。</p>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-02-startup-and-configuration-m01.svg" alt="四、init 与 waitForInitComplete" /><figcaption>图 1　四、init 与 waitForInitComplete</figcaption></figure>
-<p>注意：<code>initCarAudioService()</code> 在 audioserver 未运行时会把 <code>mInitSuccess</code> 置为 true 后直接返回，表示“当前阶段完成、等待回调”，而不是“所有策略已注册”。这与“初始化成功”的语义不同，读日志时要区分。</p>
-<p>调用方不应通过固定延时猜测服务就绪。慢启动设备、日志负载和 HAL 恢复都会改变完成时间；应使用 <code>waitForInitComplete()</code> 或对应的服务就绪机制，并在界面上保留“未就绪”状态。</p>
-<h2 id="五配置来源hal-优先xml-回退">五、配置来源：HAL 优先，XML 回退</h2>
-<p><code>loadAndInitCarAudioZonesLocked()</code> 的顺序是：</p>
-<ol>
-<li>如果启用 fade manager 配置，先加载 fade 配置。</li>
-<li>生成 <code>CarAudioDeviceInfo</code>，获取输入设备。</li>
-<li>尝试 <code>loadAudioZonesUsingAudioControlLocked()</code>。</li>
-<li>如果 HAL 没有返回配置，且存在 XML 路径，则 <code>loadCarAudioConfigurationLocked()</code>。</li>
-<li>对结果执行 <code>CarAudioZonesValidator.validate()</code>。</li>
-<li>对每个 zone 执行 <code>zone.init()</code>。</li>
-</ol>
-<p>HAL 路径不是“有 HAL 就用”。它要求：</p>
-<ul>
-<li>aconfig <code>Flags.audioControlHalConfiguration()</code> 打开；</li>
-<li><code>AudioControlWrapper</code> 支持 <code>AUDIOCONTROL_FEATURE_AUDIO_CONFIGURATION</code>；</li>
-<li>HAL 返回的音区列表非空。</li>
-</ul>
-<p>否则返回 null，回退 XML。XML 路径按 <code>AUDIO_CONFIGURATION_PATHS</code> 顺序查找：<code>/vendor/etc/car_audio_configuration.xml</code> 优先，<code>/system/etc/car_audio_configuration.xml</code> 次之；第一个存在的文件生效，不合并两个文件。</p>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-02-startup-and-configuration-m02.svg" alt="五、配置来源：HAL 优先，XML 回退" /><figcaption>图 2　五、配置来源：HAL 优先，XML 回退</figcaption></figure>
-<p>排查“改了文件却没生效”时，应核对服务 dump 中的实际配置路径、<code>mCarAudioControlHalConfig</code> 状态和设备上的文件，而不是只确认构建树里某个文件已修改。</p>
-<h2 id="六xml-解析顺序与版本">六、XML 解析顺序与版本</h2>
-<p><code>CarAudioZonesHelperImpl.parseCarAudioZones()</code> 先检查根节点 <code>carAudioConfiguration</code> 和 <code>version</code>，支持版本 1–4；版本号是配置格式，不是 Android 版本号。</p>
-<p>解析顺序有语义：</p>
-<ul>
-<li><code>&lt;deviceConfigurations&gt;</code>：设备级策略配置；</li>
-<li><code>&lt;oemContexts&gt;</code>：自定义 context；</li>
-<li><code>&lt;mirroringDevices&gt;</code>：镜像设备；</li>
-<li><code>&lt;activationVolumeConfigs&gt;</code>：激活音量配置；</li>
-<li><code>&lt;zones&gt;</code>：进入音区解析前调用 <code>loadCarAudioContexts()</code>，再解析 zone。</li>
-</ul>
-<p>因此，需要先定义的全局配置应放在 <code>&lt;zones&gt;</code> 前；把一段配置从顶部移到末尾，可能不是纯格式调整。解析器对未知节点会跳过，但必需节点缺失会抛异常。</p>
-<p>XML 结构示意（不是可直接刷入产品的完整配置）：</p>
-<pre><code class="language-xml">&lt;carAudioConfiguration version=&quot;4&quot;&gt;
-    &lt;deviceConfigurations&gt;
-        &lt;!-- 设备级策略选项 --&gt;
-    &lt;/deviceConfigurations&gt;
-    &lt;oemContexts&gt;
-        &lt;!-- 自定义 context，可选 --&gt;
-    &lt;/oemContexts&gt;
-    &lt;zones&gt;
-        &lt;!-- 音区、配置、音量组、设备映射 --&gt;
-    &lt;/zones&gt;
-&lt;/carAudioConfiguration&gt;
-</code></pre>
-<h2 id="七验证器保护哪些不变量">七、验证器保护哪些不变量</h2>
-<p><code>CarAudioZonesValidator.validate()</code> 至少检查：</p>
-<ul>
-<li>至少定义一个 zone；</li>
-<li>每个 zone 至少有一个有效 zone config；</li>
-<li>每个 config 的 volume group 关系合法；</li>
-<li>不使用 core routing 时，config 能使用动态 mix 路由；</li>
-<li>设备地址不能跨 zone 重复；</li>
-<li>同一 config 内，设备地址不能跨 volume group 重复；</li>
-<li>同一 zone 的不同 config 可以复用地址；</li>
-<li>primary zone 必须有输入设备。</li>
-</ul>
-<p>验证失败会抛 <code>RuntimeException</code>，初始化不会继续注册策略。这比“带着错误模型继续运行”更安全；但错误信息需要和配置差异表一起看，才能定位是哪条地址/组关系出错。</p>
-<h2 id="八资源xml-与-aconfig-的覆盖关系">八、资源、XML 与 aconfig 的覆盖关系</h2>
-<p>部分设置存在明确覆盖关系：XML helper 解析出的 core routing、core volume、volume group muting 等值可以覆盖构造时从资源传入的默认值；未声明时才保留原值。服务加载成功后通过 <code>updateConfigValueFromZoneHelperLocked()</code> 更新运行字段。</p>
-<p>因此可能同时存在四个值：</p>
-<ol>
-<li>源码基础资源默认值；</li>
-<li>产品 overlay/RRO 覆盖值；</li>
-<li>XML/HAL 配置中的值；</li>
-<li>运行时最终 dump 值。</li>
-</ol>
-<p>功能没有按预期启用时，应按这四层逐一核对，而不是只看其中一层。某些功能还叠加 aconfig flag（例如 fade 配置、焦点执行），需要 flag + 资源 + HAL 能力共同满足。</p>
-<p>解析器对布尔值也不是“任意非 true 都当 false”：它会检查 true/false 合法性，错误字符串记录日志并保留缺省分支。拼写错误可能表现为功能未启用，而不是启动异常。</p>
-<h2 id="九为什么先建立模型再注册策略">九、为什么先建立模型再注册策略</h2>
-<p>路由策略需要枚举已验证的 zone、group 和设备；焦点策略需要知道 context 与音区边界；音量策略需要可操作的组。因此服务先加载模型，再依次建立 volume、focus、routing 策略，最后连接 occupant 信息和 core volume 回调，见 <code>setupControlAndRoutingAudioPoliciesLocked()</code>（<code>CarAudioService.java:2232</code>）。</p>
-<p>这不是“某个策略更重要”，而是对象依赖：</p>
-<ul>
-<li>模型未完成时允许用户切区或调音量，调用可能引用尚不存在的组；</li>
-<li>策略注册异常必须当成初始化失败处理，不能只保留内存模型并继续让上层认为路由有效；</li>
-<li>配置验证是前半段，策略注册是后半段；两者都通过，才说明配置有机会实际执行。</li>
-</ul>
-<h2 id="十启动失败的分类与观测">十、启动失败的分类与观测</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>阶段</th>
-<th>常见表现</th>
-<th>优先核对</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>服务依赖</td>
-<td>首次连接失败，audioserver 随后才起来</td>
-<td><code>initCarAudioService</code> 日志、AudioServerStateCallback</td>
-</tr>
-<tr>
-<td>来源选择</td>
-<td>修改 XML 没影响</td>
-<td>HAL 配置是否生效、实际文件路径</td>
-</tr>
-<tr>
-<td>语法/版本</td>
-<td>初始化抛出解析异常</td>
-<td>根节点、version、字段顺序</td>
-</tr>
-<tr>
-<td>模型约束</td>
-<td>某 zone/device 校验失败</td>
-<td>地址、组、context、默认配置关系</td>
-</tr>
-<tr>
-<td>策略注册</td>
-<td>模型存在但策略注册失败</td>
-<td>volume/focus/routing 注册结果</td>
-</tr>
-<tr>
-<td>运行验证</td>
-<td>无异常但声音走错位置</td>
-<td>用户 affinity、当前 config、实际输出</td>
-</tr>
-</tbody>
-</table></div>
-<p>观测命令：</p>
-<ul>
-<li><code>adb shell dumpsys car_service</code>：看 <code>Run in legacy mode?</code>、zone 数量、当前 config、volume group、HAL 配置状态。<code>CarAudioService.dump()</code> 在 <code>CarAudioService.java:917</code>。</li>
-<li><code>adb shell dumpsys media.audio_policy</code>：看注册后的 mix/output/device。</li>
-<li><code>adb shell dumpsys audio</code>：看 audioserver 状态、音量/焦点。</li>
-<li><code>adb shell ps -A | grep audioserver</code>：确认进程是否存在。</li>
-<li>logcat：按 <code>CarAudioService</code>、<code>CarAudioZonesHelper</code>、<code>CarAudioZonesValidator</code> 过滤；初始化异常可能只出现一次。</li>
-</ul>
-<p><code>CarAudioService.dump()</code> 会打印 <code>Run in legacy mode?</code>（<code>CarAudioService.java:924</code>），这是判断运行模式的第一手证据，不要只凭资源文件推断。</p>
-<h2 id="十一最小配置验证闭环">十一、最小配置验证闭环</h2>
-<p>首次适配建议从最小模型开始：</p>
-<ol>
-<li>一个 primary zone、少量确实存在的输出设备、基础媒体用途；</li>
-<li>确认启动、查询、播放、音量控制；</li>
-<li>记录实际运行模式、zone 数量、当前 config、设备地址；</li>
-<li>再增加后排 zone、动态设备或自定义 context，每次只改变一个维度；</li>
-<li>同步保留逻辑证据（Car dump/AudioPolicy）与物理证据（目标扬声器出声、其他区域不串音）。</li>
-</ol>
-<p>错误配置也要测：</p>
-<ul>
-<li>把设备地址改成不存在的值，确认在预期阶段报错；</li>
-<li>使用不支持的 version，确认不会静默接受；</li>
-<li>删除必需定义，确认失败位置可追踪；</li>
-<li>修改 core strategy 名称但不改 Car 配置，确认启动阶段暴露不匹配。</li>
-</ul>
-<p>最后，启动验证必须包含恢复路径：audioserver 重启、用户切换、动态设备重连后，服务需要重新获得有效状态。开机正常只覆盖生命周期中的一个时刻，见<a href="/ethenslab/platform/audio/aaos/caraudio-23-power-and-recovery/">电源与恢复</a>。</p>
-<h2 id="十二小结">十二、小结</h2>
-<p>启动流程的核心不是“读哪个 XML”，而是“资源默认值 → 配置来源 → 模型验证 → 策略注册 → 运行协调”的状态迁移。配置来源、覆盖关系和验证不变量决定了系统能否从文件走到可执行策略；<code>waitForInitComplete()</code>、dump 和日志决定了我们能否判断它究竟走到了哪一步。</p>
+<p>假设功能已开启，版本为 5，HAL 交付了两个音区。若模型已从加载方法返回，随后才因跨区地址冲突被 <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioZonesValidator.java#67">CarAudioZonesValidator</a> 拒绝，XML 不会再被读取。只有校验通过，才会逐个执行音区初始化。</p>
+<h2 id="vendor-和-system-同时存在时">vendor 和 system 同时存在时</h2>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2576">路径查找</a> 依次检查 <code>/vendor/etc/car_audio_configuration.xml</code> 和 <code>/system/etc/car_audio_configuration.xml</code>，返回第一个存在的文件。存在性检查发生在解析之前。vendor 文件已选中但内容损坏时，<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2085">文件加载方法</a> 将 I/O 或 XML 解析异常包装成 <code>Failed to parse audio zone configuration</code>，不会继续试 system 文件。</p>
+<p>取一份当次启动的 <code>adb shell dumpsys car_service --services CarAudioService</code>。先看异步初始化结果和 <code>Run in legacy mode?</code>，再看 <code>Configured using audio control?</code>。文件路径非空时就会打印，即使来源为 HAL。确认来源后，再核对运行时音区数、乘员映射、输出地址和<a href="/ethenslab/platform/audio/aaos/caraudio-06-dynamic-routing/">路由规则</a>。</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CarAudioServiceUnitTest.java#1254">init_withCarAudioControlHALDisabled_initsFileConfigZones</a> 在禁用 HAL 配置的条件下检查文件加载结果，断言没有使用 HAL，样例中有主区和第二区，乘员映射为空。这些数量只适用于测试输入。以上按 <code>android17-release</code> 静态核查，未运行单测或设备命令。</p>
 <h2 id="系列导航">系列导航</h2>
 <p><a href="/ethenslab/platform/audio/aaos/">系列目录</a></p>
 <p><a href="/ethenslab/platform/audio/aaos/caraudio-01-architecture/">上一篇：总体架构与设计目标</a></p>
@@ -926,7 +597,7 @@
     <footer class="kb-footer">
       <section class="backlinks-box" aria-label="反向引用">
         <h2 class="backlinks-title">
-          <span>引用本文的文档（3）</span>
+          <span>引用本文的文档（7）</span>
         </h2>
         <div class="backlinks-grid">
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/">
@@ -940,6 +611,22 @@
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-03-application-contracts/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
             <div class="backlink-card-name">AAOS 车载音频 03 · 应用播放契约与焦点状态管理</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-07-core-audio-routing-and-volume/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 07 · 核心音频路由与音量管理</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-14-audio-control-hal/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 14 · AudioControl HAL 的车载控制契约</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-23-power-and-recovery/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 23 · 电源策略与服务恢复</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-24-debugging-and-integration/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 24 · 系统集成与故障定位实战</div>
           </a>
         </div>
       </section>

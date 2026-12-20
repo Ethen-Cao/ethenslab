@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="c7e129fcd361c2d1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>AAOS 车载音频 15 · 播放管线与 Audio HAL · 智能座舱工程知识库</title>
-<meta name="description" content="沿 AudioTrack 写入、混音、输出选择和 HAL 流协议追踪 PCM 数据，定位已有播放进度但设备无声的断点。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-15-playback-pipeline-and-audio-hal/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="用部分写入计算 PCM 帧数，再从 outputId、播放线程和 HAL 队列判断样本停在哪一段。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-15-playback-pipeline-and-audio-hal/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -499,43 +499,16 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#一结论五个阶段两条路径">一、结论：五个阶段，两条路径</a>
+  <a href="#写入-480究竟写了多久">写入 480，究竟写了多久</a>
 </li>
 <li>
-  <a href="#二源码地图">二、源码地图</a>
+  <a href="#输出句柄把策略选择和播放线程连起来">输出句柄把策略选择和播放线程连起来</a>
 </li>
 <li>
-  <a href="#三创建轨道为什么先进入-audioflinger">三、创建轨道：为什么先进入 AudioFlinger</a>
+  <a href="#从共享缓冲到-hal-的两次交付">从共享缓冲到 HAL 的两次交付</a>
 </li>
 <li>
-  <a href="#四缓冲与线程谁拥有什么">四、缓冲与线程：谁拥有什么</a>
-</li>
-<li>
-  <a href="#五一个硬件输出可以承载多个轨道">五、一个硬件输出可以承载多个轨道</a>
-</li>
-<li>
-  <a href="#六写入语义write-返回字节数不是播放进度">六、写入语义：write 返回字节数，不是播放进度</a>
-</li>
-<li>
-  <a href="#七aidl-流用队列承载高频交互">七、AIDL 流用队列承载高频交互</a>
-</li>
-<li>
-  <a href="#八port-配置和-patch-描述连接关系">八、Port 配置和 Patch 描述连接关系</a>
-</li>
-<li>
-  <a href="#九用身份链定位无声问题">九、用身份链定位无声问题</a>
-</li>
-<li>
-  <a href="#十失效与恢复属于播放契约">十、失效与恢复属于播放契约</a>
-</li>
-<li>
-  <a href="#十一性能路径不是越快越好">十一、性能路径不是“越快越好”</a>
-</li>
-<li>
-  <a href="#十二验收两个座位暂停恢复设备切换">十二、验收：两个座位、暂停恢复、设备切换</a>
-</li>
-<li>
-  <a href="#十三小结">十三、小结</a>
+  <a href="#后排无声时保留哪些现场">后排无声时保留哪些现场</a>
 </li>
 <li>
   <a href="#系列导航">系列导航</a>
@@ -558,7 +531,7 @@
       </nav>
 
       <h1 id="aaos-车载音频-15--播放管线与-audio-hal" class="doc-title">AAOS 车载音频 15 · 播放管线与 Audio HAL</h1>
-        <p class="doc-lead">沿 AudioTrack 写入、混音、输出选择和 HAL 流协议追踪 PCM 数据，定位已有播放进度但设备无声的断点。</p>
+        <p class="doc-lead">用部分写入计算 PCM 帧数，再从 outputId、播放线程和 HAL 队列判断样本停在哪一段。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台机制</span>
@@ -566,408 +539,92 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill mono" title="适用软件基线">android-16.0.0_r4</span>
-          <span class="meta-pill" data-updated>更新于 2026-12-09</span>
+          <span class="meta-pill mono" title="适用软件基线">android17-release</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-20</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<p>应用取得音频焦点，播放器进度也在走，但目标座位没有声音。焦点成功只解决播放资格，声音还要经过输出选择、轨道建立、缓冲传输、服务端处理和硬件输出。本篇从普通 AudioTrack 播放路径解释这些步骤，区分控制调用与样本数据，并说明 CarAudio 的路由配置如何在 native 层被使用。</p>
-<p>压缩卸载、MMAP、直出等路径具有额外分支，不应把一张普通混音时序图理解成所有声音的唯一道路。本文先给出可复用的身份链和缓冲模型，再展开普通流式播放的创建、写入和 HAL 交互。</p>
-<h2 id="一结论五个阶段两条路径">一、结论：五个阶段，两条路径</h2>
-<p>一次普通播放可以拆成五个阶段：</p>
+<p>CTS 的 <a href="https://android.googlesource.com/platform/cts/+/3d1bf2a7eb2b7aaa4636c854ef481f256c40c2dd/tests/tests/media/audio/src/android/media/audio/cts/AudioTrackTest.java#1499">testWriteShort</a> 创建单声道 PCM16 流，检查初始化成功，断言 <code>track.write(data, 0, data.length)</code> 返回 <code>data.length</code>，然后清空并释放轨道。整个用例没有调用 <code>play()</code>。应用完全可以写入一段音乐，却没有开始播放。</p>
+<h2 id="写入-480究竟写了多久">写入 480，究竟写了多久</h2>
+<p>一段 48 kHz、双声道、PCM16 音频，10 ms 有 480 帧。每帧左右声道各一个 16 位样本，共 4 字节。这段音频放进 <code>short[]</code> 占 960 个元素，放进 <code>ByteBuffer</code> 占 1920 字节。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>阶段</th>
-<th>主要执行者</th>
-<th>产出/状态</th>
-<th>典型证据</th>
+<th><a href="https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioTrack.java#3463">AudioTrack.write 重载</a></th>
+<th>长度和非负返回值的单位</th>
+<th>返回 480 时接受的双声道帧数</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>资格</td>
-<td>应用 + <code>AudioService</code>/<code>MediaFocusControl</code> + <code>CarAudioFocus</code></td>
-<td>焦点结果、播放意图</td>
-<td><code>dumpsys audio</code> 焦点栈</td>
+<td><code>byte[]</code> 或 <code>ByteBuffer</code>，PCM16</td>
+<td>字节</td>
+<td>120 帧，2.5 ms</td>
 </tr>
 <tr>
-<td>输出选择</td>
-<td><code>AudioPolicyService</code>/<code>AudioPolicyManager</code></td>
-<td>output、device、mix</td>
-<td><code>dumpsys media.audio_policy</code></td>
+<td><code>short[]</code>，PCM16</td>
+<td>short 元素</td>
+<td>240 帧，5 ms</td>
 </tr>
 <tr>
-<td>建轨</td>
-<td><code>AudioTrack</code> + <code>AudioFlinger</code></td>
-<td>track handle、共享缓冲、线程</td>
-<td><code>dumpsys media.audio_flinger</code></td>
-</tr>
-<tr>
-<td>供数</td>
-<td>应用写入 + <code>PlaybackThread</code> 消费/混音</td>
-<td>持续 PCM、缓冲水位</td>
-<td>track/thread dump、trace</td>
-</tr>
-<tr>
-<td>输出</td>
-<td>Audio HAL + 设备/硬件</td>
-<td>流状态、实际声音</td>
-<td>HAL 日志、设备状态、听感</td>
+<td><code>float[]</code>，改用 PCM_FLOAT</td>
+<td>float 元素</td>
+<td>240 帧，5 ms</td>
 </tr>
 </tbody>
 </table></div>
-<p><strong>控制路径</strong>（焦点、策略、建轨、patch）和<strong>数据路径</strong>（共享缓冲、混音、HAL 队列）不是同一条链。控制调用成功，只能说明对象或策略建立成功；数据是否持续、是否被消费、是否到达硬件，需要另一组证据。</p>
-<h2 id="二源码地图">二、源码地图</h2>
+<p>假设从数组下标 0 开始提交 960 个 short，非阻塞调用只返回 480。下一次从下标 480 继续，长度为剩余的 480。把偏移换成字节数 960 会跳过后半段。换用 <a href="https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/media/java/android/media/AudioTrack.java#3749">ByteBuffer</a> 时，正返回值已计入 <code>position()</code>，再手工推进一次也会丢样本。</p>
+<p>原生 <a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/libaudioclient/AudioTrack.cpp#2323">AudioTrack::write</a> 按字节计数。同步传输循环以完整帧为单位申请共享缓冲，复制后调用 <code>releaseBuffer()</code>。有部分进展后再取缓冲失败，本次返回已交付的字节数。尚未交付时取缓冲失败才返回负错误码。Java 层遇到零进展要保留余量并等待可写机会，遇到负值要先处理错误，不能把错误码加到偏移上。</p>
+<h2 id="输出句柄把策略选择和播放线程连起来">输出句柄把策略选择和播放线程连起来</h2>
+<p><img src="/ethenslab/assets/legacy/aaos-audio-playback.png" alt="普通流式播放的建轨控制与 PCM 传输。应用和 audioserver 共享轨道缓冲，HAL 侧有独立的流队列。" /></p>
+<p>图中的应用来自 <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/EmbeddedKitchenSinkApp/src/com/google/android/car/kitchensink/audio/AudioTrackPlayer.java#99">Kitchen Sink 音频示例</a>。它用 <code>MODE_STREAM</code> 建轨，先调用 <code>play()</code> 再循环写入短整型样本。</p>
+<p><a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/libaudioclient/AudioTrack.cpp#1816">AudioTrack::createTrack_l</a> 将属性、会话和格式等交给 AudioFlinger。后排媒体能否选中正确设备，取决于此时生效的<a href="/ethenslab/platform/audio/aaos/caraudio-06-dynamic-routing/">策略 mix 和设备亲和性</a>。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-15-playback-pipeline-and-audio-hal-m01.svg" alt="创建轨道时先取得输出句柄，再查找对应线程。找不到线程时建轨失败。" /><figcaption>图 1　创建轨道时先取得输出句柄，再查找对应线程。找不到线程时建轨失败。</figcaption></figure>
+<p><a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/services/audioflinger/AudioFlinger.cpp#1092">AudioFlinger::createTrack</a> 有三处容易混淆的失败点。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>层</th>
-<th>类/方法</th>
-<th>作用</th>
-<th>源码锚点</th>
+<th>失败位置</th>
+<th>当时已有的结果</th>
+<th>应当核对的对象</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>客户端</td>
-<td><code>AudioTrack::createTrack_l()</code></td>
-<td>创建 native track、请求 AudioFlinger</td>
-<td><code>frameworks/av/media/libaudioclient/AudioTrack.cpp:1765</code></td>
+<td><code>getOutputForAttr</code> 返回错误或句柄为 <code>AUDIO_IO_HANDLE_NONE</code></td>
+<td>尚未取得可用输出</td>
+<td>策略匹配、设备可用性、输出格式</td>
 </tr>
 <tr>
-<td>客户端</td>
-<td><code>AudioTrack::write()</code></td>
-<td>同步/异步写入客户端缓冲</td>
-<td><code>frameworks/av/media/libaudioclient/AudioTrack.cpp:2262</code></td>
+<td><code>checkPlaybackThread_l(output.outputId)</code> 返回空</td>
+<td>已有输出句柄</td>
+<td>同一时刻的播放线程和输出关闭记录</td>
 </tr>
 <tr>
-<td>audioserver</td>
-<td><code>AudioFlinger::createTrack()</code></td>
-<td>服务端创建 track、选择输出</td>
-<td><code>frameworks/av/services/audioflinger/AudioFlinger.cpp:1038</code></td>
-</tr>
-<tr>
-<td>audioserver</td>
-<td><code>AudioSystem::getOutputForAttr()</code> 调用点</td>
-<td>createTrack 内请求输出选择</td>
-<td><code>frameworks/av/services/audioflinger/AudioFlinger.cpp:1082</code></td>
-</tr>
-<tr>
-<td>audioserver</td>
-<td><code>AudioFlinger::openOutput_l()</code></td>
-<td>打开输出、创建线程</td>
-<td><code>frameworks/av/services/audioflinger/AudioFlinger.cpp:2871</code></td>
-</tr>
-<tr>
-<td>audioserver</td>
-<td><code>AudioPolicyService::getOutputForAttr()</code></td>
-<td>策略服务端入口</td>
-<td><code>frameworks/av/services/audiopolicy/service/AudioPolicyInterfaceImpl.cpp:360</code></td>
-</tr>
-<tr>
-<td>audioserver</td>
-<td><code>AudioPolicyManager::getOutputForAttrInt()</code></td>
-<td>属性、mix、设备、输出选择</td>
-<td><code>frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:1301</code></td>
-</tr>
-<tr>
-<td>audioserver</td>
-<td><code>PlaybackThread</code></td>
-<td>混音/直出线程</td>
-<td><code>frameworks/av/services/audioflinger/Threads.h:1064</code></td>
-</tr>
-<tr>
-<td>audioserver</td>
-<td><code>MixerThread</code>/<code>DirectOutputThread</code>/<code>OffloadThread</code>/<code>SpatializerThread</code>/<code>MmapThread</code></td>
-<td>不同处理路径</td>
-<td><code>frameworks/av/services/audioflinger/Threads.h:1679</code>、<code>1812</code>、<code>1898</code>、<code>2028</code>、<code>2291</code></td>
-</tr>
-<tr>
-<td>HAL</td>
-<td><code>IModule.openOutputStream()</code></td>
-<td>打开 HAL 输出流</td>
-<td><code>hardware/interfaces/audio/aidl/android/hardware/audio/core/IModule.aidl:491</code></td>
-</tr>
-<tr>
-<td>HAL</td>
-<td><code>IModule.setAudioPatch()</code></td>
-<td>建立/更新端口连接</td>
-<td><code>hardware/interfaces/audio/aidl/android/hardware/audio/core/IModule.aidl:568</code></td>
-</tr>
-<tr>
-<td>HAL</td>
-<td><code>StreamDescriptor</code></td>
-<td>FMQ、缓冲与流状态机</td>
-<td><code>hardware/interfaces/audio/aidl/android/hardware/audio/core/StreamDescriptor.aidl:128</code></td>
-</tr>
-<tr>
-<td>libaudiohal</td>
-<td><code>StreamOutHalAidl::write()</code></td>
-<td>把数据写入 AIDL 流</td>
-<td><code>frameworks/av/media/libaudiohal/impl/StreamHalAidl.cpp:1066</code></td>
+<td><code>thread-&gt;createTrack_l</code> 拒绝参数</td>
+<td>已找到线程</td>
+<td>该线程允许的格式、声道、采样率、标志和缓冲帧数</td>
 </tr>
 </tbody>
 </table></div>
-<p>表中路径均相对本地 AOSP 树；需要在线打开时，可用导读“源码基线”表中的 <code>android-16.0.0_r4</code> 标签定位对应项目，再按路径和行号查找。</p>
-<p><img src="/ethenslab/assets/legacy/aaos-audio-playback.png" alt="AAOS 播放通路。绿色为 PCM 数据路径，蓝色为建轨、输出选择与线程创建等控制关系。" /></p>
-<p>AAOS 播放通路。绿色为 PCM 数据路径，蓝色为建轨、输出选择与线程创建等控制关系。</p>
-<h2 id="三创建轨道为什么先进入-audioflinger">三、创建轨道：为什么先进入 AudioFlinger</h2>
-<p>当前基线的普通流式创建顺序不是“应用先调用 AudioPolicyService，再由 APS 创建 AudioFlinger 轨道”，而是：</p>
-<ol>
-<li>Java <code>AudioTrack</code> 完成参数配置，进入 native <code>AudioTrack::createTrack_l()</code>。</li>
-<li><code>AudioTrack</code> 获取 <code>IAudioFlinger</code>，把属性、格式、flags、session、客户端信息打包成 <code>CreateTrackRequest</code>，调用 <code>AudioFlinger::createTrack()</code>。</li>
-<li><code>AudioFlinger::createTrack()</code> 在创建过程中调用 <code>AudioSystem::getOutputForAttr()</code>，向 <code>AudioPolicyService</code> 请求输出选择；策略继续进入 <code>AudioPolicyManager::getOutputForAttrInt()</code>。</li>
-<li>如果目标输出尚未打开，AudioFlinger 通过 <code>openOutput_l()</code> 调用 HAL 的 <code>openOutputStream()</code>；如果输出已存在，可以复用。</li>
-<li>AudioFlinger 在选定的 <code>PlaybackThread</code> 上创建/挂接 track，返回 track handle、共享缓冲和实际配置。</li>
-</ol>
-<p>对应代码：<code>AudioTrack.cpp:1765</code>、<code>AudioFlinger.cpp:1038</code>、<code>AudioFlinger.cpp:1082</code>、<code>AudioPolicyInterfaceImpl.cpp:360</code>、<code>AudioPolicyManager.cpp:1301</code>、<code>AudioFlinger.cpp:2871</code>。</p>
-<p>这条顺序有一个重要的诊断含义：<strong>如果 createTrack 失败，继续调用 write 没有意义。</strong> 应先确认策略是否找到输出、设备是否可用、HAL 是否接受所请求的格式和缓冲，而不是先怀疑应用解码。</p>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-15-playback-pipeline-and-audio-hal-m01.svg" alt="三、创建轨道：为什么先进入 AudioFlinger" /><figcaption>图 1　三、创建轨道：为什么先进入 AudioFlinger</figcaption></figure>
-<p>图中的 <code>opt</code> 是条件分支，不是每次 createTrack 都新建硬件流。返回给客户端的采样率、缓冲大小和 flags 也应视为“服务端接受值”，不能直接等同于构造器入参；尤其快速路径只是偏好，AudioFlinger 可以拒绝并调整。</p>
-<h2 id="四缓冲与线程谁拥有什么">四、缓冲与线程：谁拥有什么</h2>
-<p>普通混音路径至少涉及下列缓冲/队列。具体实现会随线程类型和 HAL 变化，但这张表可以避免把“write 成功”误认为“已经播放”。</p>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>缓冲/队列</th>
-<th>所在位置</th>
-<th>生产者</th>
-<th>消费者</th>
-<th>关键语义</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>解码/业务缓冲</td>
-<td>应用进程</td>
-<td>解码器/音源</td>
-<td><code>AudioTrack.write()</code></td>
-<td>应用自己的缓存，和系统 underrun 不是同一指标</td>
-</tr>
-<tr>
-<td>客户端共享缓冲</td>
-<td>应用与 audioserver 映射</td>
-<td>应用写入</td>
-<td>AudioFlinger track</td>
-<td>写入返回表示接受字节数，不表示已播放</td>
-</tr>
-<tr>
-<td>线程混音缓冲</td>
-<td>audioserver</td>
-<td><code>PlaybackThread</code> 混音</td>
-<td>HAL 写入</td>
-<td>多 track 可混合到同一输出</td>
-</tr>
-<tr>
-<td>HAL/FMQ 缓冲</td>
-<td>HAL 进程</td>
-<td>AudioFlinger/<code>StreamOutHalAidl</code></td>
-<td>HAL 高优先级线程</td>
-<td>高频数据不走逐次 Binder</td>
-</tr>
-<tr>
-<td>硬件/FIFO</td>
-<td>设备/编解码器</td>
-<td>HAL/DMA</td>
-<td>硬件消费</td>
-<td>受时钟、供电、总线影响</td>
-</tr>
-</tbody>
-</table></div>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-15-playback-pipeline-and-audio-hal-m02.svg" alt="四、缓冲与线程：谁拥有什么" /><figcaption>图 2　四、缓冲与线程：谁拥有什么</figcaption></figure>
-<p>图中虚线是控制路径，实线是数据路径；<code>AudioPolicyService</code> 只参与输出选择，不在 PCM 样本链上。共享缓冲、线程混音缓冲和 HAL 队列的具体实现会随线程类型变化，不能把这张图当成 MMAP/Offload 的统一模型。</p>
-<p>线程类型由格式、flags、设备能力和策略共同决定：</p>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>线程类型</th>
-<th>典型用途</th>
-<th>数据路径特点</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>MixerThread</code></td>
-<td>普通多轨混音</td>
-<td>软件混音、格式转换、音量处理后写 HAL</td>
-</tr>
-<tr>
-<td><code>DirectOutputThread</code></td>
-<td>直出/少处理路径</td>
-<td>绕过或减少软件混音，具体仍受格式与 HAL 约束</td>
-</tr>
-<tr>
-<td><code>OffloadThread</code></td>
-<td>压缩卸载</td>
-<td>压缩数据交给硬件解码/播放，CPU 与缓冲模型不同</td>
-</tr>
-<tr>
-<td><code>SpatializerThread</code></td>
-<td>空间音频</td>
-<td>在混音路径上增加空间化处理</td>
-</tr>
-<tr>
-<td><code>MmapThread</code></td>
-<td>MMAP/低延迟</td>
-<td>客户端与 HAL 共享缓冲，No-IRQ 模式另有约束</td>
-</tr>
-</tbody>
-</table></div>
-<p>这些类都在 <code>Threads.h</code> 中定义，选择逻辑从 <code>AudioFlinger::openOutput_l()</code> 开始。不要把“请求 FAST”直接写成“最终使用 MmapThread”；请求是否被接受，要看输出能力、格式、flags 和 HAL 返回。</p>
-<h2 id="五一个硬件输出可以承载多个轨道">五、一个硬件输出可以承载多个轨道</h2>
-<p>AudioFlinger 的 output 对应一条服务端输出路径，track 对应某个客户端的播放实例。普通混音场景下，多条 track 可以进入同一 <code>MixerThread</code>，再写往同一个 HAL stream。</p>
-<p>这解释了两个常见现象：</p>
+<p>音频会话可以跨轨道使用，同一混音线程也可以承载多个客户端。定位时在同一时间窗记录 UID、会话、轨道端口和 <code>outputId</code>。用输出句柄关联策略与线程，用设备端口和地址核对实际目标总线。切换设备后重新取这一组值。</p>
+<h2 id="从共享缓冲到-hal-的两次交付">从共享缓冲到 HAL 的两次交付</h2>
+<p>普通 <code>MODE_STREAM</code> 混音输出中，应用提交的是单轨样本。<code>MixerThread</code> 从活动轨道取数，在输出格式下混合。假如音乐和导航共用输出，音乐停止供数后，导航仍能让 HAL 的写入量持续增长。仅看总线吞吐量无法确认音乐是否被混入。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-15-playback-pipeline-and-audio-hal-m02.svg" alt="AIDL 输出流从待机进入空闲，写入数据队列后发送 burst，并从回复队列取得本次传输量。" /><figcaption>图 2　AIDL 输出流从待机进入空闲，写入数据队列后发送 burst，并从回复队列取得本次传输量。</figcaption></figure>
+<p><a href="https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/audio/aidl/android/hardware/audio/core/IModule.aidl#492">IModule.openOutputStream</a> 打开流，<a href="https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/audio/aidl/android/hardware/audio/core/IModule.aidl#569">setAudioPatch</a> 建立或更新端口配置之间的连接。已有可用输出时，创建新轨道可以复用这条连接。连续样本通过流的数据队列传输。</p>
+<p><a href="https://android.googlesource.com/platform/frameworks/av/+/475269ec44acec82792be6b01fb8e16357d4d2c8/media/libaudiohal/impl/StreamHalAidl.cpp#556">StreamHalAidl::transfer</a> 对输出先检查流和数据队列。处于 <code>STANDBY</code> 时发送 <code>start</code>，回复状态必须是 <code>IDLE</code>。随后取请求字节数与数据队列可写空间的较小值，写入数据，发送相同长度的 <code>burst</code> 命令，读取回复中的 <code>fmqByteCount</code>。</p>
+<p>例如上层请求写 1920 字节，队列只空出 1280 字节，本次 <code>burst</code> 最多请求 1280。若 HAL 回复 1024，框架向上报告 1024。若回复超过 1280，框架记录警告并截到 1280。该计数描述 HAL 队列的交付量，不能换算为座位上的声学延迟。</p>
+<p>AOSP 的 <a href="https://android.googlesource.com/platform/hardware/interfaces/+/0162af698935100a590b7359581ac8b1b80693e5/audio/aidl/default/Stream.cpp#812">示例 HAL</a> 给出了反例。设备未连接时，<code>StreamOutWorkerLogic::write</code> 跳过驱动传输，同步模式下模拟等待 3 ms，仍按整帧累计 <code>fmqByteCount</code>。量产 HAL 的断连行为要查对应实现。</p>
+<h2 id="后排无声时保留哪些现场">后排无声时保留哪些现场</h2>
+<p>在重新播放或重启服务前，连续采两次<a href="/ethenslab/platform/audio/aaos/caraudio-24-debugging-and-integration/">策略、线程和车载服务快照</a>，标记应用写入和设备切换的时间。</p>
 <ul>
-<li>同一个输出上的多个应用共享硬件路径，某个应用的音量、静音或 duck 可能影响整条输出的听感；设备级 duck 的作用范围不等于单个应用。</li>
-<li>每个 App 都想象成独占一条扬声器线路，会误解混音、音量组和设备 duck 的影响范围。</li>
+<li>输出地址已经指向前排，回查用户绑定和 mix。增加写入缓冲不会改变选路。</li>
+<li>地址正确但轨道未启动，核对 <code>play()</code> 调用、播放状态和焦点回调。若轨道已活动而欠载计数持续增加，比对解码产出、正返回值累计量和线程调度。</li>
+<li>线程在消费，HAL 队列也有进展，仍需确认目标轨道有非零样本、增益可用、patch 连到预期端口。在两个座位播放可区分的信号，分别检查总线、功放与扬声器。</li>
 </ul>
-<p>共享线程不自动等于音区泄漏，独立线程也不自动证明物理隔离；两者之间还有 mix、patch、HAL 和硬件映射。声学结果与系统对象必须对应验证，不能仅凭线程数量推断座位独立性。</p>
-<h2 id="六写入语义write-返回字节数不是播放进度">六、写入语义：write 返回字节数，不是播放进度</h2>
-<p><code>AudioTrack::write()</code> 在同步写模式下反复获取可写缓冲、拷贝数据并释放缓冲，见 <code>AudioTrack.cpp:2262</code>。返回值表示本次实际接受的字节数，不是扬声器已经播放的字节数。</p>
-<p>应用必须处理部分写入：</p>
-<pre><code class="language-text">remaining = validBytes
-position = 0
-while remaining &gt; 0 and playbackStillRequested:
-    accepted = write(buffer, position, remaining, chosenWriteMode)
-    if accepted &gt; 0:
-        position += accepted
-        remaining -= accepted
-    else if accepted == 0:
-        waitForNextWritableOpportunity()
-    else:
-        handleTrackError(accepted)
-        break
-</code></pre>
-<p>实际代码还要保证有效数据长度与音频帧大小一致。若把短整型数组元素数当成字节数，或把双声道样本数当成帧数，写入长度、进度和延迟统计都会出错。单声道素材可能掩盖问题，切到双声道或不同编码后才暴露。</p>
-<p>写入缓冲与服务端消费异步进行：</p>
-<ul>
-<li><code>write</code> 很快返回，只说明数据进入客户端/共享缓冲；下游仍有混音周期、HAL 缓冲和硬件处理。</li>
-<li><code>write</code> 阻塞可能只是缓冲暂时已满，不能直接判断为 Binder 卡死。</li>
-<li>应用暂停/停止后，已排队的数据仍可能被服务端消费；要区分“立即停止”和“播放完已提交尾音”。</li>
-</ul>
-<h2 id="七aidl-流用队列承载高频交互">七、AIDL 流用队列承载高频交互</h2>
-<p>Core Audio HAL 的 <code>StreamDescriptor</code> 描述快速消息队列和缓冲，它为流接口提供不同于逐次 Binder 事务的音频数据和命令通道。接口要求 HAL 在专用高优先级线程处理数据与命令，并协调 AIDL 调用和队列命令对流内部状态的访问，见 <code>StreamDescriptor.aidl:128</code>。</p>
-<p>因此“系统通过 Binder 播放声音”只是过度简化的说法：</p>
-<ul>
-<li>Binder 负责建立/控制对象、传递配置和状态。</li>
-<li>高频 PCM 数据和部分命令通过共享缓冲/FMQ 传递。</li>
-<li>把每次 write 都画成远程调用携带整块 PCM，会高估通信成本，同时忽略真正的缓冲和线程调度问题。</li>
-</ul>
-<p>framework 侧的 <code>libaudiohal</code> AIDL 实现负责把旧式内部接口调用转换为对应协议。<code>StreamOutHalAidl::write()</code> 进入共同 transfer 路径，见 <code>StreamHalAidl.cpp:1066</code>。遇到 AIDL HAL 交互问题时，这一适配层是连接 AudioFlinger 行为与 HAL 队列状态的重要观察点。</p>
-<h2 id="八port-配置和-patch-描述连接关系">八、Port 配置和 Patch 描述连接关系</h2>
-<p>HAL 的 module 暴露端口及其配置，patch 将允许连接的端口配置关联起来。开输出流要求指定已经配置的 mix port；接口允许一些调用顺序，但说明先建立合适连接与缓冲需求的重要性。请求缓冲大小以帧为单位，HAL 可以提供更大缓冲，因此调用者请求值不是最终分配值，见 <code>IModule.openOutputStream()</code> 与 <code>IModule.setAudioPatch()</code>。</p>
-<p>更新 patch 时，HAL 必须满足接口关于连续流处理的约束；无法避免状态变化或需要重建流时应返回相应错误，由客户端协调重新配置。它不是任意把一条连线改到另一个扬声器就必然无缝的承诺。设备切换可能需要不同格式、缓冲与时间同步，用户体验必须沿完整路径验证。</p>
-<p>对车载系统，bus address 是连接上层语义与底层端口的重要标识，但它不是 PCM 文件路径。配置 review 应核对 mix port、device port、route、address 和能力组合，而不是只确认某个名字在两份 XML 中都出现。</p>
-<h2 id="九用身份链定位无声问题">九、用身份链定位无声问题</h2>
-<p>播放器实例具有 player id，媒体效果关联 session，策略客户端与设备关联 port，服务端输出还有 output handle。这些标识不应混成一个“音频 ID”。</p>
-<p>建议按下面的顺序建立身份链：</p>
-<ol>
-<li>应用：包名、UID、<code>AudioAttributes</code>、session、player id。</li>
-<li>策略：mix、output、selected device、device address。</li>
-<li>服务端：track、output、thread、patch。</li>
-<li>HAL：stream、port、actual config、state。</li>
-<li>硬件：设备连接、供电、总线、实际可闻输出。</li>
-</ol>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>观察结果</th>
-<th>下一步检查</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>焦点已授予但没有活动 track</td>
-<td>应用准备、构造错误与生命周期</td>
-</tr>
-<tr>
-<td>createTrack 输出选择失败</td>
-<td>策略规则、设备连接与能力</td>
-</tr>
-<tr>
-<td>track 活动但数据不足</td>
-<td>应用写入、解码缓存和调度</td>
-</tr>
-<tr>
-<td>数据持续消费但设备无声</td>
-<td>路由、有效增益、静音与 HAL 执行</td>
-</tr>
-<tr>
-<td>仅某个 zone 无声</td>
-<td>UID 归属、mix 匹配与目标地址</td>
-</tr>
-<tr>
-<td>切换设备后才无声</td>
-<td>port/patch 重配、流重建和旧状态</td>
-</tr>
-<tr>
-<td>偶发咔哒/underrun</td>
-<td>缓冲水位、写入节奏、线程调度和 HAL 周期</td>
-</tr>
-</tbody>
-</table></div>
-<p>排障命令可以从 <code>dumpsys media.audio_flinger</code>、<code>dumpsys media.audio_policy</code>、<code>dumpsys car_service</code> 和 <code>dumpsys audio</code> 获取互补状态，但每份输出都应带同一时间背景。用户在抓取过程中切换音源会改变标识，事后把不同时间的 track 和 output 拼接，容易构造出不存在的因果链。</p>
-<h2 id="十失效与恢复属于播放契约">十、失效与恢复属于播放契约</h2>
-<p>客户端可能遇到无效对象或服务死亡相关错误。应用不能无限重试同一失效轨道，也不能在错误后只把界面播放按钮改为暂停而保留资源。应按实际返回和生命周期重建必要对象，并重新确认属性、路由、焦点资格和效果绑定。</p>
-<p>系统侧恢复 audioserver 后，策略、设备状态和车载 callback 也需要重建。一个新 AudioTrack 成功创建，不能证明旧的 HAL 控制状态已经恢复；一条外部静音要求仍然可能存在。恢复验证应贯穿资格、轨道、数据、路由和增益，避免只检查服务进程是否存活。</p>
-<h2 id="十一性能路径不是越快越好">十一、性能路径不是“越快越好”</h2>
-<p>低延迟、省电、直出、卸载和普通混音是不同目标，不能用一个“性能模式”概括：</p>
-<ul>
-<li>低延迟需要更小的缓冲和更紧的线程调度，但更容易 underrun。</li>
-<li>省电路径可能增加缓冲或依赖硬件卸载，延迟不一定最低。</li>
-<li>Direct/Offload 绕过部分软件处理，但受格式、HAL 和硬件能力限制。</li>
-<li>音效可能改变处理位置和线程路径，不能只看 API 是否成功。</li>
-</ul>
-<p>评估性能时，至少记录：线程类型、采样率/格式、缓冲帧数、写入周期、underrun 计数、HAL 周期、CPU 调度和实际测量起止点。没有这些上下文，单独一个“延迟 50 ms”无法比较。</p>
-<h2 id="十二验收两个座位暂停恢复设备切换">十二、验收：两个座位、暂停恢复、设备切换</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>用例</th>
-<th>操作</th>
-<th>期望</th>
-<th>记录</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>双座播放</td>
-<td>主区与后排各播放可辨认信号</td>
-<td>两路进入预期 output/device</td>
-<td>属性、UID、session、track、output、device</td>
-</tr>
-<tr>
-<td>暂停/恢复</td>
-<td>暂停后恢复同一 track</td>
-<td>数据继续、无重建错误</td>
-<td>track 状态、缓冲水位、underrun</td>
-</tr>
-<tr>
-<td>设备切换</td>
-<td>拔插/切换输出设备</td>
-<td>新流/端口/补丁建立，声音到达新设备</td>
-<td>port、patch、HAL stream、actual config</td>
-</tr>
-<tr>
-<td>audioserver 重启</td>
-<td>恢复后重新播放</td>
-<td>策略/轨道/回调重建</td>
-<td>新旧 track/output、HAL 状态</td>
-</tr>
-<tr>
-<td>双声道/格式变化</td>
-<td>单声道切双声道或不同采样率</td>
-<td>写入长度、帧数、延迟统计正确</td>
-<td>frame size、buffer size、accepted bytes</td>
-</tr>
-</tbody>
-</table></div>
-<p>对只能在真车复现的无声问题，应尽量保留失败时的当前状态，再做恢复动作。重启播放器会销毁原有身份链，虽然可能让声音恢复，却也消除分析所需的 track、port 和输出证据。可以先采集关键 dump 和短时间 trace，再进行恢复，并分别记录恢复前后的对象变化。</p>
-<h2 id="十三小结">十三、小结</h2>
-<p>播放管线的核心不是“调用哪个 API”，而是“控制路径建立了什么对象、数据路径把哪些缓冲连起来”。焦点解决允许播放，策略解决送往哪里，轨道和缓冲解决如何提交数据，处理线程决定怎样加工，HAL 与硬件决定怎样输出。把这些职责连接起来，才能从“应用正在播放”走到“目标座位实际听到正确声音”。</p>
+<p>核对范围为 <code>android17-release</code> 的流式 PCM 建轨、写入和 AIDL 输出相关代码，未运行 CTS 或实车测试。压缩卸载、直出和 MMAP 的限制见<a href="/ethenslab/platform/audio/aaos/caraudio-16-performance-and-effects/">播放性能与音效</a>。</p>
 <h2 id="系列导航">系列导航</h2>
 <p><a href="/ethenslab/platform/audio/aaos/">系列目录</a></p>
 <p><a href="/ethenslab/platform/audio/aaos/caraudio-14-audio-control-hal/">上一篇：AudioControl HAL 的设计与应用</a></p>
@@ -978,12 +635,20 @@ while remaining &gt; 0 and playbackStillRequested:
     <footer class="kb-footer">
       <section class="backlinks-box" aria-label="反向引用">
         <h2 class="backlinks-title">
-          <span>引用本文的文档（3）</span>
+          <span>引用本文的文档（7）</span>
         </h2>
         <div class="backlinks-grid">
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/">
             <div class="backlink-card-type">专题导读 · 未审阅</div>
             <div class="backlink-card-name">AAOS 车载音频机制与集成导读</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-01-architecture/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 01 · 总体架构与音频职责边界</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-06-dynamic-routing/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 06 · 动态路由与音频策略注册</div>
           </a>
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-14-audio-control-hal/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
@@ -992,6 +657,14 @@ while remaining &gt; 0 and playbackStillRequested:
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-16-performance-and-effects/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
             <div class="backlink-card-name">AAOS 车载音频 16 · 音频性能路径与音效</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-23-power-and-recovery/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 23 · 电源策略与服务恢复</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-24-debugging-and-integration/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 24 · 系统集成与故障定位实战</div>
           </a>
         </div>
       </section>

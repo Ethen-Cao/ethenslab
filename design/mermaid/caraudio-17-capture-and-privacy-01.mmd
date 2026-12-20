@@ -1,16 +1,23 @@
-%%{init: {"sequence": {"useMaxWidth": false}}}%%
 sequenceDiagram
-    participant A as 应用 AudioRecord
+    participant R as 录音客户端
     participant F as AudioFlinger
-    participant P as AudioPolicyService / Manager
-    participant H as Audio HAL
-    A->>F: createRecord（native 与 Binder）
-    F->>P: getInputForAttr（属性、身份、格式）
-    P-->>F: 输入句柄、port、实际配置
-    F-->>A: 录音轨道与共享缓冲
-    A->>F: start
-    F->>P: startInput（port）
-    P->>P: 权限、AppOps、并发状态裁决
-    P-->>F: 启动结果及 silenced 状态
-    H-->>F: 输入样本
-    F-->>A: 可读样本，必要时静音
+    participant P as AudioPolicyService
+    participant M as AudioPolicyManager
+    R->>F: 请求启动已建轨的录音
+    F->>P: startInput(portId)
+    P->>P: startRecording 检查
+    alt 硬拒绝
+        P-->>F: PERMISSION_DENIED
+    else 允许继续检查
+        P->>P: 标记活跃并重算并发状态
+        opt 转入静音，或活动客户端解除静音检查通过
+            P->>F: setRecordSilenced(portId, silenced)
+        end
+        P->>M: startInput
+        M-->>P: 启动结果
+        P-->>F: 结果
+    end
+    opt 活动期间策略变化
+        P->>P: 重算采集资格
+        P->>F: 必要时更新客户端静音
+    end

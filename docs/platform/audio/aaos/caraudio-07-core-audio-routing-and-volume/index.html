@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="c7e129fcd361c2d1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>AAOS 车载音频 07 · 核心音频路由与音量管理 · 智能座舱工程知识库</title>
-<meta name="description" content="比较传统车载路由与核心音频策略的配置方式，核对产品策略、音量组和设备之间的对应关系。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-07-core-audio-routing-and-volume/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="从运行时开关判断谁负责路由和音量，核对组索引、设备增益及被阻断时的回调。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-07-core-audio-routing-and-volume/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -499,46 +499,16 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#源码地图">源码地图</a>
+  <a href="#路由与音量的开关分开看">路由与音量的开关分开看</a>
 </li>
 <li>
-  <a href="#先区分三个相近概念">先区分三个相近概念</a>
+  <a href="#第-8-档对应哪个值">第 8 档对应哪个值</a>
 </li>
 <li>
-  <a href="#product-strategy-是属性与策略之间的桥梁">Product strategy 是属性与策略之间的桥梁</a>
+  <a href="#写入前的三个判断">写入前的三个判断</a>
 </li>
 <li>
-  <a href="#多音区查询还受到核心能力分支影响">多音区查询还受到核心能力分支影响</a>
-</li>
-<li>
-  <a href="#为什么-core-routing-会避开粗粒度-mix">为什么 core routing 会避开粗粒度 mix</a>
-</li>
-<li>
-  <a href="#两种音量组实现的分工">两种音量组实现的分工</a>
-</li>
-<li>
-  <a href="#两条执行路径如何分叉">两条执行路径如何分叉</a>
-</li>
-<li>
-  <a href="#car-组名如何关联核心组">Car 组名如何关联核心组</a>
-</li>
-<li>
-  <a href="#双向同步为何必要">双向同步为何必要</a>
-</li>
-<li>
-  <a href="#运行观测与失败矩阵">运行观测与失败矩阵</a>
-</li>
-<li>
-  <a href="#如何规划迁移与验证">如何规划迁移与验证</a>
-</li>
-<li>
-  <a href="#用状态实验区分-index-与实际增益">用状态实验区分 index 与实际增益</a>
-</li>
-<li>
-  <a href="#配置迁移应保留可比较的基线">配置迁移应保留可比较的基线</a>
-</li>
-<li>
-  <a href="#常见故障如何缩小范围">常见故障如何缩小范围</a>
+  <a href="#框架回调也可能被拒绝">框架回调也可能被拒绝</a>
 </li>
 <li>
   <a href="#系列导航">系列导航</a>
@@ -561,7 +531,7 @@
       </nav>
 
       <h1 id="aaos-车载音频-07--核心音频路由与音量管理" class="doc-title">AAOS 车载音频 07 · 核心音频路由与音量管理</h1>
-        <p class="doc-lead">比较传统车载路由与核心音频策略的配置方式，核对产品策略、音量组和设备之间的对应关系。</p>
+        <p class="doc-lead">从运行时开关判断谁负责路由和音量，核对组索引、设备增益及被阻断时的回调。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台机制</span>
@@ -569,254 +539,92 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill mono" title="适用软件基线">android-16.0.0_r4</span>
-          <span class="meta-pill" data-updated>更新于 2026-12-09</span>
+          <span class="meta-pill mono" title="适用软件基线">android17-release</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-20</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<p>传统 Car 动态路由主要按 usage 把声音送到设备，Car 音量组再管理相关设备增益。当产品希望利用 Android 核心策略中的属性匹配、产品策略和音量组时，就需要另一种分工：车载层保留座舱模型，核心音频层承担更多路由与音量执行。</p>
-<p><code>audioUseCoreRouting</code> 与 <code>audioUseCoreVolume</code> 是这类协作的两个入口，但它们不是一个“打开后所有问题都由核心解决”的总开关。路由选择、组标识映射、用户状态和事件同步仍需一致。理解两条路径各自转交了什么职责，比简单比较哪种架构更新更有工程价值。</p>
-<h2 id="源码地图">源码地图</h2>
+<p>音量界面显示第 8 档，在 <code>AudioManager.setVolumeGroupVolumeIndex</code> 上却没抓到调用。先确认组的实现类型。如果是车载设备组，写入目标是各设备端口。如果是核心组，最近可听索引已经等于 8 时也可能省掉这次写入。</p>
+<h2 id="路由与音量的开关分开看">路由与音量的开关分开看</h2>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#467">CarAudioService</a> 从资源取得动态路由、核心路由与核心音量的初值。<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioService.java#2125">更新音区模型</a>时又会读取配置助手返回的核心路由和音量选项。比对镜像差异时应保存实际加载的配置，并核对服务 dump 里的 <code>Rely on core audio for routing?</code> 与 <code>Rely on core audio for volume?</code>。</p>
+<p>下表用于定位已通过配置校验的音区。核心路由关闭的两行假设动态路由开启。两种路由都关闭时进入<a href="/ethenslab/platform/audio/aaos/caraudio-02-startup-and-configuration/">传统模式</a>，不能直接按下表推断已建立音区组。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>阶段</th>
-<th>类/方法</th>
-<th>作用</th>
-<th>源码锚点</th>
+<th>核心路由</th>
+<th>核心音量</th>
+<th>选路核查点</th>
+<th>音量核查点</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>属性→策略</td>
-<td><code>CoreAudioHelper.getStrategyForAudioAttributes()</code></td>
-<td>按属性/zone 查 ProductStrategy</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CoreAudioHelper.java:79</code>、<code>116</code></td>
+<td>关</td>
+<td>关</td>
+<td>动态 mix、设备地址</td>
+<td>逐设备增益</td>
 </tr>
 <tr>
-<td>严格/回退</td>
-<td><code>getStrategyForAudioAttributesOrDefault()</code></td>
-<td>允许默认策略的查询</td>
-<td><code>.../CoreAudioHelper.java:149</code></td>
+<td>关</td>
+<td>开</td>
+<td>动态 mix、设备地址</td>
+<td>框架组索引</td>
 </tr>
 <tr>
-<td>组工厂</td>
-<td><code>CarVolumeGroupFactory.getCarVolumeGroup()</code></td>
-<td>选择 Car 或 Core 实现</td>
-<td><code>.../CarVolumeGroupFactory.java:64</code></td>
+<td>开</td>
+<td>关</td>
+<td>产品策略和音区</td>
+<td>逐设备增益</td>
 </tr>
 <tr>
-<td>传统音量</td>
-<td><code>CarAudioVolumeGroup.setCurrentGainIndexLocked()</code></td>
-<td>index → 设备 gain</td>
-<td><code>.../CarAudioVolumeGroup.java:82</code></td>
-</tr>
-<tr>
-<td>核心音量</td>
-<td><code>CoreAudioVolumeGroup</code> 构造</td>
-<td>Car 组名 → 核心组 ID</td>
-<td><code>.../CoreAudioVolumeGroup.java:67</code></td>
-</tr>
-<tr>
-<td>核心设置</td>
-<td><code>setCurrentGainIndexLocked()</code></td>
-<td>调用核心 <code>setVolumeGroupVolumeIndex</code></td>
-<td><code>.../CoreAudioVolumeGroup.java:128</code></td>
-</tr>
-<tr>
-<td>回调</td>
-<td><code>CoreAudioVolumeGroupCallback</code></td>
-<td>核心组 index 变化回传</td>
-<td><code>.../CoreAudioVolumeGroupCallback.java:29</code></td>
-</tr>
-<tr>
-<td>互斥判断</td>
-<td><code>CarAudioZoneConfig.validateCanUseDynamicMixRouting()</code></td>
-<td>core routing 下避免粗粒度 mix</td>
-<td><code>.../CarAudioZoneConfig.java:193</code></td>
+<td>开</td>
+<td>开</td>
+<td>产品策略和音区</td>
+<td>框架组索引</td>
 </tr>
 </tbody>
 </table></div>
-<p>表中 <code>.../</code> 指 <code>packages/services/Car/service/src/com/android/car/audio/</code>；完整路径以表格首行为准。</p>
-<h2 id="先区分三个相近概念">先区分三个相近概念</h2>
-<p>core routing 指车载层依赖核心音频的 product strategy 等模型来理解属性及路由关系。core volume 指 Car 音量组将实际音量操作交给核心音量组 API。CAP，即可配置音频策略，则是原生音频策略引擎的一种实现方式，通过配置表达策略规则。三者相关，但不能仅凭 Car 的一个资源开关就推断原生引擎已采用某种配置实现。</p>
-<p>基础资源将动态路由、core volume 和 core routing 分别列出，见 <a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/res/values/config.xml#24">Car 音频开关</a>。配置文件中的设备级选项还可能覆盖初始资源值，因此产品分析应查看最终运行字段。迁移时应记录每项开关的作用和配置来源，而不是把“CAP 产品”当成足够精确的运行模式描述。</p>
-<p>原生 <code>engineconfigurable</code> 的 Engine 存在从 HAL 配置加载、回退 XML 以及编译条件分支。这个事实说明引擎配置本身也有独立选择链，见 <a href="https://android.googlesource.com/platform/frameworks/av/+/android-16.0.0_r4/services/audiopolicy/engineconfigurable/src/Engine.cpp#73">可配置引擎加载入口</a>。CarAudioService 与原生引擎需要共同适配，但不是同一个配置解析器。</p>
-<h2 id="product-strategy-是属性与策略之间的桥梁">Product strategy 是属性与策略之间的桥梁</h2>
-<p>AudioProductStrategy 表示核心层的一组音频策略语义，包含支持的属性等信息。CoreAudioHelper 可以按属性查找 strategy，也可以按名称查找。启用核心路由后，CarAudioContext 不再仅用本地 usage 表获取 context，而是从核心策略结果获得对应 ID，详见<a href="/ethenslab/platform/audio/aaos/caraudio-04-audio-attributes-and-contexts/">属性与上下文模型</a>。</p>
-<p>名称匹配因此成为配置契约。Car 自定义 context 解析时，会在 core routing 分支以 context 名称查找 strategy，再检查非默认 strategy 是否支持所声明的属性；默认 strategy 有兜底例外。找不到名称，或非默认 strategy 不支持所声明属性，会在初始化阶段报错。相关检查见 <a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioZonesHelperImpl.java#377">parseCarAudioContext</a>。</p>
-<p>这与“为属性任意分配一个整数 ID”不同。strategy ID 是核心模型导出的关联键，Car 需要承认同一份语义。产品配置评审时，应把 strategy 名称、属性规则、Car context 名称和音量组名称放在同一张表中，任何一项修改都要评估其他列是否仍然成立。</p>
-<h2 id="多音区查询还受到核心能力分支影响">多音区查询还受到核心能力分支影响</h2>
-<p>CoreAudioHelper 的带 zoneId 查询在 <code>multiZoneAudio</code> flag 启用时，调用支持音区参数的 AudioProductStrategy API；否则回到不带音区的策略查找。入口见 <a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CoreAudioHelper.java#116">getStrategyForAudioAttributes</a>。因此，方法签名带有 zoneId，并不自动证明所有构建都执行了多音区核心匹配。</p>
-<p>helper 还区分严格查找与允许 default fallback 的查找。严格查询找不到支持的 strategy 时返回无效值；另一组方法允许回退默认属性对应的策略。使用哪一组方法应从调用链确认，不能把“默认策略存在”理解为每个不匹配输入都必然被静默接受。</p>
-<p>这种区别影响排障。若某属性意外落到默认组，需要确认是配置本身把它归入默认策略，还是调用方选择了允许回退的查询。二者都可能有声音，但修改方向不同：前者检查策略定义，后者检查调用语义及缺失映射。只观察最终音量组名称无法判断原因。</p>
-<h2 id="为什么-core-routing-会避开粗粒度-mix">为什么 core routing 会避开粗粒度 mix</h2>
-<p>Car 传统动态规则使用 usage 匹配，而核心策略可以依据更丰富的属性关系。如果已经把同一 usage 内的不同属性分成多个 strategy，再用一个粗粒度 Car mix 强行覆盖它们，核心区分就可能失效。因此，CarAudioZoneConfig 的验证会对动态 mix 可用性作额外处理。</p>
-<p>在 core routing 条件下，相关设备会被标记为不走普通 Car 动态 mix；没有 core routing 时，同 usage 指向不同设备则会被视为不合法路由关系。源码见 <a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioZoneConfig.java#193">validateCanUseDynamicMixRouting</a>。这不是设备不可用，而是将适当粒度的决定交给适当的策略层。</p>
-<p>迁移过程中应验证旧的 Car mix 是否仍存在，以及它们是否属于仍需要的特殊路径。不能看到动态路由 policy 对象存在，就断言所有设备仍由传统 usage mix 决定；也不能看到某设备没有 mix，就断言该用途没有路由。解释实际输出需要结合运行模式和原生策略状态。</p>
-<h2 id="两种音量组实现的分工">两种音量组实现的分工</h2>
-<p>CarVolumeGroupFactory 根据 <code>useCoreAudioVolume</code> 创建 CoreAudioVolumeGroup 或 CarAudioVolumeGroup，两者共享车载音量组抽象，见 <a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarVolumeGroupFactory.java#64">getCarVolumeGroup</a>。这让上层仍可围绕音区和组操作，而实际增益路径采用不同实现。</p>
-<p>传统 CarAudioVolumeGroup 把音量 index 转成 millibel gain，并遍历组内设备设置增益。CoreAudioVolumeGroup 则确定对应核心组 ID，读取核心组的最小、最大和当前音量状态，再调用 AudioManagerWrapper 的核心组接口。两种 index 都是逻辑刻度，但不能假定其范围、默认值或与分贝关系完全相同。</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarVolumeGroupFactory.java#64">CarVolumeGroupFactory</a> 要求已经登记 context 对应的设备，再用 <code>useCoreAudioVolume</code> 选择实现类。仅凭核心路由开关，无法推断组的实现。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-07-core-audio-routing-and-volume-m01.svg" alt="同一个目标索引进入两类音量组后，分别落到框架组 ID 或设备地址上。" /><figcaption>图 1　同一个目标索引进入两类音量组后，分别落到框架组 ID 或设备地址上。</figcaption></figure>
+<h2 id="第-8-档对应哪个值">第 8 档对应哪个值</h2>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioVolumeGroup.java#82">CarAudioVolumeGroup</a> 使用 <code>最小增益 + 索引 × 步长</code>。假设最小增益为 −3200 mB，步长为 100 mB，索引 8 对应 −2400 mB，即 −24 dB。组内两个地址都要检查，任一端口的写入结果都不能代表另一个。</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CoreAudioVolumeGroup.java#72">CoreAudioVolumeGroup</a> 按组名选代表属性，再结合音区取得框架组 ID <code>mAmId</code>，从框架查询上下限与最近可听索引。日志中应同时保存车载音区、配置、车载组号和 <code>mAmId</code>。套用设备组的线性换算，算不出框架组实际的音量曲线。</p>
+<h2 id="写入前的三个判断">写入前的三个判断</h2>
+<p>用户主动设定音量时，<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarVolumeGroup.java#521">公共入口</a> 校验范围，遇到阻断直接返回。超过限幅上界时将目标压到上界，存在衰减时重置衰减。若用户已静音，还会尝试解除静音。假设请求 8、上限 6，传入后续分支的索引就是 6。</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CoreAudioVolumeGroup.java#128">核心组单参数重载</a> 还会检查以下条件。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>维度</th>
-<th>CarAudioVolumeGroup</th>
-<th>CoreAudioVolumeGroup</th>
+<th>进入该重载时的状态</th>
+<th>本次动作</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>执行对象</td>
-<td>组内 Car 音频设备 gain</td>
-<td>Android 核心 AudioVolumeGroup</td>
+<td>组被阻断</td>
+<td>跳过该重载的框架写入与父类存储</td>
 </tr>
 <tr>
-<td>主要映射</td>
-<td>index 到设备增益</td>
-<td>Car 组到核心组 ID</td>
+<td>未阻断，目标与最近可听索引相同</td>
+<td>跳过重复的框架写入，仍调用父类存储</td>
 </tr>
 <tr>
-<td>状态来源</td>
-<td>Car 模型与设备限制</td>
-<td>Car 状态及核心音量状态同步</td>
+<td>未阻断，索引不同，用户仍静音</td>
+<td>该路径禁止改变静音状态，跳过框架写入，仍调用父类存储</td>
 </tr>
 <tr>
-<td>集成重点</td>
-<td>设备步长和增益能力一致</td>
-<td>名称、属性、组 ID 与回调一致</td>
+<td>未阻断，索引不同，用户未静音</td>
+<td>向 <code>mAmId</code> 写入目标索引，再调用父类存储</td>
 </tr>
 </tbody>
 </table></div>
-<p>传统实现的设备遍历见 <a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CarAudioVolumeGroup.java#82">CarAudioVolumeGroup 设置增益</a>。这个比较并不意味着 core volume 不再需要硬件增益或限制；只是实际音量执行经由核心层，车载层仍保留相应约束与状态协调。</p>
-<h2 id="两条执行路径如何分叉">两条执行路径如何分叉</h2>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-07-core-audio-routing-and-volume-m01.svg" alt="两条执行路径如何分叉" /><figcaption>图 1　两条执行路径如何分叉</figcaption></figure>
-<p>两条路径共享 Car 层的组身份和用户语义，但执行对象不同。<code>CarAudioVolumeGroup</code> 直接操作设备 gain；<code>CoreAudioVolumeGroup</code> 把操作交给核心音量组，再通过回调同步。日志中必须同时写出 Car 组 ID 与核心组 ID，否则无法判断是哪一层发生了变化。</p>
-<h2 id="car-组名如何关联核心组">Car 组名如何关联核心组</h2>
-<p>CoreAudioVolumeGroup 构造时，根据组名选取代表属性，再按属性和音区获取核心 volume group ID；然后从 AudioManager 查询该组范围和状态，见 <a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CoreAudioVolumeGroup.java#67">CoreAudioVolumeGroup 构造</a>。因此，Car 组 ID 与核心组 ID 是两个字段，日志中应分别标明。</p>
-<p>CoreAudioHelper 按名称枚举 AudioVolumeGroup，并挑选适合定位该组的代表属性。名称不是可以随意本地化的界面标题，而是配置之间的连接点。一个“只是把音乐组改成更好看的中文名”的修改，如果发生在配置契约字段上，可能破坏组关联；界面显示名称应与底层标识分开管理。</p>
-<p>设置音量时，CoreAudioVolumeGroup 还考虑 blocked、用户 mute 和最后可听音量等状态，再调用 <code>setVolumeGroupVolumeIndex</code>，见 <a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CoreAudioVolumeGroup.java#128">核心组音量设置</a>。所以“核心 API 调用了一次”并不能完整说明最终听感，当前限制和静音状态仍然重要。</p>
-<p>下面时序描述通过车载接口调整核心音量组的正常概念流程，并保留异步回调回到车载状态的环节。具体增益应用时机由核心音频层与播放状态决定。</p>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-07-core-audio-routing-and-volume-m02.svg" alt="Car 组名如何关联核心组" /><figcaption>图 2　Car 组名如何关联核心组</figcaption></figure>
-<h2 id="双向同步为何必要">双向同步为何必要</h2>
-<p>核心音量可能由 CarAudioManager 之外的客户端改变。若 Car 只记录自己发出的 setGroupVolume，界面与实际核心组就会逐渐不一致。CoreAudioVolumeGroupCallback 因此注册到 AudioManager，收到核心 group ID 后查出组名，再通知车载层更新。</p>
-<p>一个特别重要的边界是回调含义。源码注释说明，该回调对应客户端引起的核心组 index 变化，不表示 AudioPolicyManager 在某一时刻真正设置了端口 gain，例如某组开始活跃时的增益应用并不等同于一次该回调。说明见 <a href="https://android.googlesource.com/platform/packages/services/Car/+/android-16.0.0_r4/service/src/com/android/car/audio/CoreAudioVolumeGroupCallback.java#58">CoreAudioVolumeGroupCallback</a>。把回调当作物理硬件确认，会导致测量和状态判断错误。</p>
-<p>同步代码会比较当前音量、静音与最后可听 index，并处理 HAL block 等限制。若硬件限制仍然存在，核心侧某次 unmute 不应轻易绕过限制。系统中存在多方状态输入，正确实现应根据来源和约束合并状态，而不是“最后一次收到的数字无条件覆盖所有状态”。</p>
-<h2 id="运行观测与失败矩阵">运行观测与失败矩阵</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>观察对象</th>
-<th>命令/入口</th>
-<th>看什么</th>
-<th>不能证明什么</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Car 组</td>
-<td><code>adb shell dumpsys car_service</code></td>
-<td>组名、Car group ID、当前 index、限制状态</td>
-<td>不能证明核心组已同步</td>
-</tr>
-<tr>
-<td>核心组</td>
-<td><code>adb shell dumpsys audio</code></td>
-<td>AudioVolumeGroup、index、mute</td>
-<td>不能证明设备 gain 已应用</td>
-</tr>
-<tr>
-<td>策略</td>
-<td><code>dumpsys media.audio_policy</code></td>
-<td>ProductStrategy、mix、设备</td>
-<td>不能证明 Car context 映射正确</td>
-</tr>
-<tr>
-<td>回调</td>
-<td>logcat <code>CoreAudioVolumeGroup</code>/<code>CarVolumeGroup</code></td>
-<td>核心 index 变化、组名解析</td>
-<td>不能证明物理响度变化</td>
-</tr>
-<tr>
-<td>配置</td>
-<td><code>dumpsys car_service</code> + 资源值</td>
-<td>core routing/volume、multiZoneAudio</td>
-<td>不能证明产品镜像已启用</td>
-</tr>
-</tbody>
-</table></div>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>症状</th>
-<th>第一证据</th>
-<th>更可能的层</th>
-<th>下一步</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>初始化报找不到 strategy</td>
-<td>context 名称、核心策略</td>
-<td>配置/策略</td>
-<td>对照 strategy 名称与 Car context</td>
-</tr>
-<tr>
-<td>路由正确但音量无效</td>
-<td>Car 组 → 核心组 ID、mute/block</td>
-<td>映射/状态</td>
-<td>查核心组 ID、限制和用户静音</td>
-</tr>
-<tr>
-<td>UI 不刷新</td>
-<td>callback 注册、组名解析</td>
-<td>回调</td>
-<td>查 <code>CoreAudioVolumeGroupCallback</code></td>
-</tr>
-<tr>
-<td>两个组互相影响</td>
-<td>两个 Car 组是否落到同一核心组</td>
-<td>映射</td>
-<td>查核心组 ID 与设备/策略关系</td>
-</tr>
-<tr>
-<td>迁移后音量曲线不同</td>
-<td>index 范围/步长/参考值</td>
-<td>刻度</td>
-<td>比较 min/max/目标点，不直接比数字</td>
-</tr>
-<tr>
-<td>多音区策略不生效</td>
-<td><code>multiZoneAudio</code> flag、zone 参数</td>
-<td>flag/构建</td>
-<td>确认构建实际分支</td>
-</tr>
-</tbody>
-</table></div>
-<h2 id="如何规划迁移与验证">如何规划迁移与验证</h2>
-<p>从传统 Car 路径迁移时，先建立属性到 product strategy 的对应，再建立 Car context 与策略名称关联，随后确认 Car 组到核心组的映射。完成这些静态一致性后，再启用实际路由和音量路径。一次同时修改所有开关、组名和设备地址，会让每个失败都具有多个可能原因。</p>
-<p>第一阶段验证“选对组与设备”。对每类用途记录完整属性、音区、strategy、Car group、core group 和输出设备。第二阶段验证“状态同步”：通过 Car 接口和核心接口分别修改音量，确认两侧显示一致；再测试 mute、unmute、限制和恢复，观察最后可听音量是否符合产品预期。</p>
-<p>第三阶段验证并发。同一设备可能在不同时间承载不同策略与音量组，核心层需要在活跃关系变化时应用适当增益。不能只在无播放时比较两个 index，就认为音量模型正确；必须让实际轨道开始、停止和交替，并检查物理输出变化是否与选中的组一致。</p>
-<p>第四阶段验证多用户与设备变化。用户切换后的组状态、后排音区核心匹配、动态设备断开后的策略选择都可能走不同分支。尤其要记录 <code>multiZoneAudio</code> 等 flag 的实际值，避免在一个启用了相关能力的构建上验证后，把结论直接推广到另一发布配置。</p>
-<h2 id="用状态实验区分-index-与实际增益">用状态实验区分 index 与实际增益</h2>
-<p>核心音量接入后，界面展示的 index、最后可听 index、mute 状态和实际硬件增益是不同观察量。用户把音量设到某个刻度后静音，系统可能需要保存该刻度以便取消静音时恢复；硬件又可能因为限制暂时不能采用目标增益。若测试只读取一个整数，就无法判断这些状态是否正确协作。</p>
-<p>可以设计一个有明确步骤的实验：先在播放中设置目标音量，再静音，修改目标音量，最后取消静音。每一步记录 Car 组状态、核心组状态和实际听感。实验关注的不是所有产品都必须采用同一种界面表现，而是代码选择的状态合并规则与产品定义一致，且两侧没有互相覆盖形成循环变化。</p>
-<p>再加入硬件限制。受限期间尝试通过 Car 接口和核心接口分别调整音量，观察限制是否仍被保留，以及解除限制后恢复的是哪份目标状态。如果限制解除后突然跳到一个很早以前的 index，应追踪限制期间目标值与当前执行值是否被混用，而不是只检查解除回调有没有收到。</p>
-<p>这类测试需要区分客户端请求与服务通知。界面收到组变化回调后，通常应刷新状态，而不应无条件再次发送同一个设置请求。否则容易形成反馈循环：核心通知 Car，Car 通知界面，界面又把显示值写回核心。在多方同时控制音量时，这种循环还可能覆盖另一个合法操作。</p>
-<p>回调关联应使用稳定的组身份，而不是仅使用界面列表位置。用户切换或 zone config 变化后，列表可能重新生成；缓存一个旧位置对应的组会让新的音量操作发给错误对象。对于核心路径，还需同时保存 Car 组身份与核心关联，并在模型重建后重新查询，避免持有过期映射。</p>
-<h2 id="配置迁移应保留可比较的基线">配置迁移应保留可比较的基线</h2>
-<p>迁移前先保存一组代表场景的完整状态，例如媒体、导航和通话分别使用哪些属性、落到哪个输出、由哪个组控制。迁移后用相同输入复测，差异才有明确含义。如果同时更换应用、媒体内容和设备配置，很难判断听感变化来自核心音量、数据格式还是应用行为。</p>
-<p>对音量曲线的比较也应明确坐标。传统 Car index 与核心 index 的范围可能不同，直接比较相同数字没有意义。可以先比较最小、最大、静音行为与几个明确目标点，再结合实际曲线和测量方法评估体验。代码提供逻辑接口，并不保证两个实现的同名刻度在物理响度上相等。</p>
-<p>核心策略中的默认项应单独验收。故意使用不在特定规则中的属性，观察它是否进入设计允许的默认 strategy；再检查 Car 对该结果是否有有效 context 和组。这样能够发现“核心能够播放，但车载管理模型不完整”的缝隙，避免音量面板或焦点执行在异常用途下出现不一致。</p>
-<p>多音区迁移还需要逐区核对组名与策略名称。两个区域在界面上都叫“媒体音量”，不意味着底层必须共享同一个核心组；反之，底层刻意共享某些状态时，也必须让产品设计清楚这种联动。应使用配置契约名称与展示名称的对应表，避免凭相同文案误判执行对象。</p>
-<p>兼容性验证要以实际构建为单位。带 zone 参数的 helper、相关 aconfig flag、核心引擎配置来源和 HAL 能力共同决定可用行为。源码中有相应方法只是第一步，发布镜像上的有效组合才是验收对象。保存这些条件能够使回归测试在升级后及时发现分支变化，而不把它们误认为随机波动。</p>
-<p>当迁移完成后，系统团队应能回答三类问题：属性如何找到策略，Car 组如何找到核心组，状态变化如何从执行端回到车载界面。每类问题都有一条可跟踪的调用链和一组实验。只要其中任何一类仍依赖猜测，启用开关就不能算作完整集成。</p>
-<h2 id="常见故障如何缩小范围">常见故障如何缩小范围</h2>
-<p>如果初始化报找不到 strategy，首先核对 context 名称和核心策略定义，不要先检查音频数据线程。若 route 正确但调整音量无效，检查 Car 组对应的核心 ID、mute 和 block 状态；若核心音量已改变而车载 UI 未刷新，检查 callback 注册和组名解析。</p>
-<p>如果两个看似独立的组互相影响，查看它们是否实际落到同一个核心组，或者在同一设备上由策略关系产生联动。相反，UI 显示两个不同 ID 不能证明执行端独立，因为其中一个 ID 可能属于 Car 命名空间，另一个才属于核心命名空间。日志必须同时写出所属层次。</p>
-<p>最终交付不应只包含“已启用 core audio”一句结论，而应包含可核对的映射表、功能分支和并发实验。核心路由与音量带来的价值，在于让车载需求与核心策略能力一致表达；这种一致性必须通过配置、调用链和实际播放共同验证，而不是由开关名称保证。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-07-core-audio-routing-and-volume-m02.svg" alt="单参数重载在未阻断时调用父类按用户保存索引，框架写入还取决于最近可听值和用户静音。" /><figcaption>图 2　单参数重载在未阻断时调用父类按用户保存索引，框架写入还取决于最近可听值和用户静音。</figcaption></figure>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CoreAudioVolumeGroup.java#172">解除静音</a>有单独的同步分支。条件允许时，可以先以 <code>canChangeMuteState=true</code> 补写受限索引，再执行 <code>ADJUST_UNMUTE</code>。因此，“用户按键前已静音”不足以判断此次操作是否调用过框架。</p>
+<h2 id="框架回调也可能被拒绝">框架回调也可能被拒绝</h2>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CoreAudioVolumeGroup.java#199">onAudioVolumeGroupChanged</a> 在阻断期间发现框架组已取消静音，会尝试重新静音，返回零事件标志。<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/CoreAudioVolumeGroupTest.java#677">对应单测</a> 同时检查组维持静音、事件为零、可读索引为最小值。排查界面没有收到变化事件时，应同时保存 HAL 阻断原因和框架静音状态。</p>
+<p>以上按 <code>android17-release</code> 静态核查，未运行单测。按键选择哪个组见<a href="/ethenslab/platform/audio/aaos/caraudio-11-volume-groups-and-keys/">音量键分发</a>，多个限制叠加后的读数见<a href="/ethenslab/platform/audio/aaos/caraudio-12-muting-gain-and-activation/">静音与增益</a>。</p>
 <h2 id="系列导航">系列导航</h2>
 <p><a href="/ethenslab/platform/audio/aaos/">系列目录</a></p>
 <p><a href="/ethenslab/platform/audio/aaos/caraudio-06-dynamic-routing/">上一篇：动态音频路由</a></p>
@@ -846,9 +654,9 @@
             <div class="backlink-card-type">平台机制 · 未审阅</div>
             <div class="backlink-card-name">AAOS 车载音频 11 · 音量组与音量按键</div>
           </a>
-          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-24-debugging-and-integration/">
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-12-muting-gain-and-activation/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
-            <div class="backlink-card-name">AAOS 车载音频 24 · 系统集成与故障定位实战</div>
+            <div class="backlink-card-name">AAOS 车载音频 12 · 静音增益限制与激活音量</div>
           </a>
         </div>
       </section>

@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="6986250f807072ec">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="c7e129fcd361c2d1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>AAOS 车载音频 08 · 车载音频焦点仲裁 · 智能座舱工程知识库</title>
-<meta name="description" content="用同一音区内音乐、导航和通话的交互解释并发、拒绝及延迟请求，检查临时失焦后恢复所需的条件。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-08-audio-focus/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="按持有者和申请者演算音乐、导航与通话的焦点交互，区分并发、暂时失焦和延迟申请。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/audio/aaos/caraudio-08-audio-focus/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -499,47 +499,16 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#一结论焦点是关系不是单一锁">一、结论：焦点是关系，不是单一锁</a>
+  <a href="#持有者选行申请者选列">持有者选行，申请者选列</a>
 </li>
 <li>
-  <a href="#二源码地图">二、源码地图</a>
+  <a href="#同一格为什么产生两种结果">同一格为什么产生两种结果</a>
 </li>
 <li>
-  <a href="#三外部策略接管发生在哪里">三、外部策略接管发生在哪里</a>
+  <a href="#通话期间的两条测试">通话期间的两条测试</a>
 </li>
 <li>
-  <a href="#四一次焦点请求的真实时序">四、一次焦点请求的真实时序</a>
-</li>
-<li>
-  <a href="#五焦点状态模型">五、焦点状态模型</a>
-  <ul><li>
-  <a href="#51-blockers-不是最后一个打断者">5.1 blockers 不是“最后一个打断者”</a>
-</li>
-<li>
-  <a href="#52-延迟请求是单槽不是-fifo">5.2 延迟请求是单槽，不是 FIFO</a>
-</li>
-</ul>
-</li>
-<li>
-  <a href="#六交互矩阵不是一列优先级数字">六、交互矩阵不是一列优先级数字</a>
-</li>
-<li>
-  <a href="#七重复-client-与请求替换">七、重复 client 与请求替换</a>
-</li>
-<li>
-  <a href="#八oem-策略与执行约束的边界">八、OEM 策略与执行约束的边界</a>
-</li>
-<li>
-  <a href="#九运行观测">九、运行观测</a>
-</li>
-<li>
-  <a href="#十失败模式矩阵">十、失败模式矩阵</a>
-</li>
-<li>
-  <a href="#十一验收矩阵">十一、验收矩阵</a>
-</li>
-<li>
-  <a href="#十二小结">十二、小结</a>
+  <a href="#挂断后谁有资格恢复">挂断后谁有资格恢复</a>
 </li>
 <li>
   <a href="#系列导航">系列导航</a>
@@ -562,7 +531,7 @@
       </nav>
 
       <h1 id="aaos-车载音频-08--车载音频焦点仲裁" class="doc-title">AAOS 车载音频 08 · 车载音频焦点仲裁</h1>
-        <p class="doc-lead">用同一音区内音乐、导航和通话的交互解释并发、拒绝及延迟请求，检查临时失焦后恢复所需的条件。</p>
+        <p class="doc-lead">按持有者和申请者演算音乐、导航与通话的焦点交互，区分并发、暂时失焦和延迟申请。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台机制</span>
@@ -570,415 +539,77 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill mono" title="适用软件基线">android-16.0.0_r4</span>
-          <span class="meta-pill" data-updated>更新于 2026-12-09</span>
+          <span class="meta-pill mono" title="适用软件基线">android17-release</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-20</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<p>音乐正在播放时，另一款音乐应用请求播放，原应用通常失去焦点；导航插播时，音乐却可能继续保持焦点并降低声音。两种现象说明，车载 audio focus 不是一个永远只允许单一持有者的锁。它管理的是带有用途、请求类型和音区信息的播放关系。</p>
-<p>AAOS 通常通过 CarAudioService 注册的外部音频策略处理焦点。Android 通用入口仍负责接收请求，但车载层在音区内决定互斥、并发或拒绝，再把结果送回应用。焦点结果与真正的出声、duck、fade、强制静音分别由相关机制执行，不能把它们统称为一次“抢焦点”。</p>
-<h2 id="一结论焦点是关系不是单一锁">一、结论：焦点是关系，不是单一锁</h2>
-<p>当前基线的焦点模型至少包含五种关系：</p>
+<p>音乐正在播放，导航申请焦点，矩阵给出 <code>CONCURRENT</code>。把两者对调，矩阵仍给出 <code>CONCURRENT</code>，导航却可能收到失焦通知。两次请求的增益类型不同，改变了持有者能否继续保留焦点。</p>
+<h2 id="持有者选行申请者选列">持有者选行，申请者选列</h2>
+<p>同一音区内，<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioFocus.java#508">CarAudioFocus</a> 选择 OEM 或内置仲裁。以下取内置路径，假定请求来自不同客户端，没有其他持有者和失焦等待者。使用<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/FocusInteraction.java#110">默认矩阵</a>，通话中拒绝导航的用户设置关闭。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>关系</th>
-<th>代码载体</th>
-<th>含义</th>
+<th>已持有焦点 ↓ ／ 新申请 →</th>
+<th>音乐 MUSIC</th>
+<th>导航 NAVIGATION</th>
+<th>铃声 CALL_RING</th>
+<th>通话 CALL</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>持有</td>
-<td><code>CarAudioFocus.mFocusHolders</code></td>
-<td>当前被授予焦点的请求</td>
+<td>音乐</td>
+<td>独占</td>
+<td>并发</td>
+<td>独占</td>
+<td>独占</td>
 </tr>
 <tr>
-<td>等待/被阻塞</td>
-<td><code>CarAudioFocus.mFocusLosers</code> + <code>FocusEntry.mBlockers</code></td>
-<td>暂时失焦、仍可能恢复的请求</td>
+<td>导航</td>
+<td>并发</td>
+<td>并发</td>
+<td>并发</td>
+<td>独占</td>
 </tr>
 <tr>
-<td>延迟</td>
-<td><code>CarAudioFocus.mDelayedRequest</code></td>
-<td>允许延迟的永久 GAIN 请求，等待后重新评估</td>
+<td>铃声</td>
+<td>拒绝</td>
+<td>并发</td>
+<td>并发</td>
+<td>并发</td>
 </tr>
 <tr>
-<td>被压低</td>
-<td><code>FocusEntry.mIsDucked</code></td>
-<td>仍持有焦点，但被要求降低音量</td>
-</tr>
-<tr>
-<td>永久移除</td>
-<td>从 holders/losers 删除</td>
-<td>永久 LOSS、abandon 或进程死亡</td>
+<td>通话</td>
+<td>拒绝</td>
+<td>并发</td>
+<td>并发</td>
+<td>并发</td>
 </tr>
 </tbody>
 </table></div>
-<p>这五种关系解释了一个常见误判：<strong>焦点丢失不等于声音立即停止，焦点授予也不等于声音已经输出。</strong> 前者取决于应用是否处理 LOSS、是否启用 fade/duck、是否被强制执行；后者取决于播放器、路由、音量和 HAL。第 09、10 篇分别展开执行链。</p>
-<h2 id="二源码地图">二、源码地图</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>层</th>
-<th>类/方法</th>
-<th>作用</th>
-<th>源码锚点</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>应用 API</td>
-<td><code>AudioManager.requestAudioFocus()</code></td>
-<td>应用请求入口</td>
-<td><code>frameworks/base/media/java/android/media/AudioManager.java:4755</code></td>
-</tr>
-<tr>
-<td>system_server</td>
-<td><code>AudioService.requestAudioFocus()</code></td>
-<td>系统服务入口</td>
-<td><code>frameworks/base/services/core/java/com/android/server/audio/AudioService.java:11901</code></td>
-</tr>
-<tr>
-<td>system_server</td>
-<td><code>MediaFocusControl.requestAudioFocus()</code></td>
-<td>维护系统焦点栈；发现外部策略后转交</td>
-<td><code>frameworks/base/services/core/java/com/android/server/audio/MediaFocusControl.java:1162</code></td>
-</tr>
-<tr>
-<td>system_server</td>
-<td><code>notifyExtFocusPolicyFocusRequest_syncAf()</code></td>
-<td>把请求通知外部策略</td>
-<td><code>frameworks/base/services/core/java/com/android/server/audio/MediaFocusControl.java:907</code></td>
-</tr>
-<tr>
-<td>system_server</td>
-<td><code>notifyExtPolicyFocusGrant_syncAf()</code></td>
-<td>把外部策略结果回传请求者</td>
-<td><code>frameworks/base/services/core/java/com/android/server/audio/MediaFocusControl.java:870</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarAudioService.setupFocusControlAudioPolicyLocked()</code></td>
-<td>创建并注册 focus policy</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioService.java:2347</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>AudioPolicy.Builder.setIsAudioFocusPolicy(true)</code></td>
-<td>声明该 policy 接管焦点</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioService.java:2368</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarZonesAudioFocus.onAudioFocusRequest()</code></td>
-<td>按 zoneId 分发到音区</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarZonesAudioFocus.java:238</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarAudioFocus.onAudioFocusRequest()</code></td>
-<td>单音区焦点入口</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioFocus.java:754</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarAudioFocus.evaluateFocusRequestLocked()</code></td>
-<td>资格、重复 client、矩阵、OEM 评估</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioFocus.java:243</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarAudioFocus.canReceiveDelayedFocus()</code></td>
-<td>延迟请求的准入条件</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioFocus.java:780</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarAudioFocus.swapDelayedAudioFocusRequestLocked()</code></td>
-<td>替换延迟请求并通知旧请求</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioFocus.java:770</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarAudioFocus.removeBlockerAndRestoreUnblockedWaitersLocked()</code></td>
-<td>移除 blocker 并尝试恢复</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioFocus.java:840</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>CarAudioFocus.attemptToGainFocusForDelayedAudioFocusRequestLocked()</code></td>
-<td>重新评估延迟请求</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/CarAudioFocus.java:846</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>FocusInteraction.evaluateRequest()</code></td>
-<td>交互矩阵评估</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/FocusInteraction.java:401</code></td>
-</tr>
-<tr>
-<td>com.android.car</td>
-<td><code>FocusEntry</code></td>
-<td>blockers、duck 状态、pause-on-duck</td>
-<td><code>packages/services/Car/service/src/com/android/car/audio/FocusEntry.java:41</code></td>
-</tr>
-</tbody>
-</table></div>
-<p>这些锚点用于说明“谁拥有状态”，不是要求读者记住所有行号。表中路径均相对本地 AOSP 树；需要在线打开时，可用导读“源码基线”表中的 <code>android-16.0.0_r4</code> 标签定位对应项目，再按路径和行号查找。</p>
-<h2 id="三外部策略接管发生在哪里">三、外部策略接管发生在哪里</h2>
-<p>CarAudioService 在初始化时创建一个 <code>AudioPolicy</code>，把监听器设为 <code>CarZonesAudioFocus</code>，并调用 <code>setIsAudioFocusPolicy(true)</code>。注册成功后，<code>MediaFocusControl</code> 不再按手机默认焦点栈独立决定所有结果，而是把请求转交给外部策略。对应代码在 <code>CarAudioService.java:2347</code> 的方法体内，关键调用是第 2368 行的 <code>setIsAudioFocusPolicy(true)</code> 和第 2373 行的 <code>registerAudioPolicy()</code>。</p>
-<p><code>MediaFocusControl</code> 的分支有一个容易忽略的返回值：当外部策略存在时，<code>requestAudioFocus()</code> 可能先返回 <code>AUDIOFOCUS_REQUEST_WAITING_FOR_EXT_POLICY</code>，而不是最终的 GRANTED/FAILED。最终结果由外部策略调用 <code>setFocusRequestResult()</code> 后，经 <code>notifyExtPolicyFocusGrant_syncAf()</code> 回传。也就是说，<strong>应用收到的第一次返回值可能只是“等待”，不能据此启动播放。</strong></p>
-<p><code>CarZonesAudioFocus</code> 根据 <code>AudioFocusInfo</code> 选择 zoneId，再调用该音区的 <code>CarAudioFocus</code>，最后通知焦点观察者。两个不同音区的媒体可以分别持有焦点；如果本应独立的播放互相打断，应先核对音区归属，而不是立即修改交互矩阵。</p>
-<h2 id="四一次焦点请求的真实时序">四、一次焦点请求的真实时序</h2>
-<p>下面的时序把“等待外部策略”和“最终结果”分开画。图中省略了 Binder 线程切换、<code>AudioPolicy</code> 注册和 fade 分支；这些不影响主链的因果关系。</p>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-08-audio-focus-m01.svg" alt="四、一次焦点请求的真实时序" /><figcaption>图 1　四、一次焦点请求的真实时序</figcaption></figure>
-<p>这条时序也解释了为什么“B 已获批”与“A 已停止”不能画成同步屏障。CarAudioFocus 先把 LOSS 分发给 A，再把 B 放进 holders；但 A 在应用线程处理回调、停止播放器需要时间。即使没有 fade，B 开始播放与 A 真正停止也可能重叠。</p>
-<h2 id="五焦点状态模型">五、焦点状态模型</h2>
-<p><code>CarAudioFocus</code> 用两个 <code>ArrayMap</code> 保存 holders 和 losers，用 <code>FocusEntry.mBlockers</code> 记录“谁阻止我恢复”，用 <code>mDelayedRequest</code> 保存单个延迟请求。把这些字段画成状态迁移，比只记“焦点栈”更接近实现：</p>
-<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-08-audio-focus-m02.svg" alt="五、焦点状态模型" /><figcaption>图 2　五、焦点状态模型</figcaption></figure>
-<p>图中的 <code>HolderDucked</code> 不是独立容器，而是 <code>FocusEntry.mIsDucked=true</code> 的持有者；<code>Loser</code> 对应 <code>mFocusLosers</code> 中 blockers 非空的条目。永久 LOSS 的条目不会无限保留在 losers 中，而是从 holder/loser 列表移除，并清理它作为 blocker 的关系。</p>
-<h3 id="51-blockers-不是最后一个打断者">5.1 blockers 不是“最后一个打断者”</h3>
-<p><code>FocusEntry</code> 的 <code>mBlockers</code> 是列表。一个等待者可以同时被 B、C 两个请求阻塞；B 结束后，如果 C 仍在，等待者不能恢复。只有 <code>mBlockers</code> 为空，才满足恢复条件。对应清理逻辑在 <code>removeBlockerAndRestoreUnblockedWaitersLocked()</code>，见 <code>CarAudioFocus.java:840</code>。</p>
-<p>这比“最近一次打断我的请求”模型更准确。多份临时声音交错时，单字段模型会过早恢复，导致用户听到本应继续等待的旧媒体。</p>
-<h3 id="52-延迟请求是单槽不是-fifo">5.2 延迟请求是单槽，不是 FIFO</h3>
-<p><code>canReceiveDelayedFocus()</code> 要求请求是 <code>AUDIOFOCUS_GAIN</code>，并且带有 <code>AUDIOFOCUS_FLAG_DELAY_OK</code>；临时请求不能仅凭应用设置就假定进入延迟流程，见 <code>CarAudioFocus.java:780</code>。</p>
-<p>当前实现只维护一个 <code>mDelayedRequest</code>。新的不同 client 替换它时，<code>swapDelayedAudioFocusRequestLocked()</code> 会先向旧请求发送 LOSS，再保存新请求，见 <code>CarAudioFocus.java:770</code>。因此它不是无限队列：已有延迟媒体时又来一份媒体，旧请求会被替换，而不是排队等待。</p>
-<p>当 blocker 被移除时，<code>attemptToGainFocusForDelayedAudioFocusRequestLocked()</code> 会重新评估延迟请求；成功则补发 GAIN，失败则发送永久 LOSS，见 <code>CarAudioFocus.java:846</code>。延迟请求被 abandon 或进程死亡时，<code>mDelayedRequest</code> 清空，不留下“稍后自动播放”的幽灵状态。</p>
-<h2 id="六交互矩阵不是一列优先级数字">六、交互矩阵不是一列优先级数字</h2>
-<p><code>FocusInteraction</code> 用矩阵表达“当前持有者 × 新请求”的关系，值为 <code>REJECT</code>、<code>EXCLUSIVE</code>、<code>CONCURRENT</code>。默认矩阵的核心行如下（代码在 <code>FocusInteraction.java:110</code> 起）：</p>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>当前持有 \ 新请求</th>
-<th>MUSIC</th>
-<th>NAVIGATION</th>
-<th>VOICE_COMMAND</th>
-<th>CALL_RING</th>
-<th>CALL</th>
-<th>ALARM</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>MUSIC</td>
-<td>EXCLUSIVE</td>
-<td>CONCURRENT</td>
-<td>EXCLUSIVE</td>
-<td>EXCLUSIVE</td>
-<td>EXCLUSIVE</td>
-<td>EXCLUSIVE</td>
-</tr>
-<tr>
-<td>NAVIGATION</td>
-<td>CONCURRENT</td>
-<td>CONCURRENT</td>
-<td>EXCLUSIVE</td>
-<td>CONCURRENT</td>
-<td>EXCLUSIVE</td>
-<td>CONCURRENT</td>
-</tr>
-<tr>
-<td>CALL</td>
-<td>REJECT</td>
-<td>CONCURRENT</td>
-<td>REJECT</td>
-<td>CONCURRENT</td>
-<td>CONCURRENT</td>
-<td>CONCURRENT</td>
-</tr>
-</tbody>
-</table></div>
-<p>这张表只表达“关系类型”，不表达最终的焦点结果。<code>CONCURRENT</code> 还要满足额外条件：</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/FocusInteraction.java#446">查表方法</a> 将双方的用途换成传统 context。独占格把原持有者列为失焦对象，新申请在这次比较中获批。拒绝格还要检查申请能否等待。并发格需要继续判断请求类型和持有者的约定。</p>
+<h2 id="同一格为什么产生两种结果">同一格为什么产生两种结果</h2>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/FocusInteraction.java#421">并发分支</a> 只有在以下三个条件同时满足时，才不会把原持有者加入失焦列表。</p>
 <ul>
-<li>新请求必须允许 duck（例如 <code>AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK</code>）。</li>
-<li>旧持有者不能声明 <code>AUDIOFOCUS_FLAG_PAUSES_ON_DUCKABLE_LOSS</code>，否则它应按暂停处理，而不是继续 duck。</li>
-<li><code>FocusEntry</code> 的 <code>mIsDucked</code>、<code>receivesDuckEvents()</code> 和 <code>wantsPauseInsteadOfDucking()</code> 会影响后续事件，见 <code>FocusEntry.java:49</code>、<code>94</code>。</li>
+<li>新请求为 <code>AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK</code>。</li>
+<li>原持有者没有要求在可压低时暂停。</li>
+<li>原持有者没有要求接收车载压低事件。</li>
 </ul>
-<p>因此，不能把矩阵单元直接翻译成“导航一定能和音乐并存”。产品需求应明确 gain 类型、pause-on-duck 标志和旧应用行为；单贴一张矩阵不足以定义完整体验。</p>
-<p>矩阵还可能随用户设置变化。通话期间是否拒绝导航可修改 CALL 对 NAVIGATION 的交互，见 <code>FocusInteraction.setRejectNavigationOnCallLocked()</code>（<code>FocusInteraction.java:364</code>）。复现这类问题时，应记录用户和设置状态，而不是把源码静态初始化值当成设备当前结果。</p>
-<h2 id="七重复-client-与请求替换">七、重复 client 与请求替换</h2>
-<p>CarAudioFocus 不允许同一个监听器身份同时承载无法区分的不同请求。当前持有者再次请求同一 context 时，可以替换旧请求；不同 context 通常被拒绝；通话与铃声之间有一个特定交换路径。相关分支在 <code>CarAudioFocus.evaluateFocusRequestLocked()</code> 的重复 client 检查中，见 <code>CarAudioFocus.java:243</code>。</p>
-<p>这是应用设计应尊重的边界：</p>
-<ul>
-<li>一个同时具备媒体与语音功能的应用，不应把同一个 listener 当作任意用途共用的请求槽，却期待回调自动告诉它究竟哪份播放受影响。</li>
-<li>应明确定义会话和监听器关系，并在切换用途时正确释放或替换请求。</li>
-<li>无节制创建新 listener 也不合理：旧请求可能继续存在，形成应用自身的阻塞关系。</li>
-</ul>
-<p>系统日志中的 client ID 是排查这类问题的重要依据。包名相同并不代表只有一个焦点请求；同一应用可以有多个 client ID，也可以因为复用 listener 而被拒绝。</p>
-<h2 id="八oem-策略与执行约束的边界">八、OEM 策略与执行约束的边界</h2>
-<p>CarAudioFocus 可以走内部评估，也可以在 OEM 服务启用且就绪等条件满足时请求外部评估。默认矩阵因此不是所有量产产品的最终规则。分析某款车的行为，应先确认 OEM 焦点服务是否实际参与，再使用相应结果解释 holders、losers 和延迟状态。</p>
-<p>OEM 扩展改变的是决策来源，焦点执行仍需通过服务更新状态和分发结果。另一方面，<a href="/ethenslab/platform/audio/aaos/caraudio-10-focus-enforcement/">焦点强制执行</a>处理不遵守焦点的播放，是另一个机制。被授予焦点与播放器真正出声、丢失焦点与数据立即停止，都不能在没有执行证据时画等号。</p>
-<h2 id="九运行观测">九、运行观测</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>观察对象</th>
-<th>命令/入口</th>
-<th>看什么</th>
-<th>不能证明什么</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>系统焦点栈</td>
-<td><code>adb shell dumpsys audio</code></td>
-<td><code>MediaFocusControl</code> 的 focus stack、external focus policy、focus owners</td>
-<td>不能证明应用已处理回调</td>
-</tr>
-<tr>
-<td>车载焦点/执行</td>
-<td><code>adb shell dumpsys car_service</code></td>
-<td>音区、焦点执行、duck/静音状态</td>
-<td>不能证明系统焦点栈的完整内容</td>
-</tr>
-<tr>
-<td>焦点事件日志</td>
-<td><code>logcat -s CarAudioFocus</code> 或按实际 tag 过滤</td>
-<td><code>Evaluating ...</code>、<code>resulted in ...</code>、client ID、gain type</td>
-<td>不能证明扬声器实际输出</td>
-</tr>
-<tr>
-<td>播放器/轨道</td>
-<td><code>adb shell dumpsys audio</code>、<code>dumpsys media.audio_flinger</code></td>
-<td>活动播放器、track、thread</td>
-<td>不能证明焦点规则为什么拒绝</td>
-</tr>
-<tr>
-<td>用户/音区</td>
-<td><code>dumpsys activity</code>、<code>am get-current-user</code></td>
-<td>当前用户、前台应用</td>
-<td>不能证明 occupant zone 映射正确</td>
-</tr>
-</tbody>
-</table></div>
-<p><code>MediaFocusControl.dump()</code> 在 <code>MediaFocusControl.java:496</code> 附近会打印 “External focus policy” 与 focus owners；如果这里显示 <code>No external focus policy</code>，说明 CarAudioService 的焦点策略没有注册成功，应先查初始化日志，而不是继续分析矩阵。</p>
-<p>一个可复用的排查顺序：</p>
-<ol>
-<li>请求是否到达 <code>MediaFocusControl</code>？返回值是不是 <code>WAITING_FOR_EXT_POLICY</code>？</li>
-<li>外部策略是否注册？<code>dumpsys audio</code> 是否显示 external focus policy？</li>
-<li>请求被分到哪个 zone？zone 选择是否符合用户/属性预期？</li>
-<li><code>CarAudioFocus</code> 的评估结果是什么？FAILED、GRANTED、DELAYED 还是 LOSS？</li>
-<li>旧应用是否收到 LOSS？它是否真的停止？</li>
-<li>如果“焦点正确但声音不对”，转到执行链（第 09、10 篇），不要继续改矩阵。</li>
-</ol>
-<h2 id="十失败模式矩阵">十、失败模式矩阵</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>症状</th>
-<th>第一证据</th>
-<th>更可能的层</th>
-<th>下一步</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>请求一直 FAILED</td>
-<td><code>dumpsys audio</code> 的 external policy、请求 flags</td>
-<td>策略注册/矩阵/重复 client</td>
-<td>查 <code>CarAudioService</code> 初始化日志与 client ID</td>
-</tr>
-<tr>
-<td>请求返回 WAITING 后没有最终结果</td>
-<td><code>MediaFocusControl</code> 日志、<code>CarAudioFocus</code> 日志</td>
-<td>外部策略回调/Binder</td>
-<td>查 <code>notifyExtPolicyFocusGrant_syncAf</code> 与 <code>setFocusRequestResult</code></td>
-</tr>
-<tr>
-<td>新应用获批但旧应用还在响</td>
-<td>旧应用 LOSS 回调、播放器状态</td>
-<td>应用/执行</td>
-<td>查应用是否处理 LOSS，再看第 10 篇强制执行</td>
-</tr>
-<tr>
-<td>导航结束后音乐不恢复</td>
-<td>losers 的 blockers、delayed request</td>
-<td>焦点恢复</td>
-<td>查 blocker 是否清空、是否被永久 LOSS</td>
-</tr>
-<tr>
-<td>延迟请求永远不获批</td>
-<td><code>canReceiveDelayedFocus</code> 条件、blockers</td>
-<td>延迟逻辑</td>
-<td>确认 GAIN + DELAY_OK、是否被替换/abandon</td>
-</tr>
-<tr>
-<td>两个音区互相打断</td>
-<td>zoneId 选择、用户映射</td>
-<td>音区</td>
-<td>查 <code>CarZonesAudioFocus</code> 的 zone 选择与用户绑定</td>
-</tr>
-<tr>
-<td>通话中导航行为与预期不同</td>
-<td>用户设置、CALL 行矩阵</td>
-<td>配置/OEM</td>
-<td>查 <code>setRejectNavigationOnCallLocked</code> 与 OEM 服务</td>
-</tr>
-</tbody>
-</table></div>
-<p>表中“更可能的层”不是结论，只是缩小范围的起点。焦点问题的责任经常跨应用、系统服务和车载策略三层，必须用同一时间线把请求、结果、回调和播放器状态串起来。</p>
-<h2 id="十一验收矩阵">十一、验收矩阵</h2>
-<div class="table-wrapper" tabindex="0"><table>
-<thead>
-<tr>
-<th>用例</th>
-<th>输入</th>
-<th>期望</th>
-<th>关键断言</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>两款媒体切换</td>
-<td>A 持有 MUSIC，B 请求 GAIN</td>
-<td>B 获批，A 永久 LOSS</td>
-<td>A 的 client ID 从 holders 移除；B 进入 holders</td>
-</tr>
-<tr>
-<td>导航 duck</td>
-<td>音乐持有焦点，导航请求 MAY_DUCK</td>
-<td>双方保持；音乐收到 duck 事件</td>
-<td><code>mIsDucked</code> 状态与回调一致</td>
-</tr>
-<tr>
-<td>导航暂停</td>
-<td>音乐声明 pause-on-duck</td>
-<td>音乐按暂停处理</td>
-<td><code>wantsPauseInsteadOfDucking()</code> 为 true</td>
-</tr>
-<tr>
-<td>通话互斥</td>
-<td>通话持有 CALL，音乐请求</td>
-<td>音乐被拒绝或按矩阵处理</td>
-<td>CALL 行结果与设置一致</td>
-</tr>
-<tr>
-<td>延迟请求</td>
-<td>媒体请求 GAIN + DELAY_OK</td>
-<td>先 DELAYED，blocker 清除后 GAIN</td>
-<td><code>mDelayedRequest</code> 生命周期正确</td>
-</tr>
-<tr>
-<td>多 blocker</td>
-<td>A 被 B、C 依次阻塞</td>
-<td>B 结束不恢复；C 结束才恢复</td>
-<td><code>mBlockers</code> 列表与恢复顺序</td>
-</tr>
-<tr>
-<td>重复 client</td>
-<td>同一 listener 请求不同 context</td>
-<td>拒绝并保留原请求</td>
-<td>client ID/context 检查生效</td>
-</tr>
-</tbody>
-</table></div>
-<p>每个用例至少记录：应用包名/UID、client ID、usage/content type、gain 类型、flags、zoneId、请求结果、回调时间、播放器状态。只记录“听起来对/不对”不足以定位多 blocker 或异步回调问题。</p>
-<h2 id="十二小结">十二、小结</h2>
-<p>车载焦点的核心不是“谁优先级高”，而是“谁在什么音区、以什么关系持有或等待，以及谁阻止了恢复”。<code>CarAudioFocus</code> 的 holders/losers/blockers、<code>mDelayedRequest</code> 和 <code>FocusEntry</code> 的 duck/pause 标志共同表达这些关系；<code>MediaFocusControl</code> 的外部策略分支负责把系统请求接进来，再把结果送回去。</p>
-<p>下一篇文章讨论 ducking 与 fade：焦点决定资格，duck/fade 决定声音如何过渡，两者不能互相替代。</p>
+<p>例如，音乐持有者满足后两项，导航以 <code>MAY_DUCK</code> 插播，两者可以保留焦点。此时音乐实际衰减多少，要查<a href="/ethenslab/platform/audio/aaos/caraudio-09-ducking-and-fading/">设备和播放器的处理</a>。</p>
+<p>反过来，导航正在播报，音乐以长期 <code>AUDIOFOCUS_GAIN</code> 申请。第一项不满足，导航进入失焦列表。对长期占用和暂时打断，<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioFocus.java#448">分发分支</a> 分别处理永久失焦与带阻塞关系的暂时失焦。矩阵中的并发只决定如何进入这次比较。</p>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-08-audio-focus-m01.svg" alt="内置仲裁先比较持有者，再比较等待恢复的旧请求。任一阶段失败都能否决新申请。" /><figcaption>图 1　内置仲裁先比较持有者，再比较等待恢复的旧请求。任一阶段失败都能否决新申请。</figcaption></figure>
+<p>多个客户端同时存在时，<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioFocus.java#525">汇总逻辑</a> 依次评估当前持有者和已经失焦的等待者。任一阶段失败即返回失败。两个阶段都未失败，但其中一方要求延迟时，最终结果仍是延迟。</p>
+<h2 id="通话期间的两条测试">通话期间的两条测试</h2>
+<p><strong>通话持有，导航申请。</strong> <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/FocusInteractionTest.java#199">通话中拒绝导航的测试</a> 名字以 <code>returnsConcurrent</code> 结尾，实际却把用户设置置为真，使用 <code>USAGE_VOICE_COMMUNICATION</code> 作持有者，导航请求不允许延迟。最后断言 <code>AUDIOFOCUS_REQUEST_FAILED</code>。排查时要核对音区当前关联用户的设置。</p>
+<p><strong>通话持有，音乐申请。</strong> <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/tests/CarServiceUnitTest/src/com/android/car/audio/FocusInteractionTest.java#318">拒绝格允许延迟的测试</a> 直接把 <code>allowsDelayedFocus</code> 设为真，断言 <code>AUDIOFOCUS_REQUEST_DELAYED</code>。实际请求能否取得这种资格，还要经过 <a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioFocus.java#780">canReceiveDelayedFocus</a>，要求长期 <code>GAIN</code> 并带延迟许可。瞬时请求只设置许可位仍然不够。</p>
+<h2 id="挂断后谁有资格恢复">挂断后谁有资格恢复</h2>
+<figure><img src="/ethenslab/platform/audio/aaos/images/caraudio-08-audio-focus-m02.svg" alt="新请求尚未获批时进入延迟槽。曾经获得焦点的请求暂时失焦后，在阻塞关系解除时才有机会恢复。" /><figcaption>图 2　新请求尚未获批时进入延迟槽。曾经获得焦点的请求暂时失焦后，在阻塞关系解除时才有机会恢复。</figcaption></figure>
+<p>已经播放的音乐被通话暂时打断，服务要记录是哪个请求阻塞了它。通话结束后，如果仍有其他阻塞者，就不能只看挂断事件决定恢复。</p>
+<p>通话中才点击播放的音乐可能进入<a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioFocus.java#772">延迟槽</a>。同一 <code>CarAudioFocus</code> 实例只保存一条 <code>mDelayedRequest</code>。不同客户端的新延迟请求替换旧请求时，旧客户端会收到永久失焦。用户在等待期间停止，应<a href="/ethenslab/platform/audio/aaos/caraudio-03-application-contracts/">撤销原请求</a>。</p>
+<p><a href="https://android.googlesource.com/platform/packages/services/Car/+/9f04df65daa8b9a65ee05fd4039fe95446874d76/service/src/com/android/car/audio/CarAudioFocus.java#846">重新申请</a>获批后还要成功通知客户端。蓝牙音乐没有恢复时，要继续核对 <a href="/ethenslab/platform/audio/aaos/caraudio-19-bluetooth-and-calls/">HFP 断开与 A2DP 本地增益</a>。上述结论基于 <code>android17-release</code> 源码与测试断言，未执行通话或导航测试。</p>
 <h2 id="系列导航">系列导航</h2>
 <p><a href="/ethenslab/platform/audio/aaos/">系列目录</a></p>
 <p><a href="/ethenslab/platform/audio/aaos/caraudio-07-core-audio-routing-and-volume/">上一篇：Core Audio 路由与音量方案</a></p>
@@ -989,12 +620,24 @@
     <footer class="kb-footer">
       <section class="backlinks-box" aria-label="反向引用">
         <h2 class="backlinks-title">
-          <span>引用本文的文档（6）</span>
+          <span>引用本文的文档（8）</span>
         </h2>
         <div class="backlinks-grid">
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/">
             <div class="backlink-card-type">专题导读 · 未审阅</div>
             <div class="backlink-card-name">AAOS 车载音频机制与集成导读</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-01-architecture/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 01 · 总体架构与音频职责边界</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-03-application-contracts/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 03 · 应用播放契约与焦点状态管理</div>
+          </a>
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-04-audio-attributes-and-contexts/">
+            <div class="backlink-card-type">平台机制 · 未审阅</div>
+            <div class="backlink-card-name">AAOS 车载音频 04 · 音频属性与车载上下文模型</div>
           </a>
           <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-07-core-audio-routing-and-volume/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
@@ -1004,17 +647,13 @@
             <div class="backlink-card-type">平台机制 · 未审阅</div>
             <div class="backlink-card-name">AAOS 车载音频 09 · Ducking 与淡入淡出</div>
           </a>
-          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-10-focus-enforcement/">
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-13-oem-audio-policies/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
-            <div class="backlink-card-name">AAOS 车载音频 10 · 音频焦点强制执行</div>
+            <div class="backlink-card-name">AAOS 车载音频 13 · OEM 音频策略扩展</div>
           </a>
-          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-17-capture-and-privacy/">
+          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-19-bluetooth-and-calls/">
             <div class="backlink-card-type">平台机制 · 未审阅</div>
-            <div class="backlink-card-name">AAOS 车载音频 17 · 录音链路与麦克风隐私</div>
-          </a>
-          <a class="backlink-card" href="/ethenslab/platform/audio/aaos/caraudio-18-voice-and-hotword/">
-            <div class="backlink-card-type">平台机制 · 未审阅</div>
-            <div class="backlink-card-name">AAOS 车载音频 18 · 语音交互与唤醒音频</div>
+            <div class="backlink-card-name">AAOS 车载音频 19 · 蓝牙音乐与通话</div>
           </a>
         </div>
       </section>
