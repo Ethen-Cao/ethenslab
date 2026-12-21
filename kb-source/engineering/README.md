@@ -5,7 +5,7 @@ weight: 14
 type: topic-guide
 status: unreviewed
 publish: true
-updated: '2026-12-19'
+updated: '2026-12-21'
 local_index: true
 ---
 
@@ -13,7 +13,7 @@ local_index: true
 
 把设计风险、流水线和模块边界落实到日常研发流程。
 
-**关联阅读**　[智能座舱需求分析与技术分析模板](../templates/requirements-analysis.md) · [PlantUML plain 主题绘图规范与模板](../templates/plantuml-diagram-style.md)
+**关联阅读**　[智能座舱需求分析与技术分析模板](../templates/requirements-analysis.md)
 
 ## 目录索引
 

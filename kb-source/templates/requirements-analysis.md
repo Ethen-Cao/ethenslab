@@ -3,9 +3,9 @@ title: 智能座舱需求分析与技术分析模板
 type: template
 status: unreviewed
 publish: true
-description: 按需求来源、业务目标、用户场景和技术分析组织填写项，帮助需求与开发人员准备评审材料。
+description: 用于智能座舱新特性与技术方案评审，规范需求背景、规格约束、架构适配、备选方案、风险降级、验证策略及排期评估的填报口径。
 date: '2025-08-28'
-updated: '2025-08-28'
+updated: '2026-12-21'
 tags:
 - 需求分析
 - 技术评审
@@ -15,205 +15,259 @@ url: /ivi-solution/solution-template/requirements-analysis/
 
 # 智能座舱需求分析与技术分析模板
 
-*Intelligent Cockpit Requirement Analysis & Technical Review Template*
+本模板用于智能座舱新功能导入、跨系统变更及平台能力扩展的联合评审，帮助产品、系统与软件团队在进入详细设计前对齐需求边界、架构取舍与交付风险。填写前须明确上游需求依据、目标车型及软硬件基线；评审通过后，本文档作为功能规格说明、软件详细设计及测试方案的输入基线。
 
+## 1. 文档登记
 
-## **1. 需求背景 (Requirement Background)**
+| 基本信息 | 登记内容 | 单据信息 | 登记内容 |
+| --- | --- | --- | --- |
+| 功能或专题名称 |  | 文档编号 |  |
+| 适用车型与硬件平台 |  | 文档版本 |  |
+| 软件基线版本 |  | 编制日期 |  |
+| 需求提出部门及接口人 |  | 技术负责人 |  |
+| 上游依据文件及编号 |  | 当前状态 | □ 待评审　□ 修订中　□ 已基线化 |
 
-### **1.1 需求来源 (Requirement Source)**
-- [ ] OEM
-- [ ] Tier1
-- [ ] 内部业务/产品部门 (Internal Business/Product Dept.)
-- [ ] 合作伙伴 (Partners)
-- [ ] 竞品分析 (Competitive Analysis)
+软件基线须写明目标座舱平台的完整层级，如芯片型号（SA8295P、SA8397P、SA8797P 等）、Hypervisor、Host 系统（QNX 或 Linux）、Android 版本及关联 MCU 固件基线。
 
-### **1.2 业务目标 (Business Objectives)**
-- **解决的核心问题 (Core Problem to Solve):** `[描述用户痛点或技术瓶颈 / Describe user pain points or technical bottlenecks]`
-- **支撑的业务目标 (Supporting Business Objectives):** `[提升用户体验、降低成本、满足法规、实现技术领先等 / Enhance UX, reduce cost, meet regulations, achieve technical leadership, etc.]`
+| 版本 | 日期 | 作者 | 变更摘要 | 评审或确认人 |
+| --- | --- | --- | --- | --- |
+| V1.0 |  |  | 初版提报 |  |
 
-### **1.3 用户场景与中心设计 (User Scenarios & Centered Design)**
-- **典型用户 (Typical Users):** `[驾驶员 / 乘客 / 维修人员 / 云端平台等；包括边缘用户如老人、儿童或残障人士 / Driver / Passenger / Technician / Cloud Platform, etc.; include edge users like elderly, children, or people with disabilities]`
-- **场景描述 (User Story):** `[以故事形式描述用户使用场景及效果 / Describe user scenarios and outcomes in a story format]`
-- **用户旅程地图 (User Journey Map):** `[描述用户从接触到完成交互的完整路径，包括痛点和机会点；可选附图占位符 / Describe the user's complete path from initial contact to interaction completion, including pain points and opportunities; optional placeholder for a diagram]`
-- **用户验证机制 (User Validation Mechanism):** `[A/B测试、原型反馈、用户调研方法等，确保需求源于真实洞察 / A/B testing, prototype feedback, user research methods, etc., to ensure requirements are based on real insights]`
+## 2. 需求背景与范围
 
-#### **1.4 竞品对比 (Competitive Analysis) (可选/Optional)**
-| 竞品 (Competitor) | 功能 (Feature) | 实现技术 (Technology) | 用户评分/市场份额 (Rating/Market Share) | 优缺点 (SWOT Analysis) |
-|---|---|---|---|---|
-| Tesla | `[示例 / Example]` | `[示例 / Example]` | `[示例 / Example]` | `[Strengths/Weaknesses/Opportunities/Threats]` |
-| Xpeng | ... | ... | ... | ... |
-| Nio | ... | ... | ... | ... |
+### 2.1 需求来源与业务目标
 
----
+| 评审项 | 填报内容 |
+| --- | --- |
+| 需求来源 | □ 主机厂定点需求　□ 法规与标准准入　□ 内部产品规划　□ 平台技术演进　□ 售后与质量改进 |
+| 现状与核心问题 |  |
+| 预期业务目标 |  |
+| 交付时间窗口 |  |
 
-## **2. 需求描述 (Requirement Specification)**
+现状描述应给出可核对的依据，如现网问题单编号、实测性能瓶颈、功能缺口或客户技术规范条目。业务目标须附可量化的达成判据，避免使用无法验收的定性表述。
 
-### **2.1 功能需求 (Functional Requirements)**
-- **FR-001:** `[条目化列出功能点 / List functional items]`
-- **FR-002:** `...`
-- **AI/ML需求 (AI/ML Requirements):** `[明确AI功能，如舱内监测、情感识别、预测性维护；包括多模态交互如语音/手势 / Specify AI functions, e.g., in-cabin monitoring, emotion recognition, predictive maintenance; include multi-modal interactions like voice/gesture]`
+### 2.2 典型场景与交互约束
 
-### **2.2 非功能需求 (Non-Functional Requirements, NFRs)**
-- **性能 (Performance):** `[启动时间 < 500ms, 帧率 > 60fps, API响应 < 100ms / Boot time < 500ms, Frame rate > 60fps, API response < 100ms]`
-- **功耗 (Power Consumption):** `[待机/休眠功耗 < 10mA, 峰值增量 < 5W / Standby/sleep power < 10mA, Peak increase < 5W]`
-- **稳定性 (Stability):** `[可用性 > 99.99%, Crash率 < 0.01%, 7x24h稳定运行 / Availability > 99.99%, Crash rate < 0.01%, Stable for 7x24h operation]`
-- **安全 (Security):** `[数据加密、访问控制、安全启动等 / Data encryption, access control, secure boot, etc.]`
-- **用户体验 (User Experience):** `[流畅度、一致性、易用性、情感化交互 / Smoothness, consistency, usability, emotional interaction]`
-- **可持续性 (Sustainability):** `[碳足迹优化、能源效率指标，如支持电动车续航的功耗管理 / Carbon footprint optimization, energy efficiency metrics, e.g., power management to support EV range]`
+结合实车工况梳理核心使用场景，明确乘员角色（驾驶员、副驾、后排乘员、售后诊断人员）、交互终端（中控屏、仪表屏、HUD、副驾屏、后排娱乐屏、语音音区）及车辆状态（休眠唤醒、驻车、行驶、倒车、OTA 升级、低压保护）下的系统行为。涉及行车安全的视觉遮挡或操作限制须单独列明。
 
-### **2.3 接口与依赖需求 (Interface & Dependency Requirements)**
-- **对内接口 (Internal Interfaces):** `[CAN总线、音视频服务、导航引擎API等 / CAN bus, A/V services, navigation engine APIs, etc.]`
-- **对外接口 (External Interfaces):** `[云端TSP平台、手机APP、第三方应用接口 / Cloud TSP platform, mobile app, 3rd-party application APIs]`
-- **硬件依赖 (Hardware Dependencies):** `[NPU/GPU/Sensor/显示屏规格等 / NPU/GPU/Sensor/Display specifications, etc.]`
-- **OS/中间件依赖 (OS/Middleware Dependencies):** `[Android/QNX/Hypervisor/Service Mesh/通信协议栈；包括软件定义车辆（SDV）如边缘计算、5G/V2X / Android/QNX/Hypervisor/Service Mesh/Protocol stacks; include SDV concepts like Edge Computing, 5G/V2X]`
-- **第三方库/服务依赖 (3rd-Party Library/Service Dependencies):** `[地图SDK、语音引擎、应用商店等 / Map SDK, speech engine, app store, etc.]`
+| 场景编号 | 乘员角色与交互终端 | 触发条件与车辆状态 | 预期系统响应 | 受限或异常态兜底表现 |
+| --- | --- | --- | --- | --- |
+| SC-01 |  |  |  |  |
+| SC-02 |  |  |  |  |
 
-### **2.4 优先级评估 (Priority Assessment)**
-使用MoSCoW方法 (Using MoSCoW Method).
-| 功能点 (Feature) | 优先级 (Priority M/S/C/W) | 业务价值 (Business Value) | 技术难度 (Technical Difficulty) | 备注 (Notes) |
-|---|---|---|---|---|
-| FR-001 | `[M/S/C/W]` | 高/中/低 (H/M/L) | 高/中/低 (H/M/L) | `[降级方案/说明 / Fallback plan/remarks]` |
-| FR-002 | ... | ... | ... | ... |
+### 2.3 范围界定
 
----
+| 边界维度 | 界定内容 |
+| --- | --- |
+| 本期交付范围 |  |
+| 明确排除项 |  |
+| 跨域与跨部门分工 |  |
 
-## **3. 技术分析 (Technical Analysis)**
+跨域分工须划清座舱域内各子系统与智驾域、车身域、底盘域、TSP 云平台及第三方供应商之间的输入输出边界，避免联调阶段出现职责空白。
 
-### **3.1 架构核心考量 (Core Architectural Considerations)**
-- **可扩展性 (Scalability):** `[支持未来功能演进/OTA/跨车型复用 / Support future feature evolution/OTA/cross-model reuse]`
-- **合规性 (Compliance):** `[功能安全ASIL、网络安全CNVD、数据合规GDPR等；更新至最新标准如UNECE R155 2025修订 / Functional Safety (ASIL), Cybersecurity (CNVD), Data Privacy (GDPR), etc.; update to latest standards like UNECE R155 2025 revision]`
-- **体验与资源权衡 (UX vs. Resource Trade-offs):** `[极致体验 vs 系统资源取舍 / Balancing ultimate experience vs. system resources]`
+### 2.4 行业与竞品参考（选填）
 
-### **3.2 现有架构适配性 (As-Is Architecture Adaptability)**
-- `[分析需求在现有系统的可实现性，涉及模块 / Analyze feasibility on the current architecture, identify affected modules]`
+仅在新功能定义或技术路线选型需要外部参照时填写。公开资料与实车实测结论应分开标注。
 
-### **3.3 系统影响评估 (System Impact Assessment)**
-- **CPU/GPU:** `[预估平均/峰值占用；建议使用Simulink/MATLAB模拟 / Estimate avg/peak usage; simulation with Simulink/MATLAB recommended]`
-- **内存/存储 (RAM/Storage):** `[运行时内存和存储占用 / Runtime memory and storage consumption]`
-- **网络 I/O (Network I/O):** `[上/下行带宽占用 / Uplink/downlink bandwidth consumption]`
-- **启动时长 (Boot Time):** `[冷/热启动影响 / Impact on cold/hot boot time]`
+| 参考车型或方案 | 功能表现与交互特征 | 技术实现路径 | 优劣势评估 | 对本项目的参考结论 |
+| --- | --- | --- | --- | --- |
+|  |  |  |  |  |
 
-### **3.4 资源与成本评估 (Resource & Cost Assessment)**
-- **资源需求 (Resource Requirements):** `[是否需要新增硬件、增加内存、调整系统资源分配 / Need for new hardware, more RAM, or resource reallocation]`
-- **成本估算 (Cost Estimation):** `[硬件/软件成本、ROI计算；包括人力/时间成本 / H/W & S/W cost, ROI calculation; include labor/time costs]`
+## 3. 需求规格与约束
 
-### **3.5 合规性检查 (Compliance Checklist)**
-| 合规类别 (Category) | 检查项 (Item) | 是否符合 (Compliant) | 备注/风险 (Notes/Risks) |
-|---|---|---|---|
-| 功能安全 (Functional Safety) | 是否涉及 ASIL 等级 (Involves ASIL rating) | [是/否] (Y/N) | `[关键模块安全分析 / Safety analysis of critical modules]` |
-| 网络安全 (Cybersecurity) | 是否符合 UNECE R155/ISO21434 (Complies with UNECE R155/ISO21434) | [是/否] (Y/N) | `[接口加密/认证 / Interface encryption/authentication]` |
-| 软件更新 (Software Update) | 是否符合 UNECE R156/OTA (Complies with UNECE R156/OTA) | [是/否] (Y/N) | `[远程升级/回滚机制 / Remote update/rollback mechanism]` |
-| 数据隐私 (Data Privacy) | 是否符合 GDPR/中国个人信息保护法 (Complies with GDPR/China PIPL) | [是/否] (Y/N) | `[数据采集/存储策略 / Data collection/storage policy]` |
+### 3.1 功能需求清单
 
----
+每条功能需求赋予唯一编号，按“触发条件 + 系统动作 + 对外输出或状态变化”的格式表述，确保可直接转化为验收用例。优先级划分为必须交付（P0）、重要交付（P1）、可选交付（P2）和延期演进（P3）。
 
-## **4. 技术方案设计 (Solution Design)**
+| 需求编号 | 功能名称 | 需求规格与验收判据 | 涉及屏幕或音区 | 优先级 | 降级要求与备注 |
+| --- | --- | --- | --- | --- | --- |
+| FR-001 |  |  |  |  |  |
+| FR-002 |  |  |  |  |  |
 
-### **4.1 方案A (推荐方案) / Option A (Recommended)**
-- **设计思路 / 架构图 (Design Concept / Architecture Diagram):** `[架构图占位符 / Placeholder for diagram]`
-- **实现方式 (Implementation Details):** `[关键模块实现说明 / Details of key modules]`
-- **优点 (Pros):** `[性能/扩展性/开发成本 / Performance/Scalability/Development cost]`
-- **缺点 (Cons):** `[技术复杂度/风险 / Technical complexity/Risks]`
+### 3.2 质量属性与非功能需求
 
-### **4.2 方案B (备选方案) / Option B (Alternative)**
-- **设计思路 / 架构图 (Design Concept / Architecture Diagram):** `[架构图占位符 / Placeholder for diagram]`
-- **实现方式 (Implementation Details):** `[实现方式简述 / Brief description]`
-- **优缺点 (Pros & Cons):** `[优缺点分析 / Analysis of pros and cons]`
-- **适用条件 (Applicable Conditions):** `[在特定条件下启用 / When this option would be considered]`
+性能、资源和可靠性指标须注明测试工况（冷启动、STR 唤醒、多并发重载、高温环境等）及统计口径（平均值、P95、P99 或硬性上限）。不涉及的维度填“不涉及”并说明原因。
 
-### **4.3 关键技术点 (Key Technologies)**
-- **UI:** `[WindowManager/SurfaceFlinger/多屏异显 / Multi-display]`
-- **音视频 (Audio/Video):** `[MediaCodec/Audio HAL/DSP]`
-- **连接 (Connectivity):** `[蓝牙/Wi-Fi Display/5G/V2X / Bluetooth/Wi-Fi Display/5G/V2X]`
-- **安全 (Security):** `[TEE/DRM/SELinux]`
-- **AI/ML:** `[模型集成如TensorFlow Lite、边缘AI处理 / Model integration like TensorFlow Lite, Edge AI processing]`
+| 类别 | 指标项 | 测试工况与统计口径 | 目标阈值 | 验证方法 |
+| --- | --- | --- | --- | --- |
+| 启动与唤醒 | 冷启动可用时间、STR 唤醒恢复耗时 |  |  |  |
+| 交互与显示 | 触控响应时延、渲染帧率、掉帧率、跨屏切换耗时 |  |  |  |
+| 计算与内存 | CPU、GPU、NPU 占用上限，常驻与峰值内存配额 |  |  |  |
+| 存储与写入 | 分区空间占用、缓存上限、周期性落盘写入量 |  |  |  |
+| 电源与热管理 | 休眠静态电流影响、峰值功耗增量、高温降级门限 |  |  |  |
+| 稳定性与自愈 | 长稳无故障运行时长、崩溃与 ANR 率上限、异常恢复耗时 |  |  |  |
+| 安全与隐私 | 接口鉴权、传输与存储加密、权限隔离、车内敏感数据脱敏 |  |  |  |
 
----
+### 3.3 外部接口与系统依赖
 
-## **5. 技术风险点 (Technical Risks)**
+逐项核对上下游接口协议、硬件资源与外部交付物，明确就绪时间节点。
 
-### **5.1 风险清单 (Risk Register)**
-使用概率-影响矩阵 (Using Probability-Impact Matrix).
-| 风险类别 (Category) | 风险描述 (Description) | 概率 (Prob.) | 影响 (Impact) | 风险等级 (Level) | 规避/缓解措施 (Mitigation/Contingency Plan) |
-|---|---|---|---|---|---|
-| 兼容性风险 (Compatibility) | Android版本碎片化导致API不一致 (API inconsistency due to Android fragmentation) | 高(H) | 高(H) | 高(H) | `[定义最小支持版本，差异化适配 / Define min supported version, adapt for differences]` |
-| 性能风险 (Performance) | 多应用并发运行导致卡顿 (System lag due to concurrent apps) | 中(M) | 高(H) | 高(H) | `[压力测试，降级方案 / Stress testing, fallback plan]` |
-| 安全风险 (Security) | 新增网络接口可能被攻击 (New network interface could be attacked) | 中(M) | 中(M) | 中(M) | `[鉴权加密，静态扫描/渗透测试 / Auth/encryption, SAST/pen-testing]` |
-| 开发风险 (Development) | 依赖外部团队SDK交付不可控 (Uncontrollable delivery of external SDKs) | 低(L) | 高(H) | 中(M) | `[接口Mock/预研/交付明确 / Interface mocking, pre-research, clear delivery schedule]` |
-| 供应链风险 (Supply Chain) | 芯片短缺影响硬件依赖 (Chip shortage impacting hardware dependencies) | 中(M) | 高(H) | 高(H) | `[备用供应商、多源采购 / Alternative suppliers, multi-sourcing]` |
+| 依赖类别 | 关联系统或硬件模块 | 接口协议与通路 | 依赖内容及版本要求 | 责任方与承诺就绪日 |
+| --- | --- | --- | --- | --- |
+| 整车与外域通信 | 网关、车身域、智驾域、功放等外域控制器 | CAN / CAN FD、SOME/IP、DDS、VHAL |  |  |
+| 虚拟化与跨系统 | Hypervisor、QNX / Linux Host、Android Guest、MCU | virtio、HAB、共享内存、Socket、SPI / UART |  |  |
+| 座舱内部服务 | 显示合成、窗口管理、音频路由、语音、导航、电源管理 | Binder / AIDL、原生服务接口 |  |  |
+| 云端与移动互联 | TSP 云端服务、手机客户端、蓝牙与投屏设备 | HTTPS / MQTT、BLE、Wi-Fi |  |  |
+| 硬件与外设 | SoC 算力单元、显示屏、SerDes、摄像头、麦克风阵列 | 硬件规格与驱动基线 |  |  |
+| 第三方组件与资质 | 商业 SDK、端侧算法模型、DRM / HDCP 证书及商用授权 | 交付包形式与授权范围 |  |  |
 
-### **5.2 降级方案 (Fallback Plan)**
-- `[异常或性能不达标时的降级处理，例如多模态交互降级 / Plan for failures or performance misses, e.g., fallback from multi-modal to single-modal interaction]`
-- `[流程图占位符 / Placeholder for flowchart]`
+## 4. 架构适配与技术影响分析
 
----
+### 4.1 现有架构适配评估
 
-## **6. 测试与验证策略 (Test & Validation Strategy)**
+对照目标平台的量产或主干架构，逐层梳理复用、改造与新增模块，识别跨虚拟机、跨进程及底层硬件耦合点。
 
-### **6.1 功能验证点 (Functional Validation)**
-- `[核心场景测试用例占位符；包括AI特定测试如偏见检测 / Placeholder for core scenario test cases; include AI-specific tests like bias detection]`
+| 系统层级 | 涉及模块或服务 | 变更类型 | 职责调整与改造说明 | 兼容性影响 |
+| --- | --- | --- | --- | --- |
+| MCU 与车控接入层 |  | □ 复用　□ 改造　□ 新增 |  |  |
+| Hypervisor 与 Host 系统 |  | □ 复用　□ 改造　□ 新增 |  |  |
+| HAL、BSP 与驱动层 |  | □ 复用　□ 改造　□ 新增 |  |  |
+| Android Framework 与系统服务 |  | □ 复用　□ 改造　□ 新增 |  |  |
+| HMI 与应用层 |  | □ 复用　□ 改造　□ 新增 |  |  |
 
-### **6.2 性能验证点 (Performance Validation)**
-- `[响应时延/帧率/功耗/资源占用图表占位符 / Placeholder for charts on latency, FPS, power, resource usage]`
+### 4.2 系统资源与性能预算影响
 
-### **6.3 稳定性验证点 (Stability Validation)**
-- `[长时间老化测试、异常断电/网络中断恢复能力测试 / Long-duration stress tests, recovery tests for power/network failure]`
+在平台既有负载基线上评估本功能的资源增量，判断是否存在资源争抢或预算超限。
 
-### **6.4 兼容性验证点 (Compatibility Validation)**
-- **跨平台测试矩阵 (Cross-Platform Test Matrix):**
-| 平台/硬件 (Platform/HW) | 测试项 (Test Item) | 结果 (Result) | 备注 (Notes) |
-|---|---|---|---|
-| Android Automotive | `[示例 / Example]` | [通过/失败] (Pass/Fail) | `[说明 / Details]` |
-| QNX | ... | ... | ... |
-| 不同芯片/屏幕 (Different Chips/Screens) | ... | ... | ... |
+| 资源维度 | 当前基线水位 | 本功能预估增量 | 叠加后预期水位 | 评估依据（实测 / 原型推算） | 风险判断 |
+| --- | --- | --- | --- | --- | --- |
+| CPU 负载（Host / Guest） |  |  |  |  |  |
+| GPU 渲染与 DPU 合成平面 |  |  |  |  |  |
+| NPU / DSP 算力与带宽 |  |  |  |  |  |
+| 内存（常驻 / 共享内存 / DMA-BUF） |  |  |  |  |  |
+| 存储空间与 UFS 写入寿命 |  |  |  |  |  |
+| 总线、跨系统通道与网络带宽 |  |  |  |  |  |
+| 启动与休眠唤醒关键路径耗时 |  |  |  |  |  |
 
-### **6.5 运维与监控 (Operations & Monitoring)**
-- **日志采集 (Log Collection):** `[日志策略占位符 / Placeholder for logging strategy]`
-- **性能监控 (Performance Monitoring):** `[CPU/GPU/内存/启动/网络 / CPU/GPU/RAM/Boot/Network]`
-- **异常告警 (Alerting):** `[Crash/服务异常/接口超时 / Crash, service failure, API timeout]`
-- **远程诊断与升级 (Remote Diagnostics & Update):** `[OTA/降级策略/远程复现 / OTA, downgrade policy, remote reproduction]`
-- **长期运行监控 (Long-Term Monitoring):** `[7x24h监控图表占位符 / Placeholder for 7x24h monitoring dashboard]`
+### 4.3 法规、标准与安全合规核查
 
----
+涉及安全等级、法规准入或个人敏感数据处理的需求，须在方案阶段明确合规设计措施，并与安全及法务团队复核。
 
-## **7. 项目影响评估 (Project Impact Assessment)**
+| 合规领域 | 适用标准与法规参考 | 核查内容 | 是否涉及 | 设计控制与审计措施 |
+| --- | --- | --- | --- | --- |
+| 功能安全 | ISO 26262 | 是否触及仪表报警、倒车影像、电子后视镜、提示音等带 ASIL 等级链路，以及 QM 与 ASIL 域的免干扰隔离 | □ 是　□ 否 |  |
+| 汽车网络安全 | UNECE R155、ISO/SAE 21434、GB 44495 | 新增外部接口、车云通信、诊断端口的威胁分析与风险评估（TARA）、双向认证及最小权限控制 | □ 是　□ 否 |  |
+| 软件升级管理 | UNECE R156、GB 44496 | 是否涉及固件或系统分区升级、版本相容性校验、断点续升及失败回滚机制 | □ 是　□ 否 |  |
+| 数据安全与隐私 | 《个人信息保护法》、《汽车数据安全管理若干规定》、GDPR | 舱内音视频、人脸生物特征、位置轨迹的车内处理原则、用户显著告知、授权撤回及出境/上传管控 | □ 是　□ 否 |  |
+| 行车人机交互安全 | 目标市场驾驶分心管控法规与国标 | 行驶状态下的视频画面屏蔽、复杂触控锁定及弹窗打扰分级策略 | □ 是　□ 否 |  |
 
-### **7.1 开发工作量 (Workload Estimation)**
-- **人力投入 (Effort Estimation):** `[前端/后端/算法/测试 / Frontend/Backend/Algorithm/QA]`
-- **开发周期 (Development Cycle):** `[关键里程碑与总时长 / Key milestones and total duration]`
-- **人月表 (Man-Month Table):**
-| 角色 (Role) | 人月 (Man-Months) | 总计 (Total) |
-|---|---|---|
-| 前端 (Frontend) | `[示例 / Example]` | ... |
-| 后端 (Backend) | ... | ... |
-| **总计 (Grand Total)** | ... | `[合计 / Sum]` |
+## 5. 技术方案设计
 
-### **7.2 对其他模块/团队的影响 (Impact on Other Modules/Teams)**
-- `[是否引发级联改动，需要配合团队 / Will it cause cascading changes? Which teams are needed for collaboration?]`
+### 5.1 候选方案比选
 
-### **7.3 上线风险等级 (Release Risk Level)**
-- [ ] 低 (Low): `[新增独立功能，影响范围小 / New, isolated feature with small impact radius]`
-- [ ] 中 (Medium): `[修改核心功能，有降级方案 / Modifies a core feature, but has a fallback plan]`
-- [ ] 高 (High): `[涉及底层架构改动，影响范围广 / Involves underlying architectural changes with a wide impact radius]`
+针对存在架构取舍的关键问题（如渲染与业务逻辑归属、跨虚拟机传输通道、服务部署形态、自研与外部组件选型），至少列出两套可行方案进行比选。PlantUML 图统一使用 `!theme plain`。
 
----
+| 比选维度 | 方案一（推荐方案） | 方案二（备选方案） |
+| --- | --- | --- |
+| 核心设计思路 |  |  |
+| 模块部署与职责边界 |  |  |
+| 关键数据流与控制流 |  |  |
+| 性能表现与资源开销 |  |  |
+| 跨车型复用与后续演进能力 |  |  |
+| 改造范围、工期与综合成本 |  |  |
+| 主要局限与技术风险 |  |  |
+| 适用前提条件 |  |  |
 
-## **8. 结论与决策 (Conclusion & Decision)**
+### 5.2 推荐方案要点
 
-### **8.1 评审结论 (Review Conclusion)**
-- [ ] 同意立项，进入开发阶段 (Approved for development)
-- [ ] 原则同意，但需澄清以下问题 (Approved in principle, pending clarification of the following issues)
-- [ ] 拒绝，原因 (Rejected, reason): `[说明 / Explanation]`
+围绕选定方案展开以下四项基本设计，作为后续软件详细设计的约束基线：
 
-### **8.2 推荐方案 (Recommended Solution)**
-- `[最终采纳方案，例如方案A / Final adopted solution, e.g., Option A]`
+1. **架构边界与模块职责**：给出静态架构图，标明组件所属操作系统或进程边界、模块职责、对外接口及外部依赖。共享内存与控制消息同时存在时，须分别标出描述符传递路径与实际数据通路。
+2. **关键业务与异常时序**：按主业务流程、电源与多屏状态切换、超时与错误恢复分别绘制时序图，明确同步调用、异步回调、超时阈值及重试上限。
+3. **状态管理与持久化策略**：定义核心状态机转换条件，说明进程重启、系统热重启、STR 休眠唤醒及异常断电后的状态恢复与一致性保障机制。
+4. **关键子系统技术约定**：按实际涉及领域写明窗口层级与 Surface 合成策略、多音区焦点与路由仲裁、跨系统零拷贝缓冲管理、端侧模型加载与算力调度、SELinux 域隔离及系统权限配置。
 
-### **8.3 待确认事项 (Open Issues / Action Items)**
-| 待确认事项 (Item) | 负责人 (Owner) | 截止日期 (Due Date) | 备注 (Notes) |
-|---|---|---|---|
-| `[示例 / Example]` | `[OWNER]` | `[YYYY-MM-DD]` | `[说明 / Details]` |
+## 6. 技术风险与降级设计
 
----
+### 6.1 技术风险台账
 
-## **附加信息 (Additional Information)**
-- **版本控制 (Version Control):** 模板版本: V1.0；变更历史: `[记录修改日期和内容 / Log of changes with dates and details]`
+结合架构复杂度与外部依赖成熟度识别潜在风险；涉及底层设计失效分析时，可按 [设计失效模式与影响分析（DFMEA）入门](../engineering/dfmea-introduction.md) 开展专项评估。可能性与影响程度按高、中、低三级评定，高风险项须在开发启动前落实验证闭环方案。
+
+| 编号 | 风险类别 | 风险描述与触发条件 | 可能性 | 影响程度 | 风险等级 | 预防与缓解措施 | 责任人 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| R-01 | 架构与跨系统协同 |  |  |  |  |  |  |
+| R-02 | 性能与热管理受限 |  |  |  |  |  |  |
+| R-03 | 硬件样件与外设就绪 |  |  |  |  |  |  |
+| R-04 | 第三方交付与商业授权 |  |  |  |  |  |  |
+| R-05 | 安全准入与法规合规 |  |  |  |  |  |  |
+
+### 6.2 异常隔离与降级策略
+
+明确依赖服务不可用、底层信号丢失或系统处于资源受限状态（高温降频、内存水位告警、弱网断网）时的故障隔离边界，防止局部异常扩散为黑屏、无声、卡死或整机重启。
+
+| 异常或受限工况 | 检测信号与判定阈值 | 系统降级或兜底策略 | 用户界面提示 | 恢复条件与自愈方式 |
+| --- | --- | --- | --- | --- |
+|  |  |  |  |  |
+
+## 7. 验证策略与可观测性
+
+### 7.1 分层测试与验收规划
+
+| 验证类别 | 重点验证场景 | 验证环境（仿真 / 台架 / 实车） | 准出通过判据 | 预期测试交付物 |
+| --- | --- | --- | --- | --- |
+| 功能与边界测试 | 主流程、行车安全限制、多屏多音区并发、状态恢复 |  |  |  |
+| 性能与资源压测 | 冷热启动、满载帧率、端到端时延、内存泄漏与功耗基准 |  |  |  |
+| 长稳与故障注入 | 连续老化、反复 STR 休眠唤醒、进程强杀、断网与信号异常注入 |  |  |  |
+| 平台与配置兼容 | 不同芯片平台、屏幕分辨率、车型高低配功能裁剪验证 |  |  |  |
+
+### 7.2 诊断、监控与现场运维
+
+可观测性能力须与业务功能同步设计、同步提测，确保量产后线上偶发故障具备定位手段。
+
+| 能力项 | 设计要求 | 落地方案与关键埋点 |
+| --- | --- | --- |
+| 分级日志与链路追踪 | 关键状态跃迁日志、跨进程与跨系统关联标识、Perfetto 追踪埋点及敏感字段脱敏 |  |
+| 运行时性能与质量指标 | 核心接口耗时、渲染掉帧、内存水位及业务成功率统计与上报口径 |  |
+| 异常捕获与现场留存 | 进程崩溃堆栈、ANR 现场、看门狗超时快照及异常前后环形缓冲区日志转储 |  |
+| 售后诊断与远程管控 | 诊断工具状态查询接口、云端特性降级开关及异常配置回滚能力 |  |
+
+## 8. 交付排期与工程影响
+
+### 8.1 工作量估算与关键里程碑
+
+按智能座舱实际研发分工拆分工作量，包含联调适配、自动化测试及问题收敛投入。
+
+| 研发领域 | 主要开发与适配工作 | 工作量（人月） | 承担团队 | 备注 |
+| --- | --- | --- | --- | --- |
+| HMI 与应用开发 |  |  |  |  |
+| Framework 与系统服务 |  |  |  |  |
+| HAL、BSP 与虚拟化 |  |  |  |  |
+| MCU 与整车通信 |  |  |  |  |
+| 算法与端侧模型集成 |  |  |  |  |
+| 测试开发与实车验证 |  |  |  |  |
+| **合计** |  |  |  |  |
+
+| 里程碑节点 | 计划完成日期 | 准出标准与交付物 | 前置依赖 |
+| --- | --- | --- | --- |
+| 需求与方案基线冻结 |  | 评审通过，接口草案与降级约定确认 |  |
+| 核心链路原型打通 |  | 台架跑通主数据流，完成关键风险技术验证 |  |
+| 跨系统联调与提测 |  | 功能与可观测性代码合入主干，通过冒烟测试 |  |
+| 量产验收准出 |  | 性能、长稳及合规指标达标，遗留问题闭环 |  |
+
+### 8.2 跨团队协同与上线风险分级
+
+| 评估项 | 评估结论与应对安排 |
+| --- | --- |
+| 关联模块与协同团队 |  |
+| 版本兼容与升级迁移要求 |  |
+| 上线风险等级 | □ 低风险（独立新增能力，可通过配置开关完整隔离）<br>□ 中风险（涉及公共服务或跨系统接口变更，具备明确降级回退路径）<br>□ 高风险（涉及虚拟化底座、电源时序、功能安全链路或核心框架改造，影响面广） |
+
+## 9. 评审结论与遗留事项
+
+### 9.1 评审决议
+
+| 评审记录项 | 内容 |
+| --- | --- |
+| 评审日期及纪要编号 |  |
+| 参会部门及评审人 |  |
+| 评审结论 | □ 通过，准予进入详细设计与开发　□ 附条件通过，须限期闭环遗留事项　□ 退回补充分析，择期复审 |
+| 采纳方案及附加约束 |  |
+| 技术负责人及签批日期 |  |
+
+### 9.2 待确认事项跟踪
+
+评审提出的附带条件与待澄清问题须逐项登记编号，明确闭环判据、责任人和截止日期，核验通过后方可关闭。
+
+| 编号 | 待确认问题或行动项 | 闭环判据 | 责任人 | 计划截止日 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| AI-01 |  |  |  |  |  |
