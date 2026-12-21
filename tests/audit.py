@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "builder"))
 
 from content import Content, public_body, read_source, string_list
+from navigation import Navigation
 from sync_diagrams import LOCAL_MANIFEST, MANIFEST, check_palette, has_shape, load_map, load_source
 
 
@@ -113,6 +114,16 @@ def migration(docs, bodies):
                 {("article", False): 148, ("article", True): 30, ("index", False): 5}, "迁移清单")
     names = {r["original"].removeprefix("content/"): r["target"].removeprefix("kb-source/") for r in rows}
     require(len(names) == len(set(names.values())) == len(rows), "迁移清单中的文档重复")
+    # Keep the original migration inventory intact. Every retirement must be
+    # explicit, correspond to a migrated file and be absent from the site.
+    ledger = ROOT / "migration/RETIRED.json"
+    retired = read_json(ledger) if ledger.is_file() else []
+    require(isinstance(retired, list) and len(set(retired)) == len(retired)
+            and set(retired) <= names.keys(), "已移除文档清单重复或不属于迁移基线")
+    for old in retired:
+        require(names[old] not in docs and not (SRC / names[old]).exists(),
+                f"已移除文档仍在源目录中 {names[old]}")
+    rows = [r for r in rows if r["original"].removeprefix("content/") not in retired]
     for row in rows:
         name = row["target"].removeprefix("kb-source/")
         doc = docs[name]
@@ -123,6 +134,8 @@ def migration(docs, bodies):
 
     figures = defaultdict(Counter)
     html, media = read_json("migration/HTML.json"), read_json("migration/MEDIA.json")
+    html = [r for r in html if r.get("doc") not in retired]
+    media = [r for r in media if r.get("doc") not in retired]
     mapped = read_json(MANIFEST)
     if (ROOT / LOCAL_MANIFEST).is_file():
         mapped.extend(read_json(LOCAL_MANIFEST))
@@ -140,7 +153,7 @@ def migration(docs, bodies):
     for row in rows:
         old = row["original"].removeprefix("content/")
         equal_items(figures[old], row.get("figures", {}), f"{old} 图块数")
-    print(f"迁移通过 · 178 篇（30 篇草稿）+ 5 个入口 · HTML 转图 {len(html)} 条 · 媒体 {len(media)} 条")
+    print(f"迁移通过 · 保留 {len(rows)} 份 · 已移除 {len(retired)} 份 · HTML 转图 {len(html)} 条 · 媒体 {len(media)} 条")
 
 
 def diagrams(attachments, public_assets):
@@ -178,9 +191,14 @@ def site(mode, docs, bodies):
     equal_items((r["url"] for r in search), (doc.url for doc in docs.values()), f"{mode} 搜索索引")
 
     pages, redirects, assets = {}, {}, set()
-    for name, doc in docs.items():
+    for doc in Navigation(docs).pages:
+        name = doc.rel_path
         path = output(doc.url)
         page = pages[path] = Page((root / path).read_text(encoding="utf-8"), path)
+        if name not in docs:
+            # A generated directory has links to check, but no Markdown body.
+            require(doc.is_hub and not page.images, f"{mode} 自动目录异常 {name}")
+            continue
         equal_items(page.images, bodies[name].images, f"{mode} 插图 {name}")
         missing = Counter(bodies[name].links) - Counter(page.links)
         require(not missing, f"{mode} {name} 缺少正文链接 {list(missing)[:5]}")

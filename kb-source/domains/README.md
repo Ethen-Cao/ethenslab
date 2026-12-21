@@ -4,7 +4,7 @@ type: topic-guide
 status: unreviewed
 publish: true
 description: 按用户场景查找显示、媒体与电子后视镜设计，核对职责、接口和降级条件。
-updated: '2026-12-19'
+updated: '2026-12-21'
 weight: 11
 aliases:
 - /android-automotive-os-dev/
@@ -20,7 +20,7 @@ local_index: true
 
 ## 后排音频恢复
 
-做唤醒方案时，先分清乘员期望和系统能够恢复的状态。以下问题来自现有 AAOS 系列，供项目评审使用。
+车辆唤醒后，后排能否继续播放取决于当前乘员、耳机连接状态和外放授权。
 
 | 场景 | 需要产品确认的行为 | 如何验证 |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ local_index: true
 | 休眠期间耳机断开 | 暂停、提示重新选择或转为外放，哪一种符合隐私约定 | 对照已批准的策略检查切换瞬间和稳定后的真实输出，尤其留意公共扬声器是否短暂出声 |
 | 唤醒后乘员变化，或音频服务重启 | 哪些播放和音量状态可沿用，哪些需要重新确认 | 比较用户绑定、路由、焦点和设备可用的先后顺序，再核对各音区的实际播放结果 |
 
-**耳机断开后能否自动外放仍需项目决定。** 在 `android-16.0.0_r4` 中，[动态路由](../platform/audio/aaos/caraudio-06-dynamic-routing.md)描述默认配置的回退路径。是否允许将私人媒体送到公共扬声器，还取决于产品策略。审阅时先核对[音区与乘员映射](../platform/audio/aaos/caraudio-05-zones-users-and-occupants.md)，再对照[电源与服务恢复](../platform/audio/aaos/caraudio-23-power-and-recovery.md)和[集成验证方法](../platform/audio/aaos/caraudio-24-debugging-and-integration.md)。实车结果留在对应项目的验证记录中。
+采用 8397 双音区蓝牙方案时，可参照 [A2DP 运行时核验](../platform/audio/8397-a2dp-architecture.md#运行时核验)，对比休眠前后耳机连接、播放器绑定和实际输出设备。
 
 ## 目录索引
 

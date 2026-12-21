@@ -47,6 +47,8 @@ python3 -B tests/audit.py
 
 最后一项检查知识库和站点，需先执行 `./wiki build --preview` 和 `./wiki build`。本机保留迁移台账时还会核对迁移交付基线。另可在预装 Node.js、playwright-core 及 Chrome 的机器运行 `node tests/browser.cjs build/preview` 进行离线浏览检查。
 
+迁移后明确移除的文档可登记在本机 `migration/RETIRED.json` 中。该文件是 JSON 数组，每项取自 `MAPPING.json` 的 `original` 字段，去掉 `content/` 前缀。审计会核对登记项属于原始清单、没有重复且目标文件确已移除。未登记的缺失文档仍会报错。
+
 ## 给读者一份独立的 Markdown 副本
 
 执行 `python3 -B builder/export_reader.py`。将生成的 `build/reader/` 整体复制，打开其中的 README.md。它只包含正式范围内的文章、按该范围重写的导读目录、实际引用的附件及输出标记。导出会重新解析副本，校验文档、图片和链接。不要分发含草稿的 kb-source、build/preview 或迁移记录。

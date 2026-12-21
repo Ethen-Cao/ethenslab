@@ -213,8 +213,7 @@ function validate() {
 }
 async function scenarios(browser,ctx) {
   const p=await ctx.newPage();
-  const sample = [...results.keys()].find(k=>k.includes('caraudio-23')) ||
-    [...results.keys()].find(k=>k!==home && results.get(k).images.length) ||
+  const sample = [...results.keys()].find(k=>k!==home && results.get(k).images.length) ||
     [...byUrl.keys()].find(k=>k!==home);
   const shot = async(page,name)=>{
     await page.screenshot({path:path.join(out,name+'.png'),animations:'disabled'});

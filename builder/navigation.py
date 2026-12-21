@@ -13,6 +13,7 @@ LABELS = {
     "performance-stability": "性能与稳定性", "engineering": "研发工程",
     "project-management": "项目管理", "tools": "工具与自动化", "templates": "文档模板",
     "cases": "案例与经验", "standards": "标准与规范", "references": "参考资料",
+    "platform/audio/aaos": "AAOS",
 }
 HOME_PREVIEW = 3
 BRANCH_PREVIEW = 3
