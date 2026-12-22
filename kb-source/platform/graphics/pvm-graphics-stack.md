@@ -3,9 +3,8 @@ title: PVM 图形栈架构（SA8797 / Gunyah）
 type: platform-realization
 status: unreviewed
 publish: true
-description: 对照 SA8797 主机源码、镜像配置和台架记录，梳理显示资源划分、Android 虚拟机送显路径与抓帧限制。
 date: '2026-07-29'
-updated: '2026-07-29'
+updated: '2026-12-22'
 tags:
 - 图形栈
 - 多屏显示
@@ -23,17 +22,12 @@ url: /gunyah/pvm-graphics-stack/
 
 # PVM 图形栈架构（SA8797 / Gunyah）
 
-本文描述 SA8797 座舱平台 Primary VM（PVM）的显示架构、OpenWFD 资源划分、LA-GVM（Android Guest）显示通路以及抓帧边界。结论由 PVM 源码、镜像配置与台架运行态交叉验证。
-
-> 核验基线：设备 `e8cc24da`，`auto-oem_a 202607262327`，Linux `6.6.110-rt61-debug`（PREEMPT_RT，aarch64），Weston `13.0.1`。  
-> 运行态采集日期：2026-07-29。VFIO group 编号、PID 等动态标识不作为固定接口。
-
 ## 1. 架构总览
 
-PVM 上存在两条相互独立的显示提交路径：
+SA8797 的主虚拟机（PVM）有两条相互独立的显示提交路径。
 
 - PVM 原生应用通过 Wayland 向 Weston 提交 surface。Weston 使用 SDM 选择 GPU 合成或 overlay，再经 DRM Front End（DRM-FE）和 OpenWFD 客户端协议提交。
-- LA-GVM 的显示帧经 VirtIO/HAB 到达 `VirtIOGPU2DBackendService`，由该进程以独立 OpenWFD 客户端身份提交，不进入 Weston 的 scene graph。
+- LA-GVM（Android Guest）的显示帧经 VirtIO/HAB 到达 `VirtIOGPU2DBackendService`，由该进程以独立 OpenWFD 客户端身份提交，不进入 Weston 的 scene graph。
 
 两条路径最终由 `openwfd_server -i 0/1` 按静态配置的 Port、Pipeline 和 z-order 汇合。OpenWFD Server 直接持有 KIUMD、VFIO 与 SCMI MDSS 设备，是 PVM 中面向 DPU 硬件的服务端。
 
