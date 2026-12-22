@@ -3,9 +3,9 @@ title: ONNX Runtime 调用 QNN HTP 的推理流程
 type: platform-realization
 status: unreviewed
 publish: true
-description: 追踪 Android 应用从加载模型到 DSP 执行推理的过程，分清 FastRPC 控制调用和数据传递路径。
+description: 追踪 Android 应用从加载 ONNX 模型到读取推理结果的过程，区分 FastRPC 的控制调用与共享内存中的张量读写。
 date: '2025-08-27'
-updated: '2025-08-27'
+updated: '2026-12-22'
 tags:
 - ONNX Runtime
 - QNN
@@ -16,94 +16,76 @@ url: /explore-ai/onnx-runtime/
 
 # ONNX Runtime 调用 QNN HTP 的推理流程
 
-## 1. 架构全景图
+## 1. 推理架构
 
-本架构图展示了从 Android 应用层（CPU）到高通 Hexagon DSP（NPU）层的完整调用链路。
+在 Android 应用中，ONNX Runtime（ORT）负责解析模型和划分计算图。当应用为 QNN 执行提供程序（QNN Execution Provider，QNN EP）选择 HTP 后端时，ORT 将受支持的子图交给 QNN。DSP 侧的服务端库 Skel 负责调度 Hexagon Tensor Processor（HTP）执行计算。
 
-核心设计理念在于 **控制与数据分离**：
-* **控制流**：利用 **FastRPC** 跨越处理器边界，将存储在 CPU 文件系统中的 NPU 驱动代码（Skel）动态“侧载” (Side-load) 到 DSP 中运行。
-* **数据流**：利用 **ION/DMA-BUF** 共享内存实现零拷贝传输，减少数据复制开销。
+图 1 以 Skel 运行在 DSP 签名保护域（Signed PD）中的部署为例。应用创建会话并完成 Skel 加载后，就可以反复提交推理请求。每次推理都涉及两条路径。
+
+- **控制路径**　蓝色实线表示调用，蓝色虚线表示完成通知。推理时，CPU 侧通过 FastRPC 提交执行请求，DSP 侧在计算结束后返回完成状态。
+- **数据路径**　绿色箭头表示张量的传递方向。CPU 侧将输入写入已注册的 DMA-BUF 共享缓冲区，DSP 侧读取输入并写回输出，CPU 侧再读取结果。
 
 ![Qualcomm SoC 上 QNN 与 HTP 的推理架构及生命周期](images/onnx-runtime-p01.svg)
 
----
+## 2. 从创建会话到执行推理
 
-## 2. 核心全生命周期解说
+### 2.1 创建会话与划分子图（Open）
 
-按图中的步骤编号，可以将运行过程分为初始化与建图、加载 Skel 和执行推理三个阶段。
+应用调用 `CreateSession` 创建推理会话。ORT 在 CPU 上读取 `model.onnx`，根据 QNN EP 报告的算子支持情况划分计算图。DSP 无需直接解析原始 ONNX 文件。
 
-### 第一阶段：初始化与建图
+QNN EP 初始化 HTP 后端 `libQnnHtp.so`。后端加载 CPU 侧的代理库 Stub，由 Stub 调用 FastRPC 客户端。客户端通过 `ioctl` 与内核驱动通信，建立通往 DSP 的会话。在图示部署中，DSP 侧的 QuRT 为 Skel 提供受保护的运行环境。
 
-> 第 1–8 步完成初始化。
-> *此阶段通常在应用启动时执行一次，负责建立上下文。*
+### 2.2 加载 DSP 侧的 Skel（Load）
 
-1. **模型解析 (CPU)**：**关键点！** ORT 在 CPU 侧直接读取并解析 `model.onnx` 文件。模型结构被解析为内存对象，ORT 识别出支持 NPU 加速的节点，将其委托给 `QNN EP`。
-2. **任务委托**：调用链经过 `QNN EP` -> `Backend Manager` -> `Stub`。
-3. **握手与唤醒**：`Stub` (CPU 代理) 通过 `FastRPC` 向底层驱动发起 `open` 请求。底层驱动唤醒沉睡的 DSP 子系统，并在其上创建一个受保护的进程域 (Signed PD)。
+Skel 库保存在 Android 侧，加载后在 DSP 侧运行。加载时的文件读取请求与建立会话时的请求方向相反。
 
-### 第二阶段：Skel 加载回环 (The Side-load Loop)
+1. DSP 加载器通过 FastRPC 向 CPU 侧发起反向调用（Upcall），请求读取 `libQnnHtpVxxSkel.so`。
+2. FastRPC 客户端按平台默认搜索路径或 `ADSP_LIBRARY_PATH` 定位并读取文件，通过共享内存向 DSP 提供 Skel 镜像。
+3. DSP 加载器将镜像装入保护域。Skel 就绪后，QNN 后端完成计算图的准备工作。
 
-> 第 9–13 步完成加载回环。
-> *这是 QNN 架构最核心的“反向加载”机制。*
+### 2.3 执行子图与读取结果（Execute）
 
-1. **反向请求 (Upcall)**：DSP 启动后，发现需要加载 HTP 硬件驱动逻辑，于是向 CPU 发起一个“请求读取文件”的反向 RPC 调用。
-2. **文件定位**：CPU 端的 `FastRPC Lib` 收到请求，根据环境变量（`ADSP_LIBRARY_PATH`）在 APK 的 Native 库路径下搜索并定位 `libQnnHtpVxxSkel.so`。
-3. **共享内存传输**：FastRPC **不**通过慢速的 RPC 协议拷贝文件内容，而是将文件直接映射到 **共享内存 (ION/DMA-BUF)** 中。
-4. **DSP 加载**：DSP 直接从共享内存读取 Skel 镜像并完成加载。至此，`Skel Instance` (服务端) 就位。
+应用可以在同一会话中多次调用 `Run()`，复用已准备好的图和已加载的 Skel。
 
-### 第三阶段：推理执行
+1. 应用提供输入张量，ORT 将对应子图的执行请求交给 QNN EP。使用共享缓冲区时，CPU 侧将输入写入已注册的内存。
+2. Stub 通过 FastRPC 提交执行请求和缓冲区句柄。Skel 接收请求，调度 HTP 读取输入并执行计算。
+3. DSP 侧将结果写入输出缓冲区，再通过 FastRPC 返回完成状态。CPU 侧收到通知后，从输出缓冲区读取结果。
 
-> Run 和第 14–17 步执行推理。
-> *此阶段为高频运行（如每秒 30 帧），追求极致的低延迟。*
+能否实现**零拷贝**取决于缓冲区的分配和绑定方式。如果应用提供的是普通 CPU 张量，运行时仍可能先将数据复制到共享缓冲区。使用 QNN EP 分配器和 I/O 绑定时，应分别核对每个输入、输出张量绑定的内存与后端注册的缓冲区是否一致。
 
-1. **零拷贝输入**：当应用调用 `Run()` 时，大的输入数据（如图片张量）被直接写入 **共享内存 (Mem)**。
-2. **轻量级指令**：`QnnStub` 仅通过 RPC 发送一条轻量级的 `Execute` 指令（包含数据在共享内存中的句柄/地址）。
-3. **硬件计算**：DSP 端的 `SkelRun` 收到指令，指挥 `HTP Hardware` (Tensor Cores) 全速运转。
-4. **结果返回**：计算结果同样写入共享内存，CPU 直接读取，全程无数据拷贝。
+## 3. 组件的存储与运行位置
 
----
+模型文件 `model.onnx` 可以保存在 APK 的 `assets` 或应用私有目录中。
 
-## 3. 核心组件与物理隔离
+代理库 `libQnnHtpVxxStub.so` 和服务端库 `libQnnHtpVxxSkel.so` 可以存放在同一个原生库目录中，但两者在不同的处理器上运行。文件名中的 `xx` 表示目标 HTP 架构的版本号。
 
-理解 QNN HTP 架构，必须明确以下组件的物理存储与运行位置的隔离性：
+| 组件 | 运行位置 | 职责 |
+| --- | --- | --- |
+| ORT | Android 应用进程 | 解析模型，划分计算图 |
+| QNN EP | Android 应用进程 | 将支持的子图交给 QNN |
+| HTP 后端 | Android 应用进程 | 管理计算图和执行上下文 |
+| Stub | Android 应用进程 | 编组参数，发起远程调用 |
+| FastRPC 客户端 | Android 用户空间 | 提交调用，处理文件读取请求 |
+| FastRPC 驱动 | Linux 内核 | 传递跨处理器的请求和应答 |
+| Skel | DSP 保护域 | 接收请求，调度 HTP 计算 |
 
-### 3.1 Android User Space (应用层)
+部分旧平台使用 ION 分配共享缓冲区。排查 FastRPC 调用时，应以应用进程实际加载的客户端库为准。部分平台使用 `libadsprpc.so`，而 [SA8397 双虚拟机 AI 推理架构](aistack-architecture.md)中的 HTP 通路使用 `libcdsprpc.so`。
 
-* **模型文件 (`model.onnx`)**:
-* **存储**: `Assets` 或 App 私有文件目录 (`/data/user/0/.../files`)。
-* **解析**: 仅在 **CPU** 端由 ORT 解析，**不**传输给 DSP。
+## 4. 集成与调试
 
+### 4.1 Skel 文件定位失败
 
-* **Skel 库 (`libQnnHtpVxxSkel.so`)**:
-* **存储**: 系统 Native 库目录 (`/data/app/~~xxx/lib/arm64`)。
-* **运行**: 虽然存放在 CPU 磁盘上，但必须通过 FastRPC 加载到 **DSP 内存** 中运行。
+先确认 Skel 的部署方式。如果系统镜像已提供匹配的 Skel，检查平台默认搜索路径。如果 Skel 随 APK 分发，检查对应 ABI 的 `jniLibs` 目录和安装后的实际文件，确认 FastRPC 客户端能读取该文件。
 
+若平台通过 `ADSP_LIBRARY_PATH` 搜索 Skel，且文件已解压到应用的原生库目录，可在初始化 ORT 和 QNN 之前设置搜索路径。以下示例假定 `nativeLibraryDir` 指向该目录，并允许覆盖原有配置。
 
-* **Stub 库 (`libQnnHtpVxxStub.so`)**:
-* **运行**: 在 **CPU** 端运行，负责参数编组 (Marshalling)，是 FastRPC 的客户端。
+```c
+setenv("ADSP_LIBRARY_PATH",
+       nativeLibraryDir, 1);
+```
 
-### 3.2 Android System & Kernel
+如果还需搜索其他目录，应保留原有路径。排查反向文件请求时，可在提供 `apps_std_fopen_with_env` 的 FastRPC 实现中核对请求的文件名和打开结果。
 
-* **libadsprpc.so**: 提供了 `apps_std_fopen_with_env` 等关键函数，用于响应 DSP 的文件读取请求。
-* **ION / DMA-BUF**: 现代 Android 的共享内存机制，是 CPU 与 DSP 高性能通信的基石。
+### 4.2 Skel 加载或建图失败
 
-### 3.3 DSP Subsystem
-
-* **Signed PD**: 受签名的保护域，类似于 Linux 的用户空间进程。如果 Skel 版本不匹配或签名校验失败，加载将在此处终止。
-
----
-
-## 4. 开发与调试避坑指南
-
-1. **环境变量至关重要**:
-* 必须在初始化 ORT/QNN 之前设置：`setenv("ADSP_LIBRARY_PATH", nativeLibraryDir, 1)`。
-* **原因**: FastRPC 是系统库，它不知道你 APK 的安装路径。如果不设置，它无法在“Side-load 回环”阶段找到 `Skel.so`，导致初始化失败。
-
-
-2. **Skel 文件必须打包**:
-* 务必确保 `libQnnHtpV[xx]Skel.so` 被正确打包进 APK 的 `jniLibs` 中。它是 DSP 侧的“驱动”，没有它 NPU 无法工作。
-
-
-3. **版本强一致性 (Strict ABI)**:
-* **Stub (CPU)** 和 **Skel (DSP)** 必须属于同一个 QNN SDK 版本。
-* **后果**: 如果 Stub 发送 V2 协议的数据包，而 DSP 加载了 V1 版本的 Skel，会导致内存解析错误、签名不匹配 (Signature Mismatch) 或直接 Crash。
+优先使用同一套 QNN SDK 中与目标 HTP 架构匹配的 Stub 和 Skel。若文件已找到但加载失败，检查保护域的签名校验结果。若 Skel 已成功加载而建图失败，再检查后端、Stub 和 Skel 的接口版本，以及子图中的算子和张量类型是否受支持。

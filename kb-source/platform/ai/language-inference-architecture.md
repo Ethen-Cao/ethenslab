@@ -3,9 +3,11 @@ title: 车载语音推理的特征提取与运行时架构
 type: platform-mechanism
 status: unreviewed
 publish: true
+attachments:
+- images/language-inference-architecture-m03.diagram.json
 description: 从 PCM 音频提取声学特征，追踪算法封装库和运行时如何调用硬件完成语音识别或关键词检测。
 date: '2026-08-19'
-updated: '2026-08-19'
+updated: '2026-12-22'
 tags:
 - 特征提取
 - 车载语音
@@ -46,26 +48,11 @@ url: /gunyah/language-inference-architecture/
 
 ## 2. 端到端架构
 
-一次推理可以概括为：
-
-```text
-麦克风/音频 HAL
-    ↓ PCM 帧
-VoiceService / SDK
-    ↓ C API
-libasr_inference.so
-    ├─ FeaturePipeline / Fbank：PCM → 声学特征
-    ├─ Manager：分帧、缓存、组 chunk、维护 cache
-    └─ QnnAsrModel 或 OnnxAsrModel：调度模型
-          ├─ QNN → HTP/NPU
-          └─ ONNX Runtime → CPU（或其他 ORT EP）
-    ↓ tensor / InferenceChunk / score
-上层解码器、唤醒状态机或对话业务
-```
-
-下图把“算法封装库”和“运行时 `.so`”分开。实线表示主要数据流，虚线表示动态加载或控制关系。
+语音服务通过 `push_data` 将麦克风采集的 PCM 送入 `libasr_inference.so`。`FeaturePipeline` 用 Fbank 提取 Log-Mel 特征帧。`Manager` 将连续的特征帧组成一个 chunk，连同上一块的模型状态一起交给 `QnnAsrModel`。
 
 ![语音识别服务、推理库与 HTP 后端的集成架构](images/language-inference-architecture-m01.svg)
+
+图中红线标出发往 HTP 的推理请求。执行完成后，`Manager` 保留更新后的 cache，供下一块推理使用。当前块的输出进入结果队列，语音服务通过 `queue_pop` 或回调取得结果，交给解码器或唤醒状态机。
 
 ### 2.1 进程内与进程外边界
 
@@ -221,9 +208,11 @@ ONNX Runtime 是图执行框架，不是某一种硬件。若没有配置加速 
 
 ## 7. 组件图：以 `.so` 为基本单元
 
-下面的关系图强调的是动态库职责，而不是源码类名。一个产品可能把多个算法类静态链接进同一个 `.so`，因此 `FeaturePipeline`、`Fbank`、`Manager` 和 `QnnAsrModel` 不一定各自对应一个独立文件。
+图 3 中，`FeaturePipeline`、`Fbank`、`Manager` 和模型适配器都编入 `libasr_inference.so`。选择 ONNX Runtime 的 CPU EP 时，模型在语音进程内执行。选择 QNN 的 HTP 后端时，主机侧的 Stub 通过 FastRPC 调用 DSP 侧的 Skel。
 
-![7. 组件图：以 .so 为基本单元](images/language-inference-architecture-m03.svg)
+![Android 语音进程与 DSP 侧的动态库依赖及 FastRPC 调用](images/language-inference-architecture-m03.svg)
+
+图中省略了 FastRPC 的驱动和传输细节。双虚拟机平台上的设备节点、跨域转发和返回路径见 [SA8397 双虚拟机 AI 推理架构](aistack-architecture.md#2-数据流总览)。
 
 ### 7.1 `.so` 责任表
 
@@ -242,7 +231,7 @@ QNN 库经常由 `dlopen()` 动态加载，而不是出现在 `libasr_inference.
 
 ## 8. 一次 chunk 的完整执行时序
 
-![8. 一次 chunk 的完整执行时序](images/language-inference-architecture-m04.svg)
+![单个 chunk 从音频输入到结果出队的执行时序](images/language-inference-architecture-m04.svg)
 
 这里有两个容易混淆的时间点：
 
@@ -374,3 +363,5 @@ ASR 模型输出通常是 logits、概率或 embedding。文本还需要 token �
 5. **业务层**：解码、唤醒、意图识别和对话状态机消费模型输出。
 
 理解这五层及其边界，就能回答三个最重要的问题：数据目前在哪里、谁负责调度下一步、结果以什么协议返回。`.so` 文件只是这些边界在部署包中的具体载体；真正需要跟踪的是它们之间的数据、控制和生命周期关系。
+
+**可编辑图源**　[图 1 集成架构（SVG）](images/language-inference-architecture-m01.svg) · [图 3 动态库依赖（JSON）](images/language-inference-architecture-m03.diagram.json)

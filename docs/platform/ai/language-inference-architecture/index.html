@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="100aba60e2ab0d81">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="ec7c2dd20a2aeca4">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -554,7 +554,7 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill" data-updated>更新于 2026-08-19</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-22</span>
         </div>
     </header>
 
@@ -610,22 +610,9 @@
 <p>训练阶段产生模型参数；推理阶段只执行已经训练好的图。一个完整的“语音推理”系统不只有神经网络，还包括音频缓冲、Fbank/Mel 特征、分块调度、缓存管理、后处理和结果队列。</p>
 <p>本文重点是 ASR/KWS 这类<strong>连续流式推理</strong>。它与一次性输入一段文本的 LLM 推理在数据形态上不同，但都遵循“准备输入 → 调度模型 → 读取输出”的基本模式。</p>
 <h2 id="2-端到端架构">2. 端到端架构</h2>
-<p>一次推理可以概括为：</p>
-<pre><code class="language-text">麦克风/音频 HAL
-    ↓ PCM 帧
-VoiceService / SDK
-    ↓ C API
-libasr_inference.so
-    ├─ FeaturePipeline / Fbank：PCM → 声学特征
-    ├─ Manager：分帧、缓存、组 chunk、维护 cache
-    └─ QnnAsrModel 或 OnnxAsrModel：调度模型
-          ├─ QNN → HTP/NPU
-          └─ ONNX Runtime → CPU（或其他 ORT EP）
-    ↓ tensor / InferenceChunk / score
-上层解码器、唤醒状态机或对话业务
-</code></pre>
-<p>下图把“算法封装库”和“运行时 <code>.so</code>”分开。实线表示主要数据流，虚线表示动态加载或控制关系。</p>
+<p>语音服务通过 <code>push_data</code> 将麦克风采集的 PCM 送入 <code>libasr_inference.so</code>。<code>FeaturePipeline</code> 用 Fbank 提取 Log-Mel 特征帧。<code>Manager</code> 将连续的特征帧组成一个 chunk，连同上一块的模型状态一起交给 <code>QnnAsrModel</code>。</p>
 <figure><img src="/ethenslab/platform/ai/images/language-inference-architecture-m01.svg" alt="语音识别服务、推理库与 HTP 后端的集成架构" /><figcaption>图 1　语音识别服务、推理库与 HTP 后端的集成架构</figcaption></figure>
+<p>图中红线标出发往 HTP 的推理请求。执行完成后，<code>Manager</code> 保留更新后的 cache，供下一块推理使用。当前块的输出进入结果队列，语音服务通过 <code>queue_pop</code> 或回调取得结果，交给解码器或唤醒状态机。</p>
 <h3 id="21-进程内与进程外边界">2.1 进程内与进程外边界</h3>
 <ul>
 <li><code>libasr_inference.so</code>、<code>libonnxruntime.so</code>、<code>libQnnHtp.so</code> 等通常运行在 Android 语音进程的用户态地址空间内。</li>
@@ -746,8 +733,9 @@ fbank[m] = log(max(mel[m], ε))
 </ul>
 <p>否则“切换到 CPU”只会变成重新实现一套业务流程，而不是可靠的运行时回退。</p>
 <h2 id="7-组件图以-so-为基本单元">7. 组件图：以 <code>.so</code> 为基本单元</h2>
-<p>下面的关系图强调的是动态库职责，而不是源码类名。一个产品可能把多个算法类静态链接进同一个 <code>.so</code>，因此 <code>FeaturePipeline</code>、<code>Fbank</code>、<code>Manager</code> 和 <code>QnnAsrModel</code> 不一定各自对应一个独立文件。</p>
-<figure><img src="/ethenslab/platform/ai/images/language-inference-architecture-m03.svg" alt="7. 组件图：以 .so 为基本单元" /><figcaption>图 3　7. 组件图：以 .so 为基本单元</figcaption></figure>
+<p>图 3 中，<code>FeaturePipeline</code>、<code>Fbank</code>、<code>Manager</code> 和模型适配器都编入 <code>libasr_inference.so</code>。选择 ONNX Runtime 的 CPU EP 时，模型在语音进程内执行。选择 QNN 的 HTP 后端时，主机侧的 Stub 通过 FastRPC 调用 DSP 侧的 Skel。</p>
+<figure><img src="/ethenslab/platform/ai/images/language-inference-architecture-m03.svg" alt="Android 语音进程与 DSP 侧的动态库依赖及 FastRPC 调用" /><figcaption>图 3　Android 语音进程与 DSP 侧的动态库依赖及 FastRPC 调用</figcaption></figure>
+<p>图中省略了 FastRPC 的驱动和传输细节。双虚拟机平台上的设备节点、跨域转发和返回路径见 <a href="/ethenslab/platform/ai/aistack-architecture/#2-%E6%95%B0%E6%8D%AE%E6%B5%81%E6%80%BB%E8%A7%88">SA8397 双虚拟机 AI 推理架构</a>。</p>
 <h3 id="71-so-责任表">7.1 <code>.so</code> 责任表</h3>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
@@ -811,7 +799,7 @@ fbank[m] = log(max(mel[m], ε))
 </table></div>
 <p>QNN 库经常由 <code>dlopen()</code> 动态加载，而不是出现在 <code>libasr_inference.so</code> 的静态依赖表中。因此，检查 <code>DT_NEEDED</code> 只能看到编译时依赖，不能据此断言进程没有使用 QNN。</p>
 <h2 id="8-一次-chunk-的完整执行时序">8. 一次 chunk 的完整执行时序</h2>
-<figure><img src="/ethenslab/platform/ai/images/language-inference-architecture-m04.svg" alt="8. 一次 chunk 的完整执行时序" /><figcaption>图 4　8. 一次 chunk 的完整执行时序</figcaption></figure>
+<figure><img src="/ethenslab/platform/ai/images/language-inference-architecture-m04.svg" alt="单个 chunk 从音频输入到结果出队的执行时序" /><figcaption>图 4　单个 chunk 从音频输入到结果出队的执行时序</figcaption></figure>
 <p>这里有两个容易混淆的时间点：</p>
 <ul>
 <li><code>push_data</code> 返回，只说明音频块被接口接受，不一定说明模型已经执行；</li>
@@ -935,6 +923,7 @@ fbank[m] = log(max(mel[m], ε))
 <li><strong>业务层</strong>：解码、唤醒、意图识别和对话状态机消费模型输出。</li>
 </ol>
 <p>理解这五层及其边界，就能回答三个最重要的问题：数据目前在哪里、谁负责调度下一步、结果以什么协议返回。<code>.so</code> 文件只是这些边界在部署包中的具体载体；真正需要跟踪的是它们之间的数据、控制和生命周期关系。</p>
+<p><strong>可编辑图源</strong>　<a href="/ethenslab/platform/ai/images/language-inference-architecture-m01.svg">图 1 集成架构（SVG）</a> · <a href="/ethenslab/platform/ai/images/language-inference-architecture-m03.diagram.json">图 3 动态库依赖（JSON）</a></p>
 
     </article>
 
