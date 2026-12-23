@@ -36,7 +36,7 @@ DrawFrames 20205096
 
 | 项目 | 值 |
 |---|---|
-| App 进程 | `com.voyah.cockpit.vehiclesettings`，PID 4270 |
+| App 进程 | 车辆设置应用（`vehiclesettings`），PID 4270 |
 | 执行线程 | `RenderThread`，TID 11120 |
 | Vsync ID | `20205096` |
 | Frame Number | `3794` |

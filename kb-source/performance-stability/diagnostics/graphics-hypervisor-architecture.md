@@ -182,7 +182,7 @@ Android EGL 返回 EGL_BAD_ALLOC 错误
     ↓
 Android HWUI 触发致命异常 (Fatal / Abort)
     ↓
-com.tuanjie.voyahrenderservice 渲染进程非正常退出
+座舱渲染服务进程异常退出
     ↓
 Launcher 监听到渲染服务断连、SurfaceTexture 被强制销毁
     ↓

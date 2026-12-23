@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="a8db9576883fafff">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="20c83902fdb8b6eb">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -423,7 +423,7 @@
 </ol>
 <p><code>Raw_Dmp!</code> 头部定义中包含 <code>reset_trigger</code> 字段，但该提取脚本没有给出其枚举含义，也不能据此还原固件判断异常复位的条件。<code>pull_minidump.py</code> 把提取文件命名为 <code>sbldump.bin</code>。这是<strong>提取工具选择的输出名</strong>，并不能证明实际写入函数属于 SBL。当前代码清单里的启动器源码是 <code>abl/tianocore/edk2</code>；其中的 <code>UpdateRamDumpMemInfo()</code> 只更新显示转储内存的设备树地址，<code>LinuxLoader</code> 读取复位原因用于启动模式选择，均不是 rawdump 写入实现。<a href="https://www.qualcomm.com/developer/software/ubuntu-on-qualcomm-iot-platforms/support">Qualcomm 对其他平台的说明</a>把崩溃后收集阶段称作 XBL，因此 XBL 是合理的候选阶段，<strong>不能据此指定 SA8797/HGY 的 XBL/SBL 子模块或函数</strong>。</p>
 <h2 id="5-下次启动后的提取与-gvm-在线转储">5. 下次启动后的提取与 GVM 在线转储</h2>
-<p>当前 Yocto 配方将专有 <code>log-collector</code> 描述为“把存储分区里的 mini ramdump 拷贝到目标目录”；其实现源码不在当前 checkout。另一个可见工具 <code>pull_minidump.py</code> 会读取 <code>Raw_Dmp!</code> 原始头、取出有效 dump，并命名为 <code>sbldump.bin</code>。Voyah <code>vlogmanager</code> 配置以 <code>/var/log/qlf_dumps/trace/minidump/sbldump.bin</code> 为 PVM 输入，可继续归档为 <code>pvm-minidump.zip</code>。<strong>这些提取和归档发生在后续启动的用户态，不是启动固件写盘动作本身。</strong></p>
+<p>当前 Yocto 配方将专有 <code>log-collector</code> 描述为“把存储分区里的 mini ramdump 拷贝到目标目录”；其实现源码不在当前 checkout。另一个可见工具 <code>pull_minidump.py</code> 会读取 <code>Raw_Dmp!</code> 原始头、取出有效 dump，并命名为 <code>sbldump.bin</code>。车端 <code>vlogmanager</code> 配置以 <code>/var/log/qlf_dumps/trace/minidump/sbldump.bin</code> 为 PVM 输入，可继续归档为 <code>pvm-minidump.zip</code>。<strong>这些提取和归档发生在后续启动的用户态，不是启动固件写盘动作本身。</strong></p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
@@ -451,13 +451,13 @@
 <li><strong>复位触发</strong>：本地 Yocto 生成的内核配置曾显示 <code>CONFIG_PANIC_TIMEOUT=0</code>；如果实机也如此，<code>panic()</code> 不会因该参数自行调用 <code>emergency_restart()</code>。需要结合实际 <code>/proc/sys/kernel/panic</code>、watchdog、Hypervisor 日志和复位原因确认整机为何重启。</li>
 <li><strong>模块与模式</strong>：核对实机 <code>minidump.ko</code> 是否成功 probe、是否出现 KMSG 区域，以及 <code>/sys/kernel/dload/dload_mode</code>、<code>/sys/kernel/dload/emmc_dload</code> 和 probe 日志；不能把源码中存在驱动等同于运行态已启用。</li>
 <li><strong>固件边界</strong>：当前源码包没有 SA8797/HGY 的 XBL Ramdump 写入实现；精确的固件镜像、函数、reset reason 条件和写盘时序，需要对应版本的固件资料或早期启动日志。</li>
-<li><strong>rawdump 格式与挂载</strong>：<code>pull_minidump.py</code> 将分区视为 <code>Raw_Dmp!</code> 原始镜像，而 Voyah <code>log-mount.sh</code> 会把同名分区当 ext4 挂载，必要时格式化。需要先核实实际部署版本以及 <code>log-collector</code> 与挂载服务的启动顺序，才能判断转储如何保存；当前源码不足以断定实机一定保留或一定丢失。</li>
+<li><strong>rawdump 格式与挂载</strong>：<code>pull_minidump.py</code> 将分区视为 <code>Raw_Dmp!</code> 原始镜像，而车端脚本 <code>log-mount.sh</code> 会把同名分区当 ext4 挂载，必要时格式化。需要先核实实际部署版本以及 <code>log-collector</code> 与挂载服务的启动顺序，才能判断转储如何保存；当前源码不足以断定实机一定保留或一定丢失。</li>
 </ul>
 <h2 id="7-主要依据">7. 主要依据</h2>
 <ul>
 <li>PVM 内核：<code>linux/apps/apps_proc/kernel/kernel_platform/kernel/kernel/panic.c</code>、<code>kernel/reboot.c</code>、<code>drivers/firmware/qcom_scm.c</code>；</li>
 <li>PVM Minidump 与模式驱动：<code>linux/apps/apps_proc/vendor/qcom/opensource/safelinux-dbg-modules/minidump/</code>、<code>linux/apps/apps_proc/vendor/qcom/opensource/safelinux-cfg-modules/safelinux-modules/drivers/qcom_dload_mode.c</code>；</li>
-<li>提取与归档：<code>linux/apps/apps_proc/vendor/qcom/opensource/tools/minidump/pull_minidump.py</code>、<code>linux/apps/apps_proc/layers/meta-qti-automotive-prop/recipes-tools/qualcomm-logging-framework/log-collector_git.bb</code>、<code>linux/apps/apps_proc/voyah-cluster/vlogmanager/config/8397-linux/vlogmanager.pbtxt</code>；</li>
+<li>提取与归档：<code>linux/apps/apps_proc/vendor/qcom/opensource/tools/minidump/pull_minidump.py</code>、<code>linux/apps/apps_proc/layers/meta-qti-automotive-prop/recipes-tools/qualcomm-logging-framework/log-collector_git.bb</code>、车端日志服务中的 <code>vlogmanager/config/8397-linux/vlogmanager.pbtxt</code>；</li>
 <li>平台参考：<code>HGY minidump User Guide</code>（Qualcomm SA8397P/SA8797P 开发资料，PVM 与离线验证章节）；<a href="https://www.qualcomm.com/developer/blog/2024/01/minidump-new-tool-selecting-regions-ram-post-crash-analysis">Qualcomm Minidump 机制介绍</a>。</li>
 </ul>
 

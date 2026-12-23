@@ -325,7 +325,7 @@ qcrosvm 从 guest descriptor 复制数据到 host 自有的有界内存队列后
 
 | 模块 | 文件与关键位置 |
 |---|---|
-| GVM watchdog 参数 | `vendor/kernel_platform/qcom/opensource/devicetree/qcom/sa8797p-v2-gunyah-vm-voyah-common.dtsi:11-22` |
+| GVM watchdog 参数 | `vendor/kernel_platform/qcom/opensource/devicetree/qcom/` 下的 `sa8797p-v2-gunyah-vm-*-common.dtsi`，第 11–22 行 |
 | GVM watchdog IPI/pet | `vendor/kernel_platform/soc-repo/drivers/soc/qcom/qcom_wdt_core.c:505-603` |
 | GVM watchdog bark/bite | `vendor/kernel_platform/soc-repo/drivers/soc/qcom/qcom_wdt_core.c:667-716` |
 | GVM virtio-console 同步发送 | `vendor/kernel_platform/common/drivers/char/virtio_console.c:595-647`、`:1106-1124` |

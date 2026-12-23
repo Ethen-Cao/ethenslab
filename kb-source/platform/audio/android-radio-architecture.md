@@ -295,7 +295,7 @@ AIDL `IBroadcastRadio` 提供 `getProperties`、`getAmFmRegionConfig`、`getDabR
 
 - SDR/IQ 数据面（`sdrMainTask` + `thrHSI2s`）合计 1,934.4 ms，占 HAL on-CPU 的 56.0%。
 - 三个 `radiomai` 控制线程合计 878.5 ms，占 HAL 的 25.4%。
-- `com.voyah.cockpit.radio` 进程（pid 6381，trace 中主线程名为截断后的 `h.cockpit.radio`）合计 13.2 ms，占单核 0.06%。CPU 主要消耗在 HAL 和厂商线程，不在应用进程。
+- 收音机应用进程（PID 6381，包名后缀为 `cockpit.radio`）合计 13.2 ms，占单核 0.06%。CPU 主要消耗在 HAL 和厂商线程，不在应用进程。
 
 线程状态还显示明显的调度压力：`radiomai` 894 的 Runnable 状态为 1,323.1 ms（占窗口 6.2%），`broadcastradio@` 为 1,262.8 ms（5.9%）；`radiomai` 894 的 D 状态为 3,809.3 ms（17.9%），共 11,626 次阻塞，折合约 545 次/秒。高切换率与阻塞并存，符合线程频繁等待 I2C/硬件访问的特征，而不是长时间计算。
 

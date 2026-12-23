@@ -1,0 +1,1190 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="20c83902fdb8b6eb">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SA8397 Android 内存分区、水位与 kswapd 后台回收 · 智能座舱工程知识库</title>
+<link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/os/kswapd/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">软硬件平台</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/" aria-current="true">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details" open>
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+  <details class="nav-details">
+    <summary aria-label="端侧 AI子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理的特征提取与运行时架构</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/ai/onnx-runtime/">ONNX Runtime 调用 QNN HTP 的推理流程</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+  <details class="nav-details">
+    <summary aria-label="音频系统子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/audio/android-radio-architecture/">Android Radio 架构与实现：从天线到扬声器</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/8397-a2dp-architecture/">8397 双音区 A2DP 输出架构与实现</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/aaos/">AAOS</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/audio/#kb-hub-children"
+       aria-label="查看音频系统全部 5 项">查看全部 5 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+  <details class="nav-details">
+    <summary aria-label="构建与集成子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/build/gradle-asm-plugin/">Gradle ASM 字节码转换插件原理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-build-py/">高通 Meta-Build 的 build.py 任务调度</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/qualcomm-contents-xml/">高通 Meta-Build 的 contents.xml 配置说明</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/build/#kb-hub-children"
+       aria-label="查看构建与集成全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/communication/">进程通信与网络</a>
+  <details class="nav-details">
+    <summary aria-label="进程通信与网络子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/communication/android16-network-traffic-accounting/">Android 16 网络流量计量：eBPF 计费机制与平台落地</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/binder/">Android 16 Binder 通信与内存管理</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/communication/protocol-buffers/">Protocol Buffers 消息定义与代码生成</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/framework/">Android 系统框架</a>
+  <details class="nav-details">
+    <summary aria-label="Android 系统框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/framework/input/">输入与输入法</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/window/">窗口与任务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/framework/accessibility-service/">Android 无障碍服务的生命周期与输入事件</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/framework/#kb-hub-children"
+       aria-label="查看Android 系统框架全部 9 项">查看全部 9 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/graphics/">图形与显示</a>
+  <details class="nav-details">
+    <summary aria-label="图形与显示子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/graphics/android-display-subsystem/">Android 物理显示管理与逻辑屏合成路由</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/bufferqueue-buffer-stuffing/">Android BufferQueue 与 Buffer Stuffing：状态、同步和恢复机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/graphics/gunyah-android-graphics/">Gunyah 上的 Android Guest 图形渲染架构</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/graphics/#kb-hub-children"
+       aria-label="查看图形与显示全部 10 项">查看全部 10 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/hardware/">芯片与处理器</a>
+  <details class="nav-details">
+    <summary aria-label="芯片与处理器子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/hardware/qualcomm-hexagon-dsp-development-guide/">Qualcomm Hexagon DSP 开发指南：AI 推理与通用计算</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/hardware/soc8397-cpu-cluster/">SA8397 CPU 子系统实机核对</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/media/">媒体框架</a>
+  <details class="nav-details">
+    <summary aria-label="媒体框架子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/media/aaos-shared-camera/">AAOS 共享摄像头的多客户端访问机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-drm/">Android Widevine DRM 架构与播放流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/media/android-media-session/">Android MediaSession 管理与路由机制</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/media/#kb-hub-children"
+       aria-label="查看媒体框架全部 6 项">查看全部 6 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+  <details class="nav-details" open>
+    <summary aria-label="操作系统与运行时子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/os/art-class-loading/">ART 类加载过程：从 ClassFile 和 DEX 到类初始化</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/elf-relocation-and-dynamic-linker/">ELF 重定位与 Android 动态链接器的加载流程</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/hrtimer-mechanism/">Linux 高精度定时器与线程唤醒</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/kswapd/" aria-current="page">SA8397 Android 内存分区、水位与 kswapd 后台回收</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/lmkd/">Android lmkd 内存压力检测与进程回收策略</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/pm-notify-power-management/">Qualcomm pm-notify 用户态休眠通知机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/os/preempt-rt-af-unix-watchdog-timeout/">PREEMPT_RT 下 AF_UNIX close() 与定时器超时的底层原理</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/storage/">存储与升级</a>
+  <details class="nav-details">
+    <summary aria-label="存储与升级子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/storage/gvm-slot-management/">GVM A/B Slot 管理机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/la-misc-interface/">la_misc 分区接口与 BCB 机制</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">QNX 与 Android 加密存储架构及 Recovery 排查</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/storage/#kb-hub-children"
+       aria-label="查看存储与升级全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/virtualization/">虚拟化与跨域通信</a>
+  <details class="nav-details">
+    <summary aria-label="虚拟化与跨域通信子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/virtualization/vmm/">Gunyah VMM 服务</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/camera-virtualization-architecture/">环视摄像头虚拟化架构与图像交付</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/virtualization/gunyah-devicetree/">高通 Gunyah 设备树与虚拟机资源配置</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/virtualization/#kb-hub-children"
+       aria-label="查看虚拟化与跨域通信全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/procstats/">Android dumpsys procstats 统计原理与解读</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 7 项">查看全部 7 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details">
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-8397-android-虚拟机的物理内存布局">1. 8397 Android 虚拟机的物理内存布局</a>
+  <ul><li>
+  <a href="#11-dma32-和-normal-的地址范围">1.1 DMA32 和 Normal 的地址范围</a>
+</li>
+<li>
+  <a href="#12-从地址范围到可分配页数">1.2 从地址范围到可分配页数</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#2-一次分配怎样唤醒-kswapd">2. 一次分配怎样唤醒 kswapd</a>
+  <ul><li>
+  <a href="#21-快路径逐区检查-low">2.1 快路径逐区检查 low</a>
+</li>
+<li>
+  <a href="#22-慢路径上的后台回收与直接回收">2.2 慢路径上的后台回收与直接回收</a>
+</li>
+<li>
+  <a href="#23-高阶分配还需要连续空间">2.3 高阶分配还需要连续空间</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-kswapd-如何选页回收和休眠">3. kswapd 如何选页、回收和休眠</a>
+  <ul><li>
+  <a href="#31-高水位与节点平衡">3.1 高水位与节点平衡</a>
+</li>
+<li>
+  <a href="#32-多代-lru-如何选择回收对象">3.2 多代 LRU 如何选择回收对象</a>
+</li>
+<li>
+  <a href="#33-一轮扫描何时结束">3.3 一轮扫描何时结束</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-8397-的水位从哪里来">4. 8397 的水位从哪里来</a>
+  <ul><li>
+  <a href="#41-内核按分区大小计算水位">4.1 内核按分区大小计算水位</a>
+</li>
+<li>
+  <a href="#42-最低水位与透明大页">4.2 最低水位与透明大页</a>
+</li>
+<li>
+  <a href="#43-android-为显示缓冲追加的余量">4.3 Android 为显示缓冲追加的余量</a>
+</li>
+<li>
+  <a href="#44-两个分区的单页分配算例">4.4 两个分区的单页分配算例</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-lmkd-如何使用同一组水位">5. lmkd 如何使用同一组水位</a>
+  <ul><li>
+  <a href="#51-从压力事件到-low_mem">5.1 从压力事件到 LOW_MEM</a>
+</li>
+<li>
+  <a href="#52-同样的-360-mib两种分配结果">5.2 同样的 360 MiB，两种分配结果</a>
+</li>
+<li>
+  <a href="#53-水位系数-235-对两条路径的影响">5.3 水位系数 235 对两条路径的影响</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-polarisgui-采样与现场事件">6. PolarisGUI 采样与现场事件</a>
+  <ul><li>
+  <a href="#61-normal-空闲页的净变化">6.1 Normal 空闲页的净变化</a>
+</li>
+<li>
+  <a href="#62-如何区分累计回收量和区间回收量">6.2 如何区分累计回收量和区间回收量</a>
+</li>
+<li>
+  <a href="#63-用-memavailable-交叉核对水位规模">6.3 用 MemAvailable 交叉核对水位规模</a>
+</li>
+<li>
+  <a href="#64-现场摘要中的-12-条杀进程记录">6.4 现场摘要中的 12 条杀进程记录</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-在目标车上验证回收策略">7. 在目标车上验证回收策略</a>
+  <ul><li>
+  <a href="#71-采集配置与水位快照">7.1 采集配置与水位快照</a>
+</li>
+<li>
+  <a href="#72-对比后台回收前台停顿和进程退出">7.2 对比后台回收、前台停顿和进程退出</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#8-源码索引">8. 源码索引</a>
+  <ul><li>
+  <a href="#81-linux-内核">8.1 Linux 内核</a>
+</li>
+<li>
+  <a href="#82-android-与-polaris">8.2 Android 与 Polaris</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/">软硬件平台</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/os/">操作系统与运行时</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/platform/os/kswapd/">SA8397 Android 内存分区、水位与 kswapd 后台回收</a>
+      </nav>
+
+      <h1 id="sa8397-android-内存分区水位与-kswapd-后台回收" class="doc-title">SA8397 Android 内存分区、水位与 kswapd 后台回收</h1>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">平台机制</span>
+          <span class="meta-pill status-reviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>已审阅</span>
+          </span>
+          <span class="meta-pill" data-updated>更新于 2026-12-23</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p>Linux 为每个有内存的节点（memory node）创建一个 <code>kswapd</code> 线程，负责后台回收（background reclaim）。它从近期很少访问的冷页（cold page）中选择回收对象，把释放的物理页交还给页分配器（page allocator），减少分配线程在同步回收（synchronous reclaim）上花费的时间。</p>
+<p>在 SA8397 的 Android 虚拟机上，即使 <code>MemAvailable</code> 还有十几 GiB，内核也可能唤醒 <code>kswapd0</code>。<code>MemAvailable</code> 是对用户空间（user space）可用内存的估计，其中一部分要经过回收才能重新分配。页分配器此刻需要的是地址符合要求、可以立即分配的空闲页（free page）。</p>
+<p>内核按本次请求允许使用的内存分区（zone）逐区检查水位（watermark）。Android 的低内存管理守护进程（Low Memory Killer Daemon，lmkd）则汇总各区水位，结合内存压力决定是否终止进程。</p>
+<h2 id="1-8397-android-虚拟机的物理内存布局">1. 8397 Android 虚拟机的物理内存布局</h2>
+<p>8397 的 Android 16 虚拟机（Guest）运行 arm64 Linux 6.12.38，页大小为 4 KiB。<code>autogvm-perf</code> 内核配置关闭了非统一内存访问（Non-Uniform Memory Access，NUMA）和 <code>ZONE_DMA</code>，开启了 <code>ZONE_DMA32</code>。节点 0 上的 DMA32 和 Normal 两个分区共用一个回收线程 <code>kswapd0</code>。主机（Host）内核独立管理自己的内存。</p>
+<h3 id="11-dma32-和-normal-的地址范围">1.1 DMA32 和 Normal 的地址范围</h3>
+<p>Android <code>22.1.1.357</code> 的启动日志用 <code>Zone ranges</code> 标出各区的虚拟机物理地址（guest physical address，GPA）范围，用 <code>Early memory node ranges</code> 列出实际映射的内存。将相邻的内存段合并后，两个分区的布局如下。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th>GPA 范围</th>
+<th>实际映射的 RAM 区间</th>
+<th style="text-align:right">RAM 容量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DMA32</td>
+<td><code>0xa4000000–0xffffffff</code></td>
+<td><code>0xa4000000–0xb9ffffff</code></td>
+<td style="text-align:right">352 MiB</td>
+</tr>
+<tr>
+<td>Normal</td>
+<td><code>0x100000000–0x8fffffffff</code></td>
+<td><code>0xb1d000000–0xfffffffff</code> 和 <code>0x89e0000000–0x8fffffffff</code></td>
+<td style="text-align:right">20,016 + 25,088 MiB</td>
+</tr>
+</tbody>
+</table></div>
+<p>这台 Guest 以 4 GiB 为界。普通内核页优先从 Normal 分配，必要时可回退（fallback）到 DMA32。要求物理地址低于 4 GiB 的请求只能从 DMA32 分配，即使 Normal 还有大量空闲页，也无法满足这类请求。</p>
+<h3 id="12-从地址范围到可分配页数">1.2 从地址范围到可分配页数</h3>
+<p>Normal 的两段 RAM 之间有很大的地址空洞（memory hole）。按起止地址计算会高估内存容量。启动日志中实际可见的 RAM 为 <code>352 + 20,016 + 25,088 = 45,456 MiB</code>，其中还有一部分保留给内核或设备。</p>
+<p><code>/proc/zoneinfo</code> 按页记录各区的容量和空闲量。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>统计范围</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>spanned</code></td>
+<td>分区起止地址之间的全部页框，包含空洞</td>
+<td>确定分区跨度</td>
+</tr>
+<tr>
+<td><code>present</code></td>
+<td>扣除空洞后实际存在的物理页</td>
+<td>判断分区是否有内存</td>
+</tr>
+<tr>
+<td><code>managed</code></td>
+<td>交给页分配器管理的物理页</td>
+<td>计算该区的水位</td>
+</tr>
+<tr>
+<td><code>pages free</code></td>
+<td>当前空闲的页，含该区空闲的 CMA 页</td>
+<td>计算本次分配能使用的空闲量</td>
+</tr>
+</tbody>
+</table></div>
+<p>连续内存分配器（Contiguous Memory Allocator，CMA）在 DMA32 内有 32、20 和 16 MiB 三个可复用的内存池，共 68 MiB。这些页仍计入 DMA32。<code>/proc/meminfo</code> 中的 <code>CmaTotal</code> 表示池容量，<code>CmaFree</code> 表示其中的空闲量，后者已计入 <code>MemFree</code>。可迁移页（movable page）可以使用部分 CMA 空间。分配普通不可迁移页（unmovable page）时，内核会扣除空闲的 CMA 页。</p>
+<h2 id="2-一次分配怎样唤醒-kswapd">2. 一次分配怎样唤醒 kswapd</h2>
+<p>以普通内核单页请求（<code>GFP_KERNEL</code>，<code>order=0</code>）为例。分配器先尝试 Normal，必要时再尝试 DMA32。分配器与回收线程分别在以下环节使用三条水位。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>水位</th>
+<th>判断者</th>
+<th>通过检查后可以做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>低水位（low watermark）</td>
+<td>页分配器</td>
+<td>在快路径（fast path）上尝试从该区取页</td>
+</tr>
+<tr>
+<td>最低水位（min watermark）</td>
+<td>页分配器</td>
+<td>在慢路径（slow path）上重试分配，无需等后台回收结束</td>
+</tr>
+<tr>
+<td>高水位（high watermark）</td>
+<td><code>kswapd</code></td>
+<td>判断节点是否已恢复平衡，能否结束本轮回收</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="21-快路径逐区检查-low">2.1 快路径逐区检查 low</h3>
+<p><code>get_page_from_freelist()</code> 按候选分区列表（zonelist）逐区查找。在这版内核中，分配器有时会先检查 <code>high</code>，以便调整每个 CPU 本地缓存的空闲页（per-CPU pages，PCP）。未通过 <code>high</code> 检查时，仍可按 <code>low</code> 尝试分配。</p>
+<p>对上述请求，忽略计数偏差和厂商对检查结果的覆写，每个区的低水位检查可简化为</p>
+<pre><code class="language-text">可用空闲页 = pages free − 为高优先级原子分配保留的空闲页 − 空闲 CMA 页
+通过条件   = 可用空闲页 &gt; low + protection[本次请求允许的最高 zone]
+</code></pre>
+<p><code>protection</code> 记录低端内存保护量（lowmem reserve），对应内核的 <code>lowmem_reserve[]</code>。<strong>同一个 DMA32 区，对两类请求的门槛不同。</strong></p>
+<ul>
+<li>普通请求从 Normal 回退到 DMA32 时，要为只能使用低地址的设备留出空间。在这两个非空区的布局下，若 DMA32 的 <code>lowmem_reserve_ratio</code> 为默认值 256，就要额外保留 <code>floor(Normal.managed / 256)</code> 页。</li>
+<li>只能使用 DMA32 的请求按 DMA32 自己的下标查表，额外保护量为 0。</li>
+</ul>
+<h3 id="22-慢路径上的后台回收与直接回收">2.2 慢路径上的后台回收与直接回收</h3>
+<p>快路径未取得页时，分配器进入 <code>__alloc_pages_slowpath()</code>。此后，后台回收和当前线程的分配重试可以并行。</p>
+<ol>
+<li><strong>请求后台回收。</strong> 分配器通过 <code>wake_all_kswapds()</code> 调用 <code>wakeup_kswapd()</code>，传入分配阶数（allocation order）和最高可用分区。若 <code>kswapd0</code> 已在运行，或节点已恢复平衡且无额外回收要求，就无需再唤醒线程。</li>
+<li><strong>按 <code>min</code> 重试。</strong> 分配线程不必等待 <code>kswapd0</code> 完成回收。只要某个候选区通过较低的 <code>min</code> 检查且能取到页，分配就可以返回。</li>
+<li><strong>由分配线程回收。</strong> 若重试仍失败，且请求带有 <code>__GFP_DIRECT_RECLAIM</code> 标志，分配线程可能亲自扫描并回收页面。Linux 将这种同步回收称为直接回收（direct reclaim）。若分配发生在处理缺页异常（page fault）期间，回收耗时就会计入该线程的缺页处理时间。</li>
+</ol>
+<p>空闲页跌破 <code>min</code> 后，内核仍会根据请求标志、分配阶数和回收进展决定是否重试。单凭一次水位检查失败，无法断定内核将启动内存耗尽（out of memory，OOM）处理。</p>
+<h3 id="23-高阶分配还需要连续空间">2.3 高阶分配还需要连续空间</h3>
+<p><code>order=n</code> 的请求需要 <code>2ⁿ</code> 个物理地址连续的页。在这台 Guest 上，<code>order=9</code> 就需要连续的 512 页，即 2 MiB。</p>
+<p>检查高阶分配（high-order allocation）时，内核还会从可用空闲页数中扣除 <code>2ⁿ−1</code>，并检查伙伴系统（buddy allocator）中是否有阶数足够、类型匹配的空闲块。若空闲页充足但分布零散，内核可先通过内存规整（memory compaction）迁移页面，腾出连续空间。规整可由 <code>kcompactd</code> 在后台执行，也可由分配线程同步完成。</p>
+<h2 id="3-kswapd-如何选页回收和休眠">3. kswapd 如何选页、回收和休眠</h2>
+<p><code>kswapd0</code> 由 <code>kswapd_run()</code> 创建，平时在等待队列（wait queue）上休眠。唤醒后，它在 <code>balance_pgdat()</code> 中检查节点是否已经恢复平衡。如果其他线程刚好释放了足够多的页，<code>kswapd0</code> 可以不扫描任何页面就重新休眠。</p>
+<h3 id="31-高水位与节点平衡">3.1 高水位与节点平衡</h3>
+<p>在 8397 的常规回收路径上，<code>pgdat_balanced()</code> 从低地址区开始，逐区检查 <code>high</code>。检查范围取决于本轮请求允许的最高分区，检查条件还包括分配阶数和各区保护量。未启用额外水位提升时，<strong>候选分区中只要有一个通过检查，外层回收循环就可以结束。</strong></p>
+<p>例如，普通单页请求允许使用 Normal 和 DMA32。即使 Normal 仍低于本区的 <code>high</code>，只要 DMA32 在计入保护量后能通过高水位检查，节点就已满足这类请求的平衡条件。若请求只能使用 DMA32，Normal 的空闲页就不参与判断。</p>
+<p>当节点尚未平衡时，<code>kswapd_shrink_node()</code> 为本轮扫描设置回收目标。它将各候选区的 <code>max(high, 32)</code> 相加，单位为页。这个目标用于控制扫描规模，与当前空闲页距水位的差额、最终释放的页数都可能不同。</p>
+<h3 id="32-多代-lru-如何选择回收对象">3.2 多代 LRU 如何选择回收对象</h3>
+<p>8397 内核默认启用<a href="https://docs.kernel.org/6.12/mm/multigen_lru.html">多代 LRU（Multi-Gen LRU，MGLRU）</a>。运行时可读 <code>/sys/kernel/mm/lru_gen/enabled</code>，最低位为 1 表示核心功能已开启。启用内存控制组（memory control group，memcg）时，全局回收的主要调用路径为</p>
+<pre><code class="language-text">balance_pgdat
+  └─ kswapd_shrink_node
+       └─ shrink_node
+            └─ lru_gen_shrink_node
+                 └─ shrink_many                遍历内存控制组
+                      └─ shrink_one             处理一个控制组
+                           ├─ try_to_shrink_lruvec    回收文件页和匿名页
+                           └─ shrink_slab             回收内核缓存对象
+</code></pre>
+<p>MGLRU 按最近访问时间把页划入不同代（generation）。<strong>老化（aging）</strong> 时，内核通过页表项（page table entry，PTE）的访问位（accessed bit）等信息识别近期访问过的页，把它们移入年轻代。<strong>淘汰（eviction）</strong> 时，内核优先从老代选择候选页。</p>
+<p>如果刚淘汰的页很快又被访问，就可能再次缺页（refault）。内核根据这类缺页的比例和换出（swap out）代价，调整文件页（file-backed page）与匿名页（anonymous page）的扫描比重。内核对象则由相应的回收器（shrinker）处理。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>回收对象</th>
+<th>物理页何时可以重新分配</th>
+<th>主要代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>干净文件页（clean file page）</td>
+<td>解除必要的映射并从页缓存（page cache）中移除后</td>
+<td>再次访问可能需要从存储设备读取数据</td>
+</tr>
+<tr>
+<td>脏文件页（dirty file page）</td>
+<td>通常要先完成回写（writeback），再解除映射并移出页缓存</td>
+<td>回写拥塞时，即使扫描了很多页，能立即释放的也很少</td>
+</tr>
+<tr>
+<td>匿名页</td>
+<td>内容已保存到交换空间（swap space）并解除映射后</td>
+<td>使用 zram 时，换出需要压缩，换入（swap in）需要解压</td>
+</tr>
+<tr>
+<td>dentry、inode 等内核对象</td>
+<td>回收器释放闲置对象，整个 slab 页空出后</td>
+<td>后续路径查找可能要重建对象</td>
+</tr>
+</tbody>
+</table></div>
+<p>第 1 节的启动日志还记录了约 4 GiB 的 <code>zram0</code> 交换空间。这里的 4 GiB 是逻辑容量。把匿名页换出到 zram 后，压缩数据仍占用 RAM，实际节省的内存取决于压缩率和管理开销。应用锁定的页（mlocked page）和设备长期固定的页（pinned page）通常也无法立即回收。</p>
+<h3 id="33-一轮扫描何时结束">3.3 一轮扫描何时结束</h3>
+<p><code>pgdat_balanced()</code> 判断节点是否还需要下一轮回收。一次扫描已经开始后，MGLRU 还会在内层调用 <code>should_abort_scan()</code>，判断能否提前结束当前扫描。</p>
+<p>以普通的 <code>order=0</code> 后台回收为例，达到本轮回收目标时，内层可以提前结束。若要根据水位提前结束扫描，<strong>所有候选区</strong>都必须通过 <code>high + MIN_LRU_BATCH</code> 的检查，并计入各区保护量。因此，一个区刚越过 <code>high</code> 时，当前扫描仍可能继续。等控制权回到外层，<code>kswapd0</code> 才会重新判断节点是否平衡。</p>
+<p>准备休眠时，<code>kswapd0</code> 先短暂等待约 100 ms。若等待提前被打断，<code>kswapd_low_wmark_hit_quickly</code> 计数加一。若等待期满且节点仍然平衡，线程就继续休眠，直到下一次唤醒。连续多轮回收没有进展时，线程也可能暂停回收，以免反复空转。</p>
+<h2 id="4-8397-的水位从哪里来">4. 8397 的水位从哪里来</h2>
+<h3 id="41-内核按分区大小计算水位">4.1 内核按分区大小计算水位</h3>
+<p>在 DMA32 和 Normal 两个分区上，<code>__setup_per_zone_wmarks()</code> 先分摊最低水位，再计算相邻水位的间距。设两区管理的总页数为 <code>M</code>，当前区管理的页数为 <code>m</code>，水位系数 <a href="https://docs.kernel.org/6.12/admin-guide/sysctl/vm.html#watermark-scale-factor">watermark_scale_factor</a> 为 <code>S</code>。下式适用于 4 KiB 页，结果以页为单位，<code>floor</code> 表示向下取整。</p>
+<pre><code class="language-text">min   = floor(floor(min_free_kbytes / 4) × m / M)
+delta = max(floor(min / 4), floor(m × S / 10000))
+low   = min + delta
+high  = min + 2 × delta
+</code></pre>
+<p>提高 <code>min_free_kbytes</code> 会抬高三条水位。提高 <code>S</code> 只调节相邻水位的间距，<code>min</code> 保持不变。若 <code>min / 4</code> 仍大于比例项，小幅提高 <code>S</code> 也不会改变间距。</p>
+<p>内存碎片（memory fragmentation）可能让内核临时提高水位（watermark boosting）。8397 QSSI 的 <code>init.rc</code> 将 <code>watermark_boost_factor</code> 设为 0，关闭这项机制。若产品后续重新开启，<code>/proc/zoneinfo</code> 显示的 <code>min/low/high</code> 已含当时的 <code>boost</code>，无需重复相加。</p>
+<h3 id="42-最低水位与透明大页">4.2 最低水位与透明大页</h3>
+<p>内核根据低端内存容量的平方根估算 <code>min_free_kbytes</code> 的初值。内核注释里的 <code>11,584 KiB</code> 是 8 GiB 内存的计算示例。部分高通平台会把这个数值写入系统，8397 的 <code>gen5/init.kernel.post_boot.sh</code> 没有这条规则。<code>init.qti.kernel.rc</code> 还允许通过 <code>vendor.memory.min_free_kbytes</code> 覆写内核值。</p>
+<p>启用页中间目录（Page Middle Directory，PMD）级别的透明大页（Transparent Huge Pages，THP）时，<code>khugepaged</code> 会为 <code>min_free_kbytes</code> 计算建议下限。每区先按 2 个页块（pageblock）估算预防碎片所需的空间，再为 3 种迁移类型之间的回退增加 <code>3²</code> 个页块。如果有两个符合条件的分区，每个页块包含 512 页，建议下限就是 <code>2 × (2 + 3²) × 512 × 4 = 45,056 KiB</code>。该值还受可用低端内存 5% 的上限约束。</p>
+<h3 id="43-android-为显示缓冲追加的余量">4.3 Android 为显示缓冲追加的余量</h3>
+<p><code>ProcessList</code> 按默认显示尺寸估算三帧 32 位像素缓冲所需的空间，再根据产品资源配置调整。属性 <code>sys.sysctl.extra_free_kbytes</code> 变化时，<code>init.rc</code> 会调用 <code>extra_free_kbytes.sh</code>。第 1 节的 Guest 在启动约 8.25 秒时记录了脚本的入参。</p>
+<pre><code class="language-text">init: starting service 'exec 26 (/system/bin/extra_free_kbytes.sh 135000)'...
+</code></pre>
+<p><code>135000</code> 的单位为 KiB。若内核提供旧接口 <code>/proc/sys/vm/extra_free_kbytes</code>，脚本直接写入后退出。否则，脚本按区计算水位系数，取各区结果的最大值写入 <code>watermark_scale_factor</code>。计算基值来自 <code>ro.kernel.watermark_scale_factor</code>。首次运行时，若该属性为空，脚本会读取当前内核值作为基值。</p>
+<p>PolarisGUI 采样记录的 <code>MemTotal</code> 为 45,521,716 KiB，约 43.41 GiB。用这个容量估算管理页数。若两区的水位间距都由比例项决定，且基值仍为内核默认值 10，脚本的换算结果约为 40。</p>
+<pre><code class="language-text">管理页数 ≈ 45521716 / 4 = 11380429
+额外页数 = 135000 / 4 = 33750
+系数增量 ≈ round(33750 × 10000 / 11380429) = 30
+最终系数 ≈ 10 + 30 = 40
+</code></pre>
+<p>启动日志和内存采样来自不同记录。日志只能证实脚本收到了 <code>135000</code>，无法确定脚本执行后的 sysctl。当前 QSSI 脚本在换算路径末尾还会写入 <code>vfs_cache_pressure=200</code> 和 <code>swappiness=70</code>，重跑脚本可能同时改变多个参数。</p>
+<h3 id="44-两个分区的单页分配算例">4.4 两个分区的单页分配算例</h3>
+<p>由于采样缺少同一时刻的 <code>/proc/zoneinfo</code>，下表采用<strong>假设的分区大小</strong>。总计 11,380,429 页，其中 DMA32 管理 79,360 页（310 MiB），其余归 Normal。取 <code>min_free_kbytes=45056</code>、<code>S=40</code>、<code>boost=0</code> 和 DMA32 默认保护比例 256，假设高优先级原子分配的空闲保留页数为 0。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th style="text-align:right">managed（页）</th>
+<th style="text-align:right">min（页）</th>
+<th style="text-align:right">low（页）</th>
+<th style="text-align:right">high（页）</th>
+<th style="text-align:right">对 Normal 的保护量（页）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DMA32</td>
+<td style="text-align:right">79,360</td>
+<td style="text-align:right">78</td>
+<td style="text-align:right">395</td>
+<td style="text-align:right">712</td>
+<td style="text-align:right">44,144</td>
+</tr>
+<tr>
+<td>Normal</td>
+<td style="text-align:right">11,301,069</td>
+<td style="text-align:right">11,185</td>
+<td style="text-align:right">56,389</td>
+<td style="text-align:right">101,593</td>
+<td style="text-align:right">0</td>
+</tr>
+</tbody>
+</table></div>
+<p>每 256 页为 1 MiB。对第 2 节的普通单页请求，Normal 的非 CMA 空闲量需要超过 <code>56,389 / 256 ≈ 220.27 MiB</code> 才能通过低水位检查。回退到 DMA32 时还要加上保护量，门槛为 <code>(395 + 44,144) / 256 ≈ 173.98 MiB</code>。</p>
+<h2 id="5-lmkd-如何使用同一组水位">5. lmkd 如何使用同一组水位</h2>
+<h3 id="51-从压力事件到-low_mem">5.1 从压力事件到 LOW_MEM</h3>
+<p>8397 QSSI 的 lmkd 使用<a href="https://docs.kernel.org/6.12/accounting/psi.html">压力停顿信息（Pressure Stall Information，PSI）</a>监测内存压力。以下判断适用于 <code>__mp_event_psi()</code> 采用的新策略。<code>dumpsys</code> 中的 <code>Tuning: oom 322,560K</code> 来自 Android 框架下发的 <code>minfree</code> 配置，新策略不会用它代替聚合水位。旧策略的适用条件见 <a href="/ethenslab/platform/os/lmkd/">Android lmkd 内存压力检测与进程回收策略</a>。</p>
+<p>收到 PSI 事件后，lmkd 会检查是否正在直接回收或后台回收。若已启用内核内存事件监听，lmkd 根据回收的起止事件判断。否则，它比较 <code>pgscan_direct</code>、<code>pgscan_kswapd</code> 和 <code>pgrefill</code> 的变化。如果两类回收都未检测到，且 <code>workingset_refault_file</code> 计数也没有变化，这次 PSI 评估就会提前结束。</p>
+<p>进入水位判断后，<code>calc_zone_watermarks()</code> 只统计 <code>present</code> 非零的分区。内核分配单页时按请求选择一个 <code>protection</code> 下标，lmkd 则取每个区 <code>protection</code> 向量中的最大值，分别加到三条水位上，再跨区求和。将 <code>MemFree</code> 和 <code>CmaFree</code> 从 KiB 换算成 4 KiB 页后，比较量为</p>
+<pre><code class="language-text">F   = (MemFree_KiB − CmaFree_KiB) / 4
+T_x = Σ(zone.x + max(zone.protection))     x ∈ {min, low, high}
+</code></pre>
+<p><code>get_lowest_watermark()</code> 将比较结果编码成枚举值。源码中的 <code>wmark &lt; WMARK_HIGH</code> 比较的是枚举序号。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>非 CMA 空闲页 F</th>
+<th>wmark</th>
+<th><code>wmark &lt; WMARK_HIGH</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>F &lt; T_min</code></td>
+<td><code>WMARK_MIN = 0</code></td>
+<td>成立</td>
+</tr>
+<tr>
+<td><code>T_min ≤ F &lt; T_low</code></td>
+<td><code>WMARK_LOW = 1</code></td>
+<td>成立</td>
+</tr>
+<tr>
+<td><code>T_low ≤ F &lt; T_high</code></td>
+<td><code>WMARK_HIGH = 2</code></td>
+<td>不成立</td>
+</tr>
+<tr>
+<td><code>F ≥ T_high</code></td>
+<td><code>WMARK_NONE = 3</code></td>
+<td>不成立</td>
+</tr>
+</tbody>
+</table></div>
+<p>因此，<strong><code>wmark &lt; WMARK_HIGH</code> 等价于 <code>F &lt; T_low</code></strong>。仅跌破聚合 <code>high</code> 时，<code>wmark</code> 恰好等于 <code>WMARK_HIGH</code>，条件仍不成立。</p>
+<p><code>LOW_MEM</code>（<code>rsn=8</code>）是<a href="/ethenslab/platform/os/lmkd/#33-%E6%9D%80%E8%BF%9B%E7%A8%8B%E5%86%B3%E7%AD%96%E6%A0%91-kill-reason-decision-tree">杀进程决策树</a>的兜底分支。只有前面的原因均未命中、<code>F &lt; T_low</code> 且 <code>lowmem_min_oom_score ≤ 1000</code> 时，才会选择这一原因。该分支默认把候选进程的 <code>oom_score_adj</code> 下限定为 701，覆盖范围比从 900 开始的缓存进程（cached process）更宽。发生严重停顿时，lmkd 还可能降低这个下限。只有找到符合条件的进程，lmkd 才会发出终止请求。</p>
+<h3 id="52-同样的-360-mib两种分配结果">5.2 同样的 360 MiB，两种分配结果</h3>
+<p>沿用第 4 节的分区和保护量，lmkd 的聚合低水位为 <code>(395 + 56,389 + 44,144) / 256 = 394.25 MiB</code>。假设两次分配前的非 CMA 空闲量都是 360 MiB，只有各区的分布不同。</p>
+<figure><img src="/ethenslab/platform/os/images/kswapd-zone-fallback.svg" alt="两种分布下的单页分配路径与 lmkd 聚合水位判断" /><figcaption>图 1　两种分布下的单页分配路径与 lmkd 聚合水位判断</figcaption></figure>
+<ul>
+<li><strong>分布 A</strong> 中，Normal 有 170 MiB，未通过低水位检查。DMA32 有 190 MiB，超过 173.98 MiB，分配器可以在快路径上回退到 DMA32。</li>
+<li><strong>分布 B</strong> 中，Normal 有 210 MiB，DMA32 有 150 MiB。两区均未通过低水位检查，分配器进入慢路径并请求唤醒 <code>kswapd0</code>。但 Normal 的 <code>min</code> 只有 <code>11,185 / 256 ≈ 43.69 MiB</code>。只要仍能取到页，分配线程按 <code>min</code> 重试即可成功，无需直接回收。</li>
+</ul>
+<p>对 lmkd 而言，两种分布都满足 <code>F &lt; T_low</code>。仅凭一条 <code>LOW_MEM</code> 记录，无法判断当时哪个区的空闲页不足，也无法判断应用是否经历了直接回收。</p>
+<h3 id="53-水位系数-235-对两条路径的影响">5.3 水位系数 235 对两条路径的影响</h3>
+<p>保持第 4 节的分区大小、最低水位和保护量不变，只改变 <code>watermark_scale_factor</code>。逐区按页取整后求和，得到下表。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th style="text-align:right">系数 S</th>
+<th style="text-align:right">两区 low 之和（MiB）</th>
+<th style="text-align:right">两区 high 之和（MiB）</th>
+<th style="text-align:right">含保护量的 T_low（MiB）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">10</td>
+<td style="text-align:right">88.45</td>
+<td style="text-align:right">132.90</td>
+<td style="text-align:right">260.89</td>
+</tr>
+<tr>
+<td style="text-align:right">40</td>
+<td style="text-align:right">221.81</td>
+<td style="text-align:right">399.63</td>
+<td style="text-align:right">394.25</td>
+</tr>
+<tr>
+<td style="text-align:right">235</td>
+<td style="text-align:right">1,088.68</td>
+<td style="text-align:right">2,133.36</td>
+<td style="text-align:right">1,261.12</td>
+</tr>
+</tbody>
+</table></div>
+<p>在 <code>S=235</code> 时，相邻水位的间距约为各区管理页数的 2.35%。DMA32 的 <code>high</code> 为 14.87 MiB，Normal 的 <code>high</code> 为 2,118.50 MiB。<strong>两区 <code>high</code> 之和约为 2.08 GiB，lmkd 的 <code>LOW_MEM</code> 水位门槛约为 1.23 GiB。两者都不能保证 <code>MemFree</code> 稳定在 2 GiB。</strong></p>
+<p>仍以图 1 的分布 A 为例。将系数改为 235，保持 <code>boost=0</code>，忽略空闲的高优先级原子保留页。对允许回退到 DMA32 的单页请求，DMA32 的高水位检查门槛变为 <code>(3,806 + 44,144) / 256 ≈ 187.30 MiB</code>。该区的非 CMA 空闲量有 190 MiB，已经通过检查。此时两区非 CMA 空闲量合计只有 360 MiB，<code>pgdat_balanced()</code> 却已能判定节点平衡，外层循环无需再发起一轮回收。</p>
+<p>运行时写入 <code>watermark_scale_factor</code> 会触发内核重算水位。lmkd 在首次准备杀进程时会强制重读 <code>zoneinfo</code>，之后通过内核更新事件刷新缓存。若内核不支持该事件，lmkd 在距上次刷新超过 60 秒后的下一次水位评估中重新读取。</p>
+<p>还要区分脚本基值和最终生效值。若把 <code>ro.kernel.watermark_scale_factor</code> 的基值改成 235，第 4 节算例中的显示余量会使最终值升到约 265。若只写运行时 sysctl，后续的属性变化又可能触发脚本覆盖该值。</p>
+<h2 id="6-polarisgui-采样与现场事件">6. PolarisGUI 采样与现场事件</h2>
+<h3 id="61-normal-空闲页的净变化">6.1 Normal 空闲页的净变化</h3>
+<p>PolarisGUI 的 <code>memory-statistics/gvm</code> 目录中有 4 组内存采样，共 142 帧。归档名以 <code>20261211-191413</code> 结尾的一组每 10 秒采样一次，共 32 帧。<code>raw/samples.tsv</code> 的第 0 帧和第 26 帧相隔 260 秒。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>数据项</th>
+<th style="text-align:right">第 0 帧</th>
+<th style="text-align:right">第 26 帧</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MemFree（KiB）</td>
+<td style="text-align:right">9,712,576</td>
+<td style="text-align:right">4,433,636</td>
+</tr>
+<tr>
+<td>MemAvailable（KiB）</td>
+<td style="text-align:right">32,476,308</td>
+<td style="text-align:right">30,002,508</td>
+</tr>
+<tr>
+<td>Cached（KiB）</td>
+<td style="text-align:right">19,148,996</td>
+<td style="text-align:right">19,657,164</td>
+</tr>
+<tr>
+<td>CmaFree（KiB）</td>
+<td style="text-align:right">52,416</td>
+<td style="text-align:right">52,416</td>
+</tr>
+<tr>
+<td>DMA32 伙伴系统空闲页</td>
+<td style="text-align:right">74,305</td>
+<td style="text-align:right">74,305</td>
+</tr>
+<tr>
+<td>Normal 伙伴系统空闲页</td>
+<td style="text-align:right">2,353,767</td>
+<td style="text-align:right">1,034,095</td>
+</tr>
+</tbody>
+</table></div>
+<p>这 260 秒内，<code>MemFree</code> 减少 5,278,940 KiB，约 5.03 GiB。DMA32 在两个时点的空闲页数相同，Normal 减少了 1,319,672 页，折合 5,278,688 KiB。<strong>空闲量的净变化几乎全部来自 Normal。</strong></p>
+<p>表中两区的页数来自 <code>samples.tsv</code> 的 <code>S</code> 记录。每个区有 11 个阶数的空闲块计数，按 <code>Σ(块数[order] × 2^order)</code> 换算成页。伙伴系统的空闲链表（free list）不含 PCP 中的页，因此两区相加与 <code>MemFree</code> 可以有小幅差异。</p>
+<p>同期的 <code>V</code> 记录没有报告 <code>pgscan_kswapd</code> 或 <code>pgsteal_kswapd</code> 的正增量。第 0 至 26 帧共 27 次采样，<code>kswapd0</code> 均处于睡眠状态，累计内核态 CPU 时间保持在 20 个时钟节拍（tick）。这些记录未显示后台扫描量增加。仅看每 10 秒采集一次的线程状态，仍可能漏掉短暂的唤醒。</p>
+<p>全部 142 帧中，<code>MemFree − CmaFree</code> 最低为 <code>(4,433,636 − 52,416) / 1024 ≈ 4,278.54 MiB</code>。<strong>这些采样点都高于第 5 节算例的 394.25 MiB，不能用来确认设备实际触发 <code>LOW_MEM</code> 的门槛。</strong></p>
+<h3 id="62-如何区分累计回收量和区间回收量">6.2 如何区分累计回收量和区间回收量</h3>
+<p>另一份来自版本 <code>22.d.393</code> 的 Perfetto 记录 <code>polaris_trace_20261201_052638.perfetto-trace</code> 覆盖 641.97 秒。643 个采样点中，<code>MemFree</code> 最低为 574.49 MiB。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>计数器</th>
+<th style="text-align:right">首个采样值（页）</th>
+<th style="text-align:right">末个采样值（页）</th>
+<th style="text-align:right">区间增量（页）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pgscan_kswapd</code></td>
+<td style="text-align:right">334,976</td>
+<td style="text-align:right">334,976</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td><code>pgsteal_kswapd</code></td>
+<td style="text-align:right">306,237</td>
+<td style="text-align:right">306,237</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td><code>pgscan_direct</code></td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+<td style="text-align:right">0</td>
+</tr>
+<tr>
+<td><code>pswpout</code></td>
+<td style="text-align:right">10,529,978</td>
+<td style="text-align:right">10,654,332</td>
+<td style="text-align:right">124,354</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>pgscan_kswapd</code> 统计扫描页数，<code>pgsteal_kswapd</code> 统计回收页数。306,237 页是启动以来的累计回收量，采样期间的增量为 0。同期 <code>pswpout</code> 增加 124,354 页，只能说明系统有换出活动。要确定哪个线程发起了换出，还需查看对应的内核跟踪事件。</p>
+<h3 id="63-用-memavailable-交叉核对水位规模">6.3 用 MemAvailable 交叉核对水位规模</h3>
+<p><code>si_mem_available()</code> 先从空闲页中扣除保留量，再加上预计可回收的文件页和内核内存。将各项换成同一单位，忽略厂商修正、计数偏差和负值截断，可把计算式整理为</p>
+<pre><code class="language-text">L = Active(file) + Inactive(file)
+R = KReclaimable
+W = Σ low
+P = Σ min(managed, high + max(protection))
+
+MemFree + L + R − MemAvailable = P + min(L / 2, W) + min(R / 2, W)
+</code></pre>
+<p>等式左侧可以直接从同一帧的 <code>/proc/meminfo</code> 数据计算。回到第 6.1 节的第 0 帧，按 KiB 代入</p>
+<pre><code class="language-text">9,712,576 + 4,593,060 + 14,266,676 + 4,944,316 − 32,476,308
+= 1,040,320 KiB ≈ 1,016 MiB
+</code></pre>
+<p>4 组采样的 142 帧均得到相同的扣减量。第 0 帧中，文件页和可回收内核内存的一半都大于算例中的 <code>W</code>，等式右侧可按 <code>P + 2W</code> 计算。在第 4 节假定的分区和保护比例下，<code>S=10</code> 时约为 482 MiB，<code>S=40</code> 时约为 1,016 MiB。</p>
+<p>在这些假设下，<code>S=40</code> 的估算与采样吻合。但 <code>min</code>、保护比例和分区大小也影响结果，无法凭这一项唯一确定系数。水位变化还会改变 <code>MemAvailable</code> 的扣减量。即使调参后只是把一部分文件页释放为空闲页，<code>MemAvailable</code> 也未必保持不变。</p>
+<h3 id="64-现场摘要中的-12-条杀进程记录">6.4 现场摘要中的 12 条杀进程记录</h3>
+<p>据现场摘要，2026-11-20 14:08:27 起约 130 ms 内，lmkd 连续记录了 12 条终止请求。目标进程的 <code>oom_score_adj</code> 为 905–955，选择下限为 701，原因码均为 8。同期 <code>MemFree</code> 约 0.30–0.38 GiB，<code>Cached</code> 约 11.9 GiB，<code>MemAvailable</code> 约 16.1–17.3 GiB，内存 PSI 的 <code>full</code> 显示为 0。上述 PolarisGUI 归档未覆盖这次事件，现场也缺少逐条原始日志和同一时刻的分区快照。</p>
+<p><strong>为什么可用内存仍有十几 GiB？</strong> 若现场版本采用同一套原因编码和新策略，<code>rsn=8</code> 表示 lmkd 判定非 CMA 空闲量低于聚合 <code>low</code>。<code>MemAvailable</code> 包含部分可回收内存，<code>LOW_MEM</code> 的水位判断只比较 <code>MemFree − CmaFree</code>。按第 5 节算例，即使 <code>MemFree</code> 为 0.38 GiB（约 389 MiB），扣除 <code>CmaFree</code> 后也低于 394.25 MiB。现场摘要与这种情况相符，实际门槛仍需当时的 <code>zoneinfo</code> 确认。</p>
+<p><strong>130 ms 内是否已有 12 个进程退出？</strong> <code>kill_one_process()</code> 在终止请求成功提交后就写入 <code>killinfo</code>，此时进程可能尚未退出。lmkd 可在发起终止请求后采用 10 ms 的短轮询，等待进程退出通知时也会暂停轮询。仅凭记录条数，无法确定 12 个进程的退出时刻、释放了多少内存，或发生了几次独立的 PSI 触发。</p>
+<p><strong><code>full</code> 显示为 0 能否排除内存停顿？</strong> <code>some</code> 统计至少一个任务因内存压力停顿的时间，<code>full</code> 统计所有非空闲任务同时停顿的时间。Polaris 的 <code>psi.mf</code> 记录 <code>full avg10</code>，只保留两位小数。作为独立例证，第 6.1 节的 32 帧中，<code>full avg10</code> 始终为 0.00，<code>full total</code> 却从 13,709 增到 13,754 µs。显示 0.00 仍可能有短暂停顿，也不能排除 <code>some</code> 触发的压力事件。</p>
+<p>复核单次事件时，Polaris 的 <code>LmkKillinfoParser.cpp</code> 中有三组字段可与原始 <code>killinfo</code> 对照。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>含义与用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>oa</code>、<code>moa</code>、<code>rsn</code></td>
+<td>分别表示目标进程的 <code>oom_score_adj</code>、本次允许的最低值和终止原因</td>
+</tr>
+<tr>
+<td><code>mem.fr</code>、<code>mem.cm</code>、<code>mem.ca</code></td>
+<td><code>MemFree</code>、<code>CmaFree</code>、<code>Cached</code>，单位为 KiB。用前两者之差比对水位。<code>MemAvailable</code> 需另外对齐内存采样</td>
+</tr>
+<tr>
+<td><code>ts</code>、<code>wk.e</code>、<code>wk.p</code>、<code>wk.c</code></td>
+<td><code>ts</code> 只有秒级精度。用原始事件时间戳核对 130 ms 窗口，再按距压力事件的时长、距上次唤醒的时长和事件后的唤醒次数分组</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="7-在目标车上验证回收策略">7. 在目标车上验证回收策略</h2>
+<h3 id="71-采集配置与水位快照">7.1 采集配置与水位快照</h3>
+<p>在主机上将 <code>GVM</code> 设为目标 Android 虚拟机的 ADB 序列号。确认设备允许读取相关内核接口。在同一测试场景开始和结束时各执行一次下面的命令，每次使用独立目录保存快照。对照系统属性和 sysctl 读数，区分脚本基值与当前生效值。</p>
+<pre><code class="language-bash">snapshot=$(mktemp -d &quot;./gvm-memory.XXXXXX&quot;)
+echo &quot;快照目录 $snapshot&quot;
+adb -s &quot;${GVM:?请先设置目标 Android 的 ADB 序列号}&quot; shell '
+date
+cat /proc/uptime
+echo &quot;page_bytes $(getconf PAGESIZE)&quot;
+for name in min_free_kbytes watermark_scale_factor watermark_boost_factor \
+            lowmem_reserve_ratio swappiness vfs_cache_pressure; do
+    echo &quot;$name=$(cat /proc/sys/vm/$name)&quot;
+done
+getprop | grep -E &quot;extra_free_kbytes|watermark_scale_factor|min_free_kbytes|ro.lmk[.]|lmkd_native&quot;
+cat /sys/kernel/mm/lru_gen/enabled
+cat /proc/zoneinfo /proc/buddyinfo /proc/meminfo /proc/swaps
+cat /proc/pressure/memory /proc/vmstat
+cat /proc/uptime
+' &gt; &quot;$snapshot/memory.txt&quot;
+adb -s &quot;$GVM&quot; logcat -b events -v epoch -d -s killinfo &gt; &quot;$snapshot/killinfo.txt&quot;
+</code></pre>
+<p><code>zoneinfo</code> 中的水位和保护量按页计。以下命令在同一终端中读取刚保存的快照，按实际页大小复算 <code>F</code> 和三个聚合水位。各文件按顺序读取，<code>/proc/uptime</code> 的两次读数标出采集窗口。比对某次终止请求时，优先从该条 <code>killinfo</code> 取空闲量和 CMA 空闲量，并注意 lmkd 的水位缓存可能尚未更新。</p>
+<pre><code class="language-bash">awk '
+$1==&quot;page_bytes&quot; { page_mib=$2/1048576 }
+/^Node [0-9]+, zone/ { zone=$4; present=0 }
+$1==&quot;min&quot;     { mn=$2 }
+$1==&quot;low&quot;     { lo=$2 }
+$1==&quot;high&quot;    { hi=$2 }
+$1==&quot;present&quot; { present=$2 }
+$1==&quot;protection:&quot; &amp;&amp; present {
+    gsub(/[(),]/, &quot; &quot;)
+    p=0
+    for (i=2; i&lt;=NF; i++) if ($i+0&gt;p) p=$i+0
+    printf &quot;%s min=%d low=%d high=%d protection_max=%d pages\n&quot;, zone,mn,lo,hi,p
+    min_sum+=mn+p; low_sum+=lo+p; high_sum+=hi+p; zones++
+}
+$1==&quot;MemFree:&quot; { free_kb=$2; got_free=1 }
+$1==&quot;CmaFree:&quot; { cma_kb=$2; got_cma=1 }
+END {
+    if (!page_mib || !zones || !got_free || !got_cma) { print &quot;Incomplete GVM snapshot&quot;; exit 1 }
+    printf &quot;MiB  F=%.2f  T_min=%.2f  T_low=%.2f  T_high=%.2f\n&quot;, \
+           (free_kb-cma_kb)/1024,min_sum*page_mib,low_sum*page_mib,high_sum*page_mib
+}' &quot;$snapshot/memory.txt&quot;
+</code></pre>
+<h3 id="72-对比后台回收前台停顿和进程退出">7.2 对比后台回收、前台停顿和进程退出</h3>
+<p>在同一软件版本上，分别用原配置和候选配置重复导航启动、地图缩放和多屏切换。保持启动后的等待时间、后台应用和缓存冷热状态一致。每轮先核对实际生效的水位，再计算同一次启动内各项累计计数的增量（Δ）。</p>
+<p>首尾快照能反映一段时间内发生了多少回收。要判断回收是否提前、前台线程等了多久，还需在 Perfetto 中采集内核的 <code>vmscan</code> 和调度事件，并将它们与应用操作对齐。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>要验证的问题</th>
+<th>观测量</th>
+<th>判读方法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>后台回收是否提前</td>
+<td><code>mm_vmscan_wakeup_kswapd</code>、<code>mm_vmscan_kswapd_wake</code>、<code>mm_vmscan_kswapd_sleep</code></td>
+<td>分开标记唤醒请求、开始回收循环和重新休眠的时刻，对比它们相对于同一应用操作的时间</td>
+</tr>
+<tr>
+<td>扫描是否有效</td>
+<td><code>Δpgscan_kswapd</code>、<code>Δpgsteal_kswapd</code>、<code>kswapd0</code> CPU 时间</td>
+<td>扫描页数非零时，计算回收页数与扫描页数之比，并比较 CPU 开销</td>
+</tr>
+<tr>
+<td>前台线程停顿是否缩短</td>
+<td><code>Δallocstall_*</code>、<code>Δpgscan_direct</code>、<code>mm_vmscan_direct_reclaim_begin</code> 和 <code>mm_vmscan_direct_reclaim_end</code>、PSI <code>total</code> 增量</td>
+<td>按线程配对直接回收事件，核对回收区间与卡帧、启动延迟的重叠情况</td>
+</tr>
+<tr>
+<td>回收代价是否增加</td>
+<td><code>Δworkingset_refault_file</code>、<code>Δpswpin</code>、<code>Δpswpout</code>、存储读写量和应用重启次数</td>
+<td>分别检查页缓存抖动（page cache thrashing）、匿名页换入换出和应用冷启动（cold start）</td>
+</tr>
+<tr>
+<td>lmkd 是否更早介入</td>
+<td><code>killinfo</code>、进程退出事件及对应的内存采样</td>
+<td>按原因比较终止请求的次数和时刻。单独标记进程实际退出的时间，避免把退出时释放的内存算给 <code>kswapd</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>若调参的目标是降低前台延迟，应比较同一场景下直接回收的持续时间、卡帧次数和启动耗时的第 99 百分位数（99th percentile，P99）。若只有空闲量上升，前台停顿没有缩短，反而出现更多文件重读或应用重启，就缺少继续提高水位系数的依据。</p>
+<h2 id="8-源码索引">8. 源码索引</h2>
+<h3 id="81-linux-内核">8.1 Linux 内核</h3>
+<p>内核目录为 <code>vendor/kernel_platform/common/</code>，提交为 <code>0dc9bba9e</code>。Guest 的构建配置保存在 <code>vendor/kernel_platform/out/msm-kernel-autogvm-perf/dist/.config</code>。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>文件</th>
+<th>关键入口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>arch/arm64/mm/init.c</code></td>
+<td><code>zone_sizes_init()</code> 划分物理内存区间</td>
+</tr>
+<tr>
+<td><code>mm/page_alloc.c</code></td>
+<td><code>get_page_from_freelist()</code>、<code>__zone_watermark_ok()</code>、<code>__alloc_pages_slowpath()</code> 处理分配请求</td>
+</tr>
+<tr>
+<td><code>mm/page_alloc.c</code></td>
+<td><code>__setup_per_zone_wmarks()</code>、<code>setup_per_zone_lowmem_reserve()</code>、<code>calculate_totalreserve_pages()</code> 计算水位和保留量</td>
+</tr>
+<tr>
+<td><code>mm/vmscan.c</code></td>
+<td><code>wakeup_kswapd()</code>、<code>balance_pgdat()</code>、<code>pgdat_balanced()</code> 控制唤醒和节点平衡，<code>lru_gen_shrink_node()</code>、<code>should_abort_scan()</code> 控制扫描</td>
+</tr>
+<tr>
+<td><code>mm/khugepaged.c</code>、<code>mm/show_mem.c</code></td>
+<td><code>set_recommended_min_free_kbytes()</code> 计算透明大页所需的建议下限，<code>si_mem_available()</code> 估算可用内存</td>
+</tr>
+<tr>
+<td><code>include/trace/events/vmscan.h</code></td>
+<td>定义后台回收和直接回收的跟踪事件</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="82-android-与-polaris">8.2 Android 与 Polaris</h3>
+<p>下表路径相对于 8397 工程的 <code>code/</code> 目录。lmkd 对应提交 <code>6591d1e</code>。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>目录</th>
+<th>关键入口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>vendor/vendor/qcom/proprietary/kernel-scripts/</code></td>
+<td><code>gen5/init.kernel.post_boot.sh</code>、<code>init.qti.kernel.rc</code> 中的内存参数设置</td>
+</tr>
+<tr>
+<td><code>qssi/frameworks/base/</code></td>
+<td><code>services/core/java/com/android/server/am/ProcessList.java</code> 中的 <code>updateOomLevels()</code> 计算显示缓冲余量</td>
+</tr>
+<tr>
+<td><code>qssi/system/core/</code></td>
+<td><code>rootdir/init.rc</code> 触发 <code>init/extra_free_kbytes.sh</code></td>
+</tr>
+<tr>
+<td><code>qssi/system/memory/lmkd/</code></td>
+<td><code>lmkd.cpp</code> 中的 <code>calc_zone_watermarks()</code>、<code>get_lowest_watermark()</code>、<code>__mp_event_psi()</code>、<code>kill_one_process()</code> 和 <code>killinfo_log()</code>，以及 <code>statslog.h</code> 中的原因编码</td>
+</tr>
+<tr>
+<td>厂商源码中的 <code>system/polaris/native/</code></td>
+<td><code>proc_mem_sampler/src/proc_mem_sampler.c</code> 采集内存数据，<code>monitor/src/monitors/logevent/parsers/lmk/LmkKillinfoParser.cpp</code> 解析终止请求</td>
+</tr>
+</tbody>
+</table></div>
+<p>PolarisGUI 工程的 <code>src/domains/process-mem-sampling/parser.ts</code> 定义了 <code>samples.tsv</code> 各列的解析方式。</p>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>

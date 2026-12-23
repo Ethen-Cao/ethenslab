@@ -94,7 +94,7 @@ Qualcomm 的公开说明描述通用流程：设备在故障后复位，启动�
 
 ## 5. 下次启动后的提取与 GVM 在线转储
 
-当前 Yocto 配方将专有 `log-collector` 描述为“把存储分区里的 mini ramdump 拷贝到目标目录”；其实现源码不在当前 checkout。另一个可见工具 `pull_minidump.py` 会读取 `Raw_Dmp!` 原始头、取出有效 dump，并命名为 `sbldump.bin`。Voyah `vlogmanager` 配置以 `/var/log/qlf_dumps/trace/minidump/sbldump.bin` 为 PVM 输入，可继续归档为 `pvm-minidump.zip`。**这些提取和归档发生在后续启动的用户态，不是启动固件写盘动作本身。**
+当前 Yocto 配方将专有 `log-collector` 描述为“把存储分区里的 mini ramdump 拷贝到目标目录”；其实现源码不在当前 checkout。另一个可见工具 `pull_minidump.py` 会读取 `Raw_Dmp!` 原始头、取出有效 dump，并命名为 `sbldump.bin`。车端 `vlogmanager` 配置以 `/var/log/qlf_dumps/trace/minidump/sbldump.bin` 为 PVM 输入，可继续归档为 `pvm-minidump.zip`。**这些提取和归档发生在后续启动的用户态，不是启动固件写盘动作本身。**
 
 | 流程 | 触发与执行者 | 产物 |
 |---|---|---|
@@ -108,11 +108,11 @@ GVM 在线路径详见 [VMM Ramdump 服务](vmm-ramdump-service.md)。表中一�
 - **复位触发**：本地 Yocto 生成的内核配置曾显示 `CONFIG_PANIC_TIMEOUT=0`；如果实机也如此，`panic()` 不会因该参数自行调用 `emergency_restart()`。需要结合实际 `/proc/sys/kernel/panic`、watchdog、Hypervisor 日志和复位原因确认整机为何重启。
 - **模块与模式**：核对实机 `minidump.ko` 是否成功 probe、是否出现 KMSG 区域，以及 `/sys/kernel/dload/dload_mode`、`/sys/kernel/dload/emmc_dload` 和 probe 日志；不能把源码中存在驱动等同于运行态已启用。
 - **固件边界**：当前源码包没有 SA8797/HGY 的 XBL Ramdump 写入实现；精确的固件镜像、函数、reset reason 条件和写盘时序，需要对应版本的固件资料或早期启动日志。
-- **rawdump 格式与挂载**：`pull_minidump.py` 将分区视为 `Raw_Dmp!` 原始镜像，而 Voyah `log-mount.sh` 会把同名分区当 ext4 挂载，必要时格式化。需要先核实实际部署版本以及 `log-collector` 与挂载服务的启动顺序，才能判断转储如何保存；当前源码不足以断定实机一定保留或一定丢失。
+- **rawdump 格式与挂载**：`pull_minidump.py` 将分区视为 `Raw_Dmp!` 原始镜像，而车端脚本 `log-mount.sh` 会把同名分区当 ext4 挂载，必要时格式化。需要先核实实际部署版本以及 `log-collector` 与挂载服务的启动顺序，才能判断转储如何保存；当前源码不足以断定实机一定保留或一定丢失。
 
 ## 7. 主要依据
 
 - PVM 内核：`linux/apps/apps_proc/kernel/kernel_platform/kernel/kernel/panic.c`、`kernel/reboot.c`、`drivers/firmware/qcom_scm.c`；
 - PVM Minidump 与模式驱动：`linux/apps/apps_proc/vendor/qcom/opensource/safelinux-dbg-modules/minidump/`、`linux/apps/apps_proc/vendor/qcom/opensource/safelinux-cfg-modules/safelinux-modules/drivers/qcom_dload_mode.c`；
-- 提取与归档：`linux/apps/apps_proc/vendor/qcom/opensource/tools/minidump/pull_minidump.py`、`linux/apps/apps_proc/layers/meta-qti-automotive-prop/recipes-tools/qualcomm-logging-framework/log-collector_git.bb`、`linux/apps/apps_proc/voyah-cluster/vlogmanager/config/8397-linux/vlogmanager.pbtxt`；
+- 提取与归档：`linux/apps/apps_proc/vendor/qcom/opensource/tools/minidump/pull_minidump.py`、`linux/apps/apps_proc/layers/meta-qti-automotive-prop/recipes-tools/qualcomm-logging-framework/log-collector_git.bb`、车端日志服务中的 `vlogmanager/config/8397-linux/vlogmanager.pbtxt`；
 - 平台参考：`HGY minidump User Guide`（Qualcomm SA8397P/SA8797P 开发资料，PVM 与离线验证章节）；[Qualcomm Minidump 机制介绍](https://www.qualcomm.com/developer/blog/2024/01/minidump-new-tool-selecting-regions-ram-post-crash-analysis)。

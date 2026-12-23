@@ -167,7 +167,7 @@ adb logcat -d -v threadtime | grep -E 'BluetoothReceiver zoneId|setZoneIdForUid|
 
 | 范围 | 实现位置 |
 | --- | --- |
-| AWE 部署与拓扑 | `vendor/device/voyah/himalayas/himalayas.mk:881`；`vendor/vendor/voyah/prebuilts/audio/audio_vendor.mk:3` 和 `:30`、同目录的 `audio_policy_configuration.xml:57`、`bluetooth_audio_policy_configuration.xml:3`、`car_audio_configuration.xml:151`；`vendor/system/media/audio/include/system/audio_config.h:65` |
+| AWE 部署与拓扑 | 产品构建配置中的 AWE 引用（第 881 行），厂商目录中的 `prebuilts/audio/audio_vendor.mk:3` 和 `:30`，同目录的 `audio_policy_configuration.xml:57`、`bluetooth_audio_policy_configuration.xml:3`、`car_audio_configuration.xml:151`，以及 `vendor/system/media/audio/include/system/audio_config.h:65` |
 | HAL 发布与查询 | `vendor/vendor/qcom/opensource/audio-hal-ar/primary-hal/hal/default/DefaultServices.cpp:23` 和 `:64`；`vendor/hardware/interfaces/audio/aidl/default/AudioPolicyConfigXmlConverter.cpp:179`；`qssi/frameworks/av/services/audioflinger/AudioFlinger.cpp:2546` |
 | APM 端口与开流 | `qssi/frameworks/av/services/audiopolicy/common/managerdefinitions/src/AudioPolicyConfig.cpp:84`；`qssi/frameworks/av/services/audiopolicy/managerdefault/AudioPolicyManager.cpp:7472`；`qssi/frameworks/av/media/libaudiohal/impl/DeviceHalAidl.cpp:533`、同目录的 `Hal2AidlMapper.cpp:879` |
 | 蓝牙输出代理 | `vendor/hardware/interfaces/audio/aidl/default/bluetooth/ModuleBluetooth.cpp:140`、`:175`、`:211`，同目录的 `DevicePortProxy.cpp:134` 和 `:441`；`vendor/hardware/interfaces/bluetooth/audio/utils/aidl_session/BluetoothAudioSession.cpp:296` |
