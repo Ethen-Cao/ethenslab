@@ -31,7 +31,7 @@ url: /gunyah/camera-virtualization-architecture/
 
 ![四路环视的组件分层与跨虚拟机接口](images/avm-components.svg)
 
-虚线箭头由调用方指向所依赖的组件。两侧内核之间的实线表示 HAB 通道。图例中的“待核实”指组件的开发归属。[下载高清组件图（PNG）](../../assets/legacy/camera-virtualization-architecture.png)
+虚线箭头由调用方指向所依赖的组件。两侧内核之间的实线表示 HAB 通道。本图将环视应用及其配套定制组件统一归入 OEM（浅蓝色），其中 `EvsV4lCamera` 基于 Android 开源项目（Android Open Source Project，AOSP）的 V4L2 实现。[下载高清组件图（PNG）](../../assets/legacy/camera-virtualization-architecture.png)
 
 | 部署位置 | 主要组件 | 职责 |
 | --- | --- | --- |
