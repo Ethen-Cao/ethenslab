@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="a7983f198bce5756">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="3b10f6c89d43e11e">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路 · 智能座舱工程知识库</title>
-<meta name="description" content="沿外域 ECU 到仪表和 Android 应用的信号路径划分组件职责，区分通信订阅延迟与界面显示延迟。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/architecture/instrument-communication-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <title>智能座舱仪表通信架构 · 智能座舱工程知识库</title>
+<meta name="description" content="QNX 接入外域行车信息与板载 MCU 帧，分别向本地仪表和 Android 分发。车速、实际挡位与跟车时距档位各有独立的更新条件和失效状态。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/architecture/instrument-communication-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -63,7 +63,7 @@
   <a href="/ethenslab/architecture/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
 </li>
 <li>
-  <a href="/ethenslab/architecture/instrument-communication-architecture/" aria-current="page">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/" aria-current="page">智能座舱仪表通信架构</a>
 </li>
 <li>
   <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
@@ -229,52 +229,63 @@
   <a href="#1-总体架构">1. 总体架构</a>
 </li>
 <li>
-  <a href="#2-先分清四种边界">2. 先分清四种边界</a>
-</li>
-<li>
-  <a href="#3-各组件负责什么">3. 各组件负责什么</a>
+  <a href="#2-车辆信号接入">2. 车辆信号接入</a>
   <ul><li>
-  <a href="#31-仪表应用进程">3.1 仪表应用进程</a>
+  <a href="#21-外域行车信息服务">2.1 外域行车信息服务</a>
 </li>
 <li>
-  <a href="#32-通信服务进程">3.2 通信服务进程</a>
-</li>
-<li>
-  <a href="#33-someip-服务与网络协议栈">3.3 SOME/IP 服务与网络协议栈</a>
-</li>
-<li>
-  <a href="#34-mcu-通信服务与板内-mcu">3.4 MCU 通信服务与板内 MCU</a>
-</li>
-<li>
-  <a href="#35-android-vhalcarservice-与-app">3.5 Android VHAL、CarService 与 App</a>
+  <a href="#22-板载-mcu-帧">2.2 板载 MCU 帧</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#4-三条主要数据路径">4. 三条主要数据路径</a>
+  <a href="#3-qnx-车辆通信服务">3. QNX 车辆通信服务</a>
   <ul><li>
-  <a href="#路径-a外域以太网信号进入仪表">路径 A：外域以太网信号进入仪表</a>
+  <a href="#31-行车通知的分流">3.1 行车通知的分流</a>
 </li>
 <li>
-  <a href="#路径-b车辆总线信号经-mcu-进入仪表">路径 B：车辆总线信号经 MCU 进入仪表</a>
-</li>
-<li>
-  <a href="#路径-c同一车辆状态进入-android">路径 C：同一车辆状态进入 Android</a>
+  <a href="#32-仪表主题的数据格式">3.2 仪表主题的数据格式</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#5-用这张图定位订阅慢与显示慢">5. 用这张图定位“订阅慢”与“显示慢”</a>
-  <ul><li>
-  <a href="#为什么总-cpu-高不足以解释全部问题">为什么总 CPU 高不足以解释全部问题？</a>
+  <a href="#4-qnx-仪表进程间通信">4. QNX 仪表进程间通信</a>
 </li>
 <li>
-  <a href="#重启的结果如何解释">重启的结果如何解释？</a>
+  <a href="#5-qnx-与-android-跨系统通信">5. QNX 与 Android 跨系统通信</a>
+  <ul><li>
+  <a href="#51-原始通知封装与路由">5.1 原始通知封装与路由</a>
+</li>
+<li>
+  <a href="#52-车辆属性与应用订阅">5.2 车辆属性与应用订阅</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#6-通用化时保留什么去掉什么">6. 通用化时保留什么，去掉什么</a>
+  <a href="#6-典型信号的端到端处理">6. 典型信号的端到端处理</a>
+  <ul><li>
+  <a href="#61-表显车速">6.1 表显车速</a>
+</li>
+<li>
+  <a href="#62-实际挡位">6.2 实际挡位</a>
+</li>
+<li>
+  <a href="#63-跟车时距档位">6.3 跟车时距档位</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-通信初始化与生命周期">7. 通信初始化与生命周期</a>
+  <ul><li>
+  <a href="#71-启动依赖">7.1 启动依赖</a>
+</li>
+<li>
+  <a href="#72-重新订阅与缓存补发">7.2 重新订阅与缓存补发</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#8-通信超时与恢复">8. 通信超时与恢复</a>
 </li>
     </ul>
   </details>
@@ -286,11 +297,11 @@
         <span class="sep" aria-hidden="true">›</span>
         <a href="/ethenslab/architecture/">总体架构</a>
         <span class="sep" aria-hidden="true">›</span>
-        <a href="/ethenslab/architecture/instrument-communication-architecture/">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</a>
+        <a href="/ethenslab/architecture/instrument-communication-architecture/">智能座舱仪表通信架构</a>
       </nav>
 
-      <h1 id="通用仪表通信架构qnxandroid-与外域-ecu-的信号链路" class="doc-title">通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</h1>
-        <p class="doc-lead">沿外域 ECU 到仪表和 Android 应用的信号路径划分组件职责，区分通信订阅延迟与界面显示延迟。</p>
+      <h1 id="智能座舱仪表通信架构" class="doc-title">智能座舱仪表通信架构</h1>
+        <p class="doc-lead">QNX 接入外域行车信息与板载 MCU 帧，分别向本地仪表和 Android 分发。车速、实际挡位与跟车时距档位各有独立的更新条件和失效状态。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">系统架构</span>
@@ -298,166 +309,263 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill" data-updated>更新于 2026-09-16</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-25</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<p>仪表上的车速、挡位、电量和故障提示，通常不是应用直接从总线读取的结果。车辆信号需要经过域间通信、协议处理、信号适配和进程间分发，最终才进入应用的数据模型与界面。</p>
-<p>本文以 <strong>QNX 承载仪表和通信服务、Android 承载座舱应用</strong> 的双系统方案为例，介绍一套去除项目专用命名的参考架构。</p>
-<blockquote class="callout callout-note">
-<p>说明
-<strong>适用范围</strong>：这是通用化的架构示例，不是所有车型必须采用的标准拓扑。DDS、共享内存、SOME/IP、VSOCK、SPI，以及服务拆分方式都可以按产品替换；图中的名称表示组件职责，不表示固定的可执行文件名、进程数或线程号。</p>
-<p><strong>边界约定</strong>：本文以“座舱域控制器”为系统边界。QNX、Android 和板内 MCU 属于域内；其他域控制器、ECU 属于外域。MCU 不运行在 QNX 进程空间中。若某产品的 MCU 位于域控制器之外，应将其移入外域框，不能仅凭“MCU”这一名称判断归属。</p>
-</blockquote>
+<p>外域电子控制单元（Electronic Control Unit，ECU）通过车载以太网（Automotive Ethernet）发送行车信息，板载微控制器（Microcontroller Unit，MCU）通过串行外设接口（Serial Peripheral Interface，SPI）传送车辆数据帧。QNX 车辆通信服务接收两路数据，向本地仪表（Instrument Cluster）发布车速、挡位和跟车时距等显示状态。</p>
+<p>同一条行车通知在 QNX 内部分流。以实际挡位为例，仪表分别接收挡位值和挡位状态。Android 接收行车通知的原始载荷（payload），从中解析实际挡位并更新车辆属性（vehicle property）。仪表显示不依赖 Android 服务就绪。</p>
 <h2 id="1-总体架构">1. 总体架构</h2>
-<p>图从上到下排列应用、通信服务、协议与硬件接口、外域信号源。<strong>实线箭头表示主要的信号上报方向</strong>；为保持清晰，订阅请求、应答、服务发现和反向控制没有全部展开。仪表应用和 Android App 是并行消费者，不是前后串联的关系。</p>
-<figure><img src="/ethenslab/architecture/images/instrument-communication-architecture-inline-1.svg" alt="通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路" /><figcaption>图 1　通用仪表通信架构：QNX、Android 与外域 ECU 的信号链路</figcaption></figure>
-<p>大框区分座舱域内与外域，域内进一步区分 QNX、Android 和 MCU。两个进程框中标出的“通信中间件动态库”分别由所在进程加载，不单独启动转发进程。图中传输与服务拆分是参考实现，可按平台替换。</p>
-<h2 id="2-先分清四种边界">2. 先分清四种边界</h2>
+<p>座舱域控制器（Cockpit Domain Controller）内的片上系统（System on Chip，SoC）运行 QNX 宿主系统（Host）和 Android 客户虚拟机（Guest Virtual Machine，GVM）。板载 MCU 独立于 SoC 上的两个操作系统。</p>
+<figure><img src="/ethenslab/architecture/images/instrument-communication-topology.svg" alt="外域行车信息在 QNX 分为两路，板载 MCU 独立传送跟车时距请求帧" /><figcaption>图 1　外域行车信息在 QNX 分为两路，板载 MCU 独立传送跟车时距请求帧</figcaption></figure>
+<p>外域行车信息采用基于 IP 的可扩展面向服务中间件（Scalable Service-Oriented Middleware over IP，SOME/IP）传输。SOME/IP 路由服务负责服务发现（Service Discovery，SD）和网络消息路由。MCU 网关负责与板载 MCU 交换数据，按帧号向本地订阅者分发。</p>
+<p>图中的 <code>SignalHub</code>、<code>McuBridge</code> 和 <code>ClusterUI</code> 分别代表车辆通信服务、MCU 网关和仪表进程，均为功能别名。</p>
+<figure><img src="/ethenslab/architecture/images/instrument-communication-architecture-inline-1.svg" alt="QNX 与 Android 组件架构，箭头表示车辆数据上报方向" /><figcaption>图 2　QNX 与 Android 组件架构，箭头表示车辆数据上报方向</figcaption></figure>
+<p><code>SignalHub</code> 通过共享内存（Shared Memory，SHM）向 <code>ClusterUI</code> 发布本地主题（topic），通过虚拟机套接字（Virtual Machine Sockets，VSOCK）将行车通知送到 Android 车辆硬件抽象层（Vehicle Hardware Abstraction Layer，VHAL）。</p>
+<h2 id="2-车辆信号接入">2. 车辆信号接入</h2>
+<h3 id="21-外域行车信息服务">2.1 外域行车信息服务</h3>
+<p>外域 ECU 将表显车速、实际挡位和换挡模块故障等级等字段封装在同一条字段通知（field notification）中。接收端先通过服务发现定位服务实例，再按事件组（event group）建立订阅。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>边界</th>
-<th>图中示例</th>
-<th>含义</th>
+<th>阶段</th>
+<th>标识</th>
+<th>用途</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>域控制器边界</td>
-<td>座舱域与外域 ECU</td>
-<td>通过车载以太网、CAN 等链路交换数据；需要考虑域间协议、网关与信号契约</td>
+<td>服务发现</td>
+<td>服务标识（Service ID）与实例标识（Instance ID）</td>
+<td>在服务通告中匹配所需的行车信息服务实例</td>
 </tr>
 <tr>
-<td>OS / 执行环境边界</td>
-<td>QNX、Android、MCU 固件</td>
-<td>需要跨系统或硬件链路适配，不能直接把另一侧的函数当作本进程函数调用</td>
+<td>订阅</td>
+<td>事件组标识（Eventgroup ID）</td>
+<td>选择该实例中需要接收的一组事件</td>
 </tr>
 <tr>
-<td>进程边界</td>
-<td>仪表应用、通信服务、SOME/IP 服务</td>
-<td>各自具有进程地址空间，通过 IPC、共享内存等机制协作</td>
-</tr>
-<tr>
-<td>库与业务模块边界</td>
-<td>仪表进程中的通信中间件动态库</td>
-<td>库代码运行在调用者所在进程内；函数调用、锁等待和库内部线程都属于该进程</td>
+<td>通知分发</td>
+<td>事件标识（Event ID）</td>
+<td>在收到的通知中识别行车信息，交给对应的处理模块</td>
 </tr>
 </tbody>
 </table></div>
-<p><strong>动态库不是额外的一跳服务。</strong> 仪表加载一份通信库，通信服务也加载一份通信库；两端借助底层传输通信，并不意味着二者之间还存在一个名为“通信中间件”的中央代理进程。是否需要代理、发现服务或桥接进程，应以具体部署为准。</p>
-<p>图中的 DDS / SHM 表示一种本机进程间发布订阅方案。DDS 是通信模型与协议体系，SHM 是这里选用的本机数据传输方式，两者不是两个必须独立部署的服务。</p>
-<h2 id="3-各组件负责什么">3. 各组件负责什么</h2>
-<h3 id="31-仪表应用进程">3.1 仪表应用进程</h3>
-<p>仪表应用将接收到的车辆状态转换成界面状态，例如挡位、电量、车速和告警图标。通信中间件动态库嵌在该进程内，向业务提供订阅和回调接口。</p>
-<p>应用启动时可以注册多个 topic，但以下三个动作不能混为一谈：</p>
-<ol>
-<li><strong>本地订阅 API 返回</strong>：订阅对象或接收端已经建立到什么程度，取决于接口契约。</li>
-<li><strong>接收到首个有效样本</strong>：需要发布者、连接、数据有效性和缓存策略共同满足条件。</li>
-<li><strong>首帧显示更新</strong>：还需要数据绑定、业务队列、UI 调度和渲染链路完成。</li>
-</ol>
-<p>因此，“订阅完成”不是“全部信号已经显示”。某个信号没有变化，也不一定意味着订阅尚未建立。</p>
-<h3 id="32-通信服务进程">3.2 通信服务进程</h3>
-<p>通信服务位于协议接入与业务消费者之间，典型职责包括：</p>
-<ul>
-<li>接收 SOME/IP 服务、MCU 通信服务提供的报文或信号。</li>
-<li>按信号定义解码，处理有效位、超时、默认值和必要的派生计算。</li>
-<li>将数据发布为 QNX 侧业务 topic。</li>
-<li>将 Android 需要的数据经跨系统通道提供给 VHAL 后端。</li>
-</ul>
-<p>“信号适配”是职责层，不要求所有解码、缓存和属性映射都集中在一个进程中。实际实现可能把部分工作放在协议服务、适配库或 VHAL 后端中。</p>
-<p>通信服务通常不是车辆信号的最初生产者；它是域内的接入、转换和分发节点。其他 QNX 应用也可以消费相应 topic，仪表不是唯一消费者。反过来，仪表的所有 topic 也不一定都由这一进程发布。</p>
-<h3 id="33-someip-服务与网络协议栈">3.3 SOME/IP 服务与网络协议栈</h3>
-<p>SOME/IP 服务负责面向以太网服务的通信，包括服务发现、事件订阅以及请求、响应和事件报文的收发。QNX 网络协议栈与网卡驱动负责下层网络传输。</p>
-<p>图中的 <code>VLAN X</code> 是占位表示，<strong>不是要求所有业务共享同一个 VLAN，也不是固定部署若干进程</strong>。一个进程可以处理多项服务，多个实例也可以按网络或业务隔离，取决于中间件实现和项目配置。</p>
-<p>仪表订阅本机 topic 与 SOME/IP 订阅外域事件是两个不同层次。它们之间可能有固定配置、缓存、按需订阅或聚合关系，不能直接认为“一个仪表 topic 就对应一次外域订阅请求”。</p>
-<h3 id="34-mcu-通信服务与板内-mcu">3.4 MCU 通信服务与板内 MCU</h3>
-<p>MCU 通信服务是运行在 QNX 上的软件进程；板内 MCU 是另一执行环境。前者通过 SPI、UART 等平台链路与后者交换帧，再向通信服务提供数据。</p>
-<p>MCU 可以接入 CAN 等车辆总线，也可能处理本地 IO、电源状态或其他板级信号。职责和硬件接口因产品而异。图中的两条输入支路并不意味着同一信号一定同时经以太网和 MCU 重复上报。</p>
-<h3 id="35-android-vhalcarservice-与-app">3.5 Android VHAL、CarService 与 App</h3>
-<p>Android 的车辆信号消费路径与 QNX 仪表并行：</p>
-<p><strong>通信服务 → 跨系统通道 → VHAL → CarService → App。</strong></p>
-<ul>
-<li><strong>VHAL</strong>：OEM 后端把平台信号接入 Android 车辆属性接口；对上提供属性的读取、写入和订阅能力。VSOCK 只是后端传输的一个选项，不是 VHAL 标准接口的硬性要求。</li>
-<li><strong>CarService</strong>：在 Android 侧提供车辆相关服务，进行权限检查和事件分发；图中只展开与车辆属性相关的路径。</li>
-<li><strong>App</strong>：通过 Car API（例如 <code>CarPropertyManager</code>）访问获准使用的车辆属性，而不是直接订阅外域 SOME/IP 事件。</li>
-</ul>
-<p>VHAL 对上接口应按系统版本与实际部署选择 AIDL 或 HIDL，不能将跨系统传输协议与 VHAL 接口混为一谈。相关接口边界见 <a href="https://source.android.com/docs/automotive/vhal">AOSP VHAL 概述</a>；应用属性访问与回调接口见 <a href="https://developer.android.com/reference/android/car/hardware/property/CarPropertyManager">CarPropertyManager 文档</a>。</p>
-<h2 id="4-三条主要数据路径">4. 三条主要数据路径</h2>
-<h3 id="路径-a外域以太网信号进入仪表">路径 A：外域以太网信号进入仪表</h3>
-<p>外域 ECU 产生数据 → 车载以太网 → QNX 网络协议栈 → SOME/IP 服务 → 通信服务处理信号 → 本机发布订阅传输 → 仪表进程内通信库回调 → 业务模型 → UI 更新。</p>
-<h3 id="路径-b车辆总线信号经-mcu-进入仪表">路径 B：车辆总线信号经 MCU 进入仪表</h3>
-<p>外域 ECU / 网关 → CAN 等车辆总线 → 板内 MCU → SPI 等板级链路 → QNX MCU 通信服务 → 通信服务 → 仪表应用。</p>
-<h3 id="路径-c同一车辆状态进入-android">路径 C：同一车辆状态进入 Android</h3>
-<p>通信服务 → 跨系统适配 → Android VHAL 后端 → Vehicle Property 事件 → CarService → App 回调 → Android UI 更新。</p>
-<p>三条路径可以共享部分上游数据，但订阅时机、缓存、有效性处理、更新策略和 UI 调度可能不同。因此 Android 正常显示某个值，只能说明它对应的路径可用，<strong>不能单独证明仪表路径也已完成初始化</strong>。</p>
-<p>反向控制则由获授权的应用发起，经服务校验和协议转换到达目标 ECU。它不一定机械地沿上报路径完全反向执行，仍应以控制信号契约和安全策略为准。</p>
-<h2 id="5-用这张图定位订阅慢与显示慢">5. 用这张图定位“订阅慢”与“显示慢”</h2>
-<p>不要只记录一个“订阅开始到结束”的总时间。建议把一次数据可见过程拆成几个观察点：</p>
+<p><code>SignalHub</code> 在服务可用后发起订阅。订阅结果回调（callback）报告对端是否接受订阅。首条行车通知到达后，接收端才有可供解码的载荷。</p>
+<figure><img src="/ethenslab/architecture/images/instrument-communication-architecture-m01.svg" alt="行车信息服务发现、事件组订阅与首包或变化包的处理时序" /><figcaption>图 3　行车信息服务发现、事件组订阅与首包或变化包的处理时序</figcaption></figure>
+<h3 id="22-板载-mcu-帧">2.2 板载 MCU 帧</h3>
+<p><code>SignalHub</code> 与 <code>McuBridge</code> 建立本地会话（session），汇总各模块需要的帧号，去重后统一订阅。<code>McuBridge</code> 校验收到的 SPI 数据块，提取通道号、帧号、长度和数据，再按帧号查找订阅者。首帧、帧数据变化或强制转发标志置位均可触发分发。</p>
+<figure><img src="/ethenslab/architecture/images/instrument-communication-architecture-m02.svg" alt="MCU 网关按帧号分发数据，CAN 解析器提取跟车时距信号" /><figcaption>图 4　MCU 网关按帧号分发数据，CAN 解析器提取跟车时距信号</figcaption></figure>
+<p>以自适应巡航控制（Adaptive Cruise Control，ACC）的跟车时距（time gap）为例，控制器局域网（Controller Area Network，CAN）解析器按信号矩阵（signal matrix）从请求帧中提取显示请求和时距档位。时距模块结合电源模式和信号有效性计算显示结果，仪表据此请求显示或撤销时距卡片。</p>
+<h2 id="3-qnx-车辆通信服务">3. QNX 车辆通信服务</h2>
+<h3 id="31-行车通知的分流">3.1 行车通知的分流</h3>
+<p><code>SignalHub</code> 对整包通知和单个显示字段分别进行变化检测。例如，实际挡位变化会触发整包转发。如果有效车速的原始码保持不变，仪表只需更新挡位，不会收到重复的车速消息。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>观察点</th>
-<th>建议记录内容</th>
-<th>能回答的问题</th>
+<th>输出</th>
+<th>传输路径</th>
+<th>消息内容</th>
+<th>接收端</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>应用启动与订阅</td>
-<td>单调时钟、进程/线程标识、topic、调用开始/结束、返回值</td>
-<td>慢在批量循环，还是某个订阅调用？</td>
+<td>原始行车通知</td>
+<td>VSOCK</td>
+<td>状态头和完整的行车载荷，超时时只含状态头</td>
+<td>Android VHAL 通信后端</td>
 </tr>
 <tr>
-<td>中间件连接</td>
-<td>发布者匹配、端点创建、IPC/锁等待、重连</td>
-<td>本地接收端是否就绪？卡在何种等待？</td>
-</tr>
-<tr>
-<td>上游协议输入</td>
-<td>SOME/IP 事件或 MCU 帧、序号、到达时间</td>
-<td>外部数据是否已经进入域内？</td>
-</tr>
-<tr>
-<td>通信服务输出</td>
-<td>topic、有效性、样本时间、发布序号</td>
-<td>服务收到数据后是否及时发布？</td>
-</tr>
-<tr>
-<td>消费端回调</td>
-<td>接收序号、排队时间、处理开始/结束</td>
-<td>数据是否已经到达应用但还在队列里？</td>
-</tr>
-<tr>
-<td>界面更新</td>
-<td>数据模型变更、UI 任务、帧提交/呈现</td>
-<td>慢在通信、业务处理还是绘制？</td>
+<td>仪表行车主题</td>
+<td>SHM</td>
+<td>单个显示值、有效性和消息元数据</td>
+<td>QNX 仪表行车模块</td>
 </tr>
 </tbody>
 </table></div>
-<p>时间开销优先使用同一系统的单调时钟计算；跨 QNX、Android 和 MCU 对齐时，需要时钟关联或序号，不要直接相减未经同步的时间戳。</p>
-<h3 id="为什么总-cpu-高不足以解释全部问题">为什么总 CPU 高不足以解释全部问题？</h3>
-<p>高负载可能延长执行时间，但要证明它是某次等待的原因，还需要关键线程的运行态和调度证据：</p>
-<ul>
-<li>线程已经就绪却长时间得不到运行，才直接支持“调度资源不足”的解释。</li>
-<li>线程在等锁、信号量、IPC 应答或连接就绪，需要继续确认等待对象与负责推进它的线程。</li>
-<li>两类问题可以叠加：持锁线程或服务线程得不到运行，也会放大其他线程的阻塞。</li>
-</ul>
-<p>不同信号可能使用不同的服务实例、队列、更新模式、超时策略和 UI 任务，所以负载问题不要求所有信号同时异常；同样，局部异常也不能反向证明 CPU 一定无关。</p>
-<h3 id="重启的结果如何解释">重启的结果如何解释？</h3>
-<p>重启某个通信服务后恢复，只能说明重启改变了有关状态，例如连接、缓存、队列或锁的生命周期。它是定位线索，不是根因证明。应先保留问题现场，再比较各边界的输入、输出和等待状态，不宜把网络栈、全部通信服务和仪表一起重启后，就认定其中某个组件有问题。</p>
-<h2 id="6-通用化时保留什么去掉什么">6. 通用化时保留什么，去掉什么</h2>
-<ul>
-<li>保留职责、进程归属、OS 边界和跨域链路。</li>
-<li>不把某次运行的线程号、PID、订阅数量或耗时写成架构常量。</li>
-<li>使用“通信中间件动态库”“通信服务进程”“MCU 通信服务”等职责名称，避免依赖项目内部命名。</li>
-<li>用 <code>VLAN X</code>、SPI / UART、VSOCK 等示例表达可替换的部署选择。</li>
-<li>将动态库画进调用者的进程框，而不是伪装成独立服务。</li>
-<li>对每个产品重新核对 MCU 的硬件归属、QNX / Android 的部署方式，以及是否存在额外网关、桥接或安全处理通路。</li>
-</ul>
-<p>这张图最重要的用途，是把“谁产生数据、谁转换数据、谁传输数据、谁订阅并显示数据”分开，并让每一步都能对应到可检查的边界。</p>
+<p>每次收到行车通知，服务先刷新接收时间，再比较报文。首包、长度变化或业务载荷变化都会触发处理。对长度相同的正常报文，比较范围跳过端到端保护头（End-to-End Protection Header，E2E Header）。仅保护头变化时，两路均不重复发布。</p>
+<p><code>SignalHub</code> 先请求跨系统转发，再对待处理的载荷进行反序列化（deserialization），分别处理车速和挡位。即使本地解码失败，原始通知的转发请求也已发出。本地解码结果无法说明 Android 是否收到或成功解析了这条通知。</p>
+<h3 id="32-仪表主题的数据格式">3.2 仪表主题的数据格式</h3>
+<p>仪表主题使用 JSON 编码，消息包含业务值、有效性（validity）、相对值或绝对值标志、时间戳（timestamp）及扩展信息。时间戳记录消息构造时刻，与外域 ECU 的原始采样时刻有别。</p>
+<p>车速主题同时传递数值和有效性。数值为零且有效时表示车辆静止，数值为零且无效时表示车速不可用。挡位状态主题的业务值可以表示故障，因此一条有效的挡位状态消息也可能要求仪表显示故障。</p>
+<h2 id="4-qnx-仪表进程间通信">4. QNX 仪表进程间通信</h2>
+<p><code>SignalHub</code> 和 <code>ClusterUI</code> 各自加载进程间通信（Interprocess Communication，IPC）库，图中以 <code>libmsgbus.so</code> 作为该库的别名。两个进程分别创建发布端和订阅端，通过 SHM 传递主题消息。</p>
+<figure><img src="/ethenslab/architecture/images/instrument-communication-ipc.svg" alt="车速主题经发布端和订阅端的通信库实例送达仪表行车模块" /><figcaption>图 5　车速主题经发布端和订阅端的通信库实例送达仪表行车模块</figcaption></figure>
+<p>仪表初始化时，行车模块向消息分发器登记关注的主题，接收节点建立底层订阅。消息到达后，接收节点将处理任务投递到执行线程。分发器按主题查找观察者（observer），再将车速消息交给行车模块。</p>
+<figure><img src="/ethenslab/architecture/images/instrument-communication-architecture-m03.svg" alt="仪表注册车速主题，收到消息后异步分发并按有效性更新界面绑定" /><figcaption>图 6　仪表注册车速主题，收到消息后异步分发并按有效性更新界面绑定</figcaption></figure>
+<p>车速有效时，行车模块将数值限制在仪表量程内，更新显示值并停止闪烁。车速无效时，模块将数值清零并启动闪烁。界面绑定（data binding）层接收状态变化后，画面还需经过主线程处理和显示刷新才会呈现在屏幕上。</p>
+<h2 id="5-qnx-与-android-跨系统通信">5. QNX 与 Android 跨系统通信</h2>
+<h3 id="51-原始通知封装与路由">5.1 原始通知封装与路由</h3>
+<p><code>SignalHub</code> 在 SOME/IP 载荷之外附加状态头。正常通知保留完整载荷，包括本地比较时跳过的 E2E 头。超时通知只携带状态头，接收端据此区分通信中断和正常报文中的无效字段。</p>
+<p>跨系统路由按主题选择传输通道。QNX 作为 VSOCK 宿主端，Android VHAL 通信后端订阅行车通知。双方完成会话握手（handshake）和节点信息交换后传输业务消息。</p>
+<h3 id="52-车辆属性与应用订阅">5.2 车辆属性与应用订阅</h3>
+<p>图中的 Android 侧采用 VHAL 2.0，以硬件抽象层接口定义语言（HAL Interface Definition Language，HIDL）描述车辆接口。通信后端、属性存储和事件分发位于同一个 VHAL 进程。</p>
+<p>整车厂（Original Equipment Manufacturer，OEM）通信后端解析行车通知并生成车辆属性值。VHAL 成功更新属性存储后，将属性事件放入队列，按客户端的订阅关系批量分发。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>客户端</th>
+<th>服务内的处理</th>
+<th>应用接收方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android 车载服务（CarService）</td>
+<td>接收 VHAL 事件并按属性分发给对应的处理模块</td>
+<td>应用通过标准车辆属性管理器（CarPropertyManager）接收已订阅的事件</td>
+</tr>
+<tr>
+<td>OEM 车控服务</td>
+<td>将应用属性标识映射为 VHAL 属性标识，收到事件后反向转换</td>
+<td>应用通过 OEM 属性接口接收已订阅的事件</td>
+</tr>
+</tbody>
+</table></div>
+<p>以实际挡位为例，应用首次订阅时，OEM 车控服务向 VHAL 建立对应的属性订阅。此处的属性订阅、VHAL 后端的 VSOCK 主题订阅和 QNX 侧的 SOME/IP 事件组订阅分别建立。</p>
+<figure><img src="/ethenslab/architecture/images/instrument-communication-architecture-m04.svg" alt="Android 实际挡位的属性订阅、正常更新与超时状态传播" /><figcaption>图 7　Android 实际挡位的属性订阅、正常更新与超时状态传播</figcaption></figure>
+<h2 id="6-典型信号的端到端处理">6. 典型信号的端到端处理</h2>
+<h3 id="61-表显车速">6.1 表显车速</h3>
+<p>车速有效时，<code>SignalHub</code> 先对原始码限幅（clamping），再换算并取整。发布条件取决于限幅后的原始码，仪表显示的是换算后的整数。两个不同的原始码可能对应同一个表显值。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>有效车速样本的变化</th>
+<th>车速主题</th>
+<th>仪表读数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首个有效样本表示静止</td>
+<td>发布有效零速</td>
+<td>0 km/h</td>
+</tr>
+<tr>
+<td>车速维持在 60 km/h，仅实际挡位变化</td>
+<td>车速原始码未变，抑制重复发布</td>
+<td>保持 60 km/h</td>
+</tr>
+<tr>
+<td>原始码变化，换算后仍取整为 60 km/h</td>
+<td>再次发布车速</td>
+<td>保持 60 km/h</td>
+</tr>
+<tr>
+<td>两次输入均超过上限，限幅后相同</td>
+<td>后一次不重复发布</td>
+<td>保持量程上限</td>
+</tr>
+</tbody>
+</table></div>
+<p>本地表显车速经 SHM 送达仪表。Android 侧存在车速属性映射，但尚未确认该本地主题到 Android 订阅端的转发路径。</p>
+<h3 id="62-实际挡位">6.2 实际挡位</h3>
+<p>QNX 仪表分别接收挡位值、挡位状态和超时标记。Android VHAL 从原始行车通知中提取实际挡位，按变化上报属性事件。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>输入条件</th>
+<th>QNX 仪表侧</th>
+<th>Android VHAL 侧</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>挡位有效且编码合法</td>
+<td>首次有效、挡位码或有效标志变化均可触发挡位值发布</td>
+<td>更新实际挡位属性</td>
+</tr>
+<tr>
+<td>挡位码无效</td>
+<td>挡位状态置为不显示，不发布新的挡位值</td>
+<td>以无效编码表示本次字段异常</td>
+</tr>
+<tr>
+<td>通信超时</td>
+<td>挡位状态置为故障，另行上报超时标记</td>
+<td>已有缓存时保留旧值，更新时间戳，并将属性状态置为不可用（UNAVAILABLE）</td>
+</tr>
+</tbody>
+</table></div>
+<p>换挡模块报告严重故障时，仪表侧可同时收到故障状态和合法的挡位值。通信超时则可能使 Android 继续保留最后一次的挡位数值。例如，超时前车辆处于 P 挡，缓存中仍可读到 P 挡，但该属性已不可用，无法据此判断车辆当前挡位。</p>
+<h3 id="63-跟车时距档位">6.3 跟车时距档位</h3>
+<p>时距模块读取显示请求和时距档位。任一信号读取失败时，模块结束本轮处理，不发布新结果。</p>
+<p>两个信号均读取成功时，只有电源处于开启状态、显示请求已置位、档位合法且两个信号均未超时，模块才采用输入档位。其余情况下，计算结果为撤销显示请求。</p>
+<p>时距模块仅在计算结果变化时发布主题。仪表收到有效档位后更新文字并请求显示时距卡片。卡片能否出现在屏幕上由卡片仲裁器（card arbiter）决定。</p>
+<h2 id="7-通信初始化与生命周期">7. 通信初始化与生命周期</h2>
+<h3 id="71-启动依赖">7.1 启动依赖</h3>
+<p>QNX 系统启动与监控器（System Launch and Monitor，SLM）管理通信服务和仪表进程。服务进程启动、协议订阅建立和首个有效样本到达是三个独立事件。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>启动行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>通信服务启动</td>
+<td><code>SignalHub</code> 的启动依赖包括 MCU 网关和 SOME/IP 路由服务</td>
+</tr>
+<tr>
+<td>信号处理初始化</td>
+<td>车辆通信服务建立 IPC 节点，初始化信号输入、超时管理、CAN 解析器、信号处理模块和 SOME/IP 客户端</td>
+</tr>
+<tr>
+<td>仪表启动</td>
+<td><code>ClusterUI</code> 可独立启动或异常重启，主题订阅与上游首包到达的先后顺序不固定</td>
+</tr>
+<tr>
+<td>Android 服务启动</td>
+<td>VHAL 注册车辆接口，车载服务连接 VHAL 后按需订阅属性</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="72-重新订阅与缓存补发">7.2 重新订阅与缓存补发</h3>
+<p>外域行车信息服务恢复可用后，<code>SignalHub</code> 重新发起事件组订阅。仪表进程重启后也需要重建本地主题订阅。普通发布路径不保证新加入的订阅者立即收到上一次发布的值。</p>
+<p>Android 通信就绪后，QNX 会补发部分已缓存的信号。行车通知的整包去重缓存与补发缓存分开管理。车速主题和行车信息原始通知均不在这条补发路径中。</p>
+<h2 id="8-通信超时与恢复">8. 通信超时与恢复</h2>
+<p><code>SignalHub</code> 注册行车通知的超时监测时，以单调时钟（monotonic clock）记录计时起点。接收端每次收到通知时刷新计时，车速与实际挡位共用这条通知的超时判定。检查线程周期性比较经过时间与超时门限，实际报告时刻还受轮询相位和线程调度影响。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>输入或状态变化</th>
+<th>QNX 仪表侧</th>
+<th>跨系统原始通知</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>周期通知持续到达，业务载荷相同</td>
+<td>保持已有状态，接收计时持续刷新</td>
+<td>抑制重复通知</td>
+</tr>
+<tr>
+<td>业务载荷变化，车速标记为无效</td>
+<td>发布无效零速，下次有效车速按首个样本处理</td>
+<td>转发完整通知，保留原始字段</td>
+</tr>
+<tr>
+<td>新载荷反序列化失败</td>
+<td>本次不更新本地字段，接收时间已刷新</td>
+<td>已请求转发该载荷</td>
+</tr>
+<tr>
+<td>行车信息首次超时</td>
+<td>发布无效零速，挡位状态置为故障</td>
+<td>发送仅含状态头的超时通知</td>
+</tr>
+<tr>
+<td>超时后恢复，载荷与中断前相同</td>
+<td>重新处理车速与实际挡位，按有效性发布</td>
+<td>超时时已重置去重依据，恢复首包重新转发</td>
+</tr>
+</tbody>
+</table></div>
+<p>启动后始终没有收到首包也会触发超时。匀速行驶时，只要行车通知持续在门限内到达，即使仪表长时间没有收到新的车速主题，通信仍可保持正常。</p>
 
     </article>
 
