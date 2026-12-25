@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="3304eb6786962123">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="a7983f198bce5756">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -569,7 +569,7 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill" data-updated>更新于 2026-09-04</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-24</span>
         </div>
     </header>
 
@@ -620,12 +620,9 @@
 </ul>
 <p>Linux 内核 PM callback 只能覆盖内核对象。<code>pm-notify</code> 补充了用户态准备阶段，并把每个组件的“是否就绪”转换为 systemd dependency 的成功或失败。</p>
 <h2 id="3-组件架构">3. 组件架构</h2>
-<figure><img src="/ethenslab/platform/os/images/pm-notify-power-management-m01.svg" alt="systemd 电源事务、进程间通知与内核挂起的依赖关系" /><figcaption>图 1　systemd 电源事务、进程间通知与内核挂起的依赖关系</figcaption></figure>
-<p>图中有两类流：</p>
-<ul>
-<li>控制流：外部休眠请求、systemd target、<code>sleep-notify</code> unit 和业务回调；</li>
-<li>数据流：<code>pm_event</code> 请求、<code>success</code>/<code>failed</code> 响应，以及业务进程与内核、DSP、MCU 或 GVM 后端的交互。</li>
-</ul>
+<figure><img src="/ethenslab/platform/os/images/pm-notify-power-management-m01.svg" alt="video-driver 休眠通知与内核挂起" /><figcaption>图 1　video-driver 休眠通知与内核挂起</figcaption></figure>
+<p>应用阶段完成后，systemd 通过 <code>sleep-notify@video-driver.service</code> 启动一次性进程 <code>pm-notify</code>。进程中的 <code>libpm-server.so.0</code> 连接常驻进程 <code>videoCore</code> 监听的本地套接字（Unix Domain Socket），发送 <code>pm_event</code>。</p>
+<p>在 <code>videoCore</code> 中，<code>libpm-client.so.0</code> 的 <code>pm_monitor</code> 线程同步调用 <code>libvidc.so</code> 中的回调，检查视频会话和时钟投票。<code>pm-notify</code> 将收到的 <code>success</code> 或 <code>failed</code> 转换为进程退出状态。所有必需单元均成功后，systemd 才通过 <code>systemd-suspend.service</code> 启动 <code>systemd-sleep</code>，由后者写入 <code>/sys/power/state</code>，触发内核挂起。</p>
 <h2 id="4-注册与-socket-生命周期">4. 注册与 Socket 生命周期</h2>
 <h3 id="41-创建-runqcom_pm">4.1 创建 <code>/run/qcom_pm</code></h3>
 <p>系统启动早期，<code>make-pm-dir.service</code> 调用 <code>systemd-tmpfiles</code>，根据 <code>qcom_pm.conf</code> 创建：</p>

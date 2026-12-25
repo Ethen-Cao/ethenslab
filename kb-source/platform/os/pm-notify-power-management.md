@@ -5,7 +5,7 @@ status: unreviewed
 publish: true
 description: 追踪 systemd 如何借助 pm-notify 向业务进程发送电源通知，并根据进程的应答决定能否继续休眠。
 date: '2026-09-04'
-updated: '2026-09-04'
+updated: '2026-12-24'
 tags:
 - 休眠恢复
 - 电源管理
@@ -56,12 +56,11 @@ Linux 内核 PM callback 只能覆盖内核对象。`pm-notify` 补充了用户�
 
 ## 3. 组件架构
 
-![systemd 电源事务、进程间通知与内核挂起的依赖关系](images/pm-notify-power-management-m01.svg)
+![video-driver 休眠通知与内核挂起](images/pm-notify-power-management-m01.svg)
 
-图中有两类流：
+应用阶段完成后，systemd 通过 `sleep-notify@video-driver.service` 启动一次性进程 `pm-notify`。进程中的 `libpm-server.so.0` 连接常驻进程 `videoCore` 监听的本地套接字（Unix Domain Socket），发送 `pm_event`。
 
-- 控制流：外部休眠请求、systemd target、`sleep-notify` unit 和业务回调；
-- 数据流：`pm_event` 请求、`success`/`failed` 响应，以及业务进程与内核、DSP、MCU 或 GVM 后端的交互。
+在 `videoCore` 中，`libpm-client.so.0` 的 `pm_monitor` 线程同步调用 `libvidc.so` 中的回调，检查视频会话和时钟投票。`pm-notify` 将收到的 `success` 或 `failed` 转换为进程退出状态。所有必需单元均成功后，systemd 才通过 `systemd-suspend.service` 启动 `systemd-sleep`，由后者写入 `/sys/power/state`，触发内核挂起。
 
 ## 4. 注册与 Socket 生命周期
 

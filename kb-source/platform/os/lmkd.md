@@ -24,7 +24,7 @@ Android 系统的 Low Memory Killer Daemon（lmkd）是一个用户空间守护�
 
 AOSP 源码路径：`system/memory/lmkd`。本文的实现细节以 8397 QSSI 中该仓库的 `6591d1e` 版本为基准；其他 Android 分支可能在属性、memevent 或厂商 hook 上存在差异。
 
----
+
 
 ## 核心机制与架构
 
@@ -362,7 +362,7 @@ other_file = max(0, nr_file_pages - shmem - unevictable - swap_cached)
 
 `sys.lmk.reportkills=1` 是 lmkd 发布的能力标志，表示实现支持 kill/stat 异步通知；它不是控制是否写日志或是否上报 statsd 的开关。客户端必须先通过 `LMK_SUBSCRIBE` 订阅相应事件，统计包再由 AMS 等客户端转发。
 
----
+
 
 ## 5. 属性语义与配置边界
 
