@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="eaae6005729fdc08">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="3304eb6786962123">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>QNX 与 Android 加密存储架构及 Recovery 排查 · 智能座舱工程知识库</title>
-<meta name="description" content="区分密钥管理、虚拟块设备传输和硬件存储处理的职责，结合重启压力测试分析进入恢复模式的故障路径。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="Android 13 与 QNX 7.1 的加密存储实现，以及一次整机重启后 GVM 第 8 次启动才进入 Recovery 的案例。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/storage/qnx-encrypted-storage-architecture/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -416,81 +416,116 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#1-先建立正确的整体认识">1. 先建立正确的整体认识</a>
+  <a href="#1-系统架构">1. 系统架构</a>
+  <ul><li>
+  <a href="#11-组件架构">1.1 组件架构</a>
 </li>
 <li>
-  <a href="#2-软件架构图">2. 软件架构图</a>
-  <ul><li>
-  <a href="#21-组件职责速查">2.1 组件职责速查</a>
+  <a href="#12-存储设备与分区映射">1.2 存储设备与分区映射</a>
+</li>
+<li>
+  <a href="#13-加密控制通路与数据通路">1.3 加密控制通路与数据通路</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#3-三个加密概念必须分开">3. 三个加密概念必须分开</a>
+  <a href="#2-android-数据加密机制">2. Android 数据加密机制</a>
   <ul><li>
-  <a href="#31-fbe文件级策略与用户隔离">3.1 FBE：文件级策略与用户隔离</a>
+  <a href="#21-文件级加密">2.1 文件级加密</a>
 </li>
 <li>
-  <a href="#32-metadata-encryption补足-fbe-未覆盖的文件系统信息">3.2 Metadata encryption：补足 FBE 未覆盖的文件系统信息</a>
+  <a href="#22-元数据加密">2.2 元数据加密</a>
 </li>
 <li>
-  <a href="#33-hardware-wrapped-key保护密钥本身">3.3 Hardware-wrapped key：保护密钥本身</a>
+  <a href="#23-硬件包装密钥">2.3 硬件包装密钥</a>
+</li>
+<li>
+  <a href="#24-加密上下文与密钥选择">2.4 加密上下文与密钥选择</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#4-两条通路如何协同">4. 两条通路如何协同</a>
+  <a href="#3-虚拟化存储与内联加密">3. 虚拟化存储与内联加密</a>
   <ul><li>
-  <a href="#41-控制通路能力检查和密钥槽管理">4.1 控制通路：能力检查和密钥槽管理</a>
+  <a href="#31-能力协商">3.1 能力协商</a>
 </li>
 <li>
-  <a href="#42-数据通路请求携带槽位和-dun">4.2 数据通路：请求携带槽位和 DUN</a>
+  <a href="#32-密钥槽复用与编程">3.2 密钥槽复用与编程</a>
 </li>
 <li>
-  <a href="#43-两条通路为何会一起影响挂载">4.3 两条通路为何会一起影响挂载</a>
+  <a href="#33-块请求提交与完成">3.3 块请求提交与完成</a>
+</li>
+<li>
+  <a href="#34-gvm-重启与资源释放">3.4 GVM 重启与资源释放</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#5-启动挂载与重启生命周期">5. 启动、挂载与重启生命周期</a>
+  <a href="#4-android-加密存储初始化">4. Android 加密存储初始化</a>
   <ul><li>
-  <a href="#51-正常启动的关键依赖">5.1 正常启动的关键依赖</a>
+  <a href="#41-分区挂载与超级块探测">4.1 分区挂载与超级块探测</a>
 </li>
 <li>
-  <a href="#52-guest-重启与整机重启不是一回事">5.2 Guest 重启与整机重启不是一回事</a>
+  <a href="#42-建立加密映射并挂载-ext4">4.2 建立加密映射并挂载 ext4</a>
+</li>
+<li>
+  <a href="#43-系统密钥与用户存储初始化">4.3 系统密钥与用户存储初始化</a>
+</li>
+<li>
+  <a href="#44-挂载错误与格式化条件">4.4 挂载错误与格式化条件</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#6-安全与工程边界">6. 安全与工程边界</a>
-</li>
-<li>
-  <a href="#7-源码索引与核对方式">7. 源码索引与核对方式</a>
-</li>
-<li>
-  <a href="#附录-adebug重启压力测试后进入-recovery">附录 A：Debug——重启压力测试后进入 Recovery</a>
+  <a href="#5-recovery-启动机制">5. Recovery 启动机制</a>
   <ul><li>
-  <a href="#a1-故障背景与结论分层">A.1 故障背景与结论分层</a>
+  <a href="#51-android-写入恢复请求">5.1 Android 写入恢复请求</a>
 </li>
 <li>
-  <a href="#a2-证据类型与相对时间线">A.2 证据类型与相对时间线</a>
+  <a href="#52-gvm-停止与重新启动">5.2 GVM 停止与重新启动</a>
 </li>
 <li>
-  <a href="#a3-已确认的错误传播链">A.3 已确认的错误传播链</a>
+  <a href="#53-bcb-命令与参数解析">5.3 BCB 命令与参数解析</a>
 </li>
 <li>
-  <a href="#a4-为什么-android-请求了-recovery仍反复普通启动">A.4 为什么 Android 请求了 Recovery，仍反复普通启动？</a>
+  <a href="#54-启动模式选择">5.4 启动模式选择</a>
 </li>
 <li>
-  <a href="#a5-另一个错误传播问题挂载失败返回值被忽略">A.5 另一个错误传播问题：挂载失败返回值被忽略</a>
-</li>
-<li>
-  <a href="#a6-可复用的-debug-流程">A.6 可复用的 Debug 流程</a>
-</li>
-<li>
-  <a href="#a7-修复方向与验收边界">A.7 修复方向与验收边界</a>
+  <a href="#55-recovery-参数与数据清除">5.5 Recovery 参数与数据清除</a>
 </li>
 </ul>
+</li>
+<li>
+  <a href="#6-故障定位">6. 故障定位</a>
+  <ul><li>
+  <a href="#61-块设备与实际挂载关系">6.1 块设备与实际挂载关系</a>
+</li>
+<li>
+  <a href="#62-超级块与映射表日志">6.2 超级块与映射表日志</a>
+</li>
+<li>
+  <a href="#63-错误码传播">6.3 错误码传播</a>
+</li>
+<li>
+  <a href="#64-跨系统日志关联">6.4 跨系统日志关联</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-整机重启后进入-recovery-的案例分析">7. 整机重启后进入 Recovery 的案例分析</a>
+  <ul><li>
+  <a href="#71-现场记录">7.1 现场记录</a>
+</li>
+<li>
+  <a href="#72-第-8-次启动的计数推演">7.2 第 8 次启动的计数推演</a>
+</li>
+<li>
+  <a href="#73-证据边界">7.3 证据边界</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#8-源码索引">8. 源码索引</a>
 </li>
     </ul>
   </details>
@@ -508,7 +543,7 @@
       </nav>
 
       <h1 id="qnx-与-android-加密存储架构及-recovery-排查" class="doc-title">QNX 与 Android 加密存储架构及 Recovery 排查</h1>
-        <p class="doc-lead">区分密钥管理、虚拟块设备传输和硬件存储处理的职责，结合重启压力测试分析进入恢复模式的故障路径。</p>
+        <p class="doc-lead">Android 13 与 QNX 7.1 的加密存储实现，以及一次整机重启后 GVM 第 8 次启动才进入 Recovery 的案例。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台实现</span>
@@ -516,545 +551,628 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill" data-updated>更新于 2026-09-16</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-24</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<p>本文回答三个问题：Android 运行在 QNX Hypervisor 上时，谁管理密钥、谁传输数据、谁执行加解密？为什么加密后端异常会表现为 Android 数据库打不开，甚至进入 Recovery？如何把这些现象沿源码和日志串起来？</p>
-<blockquote>
-<p><strong>适用范围</strong>：本文围绕 QNX host + Android guest 的 Qualcomm 加密存储虚拟化方案展开，不是所有 QNX 产品的通用实现。<code>fde_be</code>、HAB、ICE 和相关 <code>devctl</code> 属于平台相关组件；纯 QNX 文件系统、其他 SoC 或其他 BSP 的加密方案不能直接套用。接口及错误处理行为以目标版本为准。</p>
-<p><strong>证据边界</strong>：Android 前端与部分 QNX 适配层有源码；FDE 核心库和 UFS 驱动的部分实现只有预编译产物。本文区分“源码确认”“日志确认”和“待验证推断”，不把错误传播路径等同于底层缺陷已经查明。</p>
-<p><strong>案例说明</strong>：附录保留真实故障的技术现象与分析结论，已去除项目、产品、内部目录、构建标识及原始日志文件名；时间线采用相对时间。</p>
-</blockquote>
-<h2 id="1-先建立正确的整体认识">1. 先建立正确的整体认识</h2>
-<p>这套方案是多个组件协作，而不是“QNX 上有一个进程把所有 Android 文件加密后写盘”：</p>
+<p>QNX 将物理存储上的分区作为虚拟块设备（virtual block device）提供给 Android。Android 管理文件和目录的加密策略，并为 <code>/data</code> 建立加密映射。QNX 管理通用闪存存储（Universal Flash Storage，UFS）控制器，内联加密引擎（Inline Crypto Engine，ICE）在数据传输过程中完成加解密。</p>
+<p>当 Android 无法完成用户存储初始化时，<code>init</code> 可以向共享分区 <code>misc</code> 写入恢复模式（Recovery）请求。QNX 虚拟机管理器（Virtual Machine Manager，VMM）根据该请求和启动状态选择下一轮启动模式。</p>
+<h2 id="1-系统架构">1. 系统架构</h2>
+<h3 id="11-组件架构">1.1 组件架构</h3>
+<p>宿主机（Host）运行 QNX 7.1 和 QNX Hypervisor 2.2，客户虚拟机（Guest Virtual Machine，GVM）运行 Android 13，内核为 Qualcomm Linux 5.15.149。该平台采用 A/B 动态分区（dynamic partitions）方案。下图以 <code>/data</code> 上的内联加密（inline encryption）请求为例，实线表示块请求（block request）的提交方向，虚线表示组件间的调用依赖。</p>
+<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-inline-1.svg" alt="Android 加密存储的 HAB 控制通路与 virtio-blk 数据通路" /><figcaption>图 1　Android 加密存储的 HAB 控制通路与 virtio-blk 数据通路</figcaption></figure>
+<p>Android 用户空间（userspace）的 <code>init</code> 和 <code>fs_mgr</code> 组织挂载流程，卷管理服务（Volume Daemon，<code>vold</code>）负责密钥管理和设备映射。内核中的 <code>fscrypt</code> 与 <code>dm-default-key</code> 为读写请求选择密钥。QNX 的 <code>fde_be</code> 和 <code>qvm</code> 分别处理加密控制请求和块读写请求。</p>
+<h3 id="12-存储设备与分区映射">1.2 存储设备与分区映射</h3>
+<p>Android 的 <code>/metadata</code>、<code>/data</code> 和启动控制块（Bootloader Control Block，BCB）分别使用 <code>metadata</code>、<code>userdata</code> 和 <code>misc</code> 三个分区。QNX 在 <code>la_dp_enabled_a.config</code> 和 <code>la_dp_enabled_b.config</code> 中为每个分区配置独立的 <code>vdev-virtio-blk.so</code> 实例。切换系统槽位（slot）时，这三个宿主设备路径保持不变。</p>
+<figure><img src="/ethenslab/platform/storage/images/qnx-storage-mapping.svg" alt="Gen4 ext4 配置下的 Android 分区、virtio-blk 实例与 QNX 宿主设备映射" /><figcaption>图 2　Gen4 ext4 配置下的 Android 分区、virtio-blk 实例与 QNX 宿主设备映射</figcaption></figure>
+<p>箭头从使用方指向下层设备，点线跨越虚拟机边界。中间一列的实线和虚线分别表示 <code>/data</code> 的常规路径和启用块级检查点（block checkpoint）时的路径。</p>
 <ul>
-<li><strong>Android 决定保护策略</strong>：哪些目录使用哪个用户的密钥、什么时候解锁、如何挂载 <code>/data</code>。</li>
-<li><strong>Android 内核给块请求附加加密上下文</strong>：包括密钥关联、算法、数据单元编号等。</li>
-<li><strong>HAB 控制通路管理加密能力和密钥槽</strong>：Android 前端向 QNX <code>fde_be</code> 发起请求。</li>
-<li><strong>virtio-blk 数据通路传输读写请求</strong>：QNX 虚拟块设备后端把请求送往宿主存储栈。</li>
-<li><strong>UFS/ICE 硬件路径执行内联加解密</strong>：数据经过存储 I/O 路径时完成变换，而不是逐块交给 <code>fde_be</code> 做软件 AES。</li>
+<li><strong><code>/metadata</code></strong>　第一阶段 <code>init</code> 直接挂载 ext4。<code>vold</code> 在此保存受保护的卷密钥材料，因此可以在挂载 <code>/data</code> 之前读取密钥。</li>
+<li><strong><code>/data</code></strong>　ext4 挂载在设备映射器（Device Mapper，DM）创建的 <code>userdata</code> 映射上。该映射使用 <code>default-key</code> 目标，通常直接指向同名的原始分区。启用检查点时，下层增加名为 <code>bow</code> 的 <code>dm-bow</code> 映射。</li>
+<li><strong><code>misc</code></strong>　Android 按偏移读写 BCB。文件系统表（file system table，fstab）中的 <code>emmc</code> 表示原始块设备类型，<code>/misc</code> 不作为文件系统挂载。</li>
 </ul>
-<p>最重要的分界是：<strong>HAB 上的密钥控制请求，与 virtio-blk 上的文件数据请求，是两条相互依赖但不同的通路。</strong></p>
-<p>本文重点是 <strong>QNX 为 Android guest 提供的加密存储后端</strong>。QNX 自身 userdata/qnx6 的 FDE 方案与 Android userdata/ext4 <code>/data</code> 是不同的保护对象。看到相同的 <code>userdata</code> 或 <code>fde</code> 名称时，必须先确认属于哪个 OS、哪个分区和哪条加密路径。</p>
-<h2 id="2-软件架构图">2. 软件架构图</h2>
-<p>上层将 <strong>QNX host 与 Android guest 左右并列</strong>，下层依次为 <strong>Hypervisor</strong> 与 <strong>Hardware</strong>。虚线表示加密控制与生命周期操作，实线表示数据请求通路；箭头展示请求发起方向，应答和读数据的返回方向未展开。</p>
-<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-inline-1.svg" alt="QNX 与 Android 加密存储架构及 Recovery 排查" /><figcaption>图 1　QNX 与 Android 加密存储架构及 Recovery 排查</figcaption></figure>
-<p>QNX 与 Android 并列，下方依次为 Hypervisor 和 Hardware。浅色大框表示架构层次，橙色模块为进程内动态库；虚线连接控制与生命周期操作，实线连接块请求路径。</p>
-<p>图中的“块请求”可能携带尚未由 ICE 变换的内存数据，不能把 guest 与 host 之间的共享内存理解成天然的密文通道。KeyMint 到安全世界、FDE 到安全服务以及安全世界到 ICE 的内部调用与密钥装载细节，应由目标 BSP/安全固件文档确认。</p>
-<h3 id="21-组件职责速查">2.1 组件职责速查</h3>
+<p>Gen4 设备树（device tree）的 <code>rename_blk</code> 节点将枚举名 <code>vdb</code>、<code>vdc</code>、<code>vdg</code> 分别映射为 <code>userdata</code>、<code>metadata</code>、<code>misc</code>。fstab 通过 <code>/dev/block/by-name/</code> 引用分区。<code>dm-N</code> 的编号由内核运行时分配。QNX 自用的 <code>/dev/disk/userdata</code> 与提供给 Android 的 <code>/dev/disk/la_userdata</code> 分属不同分区。</p>
+<h3 id="13-加密控制通路与数据通路">1.3 加密控制通路与数据通路</h3>
+<p><strong>控制通路</strong>　Android 的 <code>crypto-qti-virt</code> 通过 <a href="/ethenslab/platform/virtualization/hab-communication-mechanism/">HAB（Hypervisor Abstraction）</a> 的 <code>MM_FDE_1</code> 通道查询加密能力、设置和清理密钥槽（keyslot）。QNX 的 <code>fde_be</code> 经 <code>libfde_lib.so.1</code> 调用设备控制接口（<code>devctl</code>）。文件数据不经过 <code>fde_be</code>。</p>
+<p><strong>数据通路</strong>　Android 的 <code>virtio-blk</code> 驱动将块请求提交到虚拟队列（virtqueue）。<code>qvm</code> 内的 <code>vdev-virtio-blk.so</code> 将请求送至相应的宿主设备。对于使用 ICE 的请求，高通扩展头携带虚拟槽号和数据起始位置，后端据此选用已配置的密钥。</p>
+<h2 id="2-android-数据加密机制">2. Android 数据加密机制</h2>
+<h3 id="21-文件级加密">2.1 文件级加密</h3>
+<p><a href="https://source.android.com/docs/security/features/encryption/file-based">文件级加密（File-Based Encryption，FBE）</a>按用户和存储类别区分密钥。设备加密存储（Device Encrypted storage，DE）在用户解锁前可用，凭据加密存储（Credential Encrypted storage，CE）在相应用户解锁后可用。<code>fscrypt</code> 根据目录的加密策略处理文件内容和文件名。</p>
+<p>该 Gen4 A/B 产品的构建规则将 <code>fstab_AB_dynamic_partition_variant.gen4.qti</code> 安装为 <code>fstab.gen4.qcom</code>。普通启动时，<code>fs_mgr</code> 优先按启动配置（bootconfig）中的 <code>androidboot.fstab_suffix=gen4.qcom</code> 查找 fstab。下列选项取自使用 ext4 的 <code>/data</code> 条目，其他产品配置可以使用不同的文件系统和检查点机制。</p>
+<pre><code class="language-text">inlinecrypt
+latemount,wait,formattable,check
+fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized+wrappedkey_v0
+metadata_encryption=aes-256-xts:wrappedkey_v0
+keydirectory=/metadata/vold/metadata_encryption
+checkpoint=block
+</code></pre>
+<p><code>fileencryption</code> 指定文件内容使用 AES-256-XTS，文件名使用 AES-256-CTS。<code>v2</code> 指定 <code>fscrypt</code> 策略版本，<code>inlinecrypt_optimized</code> 选择 <code>IV_INO_LBLK_64</code>，用索引节点号（inode number）和文件逻辑块号（logical block number）共同标识文件中的数据单元。</p>
+<h3 id="22-元数据加密">2.2 元数据加密</h3>
+<p><a href="https://source.android.com/docs/security/features/encryption/metadata">元数据加密（metadata encryption）</a>通过 <code>dm-default-key</code> 为 ext4 超级块（superblock）、分配位图和目录块等提供卷级保护。卷密钥独立于用户的 DE 和 CE 密钥。<code>keydirectory</code> 指定卷密钥材料在 <code>/metadata</code> 中的存放目录，受保护的文件系统结构仍位于 <code>userdata</code> 分区。</p>
+<h3 id="23-硬件包装密钥">2.3 硬件包装密钥</h3>
+<p>两项加密配置均指定 <code>wrappedkey_v0</code>，使用<a href="https://source.android.com/docs/security/features/encryption/hw-wrapped-keys">硬件包装密钥（hardware-wrapped key）</a>。<code>vold</code> 在安装文件加密密钥和创建卷映射时，通过 <code>exportWrappedStorageKey()</code> 调用 <code>keystore2</code> 的 <code>convertStorageKeyToEphemeral()</code> 接口，将持久化的包装密钥转换为本次启动使用的临时包装密钥。内核分别从 <code>fscrypt</code> 和 <code>dm-default-key</code> 接收这些密钥。</p>
+<h3 id="24-加密上下文与密钥选择">2.4 加密上下文与密钥选择</h3>
+<p>Linux 块层（block layer）在块 I/O 描述符（block I/O descriptor，BIO）上保存加密上下文（encryption context）。<code>fscrypt_set_bio_crypt_ctx()</code> 设置的 <code>bi_skip_dm_default_key</code> 标志决定 <code>default_key_map()</code> 是否跳过卷密钥处理。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>组件</th>
-<th>主要职责</th>
-<th>不应混淆的概念</th>
+<th>请求类型</th>
+<th>密钥选择</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>vold</code>、<code>FsCrypt.cpp</code></td>
-<td>管理用户存储、FBE 密钥、目录策略、用户 0 初始化</td>
-<td>不是 UFS 驱动，也不逐块加密文件内容</td>
+<td>已加密普通文件的内容</td>
+<td><code>fscrypt</code> 设置跳过标志，内联加密时附加文件内容密钥与数据单元编号（Data Unit Number，DUN）。<code>dm-default-key</code> 仅重映射扇区，保留原上下文</td>
 </tr>
 <tr>
-<td><code>MetadataCrypt.cpp</code></td>
-<td>获取 metadata 密钥、创建 default-key DM 设备、挂载 <code>/data</code></td>
-<td>metadata encryption 不是整个 <code>/metadata</code> 分区都被同一方案加密</td>
+<td>超级块、位图等元数据</td>
+<td><code>dm-default-key</code> 按卷内扇区位置计算 DUN，附加卷密钥</td>
 </tr>
 <tr>
-<td><code>fscrypt</code></td>
-<td>实现文件系统级内容与文件名保护，配合内联加密</td>
-<td>文件名处理与文件内容块 I/O 并非完全相同的执行路径</td>
-</tr>
-<tr>
-<td><code>dm-default-key</code></td>
-<td>为需要 metadata 保护的块请求设置默认加密上下文</td>
-<td>不应把 FBE 文件内容再用 metadata 密钥重复加密</td>
-</tr>
-<tr>
-<td><code>blk-crypto</code> / keyslot manager</td>
-<td>管理块加密上下文及槽位使用，调用驱动操作</td>
-<td>keyslot 是有限硬件/虚拟资源，不是一把永久保存的文件密钥</td>
-</tr>
-<tr>
-<td><code>crypto-qti-virt</code></td>
-<td>把前端加密能力与密钥操作转为 HAB 请求</td>
-<td>不是文件数据传输通道</td>
-</tr>
-<tr>
-<td><code>fde_be</code> / <code>libfde_lib</code></td>
-<td>QNX 侧处理 FBE 控制请求，与存储/安全接口协作</td>
-<td>进程名称带 <code>fde</code>，不意味着 Android 使用旧式全盘加密 FDE</td>
-</tr>
-<tr>
-<td>qvm 虚拟块设备后端</td>
-<td>接收 guest 块请求并转交 host 存储栈</td>
-<td>不是 Android 文件系统实现</td>
-</tr>
-<tr>
-<td><code>devb_ufs_qualcomm</code> / ICE</td>
-<td>存储请求、硬件能力与内联加密资源协作</td>
-<td>capability 查询失败不等于已经证明密钥内容错误</td>
-</tr>
-<tr>
-<td>VMM</td>
-<td>guest 启停、重启通知、启动模式与失败重试管理</td>
-<td>不负责 Android 用户 CE/DE 策略</td>
+<td>无数据的丢弃请求（discard）</td>
+<td><code>dm-default-key</code> 跳过默认密钥处理</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="3-三个加密概念必须分开">3. 三个加密概念必须分开</h2>
-<h3 id="31-fbe文件级策略与用户隔离">3.1 FBE：文件级策略与用户隔离</h3>
-<p>FBE（File-Based Encryption）使不同用户、不同存储类别能够使用不同密钥。DE（Device Encrypted）存储支持 Direct Boot；CE（Credential Encrypted）存储在相应用户解锁后可用。Android 中由 <code>vold</code> 管理相关密钥和策略，内核 <code>fscrypt</code> 执行文件系统侧处理。<a href="https://source.android.com/docs/security/features/encryption/file-based">AOSP：File-based encryption</a></p>
-<p>一种使用硬件包装密钥的 fstab 配置示例是：</p>
-<pre><code class="language-text">fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized+wrappedkey_v0
-</code></pre>
-<p>其中内容与文件名使用不同加密模式；<code>inlinecrypt_optimized</code> 配合有限的内联加密槽位优化密钥使用。<strong>不能把“一个文件对应一个永久 ICE 槽位”作为分析前提。</strong> 车机还可能采用 headless system user 等用户模型；本文的 <code>init_user0</code> 指系统用户 0 初始化，不等于当前驾驶员必须手工输入密码。</p>
-<h3 id="32-metadata-encryption补足-fbe-未覆盖的文件系统信息">3.2 Metadata encryption：补足 FBE 未覆盖的文件系统信息</h3>
-<p>FBE 不独自覆盖所有文件系统元数据。Metadata encryption 使用另一套卷级密钥，保护没有被 FBE 覆盖的内容，例如文件系统结构信息。该密钥在 <code>/data</code> 可读之前就需要可用，因此其受保护的密钥材料位于单独的 <code>/metadata</code> 路径。<a href="https://source.android.com/docs/security/features/encryption/metadata">AOSP：Metadata encryption</a></p>
-<p>与 metadata encryption 相关的配置示例为：</p>
-<pre><code class="language-text">/dev/block/by-name/metadata -&gt; /metadata
-/dev/block/by-name/userdata -&gt; /data
-
-mount option:       inlinecrypt
-fs_mgr option:      metadata_encryption=aes-256-xts:wrappedkey_v0
-key directory:      /metadata/vold/metadata_encryption
-</code></pre>
-<p>以上是配置项的分项说明，不是可直接替换的完整 fstab。使用 ext4 的 <code>/data</code> 配置还可能包含 <code>latemount</code>、<code>check</code>、<code>checkpoint=block</code> 等选项，应结合目标系统确认。见<a href="#7-%E6%BA%90%E7%A0%81%E7%B4%A2%E5%BC%95%E4%B8%8E%E6%A0%B8%E5%AF%B9%E6%96%B9%E5%BC%8F">源码索引 S1</a>。</p>
-<p><strong>对普通加密文件的内容，FBE + metadata encryption 不是简单串联两次 AES。</strong> 在本文所述实现中，<code>fs/crypto/inline_crypt.c</code> 会给相关文件 BIO 设置 <code>skip_dm_default_key</code>；<code>dm-default-key.c</code> 看到该标记就跳过默认密钥，对需要它保护的其他请求才设置 metadata 加密上下文。</p>
-<p>这个结论不能扩大成“任何字节都不会叠加保护”：文件名由 fscrypt 加密后，其所在目录块仍可能受到 metadata encryption 覆盖。应区分普通文件内容、文件名和其他文件系统元数据。</p>
-<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-m01.svg" alt="3.2 Metadata encryption：补足 FBE 未覆盖的文件系统信息" /><figcaption>图 2　3.2 Metadata encryption：补足 FBE 未覆盖的文件系统信息</figcaption></figure>
-<p>图中省略无数据的 discard 等请求；这些请求有独立处理分支。</p>
-<h3 id="33-hardware-wrapped-key保护密钥本身">3.3 Hardware-wrapped key：保护密钥本身</h3>
-<p><code>wrappedkey_v0</code> 表示使用相应版本的硬件包装密钥接口。包装后的密钥可以作为数据结构在普通软件之间传递，但不能因此把它当作裸 AES 内容密钥。硬件包装机制的目标是让实际内联加密密钥不以可直接使用的明文形式暴露给普通软件；为文件名等软件操作派生的秘密是另一类材料。<a href="https://source.android.com/docs/security/features/encryption/hw-wrapped-keys">AOSP：Hardware-wrapped keys</a></p>
-<p>这不意味着“普通内存里没有任何敏感信息”：已解密文件内容、文件名及某些派生材料仍有各自的保护边界。因此调试时不要转储密钥、HAB 密钥请求的原始载荷，或把完整密钥目录打进普通日志包。</p>
-<p>本文以采用 <code>wrappedkey_v0</code> 和 keyslot-manager 的实现说明原理。不要跨版本直接套用配置字段或内核 API 名称，更不能未经迁移设计修改已有 userdata 的加密格式。</p>
-<p>所分析版本的 <code>block/blk-crypto.c</code> 对硬件包装密钥不提供普通软件加密 fallback：如果相应硬件路径不可用，会返回失败。因此不能假定“ICE 异常后 CPU 自动接管，最多变慢”。</p>
-<h2 id="4-两条通路如何协同">4. 两条通路如何协同</h2>
-<h3 id="41-控制通路能力检查和密钥槽管理">4.1 控制通路：能力检查和密钥槽管理</h3>
-<p>所分析版本的 <code>crypto-qti-virt.c</code> 定义了以下请求：</p>
+<p>已经受文件内容密钥保护的数据不会再用卷密钥加密。文件名由 <code>fscrypt</code> 加密后保存在目录项中，承载这些目录项的块仍可受卷密钥保护。</p>
+<h2 id="3-虚拟化存储与内联加密">3. 虚拟化存储与内联加密</h2>
+<h3 id="31-能力协商">3.1 能力协商</h3>
+<p>启用 <code>CONFIG_QTI_CRYPTO_VIRTUALIZATION</code> 且前后端协商了 <code>VIRTIO_BLK_F_ICE_IV</code> 后，<code>virtblk_probe()</code> 调用 <code>virtblk_init_crypto_qti_spec()</code>。驱动先查询加密能力和槽位数量，再将共享的密钥槽管理器（keyslot manager）<code>virtio_ksm</code> 注册到请求队列。<code>crypto-qti-virt.c</code> 通过 HAB 发送以下命令。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>请求</th>
-<th style="text-align:right">ID</th>
-<th>目的</th>
+<th>阶段</th>
+<th>命令与编号</th>
+<th>返回值或作用</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>FBE_GET_MAX_SLOTS</code></td>
-<td style="text-align:right">7</td>
-<td>查询可用虚拟槽位数量</td>
+<td>初始化</td>
+<td><code>FBE_GET_CRYPTO_CAPABILITIES</code> (11)</td>
+<td>获取各加密模式支持的数据单元大小</td>
 </tr>
 <tr>
-<td><code>FBE_SET_KEY_V2</code></td>
-<td style="text-align:right">8</td>
-<td>为虚拟槽位设置密钥</td>
+<td>初始化</td>
+<td><code>FBE_GET_MAX_SLOTS</code> (7)</td>
+<td><code>response.status</code> 的非负值表示分配给该虚拟机的槽位数</td>
 </tr>
 <tr>
-<td><code>FBE_CLEAR_KEY_V2</code></td>
-<td style="text-align:right">9</td>
-<td>清理槽位密钥</td>
+<td>编程</td>
+<td><code>FBE_VERIFY_CRYPTO_CAPS</code> (12)</td>
+<td>校验本次请求的加密模式和数据单元大小</td>
 </tr>
 <tr>
-<td><code>FBE_DERIVE_RAW_SECRET</code></td>
-<td style="text-align:right">10</td>
-<td>请求派生软件侧需要的秘密；不能等同于导出内容密钥</td>
+<td>编程</td>
+<td><code>FBE_SET_KEY_V2</code> (8)</td>
+<td>为指定虚拟槽位设置包装密钥</td>
 </tr>
 <tr>
-<td><code>FBE_GET_CRYPTO_CAPABILITIES</code></td>
-<td style="text-align:right">11</td>
-<td>查询支持的加密能力</td>
+<td>清理</td>
+<td><code>FBE_CLEAR_KEY_V2</code> (9)</td>
+<td>清除指定虚拟槽位的密钥</td>
 </tr>
 <tr>
-<td><code>FBE_VERIFY_CRYPTO_CAPS</code></td>
-<td style="text-align:right">12</td>
-<td>检查指定算法及 data unit size 是否可用</td>
+<td>派生</td>
+<td><code>FBE_DERIVE_RAW_SECRET</code> (10)</td>
+<td>为软件侧操作派生独立的秘密材料</td>
 </tr>
 </tbody>
 </table></div>
-<p>一次槽位编程大致如下：</p>
-<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-m02.svg" alt="4.1 控制通路：能力检查和密钥槽管理" /><figcaption>图 3　4.1 控制通路：能力检查和密钥槽管理</figcaption></figure>
-<p>这里有一个重要的调试陷阱：<strong><code>program key failed</code> 不保证实际“写密钥”步骤已经执行。</strong> 所分析实现的 <code>crypto_qti_virt_program_key()</code> 先调用 <code>verify_crypto_capabilities()</code>；前置检查失败就返回 <code>-EINVAL</code>。因此必须继续追查前面那条 capability 错误，不能只看最后的 keyslot 日志。</p>
-<p>所分析版本还有一个实现细节：外层 <code>virtblk_crypto_qti_keyslot_program()</code> 会在编程失败后尝试 invalidate，并把清理结果重新赋给 <code>err</code> 后返回。因此内层 −22 不一定是 keyslot 回调的最终返回值；附录案例清理失败后为 −70。若清理成功，原始编程错误甚至可能被覆盖为 0。这是应单独审查的错误传播问题，不能将该行为当作标准 blk-crypto 契约。</p>
-<p>控制返回值也有多层：HAB 调用返回值、FBE <code>response.status</code>、QNX <code>devctl()</code> 返回值、驱动输出参数以及 <code>errno</code> 不属于同一个错误码空间。应按具体调用点解码，不可统一套用 Linux errno。</p>
-<h3 id="42-数据通路请求携带槽位和-dun">4.2 数据通路：请求携带槽位和 DUN</h3>
-<p>文件读写转换为 BIO/request 后，内联加密框架将密钥及 DUN（Data Unit Number，数据单元编号）等关联到请求；DUN 参与数据单元的加密位置区分，不是密钥。<a href="https://docs.kernel.org/block/inline-encryption.html">Linux：Inline Encryption</a></p>
-<p>该虚拟化方案中的 virtio-blk 扩展 <code>virtio_blk_ice_info</code> 包含：</p>
-<pre><code class="language-c">u8  ice_slot;
-u8  activate;
-u16 reserved;
-u32 reserved1;
-u64 data_unit_num;
-</code></pre>
-<p><code>virtblk_get_ice_info()</code> 从请求的 <code>crypt_keyslot</code> 获取槽位编号，从 <code>crypt_ctx-&gt;bc_dun[0]</code> 获取 DUN。它们与块请求一起送往 host；<strong>并不是每次文件读写都把裸密钥放进请求。</strong> guest 虚拟槽位与硬件槽位的具体关联由平台后端管理，不能未经验证假定编号相同。</p>
-<p>内联加密让数据在存储路径上经过 ICE 完成加解密，减少由通用 CPU 逐块做同等变换的需要，但不意味着零 CPU 开销。文件系统、块层、virtqueue、host 后端、驱动以及控制请求仍需 CPU 执行。</p>
-<h3 id="43-两条通路为何会一起影响挂载">4.3 两条通路为何会一起影响挂载</h3>
-<p>ext4 要挂载文件系统，首先必须读取其超级块等结构。即使存储介质上的密文没有损坏，只要 metadata 密钥无法使用、能力查询失败或槽位无法建立，加密读请求就可能失败，最终出现：</p>
-<pre><code class="language-text">Can't read superblock: I/O error
-EXT4-fs: unable to read superblock
-</code></pre>
-<p>所以“读不到超级块”不等于“超级块内容已经损坏”。必须先区分：请求未能完成、解密配置不可用，还是成功读取后文件系统校验发现内容损坏。</p>
-<h2 id="5-启动挂载与重启生命周期">5. 启动、挂载与重启生命周期</h2>
-<h3 id="51-正常启动的关键依赖">5.1 正常启动的关键依赖</h3>
-<p>正常启动可按以下依赖理解，而不是要求所有线程严格串行执行：</p>
-<ol>
-<li>QNX 建立存储服务、FBE 后端和 guest 运行环境。</li>
-<li>Android 发现虚拟块设备及其加密能力。</li>
-<li>Android 挂载 <code>/metadata</code>，通过安全密钥能力获取可用的 metadata 密钥材料。</li>
-<li><code>vold</code> 创建 userdata 的 default-key DM 映射，并挂载 <code>/data</code>。</li>
-<li>建立系统与用户的 FBE 存储；<code>init_user0</code> 完成用户 0 所需初始化。</li>
-<li>后续用户解锁流程使相应 CE 存储可用。</li>
-</ol>
-<p><code>/dev/block/dm-10</code>、<code>dm-11</code> 等名字是运行时编号，<strong>不能写死为 userdata</strong>。同理，<code>vdd</code> 也不能只凭名称认定为某个分区；应结合 <code>/dev/block/by-name</code>、DM 名称和 sysfs 的依赖关系确认。</p>
-<h3 id="52-guest-重启与整机重启不是一回事">5.2 Guest 重启与整机重启不是一回事</h3>
+<p>加密初始化失败时，<code>virtblk_probe()</code> 跳过槽位管理器注册，仍继续调用 <code>virtio_device_ready()</code> 和 <code>device_add_disk()</code>。因此 Android 可以看到 <code>userdata</code> 设备，但其请求队列可能缺少硬件包装密钥支持。</p>
+<p>装载 DM 映射表时，<code>default_key_ctr()</code> 调用 <code>blk_crypto_start_using_key()</code> 检查下层队列。若队列不支持该硬件包装密钥的配置，后者返回 <code>-EOPNOTSUPP</code>，建表失败。此时尚未为具体的读写请求申请槽位。</p>
+<h3 id="32-密钥槽复用与编程">3.2 密钥槽复用与编程</h3>
+<p><a href="https://docs.kernel.org/block/inline-encryption.html">Linux 内联加密</a>路径上的 <code>blk_mq_submit_bio()</code> 为带加密上下文的新请求申请槽位。<code>blk_ksm_get_slot_for_key()</code> 先查找已经装入目标密钥的槽位。</p>
 <ul>
-<li><strong>Guest 重启</strong>：QNX host 和部分存储后端仍在运行，需要处理旧 guest 的请求、槽位和资源清理，再为新 guest 初始化。</li>
-<li><strong>整机重启</strong>：host/VMM 软件上下文重新建立；但是否伴随 UFS、控制器、安全域完整复位，要看重启方式与平台时序，不能仅凭“整机重启”判断其电气复位范围。</li>
+<li><strong>命中</strong>　增加引用计数（reference count），直接复用该槽位。即使空闲列表为空，命中的请求也能继续提交。</li>
+<li><strong>未命中</strong>　从空闲列表选取槽位并调用 <code>keyslot_program</code>。若当前没有空闲槽位，调用方等待唤醒，随后重新查找目标密钥。</li>
 </ul>
-<p>所分析的 <code>fde.h</code> 提供 VM 重启时清除该 VM 全部 ICE keys 的接口，FDE 后端产物也包含 VMM 事件关联。这证明清理机制存在，<strong>不证明每次清理都成功，更不能反过来在没有证据时认定槽位泄漏</strong>。</p>
-<h2 id="6-安全与工程边界">6. 安全与工程边界</h2>
+<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-m02.svg" alt="密钥槽复用、按需编程和能力校验失败后的清理" /><figcaption>图 3　密钥槽复用、按需编程和能力校验失败后的清理</figcaption></figure>
+<p><code>crypto_qti_virt_program_key()</code> 先发送 <code>FBE_VERIFY_CRYPTO_CAPS</code>，校验通过后才发送 <code>FBE_SET_KEY_V2</code>。校验失败和设置失败都会产生 <code>program key failed</code> 日志。</p>
+<p>本版本的 <code>virtblk_crypto_qti_keyslot_program()</code> 在编程失败后调用 <code>crypto_qti_virt_invalidate_key()</code>，用清理结果覆盖原错误码。<strong>清理成功时，回调返回 0，槽位管理器按编程成功处理。</strong> 清理失败时，调用方只收到清理错误。原始编程错误保留在日志中。</p>
+<h3 id="33-块请求提交与完成">3.3 块请求提交与完成</h3>
+<p>对协商了 ICE 扩展的设备，<code>virtio_queue_rq()</code> 调用 <code>virtblk_get_ice_info()</code> 填充扩展头 <code>virtio_blk_ice_info</code>。<code>virtblk_add_req()</code> 将扩展头附在标准请求头之后，连同数据描述符一起提交。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>常见说法</th>
-<th>更准确的理解</th>
+<th>字段</th>
+<th>取值</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>“QNX 已经加密，所以 Android 不需要 fscrypt”</td>
-<td>host 硬件路径与 Android 文件级策略解决不同问题，需要协作</td>
+<td><code>activate</code></td>
+<td>请求持有 <code>crypt_keyslot</code> 时为真，否则为假</td>
 </tr>
 <tr>
-<td>“HAB 在搬运加密文件”</td>
-<td>本文这条 HAB FBE 接口主要是能力与密钥控制；文件块数据走 virtio-blk</td>
+<td><code>ice_slot</code></td>
+<td>启用时取 <code>blk_ksm_get_slot_idx(req-&gt;crypt_keyslot)</code>，表示 Guest 虚拟槽号</td>
 </tr>
 <tr>
-<td>“FBE + metadata 必然把文件内容加密两遍”</td>
-<td>所述 default-key 路径按标记跳过 FBE 覆盖的文件内容</td>
-</tr>
-<tr>
-<td>“wrapped key 就可以随便打印”</td>
-<td>包装密钥仍是敏感材料，不应输出原始载荷</td>
-</tr>
-<tr>
-<td>“program key failed 就是密钥错了”</td>
-<td>可能在能力校验阶段已失败，根本没走到 SET_KEY</td>
-</tr>
-<tr>
-<td>“<code>ret=0</code> 就是成功”</td>
-<td>还需检查协议状态；所述传输函数还涉及关闭返回值，不能只看一个数字</td>
-</tr>
-<tr>
-<td>“数据库打不开，删数据库即可”</td>
-<td>可能是整个 <code>/data</code> 不可访问，删文件既不能修复上游，也会破坏现场</td>
+<td><code>data_unit_num</code></td>
+<td>启用时取 <code>req-&gt;crypt_ctx-&gt;bc_dun[0]</code>，表示本次请求的起始 DUN</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="7-源码索引与核对方式">7. 源码索引与核对方式</h2>
-<p>下表仅保留技术组件、标准相对路径和函数名，不包含内部工程目录。Android 路径相对于 Android 源码根目录，内核路径相对于对应 Linux 内核根目录；厂商 BSP 仅列文件或组件名，实际位置及实现因版本而异。定位时应以函数名和设备实际运行版本为准。</p>
+<p>请求头中的 <code>ice_slot</code> 只标识 Guest 虚拟槽位。虚拟槽位与 ICE 物理槽位的对应关系由平台后端管理。请求完成后，块层释放槽位引用。最后一个引用释放后，槽位重新进入空闲列表，其密钥仍可供后续请求复用。</p>
+<p>若申请槽位返回错误，<code>blk_mq_submit_bio()</code> 设置 <code>bio-&gt;bi_status</code>，调用 <code>bio_endio()</code> 并释放请求。该请求在 <code>virtio_queue_rq()</code> 之前结束。QNX 的 <code>fde_be</code> 可能记录了控制请求失败，<code>qvm</code> 则收不到这笔块读写请求。</p>
+<h3 id="34-gvm-重启与资源释放">3.4 GVM 重启与资源释放</h3>
+<p>GVM 重启后，Android 内核重新初始化虚拟块设备及槽位管理器。宿主的 <code>fde_be</code> 和 UFS 驱动可以持续运行。QNX 的 <code>fde.h</code> 声明了按虚拟机标识清理密钥的 <code>fbe_clear_vm_keys(vm_id)</code>，<code>fde_be</code> 引用了 VMM 事件注册和清理接口。单次 GVM 重启是否完成槽位清理，取决于宿主收到的事件及处理结果。<code>qvm</code> 进程号变化本身无法证明槽位已清空或 UFS 控制器已复位。</p>
+<h2 id="4-android-加密存储初始化">4. Android 加密存储初始化</h2>
+<h3 id="41-分区挂载与超级块探测">4.1 分区挂载与超级块探测</h3>
+<p><code>init</code> 在第一阶段挂载 <code>/metadata</code>，在 <code>late-fs</code> 阶段执行 <code>mount_all --late</code> 处理 <code>/data</code>。<code>checkpoint=block</code> 声明卷支持块级检查点。<code>fs_mgr</code> 先请求 <code>vold</code> 恢复已有检查点，再查询本轮是否需要检查点。</p>
+<p>当启动控制服务明确报告当前系统槽位尚未标记成功，或 <code>/metadata/vold/checkpoint</code> 可读且内容不等于字符串 <code>0</code> 时，<code>cp_needsCheckpoint()</code> 可返回真。若需要检查点且尚无 <code>bow</code>，<code>fs_mgr</code> 创建映射，用其设备路径替换本轮挂载项的下层设备。创建失败时跳过该挂载项。</p>
+<p>对于已有加密卷，<code>fs_mgr</code> 在建立 <code>dm-default-key</code> 之前看到的是密文。<code>read_ext4_superblock()</code> 从当前块设备偏移 1024 字节处读取超级块，检查魔数（magic number）、版本和每组索引节点数。即使 <code>pread()</code> 返回了完整数据，这些字段也可能不符合 ext4 格式。</p>
+<p>此时 <code>fs_mgr</code> 设置 <code>FS_STAT_INVALID_MAGIC</code>，<code>mount_with_alternatives()</code> 将 <code>mount_errno</code> 记为 <code>EINVAL</code>，跳过该设备的 <code>mount()</code> 系统调用。对已有加密卷而言，这一结果可以出现在正常启动过程中。</p>
+<h3 id="42-建立加密映射并挂载-ext4">4.2 建立加密映射并挂载 ext4</h3>
+<p><code>fileencryption</code> 和 <code>keydirectory</code> 共同满足 <code>should_use_metadata_encryption()</code> 的条件。下图记录已有加密卷的正常挂载流程，本轮未启用检查点，分区也未被判定为已擦除。</p>
+<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-m01.svg" alt="已有加密卷的超级块探测、映射挂载与用户 0 初始化" /><figcaption>图 4　已有加密卷的超级块探测、映射挂载与用户 0 初始化</figcaption></figure>
+<p><code>fs_mgr</code> 调用 <code>vdc cryptfs mountFstab</code>，<code>vdc</code> 通过 Binder 请求 <code>vold</code> 建立映射。<code>fscrypt_mount_metadata_encrypted()</code> 读取卷密钥材料，再由 <code>create_crypto_blk_dev()</code> 建立 <code>default-key</code> 映射表。</p>
+<p><code>vold</code> 启动时可预建名为 <code>userdata</code> 的空 DM 设备。若设备处于挂起状态（suspended），<code>vold</code> 装载映射表、激活设备并等待设备节点就绪。否则，<code>vold</code> 直接创建带映射表的设备。</p>
+<p>映射就绪后，<code>mount_via_fs_mgr()</code> 通过 <code>fs_mgr_do_mount()</code> 再次检查 ext4。此时读取的是映射设备，<code>fs_mgr_do_mount_helper()</code> 实际调用 <code>__mount()</code> 挂载 <code>/data</code>。首次挂载失败时，该函数调用 <code>check_fs()</code> 并重试一次。</p>
+<p><strong>设备节点存在、映射表激活和文件系统挂载成功是三个独立的观测结果。</strong> 本版本的 <code>fscrypt_mount_metadata_encrypted()</code> 忽略了 <code>mount_via_fs_mgr()</code> 的返回值。即使最后一步失败，外层仍尝试设置 <code>ro.crypto.metadata.enabled=true</code> 并返回成功。实际挂载结果以相应进程的挂载表为准。</p>
+<h3 id="43-系统密钥与用户存储初始化">4.3 系统密钥与用户存储初始化</h3>
+<p><code>init.rc</code> 依次将 <code>late-fs</code> 和 <code>post-fs-data</code> 加入事件队列。<code>mount_all</code> 返回失败不会自动取消已排队的后续动作。即使 <code>mountFstab</code> 失败，<code>fs_mgr</code> 仍会记录卷的元数据加密状态，并在汇总错误前尝试设置 <code>ro.crypto.type=file</code>。挂载报错后，<code>init</code> 仍可能执行以下命令。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>索引</th>
-<th>路径 / 函数</th>
-<th>核对内容</th>
+<th><code>post-fs-data</code> 命令</th>
+<th><code>vold</code> 入口</th>
+<th>处理内容</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>S1</td>
-<td>设备 <code>fstab.&lt;hardware&gt;</code></td>
-<td><code>/metadata</code>、<code>/data</code>、FBE 与 metadata 配置</td>
+<td><code>installkey /data</code></td>
+<td><code>fscrypt_initialize_systemwide_keys()</code></td>
+<td>安装系统 DE 密钥和本次启动专用的密钥</td>
 </tr>
 <tr>
-<td>S2</td>
-<td><code>system/vold/MetadataCrypt.cpp</code>：<code>mount_via_fs_mgr()</code>、<code>fscrypt_mount_metadata_encrypted()</code></td>
-<td>default-key 映射和挂载</td>
-</tr>
-<tr>
-<td>S3</td>
-<td><code>system/vold/FsCrypt.cpp</code>：<code>fscrypt_init_user0()</code></td>
-<td>用户 0 初始化与失败返回</td>
-</tr>
-<tr>
-<td>S4</td>
-<td><code>fs/crypto/inline_crypt.c</code>：<code>fscrypt_set_bio_crypt_ctx()</code></td>
-<td>BIO 的文件加密上下文、skip-default-key 标记</td>
-</tr>
-<tr>
-<td>S5</td>
-<td><code>drivers/md/dm-default-key.c</code></td>
-<td>跳过 FBE 文件内容，设置 metadata 上下文</td>
-</tr>
-<tr>
-<td>S6</td>
-<td><code>drivers/block/virtio_blk.c</code>：<code>virtblk_get_ice_info()</code></td>
-<td>ICE request 扩展、slot 与 DUN</td>
-</tr>
-<tr>
-<td>S7</td>
-<td><code>drivers/block/virtio_blk_qti_crypto.c</code></td>
-<td>keyslot 回调、失败后的清理尝试</td>
-</tr>
-<tr>
-<td>S8</td>
-<td><code>drivers/soc/qcom/crypto-qti-virt.c</code></td>
-<td>HAB 请求、能力检查、编程与错误翻译</td>
-</tr>
-<tr>
-<td>S9</td>
-<td>BSP：<code>fde.h</code></td>
-<td>FDE 错误码与 VM key 清理接口</td>
-</tr>
-<tr>
-<td>S10</td>
-<td>BSP disk accessor：<code>drvr.c</code>、<code>drvr_devb.c</code></td>
-<td><code>drvr_close_lun()</code> → <code>devb_close_lun()</code> → <code>close()</code></td>
-</tr>
-<tr>
-<td>S11</td>
-<td>BSP：<code>libfde_lib.so.1</code></td>
-<td>FDE 核心预编译库；部分分支由反汇编核对</td>
-</tr>
-<tr>
-<td>S12</td>
-<td><code>system/core/init/builtins.cpp</code>：<code>ExecVdcRebootOnFailure()</code>、<code>do_init_user0()</code></td>
-<td><code>init_user0</code> 失败后的 Recovery 请求</td>
-</tr>
-<tr>
-<td>S13</td>
-<td>BSP：<code>lcm_utils.c</code>：<code>check_for_recovery_boot_slot_info()</code></td>
-<td>案例实现中的 Recovery 参数白名单</td>
-</tr>
-<tr>
-<td>S14</td>
-<td>BSP：<code>vmm_fsm.c</code>：<code>get_gvm_boot_slot_info()</code></td>
-<td>Recovery 模式与启动失败计数</td>
-</tr>
-<tr>
-<td>S15</td>
-<td>BSP：<code>vmm_drv.h</code>、<code>vmm_drv.c</code></td>
-<td><code>MAX_RETRY_CNT</code> 及计数初始化；案例版本为 7</td>
-</tr>
-<tr>
-<td>S16</td>
-<td><code>bootable/recovery/bootloader_message/bootloader_message.cpp</code></td>
-<td>BCB 生成、写入与同步</td>
+<td><code>init_user0</code></td>
+<td><code>fscrypt_init_user0()</code></td>
+<td>准备用户密钥目录，必要时创建用户 0 的密钥，加载已有用户的 DE 密钥，为用户 0 准备 DE 存储</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="附录-adebug重启压力测试后进入-recovery">附录 A：Debug——重启压力测试后进入 Recovery</h2>
-<h3 id="a1-故障背景与结论分层">A.1 故障背景与结论分层</h3>
-<ul>
-<li>场景：<strong>反复整机重启测试</strong>，随后 Android 无法正常启动并进入 Recovery。</li>
-<li>时间基准：以首次 UFS 异常为 <strong>T0</strong>，用相对时间保留事件顺序。</li>
-<li>直接触发：<code>cryptfs init_user0</code> 失败，Android init 主动请求 <code>reboot,recovery</code>。</li>
-<li>上游故障：QNX FBE 后端块设备操作返回 <code>EIO</code>，Android 加密存储访问失败。</li>
-<li>额外问题：QNX 启动管理器不接受 Android 写入的 <code>--prompt_and_wipe_data</code> 参数，导致若干次普通启动重试。</li>
-<li>尚未闭环：是什么导致 UFS/块设备在这次整机重启后进入异常状态。</li>
-</ul>
-<p><strong>这不是已确认的 QNX kernel crash，也不是已确认的 UFS 介质损坏或密钥槽耗尽。</strong> “故障链已串起”与“底层根因已查明”是两种不同结论。</p>
-<h3 id="a2-证据类型与相对时间线">A.2 证据类型与相对时间线</h3>
+<p>用户 0 是 Android 系统用户（system user）。<code>init_user0</code> 调用 <code>fscrypt_prepare_user_storage()</code> 时传入 <code>STORAGE_FLAG_DE</code>。支持文件系统密钥环（filesystem keyring）的设备还会尝试重新安装已缓存的 CE 密钥。这一过程与乘员首次解锁各自的 CE 存储相互独立。</p>
+<h3 id="44-挂载错误与格式化条件">4.4 挂载错误与格式化条件</h3>
+<p>初次探测或挂载未成功时，<code>fs_mgr</code> 对 <code>EBUSY</code> 和 <code>EACCES</code> 以外的错误检查格式化条件。<code>partition_wiped()</code> 只读取设备起始的 4 KiB。完整读取且内容全为 <code>0x00</code> 或全为 <code>0xff</code> 时，函数将该设备判为已擦除。这个判定只覆盖所读区域。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>证据</th>
-<th>用途</th>
+<th>入口</th>
+<th>触发条件</th>
+<th>处理及返回结果</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>故障启动的 QNX host 日志</td>
-<td>关联 UFS、FDE、VMM 状态</td>
+<td><code>fs_mgr</code> 挂载已有卷</td>
+<td>未进入已擦除分支，配置了 FBE 和元数据密钥目录</td>
+<td>调用 <code>mountFstab</code>。失败时累计错误，最终返回 <code>FS_MGR_MNTALL_FAIL</code></td>
 </tr>
 <tr>
-<td>同次启动的 Android guest 串口日志</td>
-<td>关联内核、vold、keystore2、重启及 Recovery 行为</td>
+<td><code>fs_mgr</code> 初始化已擦除卷</td>
+<td><code>/data</code> 具有 <code>formattable</code> 标志，<code>partition_wiped()</code> 返回真</td>
+<td>恢复原设备路径并尝试撤销本轮 <code>bow</code> 映射。调用 <code>encryptFstab</code>，指定 <code>shouldFormat=true</code>。若命令失败，再尝试 <code>fs_mgr_do_format()</code></td>
 </tr>
 <tr>
-<td>前次正常启动日志</td>
-<td>排除长期存在、与此次故障无直接关系的告警</td>
+<td><code>fs_mgr</code> 格式化回退</td>
+<td><code>fs_mgr_do_format()</code> 已执行</td>
+<td>成功后重新处理该挂载项。失败时设置 <code>FS_MGR_MNTALL_DEV_NEEDS_RECOVERY</code>。该状态保留到函数结束且没有累计错误时，才返回给 <code>init</code></td>
+</tr>
+<tr>
+<td>定制 <code>vold</code> 检测格式化标志</td>
+<td><code>mountFstab</code> 处理 <code>/data</code> 时，<code>misc</code> 尾部的标志有效且清除成功</td>
+<td><code>judge_if_force_format_data()</code> 在首次读取密钥前置位 <code>force_format</code>。标志与分区头部的 BCB 分开存放</td>
+</tr>
+<tr>
+<td>定制 <code>vold</code> 读取密钥失败</td>
+<td><code>read_key()</code> 首次失败</td>
+<td>置位 <code>force_format</code> 并重试一次。再次读取失败则返回错误</td>
 </tr>
 </tbody>
 </table></div>
-<p>guest 早期日志使用 UTC，host 使用本地时间，可通过带时区的 tombstone 时间进行对齐，再转换成下表的相对时间。Recovery 内部时钟后来回到初始纪元，不能按其墙上时间直接排序。表中秒级日志只表达近似时序，不虚构毫秒精度。</p>
+<p><code>force_format</code> 生效后，<code>vold</code> 尝试清理旧卷密钥状态、生成新密钥并创建加密映射，成功后才在映射设备上格式化 ext4。<strong>旧密钥状态的清理早于文件系统格式化。</strong> 格式化失败时，原有密钥状态也可能已经改变。</p>
+<p><code>ro.crypto.state</code> 既非空也非 <code>encrypted</code> 时，<code>vold</code> 在读取密钥之前返回错误。<code>create_crypto_blk_dev()</code> 在加载映射表、激活或等待设备时失败，也会直接返回错误。这些失败均不触发 <code>read_key()</code> 的重试分支。</p>
+<p>若原设备上的 ext4 能直接挂载，但配置要求元数据加密，<code>fs_mgr</code> 还可在卸载成功后请求 <code>encryptFstab</code> 执行原地加密（in-place encryption）。因此 <code>encryptFstab</code> 日志需要结合 <code>shouldFormat</code> 和后续执行结果解释。</p>
+<h2 id="5-recovery-启动机制">5. Recovery 启动机制</h2>
+<h3 id="51-android-写入恢复请求">5.1 Android 写入恢复请求</h3>
+<p>普通启动时，若 <code>ro.crypto.type=file</code> 且未运行通用系统镜像（Generic System Image，GSI），<code>ExecVdcRebootOnFailure()</code> 在 <code>vdc --wait cryptfs init_user0</code> 失败后调用 <code>reboot_into_recovery()</code>。<code>init</code> 将以下内容写入 <code>misc</code>，写入和 <code>fsync()</code> 成功后才触发 <code>reboot,recovery</code>。字段中的 <code>\n</code> 表示换行符。</p>
+<pre><code class="language-text">command  = boot-recovery
+recovery = recovery\n--prompt_and_wipe_data\n--reason=init_user0_failed\n
+</code></pre>
+<p><code>write_bootloader_message(options)</code> 从全零的 2 KiB 结构体开始填充 <code>command</code> 和 <code>recovery</code>。若之后没有其他写入，QNX 读到的启动成功标志 <code>reserved[2]</code> 也为零。</p>
+<p>该平台的启动控制硬件抽象层（Boot Control Hardware Abstraction Layer，Boot Control HAL）在 <code>mark_boot_successful()</code> 中将 <code>reserved[2]</code> 和当前槽位的成功标志置为 <code>'y'</code>。启用检查点时，<code>vold</code> 可在 <code>cp_commitChanges()</code> 中调用 <code>markBootSuccessful()</code>。VMM 使用本轮实际读到的值。</p>
+<p>用户空间重启（userspace reboot）期间，<code>init_user0</code> 失败走 <code>reboot,userspace_failed,init_user0</code> 分支，不通过上述函数写入提示参数。</p>
+<h3 id="52-gvm-停止与重新启动">5.2 GVM 停止与重新启动</h3>
+<p>Android 通过 BCB 传递恢复请求。<code>reboot,recovery</code> 触发本轮 GVM 重启，平台定制的 <code>ResetPVM()</code> 对 <code>recovery</code> 目标直接返回。宿主侧收到的是虚拟机事件，启动模式由后续的 BCB 解析决定。</p>
+<p>下图采用 <code>vm_restart_mode_manual=1</code> 的配置，假定 <code>vdev-msm</code> 观察到 <code>PSCI_SYSTEM_RESET</code>，且没有优先处理的看门狗（watchdog）或关机事件。图中的 Android 和 <code>qvm</code> 分别代表重启前后的两轮实例。</p>
+<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-m03.svg" alt="Android 写入提示请求后，QNX 重启 GVM 并选择下一轮启动模式" /><figcaption>图 5　Android 写入提示请求后，QNX 重启 GVM 并选择下一轮启动模式</figcaption></figure>
+<p><code>qvm</code> 终止时，<code>vdev-msm</code> 上报 <code>VM_EVENT_RESTART_SELF</code>。<code>vmm_service</code> 完成停止流程后，通过 QNX 消息向 <code>vmm_lifecycle</code> 发送 <code>GVM_EVENT_DOWN</code>。若未请求关机，<code>vmm_lifecycle</code> 发出内部 <code>START_GUEST</code> 脉冲，再通过 <code>/dev/vmm</code> 请求启动 GVM。手动重启模式（manual restart mode）下的启动请求由生命周期服务自动发起。</p>
+<h3 id="53-bcb-命令与参数解析">5.3 BCB 命令与参数解析</h3>
+<p><code>vm_load_img()</code> 在每轮加载 Android 镜像前调用 <code>get_gvm_boot_slot_info()</code>，包括首次启动。<code>check_for_recovery_boot_slot_info()</code> 从 <code>la_misc</code> 读取 BCB，依次检查命令和参数前缀。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>BCB 匹配条件</th>
+<th>解析结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>command</code> 不以 <code>boot-recovery</code> 开头</td>
+<td><code>recovery_flag = 0</code>，不检查参数</td>
+</tr>
+<tr>
+<td>命令匹配，<code>recovery</code> 以 <code>recovery\n--wipe_data</code> 或 <code>recovery\n--fastboot</code> 开头，或首字节为零</td>
+<td><code>recovery_flag = 1</code></td>
+</tr>
+<tr>
+<td>命令匹配，<code>recovery</code> 以其他内容开头，如 <code>recovery\n--prompt_and_wipe_data</code></td>
+<td><code>recovery_flag = 0</code>，打印 <code>No recovery command found</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong><code>No recovery command found</code> 表示命令前缀已经匹配，但参数未被接受。</strong> 分区读取失败有独立的错误返回。Android 的 <code>--prompt_and_wipe_data</code> 能由 Recovery 识别，却不能单独触发该版本 QNX 的 Recovery 分支。</p>
+<h3 id="54-启动模式选择">5.4 启动模式选择</h3>
+<p>动态分区模式下，VMM 为每个 GVM 上下文维护重试计数（retry counter）<code>retry_cnt</code>，初值为 7。每轮读取成功后，<code>reserved[2]</code> 为 <code>'y'</code> 时计数重置为 7，其他值使正数计数减 1，已为 0 则保持不变。<strong>计数由启动成功标志更新，与参数是否匹配无关。</strong></p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>BCB 请求</th>
+<th>成功标志</th>
+<th>新计数</th>
+<th>启动模式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>匹配</td>
+<td>任意</td>
+<td>按标志更新</td>
+<td>Recovery</td>
+</tr>
+<tr>
+<td>未匹配</td>
+<td><code>'y'</code></td>
+<td>7</td>
+<td>普通启动</td>
+</tr>
+<tr>
+<td>未匹配</td>
+<td>其他值</td>
+<td>大于 0</td>
+<td>普通启动</td>
+</tr>
+<tr>
+<td>未匹配</td>
+<td>其他值</td>
+<td>0</td>
+<td>强制 Recovery</td>
+</tr>
+</tbody>
+</table></div>
+<p>计数归零只改变内存中的 <code>recovery_flag</code>，BCB 保留原始参数。计数更新发生在创建 <code>qvm</code> 之前，因此检查次数与成功创建的 <code>qvm</code> 进程数未必相等。VMM 重建 GVM 上下文时重新初始化计数。</p>
+<p>普通启动时，<code>get_config_linux()</code> 在内核命令行（kernel command line）或 bootconfig 中追加 <code>androidboot.force_normal_boot=1</code>。第一阶段 <code>init</code> 检测到该参数后，将根目录切换到 <code>/first_stage_ramdisk</code>。Recovery 分支省略该参数。</p>
+<h3 id="55-recovery-参数与数据清除">5.5 Recovery 参数与数据清除</h3>
+<p>Recovery 进程没有收到显式操作参数时，<code>get_args()</code> 从 BCB 提取选项。启动模式决定运行哪个环境，操作参数决定 Recovery 在该环境中执行的动作。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>触发条件</th>
+<th>选项与原因</th>
+<th>执行动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>普通启动、原生 FBE、非 GSI，<code>init_user0</code> 或 <code>enablefilecrypto</code> 命令失败</td>
+<td><code>--prompt_and_wipe_data</code>，原因分别为 <code>init_user0_failed</code>、<code>enablefilecrypto_failed</code></td>
+<td>显示重试和恢复出厂设置选项。选择恢复出厂设置并再次确认后才调用 <code>WipeData()</code></td>
+</tr>
+<tr>
+<td>原生 FBE 下，<code>init</code> 创建目录时设置加密策略失败</td>
+<td><code>--prompt_and_wipe_data</code>，原因为 <code>set_policy_failed:&lt;目录&gt;</code></td>
+<td>同样进入提示流程</td>
+</tr>
+<tr>
+<td>非 GSI，<code>fs_mgr</code> 返回 <code>FS_MGR_MNTALL_DEV_NEEDS_RECOVERY</code></td>
+<td><code>--wipe_data</code>，原因为 <code>fs_mgr_mount_all</code></td>
+<td>直接进入 <code>WipeData()</code> 分支</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>FS_MGR_MNTALL_FAIL</code> 不触发上表的 <code>--wipe_data</code> 分支。第 4 节中的密钥重建和卷格式化可在正常启动期间发生，与 Recovery 中的清除操作分属不同执行路径。</p>
+<h2 id="6-故障定位">6. 故障定位</h2>
+<h3 id="61-块设备与实际挂载关系">6.1 块设备与实际挂载关系</h3>
+<p>系统属性只能说明加密配置或执行状态。<code>/proc/1/mountinfo</code> 记录 <code>init</code> 所见的挂载关系，读取该文件需要相应权限。以下查询均为只读操作。</p>
+<pre><code class="language-bash">adb shell getprop ro.boot.fstab_suffix
+adb shell getprop ro.crypto.type
+adb shell getprop ro.crypto.metadata.enabled
+adb shell 'grep -E &quot;^[^ ]+ [^ ]+ [^ ]+ [^ ]+ /(data|metadata) &quot; /proc/1/mountinfo'
+adb shell 'ls -l /dev/block/by-name/userdata /dev/block/by-name/metadata /dev/block/by-name/misc'
+adb shell 'for d in /sys/block/dm-*; do
+  [ -r &quot;$d/dm/name&quot; ] || continue
+  echo &quot;$d&quot;
+  cat &quot;$d/dev&quot; &quot;$d/dm/name&quot;
+  ls -l &quot;$d/slaves&quot;
+done'
+</code></pre>
+<p><code>mountinfo</code> 第 5 列是挂载点（mount point），第 3 列是主次设备号（major:minor）。<code>/data</code> 对应的设备号可与 <code>/sys/block/dm-*/dev</code> 关联。<code>dm/name</code> 给出映射名称，<code>slaves/</code> 列出下层设备。如果 <code>userdata</code> 映射的下层仍为 <code>dm-N</code>，该设备的 <code>dm/name</code> 可以确认是否存在 <code>bow</code>。</p>
+<h3 id="62-超级块与映射表日志">6.2 超级块与映射表日志</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>日志特征</th>
+<th>产生位置</th>
+<th>能够确认的事实</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Invalid ext4 superblock</code></td>
+<td><code>fs_mgr</code> 的 <code>read_ext4_superblock()</code></td>
+<td>已读足数据，ext4 结构校验未通过。在加密映射之前探测密文可出现此记录</td>
+</tr>
+<tr>
+<td><code>skipping mount due to invalid magic</code></td>
+<td><code>mount_with_alternatives()</code></td>
+<td>跳过当前设备的挂载调用，继续处理其他候选项或加密分支</td>
+</tr>
+<tr>
+<td><code>Can't read '&lt;device&gt;' superblock</code></td>
+<td><code>fs_mgr</code> 的 <code>pread()</code></td>
+<td>读取出错或返回字节数不足，未完成结构校验</td>
+</tr>
+<tr>
+<td><code>DM_TABLE_LOAD failed</code></td>
+<td>DM 映射表装载</td>
+<td>内核未接受该映射表。具体原因取决于映射目标及同期内核日志</td>
+</tr>
+<tr>
+<td><code>EXT4-fs</code> 报 <code>unable to read superblock</code></td>
+<td>Linux 的 <code>ext4_sb_bread_unmovable()</code> 返回错误</td>
+<td>内核未读到超级块，尚未检查魔数。该日志不能证明磁盘上的超级块已损坏</td>
+</tr>
+<tr>
+<td><code>fs_mgr_do_mount failed</code></td>
+<td><code>vold</code> 的 <code>mount_via_fs_mgr()</code></td>
+<td>映射设备挂载失败。外层 <code>mountFstab</code> 仍可能返回成功</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="63-错误码传播">6.3 错误码传播</h3>
+<p>以下路径对应第 7 节记录的能力校验和清理错误。QNX 的 <code>errno</code>、FBE 协议响应和 Android 内核返回值分属不同接口。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>位置</th>
+<th>错误及其含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>QNX 磁盘访问层</td>
+<td><code>drvr_close_lun()</code> 经函数表调用 <code>devb_close_lun()</code>，后者直接返回 <code>close(alun-&gt;fd)</code> 的结果。错误码 5 对应输入输出错误（I/O error，<code>EIO</code>）</td>
+</tr>
+<tr>
+<td>QNX FBE</td>
+<td>本地 <code>libfde_lib.so.1</code> 样本中，<code>fbe_verify_crypto_capabilities()</code> 在 <code>devctl()</code> 之后关闭设备。关闭失败可单独产生 <code>FDE_BLOCK_DEVICE_ERROR</code>（−4）</td>
+</tr>
+<tr>
+<td>Android HAB 前端</td>
+<td><code>verify_crypto_capabilities()</code> 将协议状态 −4 转为 <code>-EINVAL</code>（−22）。随后清理失败，槽位回调最终返回 <code>-ECOMM</code>（−70）</td>
+</tr>
+<tr>
+<td>Android 块层</td>
+<td><code>errno_to_blk_status()</code> 对 −70 没有专门映射，返回 <code>BLK_STS_IOERR</code>。该状态向上层报告为 <code>-EIO</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>send_fbe_req()</code> 在 HAB 句柄有效时以 <code>habmm_socket_close()</code> 的结果覆盖 <code>ret</code>。<code>ret = 0</code> 只说明最终返回值为零。命令结果还取决于收发过程和 <code>response.status</code>。案例中的 <code>-EINVAL</code> 发生在能力校验阶段，同一次编程调用尚未发送 <code>FBE_SET_KEY_V2</code>。</p>
+<h3 id="64-跨系统日志关联">6.4 跨系统日志关联</h3>
+<p>以下检索项按存储请求、挂载和重启事件分组。<code>QNX_BOOT.log</code> 与 <code>ANDROID_UART.log</code> 为归档日志文件名示例。</p>
+<pre><code class="language-bash">rg -n -C 3 'OCS|FBE_VERIFY_CRYPTO|FBE_GET_CRYPTO|Failed in closing|DCMD_CAM_' QNX_BOOT.log
+rg -n -C 3 'verify_crypto_capabilities|program key failed|invalidate key failed|superblock|DM_TABLE_LOAD' ANDROID_UART.log
+rg -n -C 3 'mountFstab|fs_mgr_do_mount|force_format|init_user0|Restarting system|Got .* arguments' ANDROID_UART.log
+rg -n -C 3 'No recovery command|retry_cnt|is_recovery:|VDEV_CTRL_TERMINATE|DOWN event' QNX_BOOT.log
+</code></pre>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>待确认事项</th>
+<th>关联依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>槽位编程失败发生在哪一步</td>
+<td>同一虚拟机、同一槽号的校验、设置与清理结果。清理也会调用槽位映射接口，单条 <code>DCMD_CAM_MAP_ICE_SLOT</code> 日志不足以判定槽位耗尽</td>
+</tr>
+<tr>
+<td>UFS 异常与关闭设备失败是否相关</td>
+<td>对齐时钟后，比对请求标签（tag）、操作码（opcode）、逻辑单元号（Logical Unit Number，LUN）、文件描述符（file descriptor，fd）和控制器复位记录</td>
+</tr>
+<tr>
+<td>哪一轮 GVM 进入 Recovery</td>
+<td>宿主运行时间、VMM 和 <code>qvm</code> 的进程号、每轮 BCB 字段、<code>retry_cnt</code> 和最终 <code>is_recovery</code>。Android 的重启日志本身无法确认 QNX 观察到的复位事件</td>
+</tr>
+<tr>
+<td>是否实际清除了数据</td>
+<td><code>vold</code> 的密钥重建、格式化结果，以及 Recovery 接收的选项、用户确认记录和 <code>WipeData()</code> 执行结果</td>
+</tr>
+</tbody>
+</table></div>
+<p>诊断记录仅需操作标识、时间和结果。密钥材料及 HAB 原始载荷不属于采集范围。</p>
+<h2 id="7-整机重启后进入-recovery-的案例分析">7. 整机重启后进入 Recovery 的案例分析</h2>
+<h3 id="71-现场记录">7.1 现场记录</h3>
+<p>一次整机重启压力测试中，Android 首次报告 <code>init_user0</code> 失败后，串口随即出现请求 Recovery 的重启日志。<strong>同一 VMM 进程先后启动了 8 个 <code>qvm</code> 实例，前 7 次选择普通启动，第 8 次选择 Recovery。</strong> <code>is_recovery:0</code> 说明 VMM 以普通配置创建了进程，无法证明 Android 完成了启动。</p>
+<p>下表来自历史串口和宿主日志摘录。首条 UFS 整体命令状态（Overall Command Status，OCS）异常记为 T0。Recovery 启动后时钟发生变化，最后一项采用 Recovery 自身的启动计时。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
 <th>相对时间</th>
-<th>关键证据</th>
 <th>来源</th>
+<th>记录</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>T0</td>
+<td>QNX UFS</td>
 <td><code>ufshc_transfer_rsp_status: OCS - INVAL STATUS (0xf)</code></td>
-<td>QNX UFS 日志</td>
 </tr>
 <tr>
-<td>T0 + 约 0.3 秒</td>
-<td><code>FBE_VERIFY_CRYPTO_CAPABILITIES</code> 关闭 fd 失败：返回 −1、error code 5</td>
-<td>QNX FDE 日志</td>
-</tr>
-<tr>
-<td>随后</td>
-<td><code>verify_crypto_capabilities … status = -4</code>，随后 program key −22、invalidate key −70</td>
-<td>Android 内核日志</td>
+<td>约 +0.3 秒</td>
+<td>QNX FBE</td>
+<td><code>FBE_VERIFY_CRYPTO_CAPABILITIES</code> 关闭设备失败，返回 −1，错误码 5</td>
 </tr>
 <tr>
 <td>随后</td>
-<td>DM 设备读取 I/O 错误，无法读取超级块</td>
-<td>Android 内核 / vold 日志</td>
+<td>Android 内核</td>
+<td><code>verify_crypto_capabilities</code> 记录 <code>status = -4</code>，编程返回 −22，清理返回 −70</td>
 </tr>
 <tr>
-<td>T0 + 约 1.1 秒</td>
-<td>keystore2 无法打开 <code>persistent.sqlite</code>，SIGABRT</td>
-<td>Android tombstone</td>
+<td>随后</td>
+<td>Android 块层、ext4</td>
+<td>DM 设备报告 I/O 错误，<code>unable to read superblock</code></td>
 </tr>
 <tr>
-<td>紧接着</td>
-<td><code>cryptfs init_user0 Failed</code>，接着 <code>Restarting system with command 'recovery'</code></td>
-<td>Android 串口日志</td>
+<td>约 +1.1 秒</td>
+<td><code>keystore2</code></td>
+<td>无法打开 <code>persistent.sqlite</code>，进程收到 <code>SIGABRT</code></td>
 </tr>
 <tr>
-<td>T0 + 约 1.3 秒起</td>
-<td>VMM 多次打印 <code>No recovery command found</code>，继续普通 guest 启动</td>
-<td>QNX VMM 日志</td>
+<td>紧接其后</td>
+<td>Android 串口</td>
+<td><code>cryptfs init_user0 Failed</code>，随后出现 <code>Restarting system with command 'recovery'</code></td>
 </tr>
 <tr>
-<td>T0 + 约 23.1 秒</td>
-<td>第 8 次 guest launch 标记 <code>is_recovery:1</code></td>
-<td>QNX VMM 日志</td>
+<td>约 +1.3 秒起</td>
+<td>QNX VMM</td>
+<td>多次出现 <code>No recovery command found</code></td>
+</tr>
+<tr>
+<td>约 +23.1 秒</td>
+<td>QNX VMM</td>
+<td>第 8 次启动记录 <code>is_recovery:1</code></td>
 </tr>
 <tr>
 <td>Recovery 启动约 3.65 秒</td>
-<td><code>Boot command: boot-recovery</code>、<code>Got 3 arguments from boot message</code></td>
-<td>Recovery 日志</td>
+<td>Recovery</td>
+<td><code>Boot command: boot-recovery</code> 和 <code>Got 3 arguments from boot message</code></td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="a3-已确认的错误传播链">A.3 已确认的错误传播链</h3>
-<figure><img src="/ethenslab/platform/storage/images/qnx-encrypted-storage-architecture-m03.svg" alt="A.3 已确认的错误传播链" /><figcaption>图 4　A.3 已确认的错误传播链</figcaption></figure>
-<p>QNX <code>EIO</code> 的来源比“加密失败”更具体：</p>
-<pre><code class="language-text">fbe_verify_crypto_capabilities()
-  -&gt; drvr_close_lun()
-  -&gt; devb_close_lun()
-  -&gt; close(alun-&gt;fd) 返回 -1，errno=5
-  -&gt; FDE_BLOCK_DEVICE_ERROR (-4)
-</code></pre>
-<p>用于分析的 <code>libfde_lib.so.1</code> 带有 DWARF 信息：<code>fbe_verify_crypto_capabilities()</code> 调用关闭函数，失败分支打印与现场一致的错误，并赋值 −4。<strong>尚未完成分析样本与故障设备该库的 BuildID 一致性比对</strong>，所以这只是分析样本中已核实的传播路径，不应声称已完成设备二进制一致性验证。</p>
-<p>Android 内层前端把 capability 失败转成 <code>-EINVAL</code>（−22）；后续清理失败又可能转成 <code>-ECOMM</code>（−70），且案例版本的外层回调会返回被清理结果覆盖的 <code>err</code>。这两个 Linux 错误都是经过翻译的结果，不是最初的 QNX 错误。</p>
-<p>同时要避免四种误判：</p>
-<ol>
-<li>UFS 的 OCS 异常比 FBE 报错更早，但当前缺少同一请求 ID 的关联，不能把某个控制器缺陷当成已证明根因。</li>
-<li><code>Can't read superblock</code> 说明读取失败，并不直接证明 ext4 元数据已损坏。</li>
-<li>SQLite code 14 表示无法打开数据库；<code>keystore2</code> 的退出是后续现象，不能据此认定数据库内容损坏。</li>
-<li><code>DCMD_CAM_MAP_ICE_SLOT</code> 日志中的 <code>error code</code> 是具体调用的驱动输出参数，不一定是 errno；案例中相应日志出自 <code>fbe_clear_key()</code> 清理密钥路径，不能只看命令名字认定是密钥设置失败或槽位耗尽。</li>
-</ol>
-<h3 id="a4-为什么-android-请求了-recovery仍反复普通启动">A.4 为什么 Android 请求了 Recovery，仍反复普通启动？</h3>
-<p>Android <code>do_init_user0()</code> 使用 <code>ExecVdcRebootOnFailure(&quot;init_user0&quot;)</code>。在本例适用的 native FBE、非 GSI 分支，失败后写入的 BCB（Bootloader Control Block，启动控制消息）等效为：</p>
-<pre><code class="language-text">command = boot-recovery
-recovery = recovery\n--prompt_and_wipe_data\n--reason=init_user0_failed\n
-</code></pre>
-<p>它随后触发 <code>reboot,recovery</code>。因此 <strong>Android 第一次失败就请求 Recovery，不需要等到某个连续崩溃阈值</strong>。</p>
-<p>但案例版本的 QNX <code>check_for_recovery_boot_slot_info()</code> 只接受：</p>
-<pre><code class="language-text">command 以 boot-recovery 开头，并且满足以下之一：
-  recovery 以 recovery\n--wipe_data 开头
-  recovery 以 recovery\n--fastboot 开头
-  recovery 为空
-</code></pre>
-<p><code>--prompt_and_wipe_data</code> 不在白名单中，于是代码打印 <code>No recovery command found</code> 并将 <code>recovery_flag</code> 置 0。</p>
-<p><strong>这条日志不能解读为“Android 没写 recovery”或“QNX 读 misc 失败”。</strong> 根据该分支位置，它恰好说明已读到 <code>boot-recovery</code>，但 recovery 参数不被接受。Android 写入参数与 QNX 白名单存在明确的兼容问题。</p>
-<p>案例版本的 VMM 另有兜底：动态分区模式下，<code>bootable_status == 'y'</code> 会把重试计数重置到 7；否则递减，归零后强制 <code>recovery_flag=1</code>。同一个 VMM 进程生命周期内，出现 7 条上述拒绝日志，前 7 次 guest launch 为普通启动，第 8 次为 Recovery，<strong>与该兜底机制一致</strong>。该阈值是具体实现的配置，不是所有 QNX 系统的统一规则。</p>
-<p>现场计数日志因空字符打印而未保留后面的完整字段，未直接读到每轮 <code>retry_cnt</code>，不能把推导写成“日志明确显示从 7 倒数到 0”。更不能把压力测试此前的整机重启次数与这次 host 内的 guest 重试计数混为一谈。</p>
-<p><code>--prompt_and_wipe_data</code> 是进入提示/恢复交互的参数，不等于日志已经证明发生清数据。加载 <code>erasing_text</code> 图片等 UI 资源同样不能作为已经执行 wipe 的证据。</p>
-<h3 id="a5-另一个错误传播问题挂载失败返回值被忽略">A.5 另一个错误传播问题：挂载失败返回值被忽略</h3>
-<p>案例版本的 <code>MetadataCrypt.cpp</code> 中，<code>mount_via_fs_mgr()</code> 会在挂载失败时返回 <code>false</code>，但调用处直接忽略返回值，最后仍返回 <code>true</code>：</p>
-<pre><code class="language-cpp">mount_via_fs_mgr(mount_point.c_str(), crypto_blkdev.c_str());
-// ...
-return true;
-</code></pre>
-<p>这会让该路径上的挂载失败无法准确传到上层，是独立的错误处理缺陷。它不是 UFS/FBE 最初异常的原因，也不能拿来解释所有 <code>mountFstab</code> 失败：例如创建 DM 设备阶段还存在更早的失败返回。本次后续某轮启动就明确出现 <code>DM_TABLE_LOAD failed</code> 和 <code>mountFstab ... /data Failed</code>。</p>
-<h3 id="a6-可复用的-debug-流程">A.6 可复用的 Debug 流程</h3>
-<h4 id="第一步保留现场先分清重启类型">第一步：保留现场，先分清重启类型</h4>
-<ul>
-<li>保存首个错误之前和之后的 QNX syslog、guest 串口、Android 可用日志，以及前一次正常启动日志。</li>
-<li>记录测试动作是正常关机重启、强制复位、断电还是仅 guest 重启，以及重启间隔。</li>
-<li>用 host uptime、VMM PID、qvm PID 和 guest boot 序列判断生命周期；不要只看墙上时间或日志文件名。</li>
-<li>不要先 wipe userdata、删除 <code>/metadata</code>、删除 keystore 数据库，或重新格式化分区。</li>
-</ul>
-<h4 id="第二步从已有日志定位第一个上游错误">第二步：从已有日志定位第一个上游错误</h4>
-<p>在分析机上对已经解出的日志执行只读检索，例如：</p>
-<pre><code class="language-bash">rg -n 'OCS|FBE_VERIFY_CRYPTO|FBE_GET_CRYPTO|Failed in closing|DCMD_CAM_' QNX_BOOT.log
-rg -n 'verify_crypto_capabilities|keyslot|Buffer I/O|superblock|mountFstab|init_user0|Restarting system' ANDROID_UART.log
-rg -n 'No recovery command|is_recovery:|VDEV_CTRL_TERMINATE|target_slot:' QNX_BOOT.log
-</code></pre>
-<p><code>QNX_BOOT.log</code> 和 <code>ANDROID_UART.log</code> 是分析机上的占位文件名。优先保存原始错误上下文，再按时间对齐；不要只摘最后一条数据库或应用错误。</p>
-<h4 id="第三步读取设备状态与实际映射">第三步：读取设备状态与实际映射</h4>
-<p>若设备仍允许访问，可用以下只读 Android 查询。权限不足时记录限制，不自动改 SELinux、重启 adbd 或切换启动模式：</p>
-<pre><code class="language-bash">adb shell getprop ro.build.fingerprint
-adb shell getprop ro.boot.bootreason
-adb shell getprop ro.crypto.state
-adb shell getprop ro.crypto.type
-adb shell getprop ro.crypto.metadata.enabled
-adb shell cat /proc/uptime
-adb shell cat /proc/mounts
-adb shell ls -l /dev/block/by-name/userdata /dev/block/by-name/metadata
-adb shell 'for dm_node in /sys/block/dm-*; do echo &quot;$dm_node&quot;; cat &quot;$dm_node/dm/name&quot;; ls -l &quot;$dm_node/slaves&quot;; done'
-adb shell dmesg
-adb logcat -b all -d
-</code></pre>
-<p>这些命令是排查示例，本文未因此在故障设备上执行操作。属性只能表示配置/阶段，不足以证明数据可读；设备映射要结合 <code>/proc/mounts</code> 和 sysfs 判断。不要为获取映射而使用导出密钥的工具选项。</p>
-<p>QNX 侧应保留 UFS、FDE、VMM 日志，并确认相关二进制、BSP 与安全固件版本。若需读取 BCB，使用已审核的只读解析方法，记录 command、recovery、bootable status；不要使用会清空、重写或确认 wipe 的工具操作。</p>
-<h4 id="第四步交由存储bsp-侧补齐底层证据">第四步：交由存储/BSP 侧补齐底层证据</h4>
+<p>另一次 GVM 启动中出现了 <code>DM_TABLE_LOAD failed</code> 和 <code>mountFstab ... /data Failed</code>。该轮错误发生在建立设备映射时，与首轮已记录的超级块读取错误分属不同启动轮次。首轮的 SQLite 错误码 14 表示数据库无法打开，现有记录不足以判定数据库损坏。</p>
+<h3 id="72-第-8-次启动的计数推演">7.2 第 8 次启动的计数推演</h3>
+<p>现场保留了 7 条 <code>No recovery command found</code> 日志，未保留每轮完整的 <code>retry_cnt</code> 和 BCB 原文。下表假设每次镜像加载前的检查都对应一次 <code>qvm</code> 启动。首次检查读到 <code>'y'</code> 且没有恢复请求。从第 2 次起，每轮都读到非 <code>'y'</code> 的成功标志和 <code>--prompt_and_wipe_data</code> 参数。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>待回答的问题</th>
-<th>需要补充的证据</th>
+<th>启动轮次</th>
+<th>推算计数</th>
+<th>日志中的启动模式</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>哪个请求首次返回 OCS invalid？</td>
-<td>UFS 请求 tag、opcode、LUN、完成描述符、超时/复位状态；与块请求的关联</td>
+<td>第 1 次</td>
+<td>7</td>
+<td>普通启动</td>
 </tr>
 <tr>
-<td>为什么 <code>close()</code> 返回 EIO？</td>
-<td>对应设备、fd 生命周期、close 内部是否触发 flush/同步、先前错误是否在关闭时上报</td>
+<td>第 2 至第 7 次</td>
+<td>6、5、4、3、2、1</td>
+<td>普通启动</td>
 </tr>
 <tr>
-<td>是重启时序问题还是持续设备故障？</td>
-<td>明确复位范围的对照测试、host/guest 生命周期、UFS/ICE/安全域初始化与恢复日志</td>
-</tr>
-<tr>
-<td>是否有密钥资源泄漏？</td>
-<td>虚拟槽位分配/释放计数、VM 清理结果、硬件槽位映射；不记录密钥内容</td>
-</tr>
-<tr>
-<td>为什么未立即进入 Recovery？</td>
-<td>BCB 已解析字段、白名单判定、VMM bootable status 与完整 retry count</td>
+<td>第 8 次</td>
+<td>0</td>
+<td>Recovery</td>
 </tr>
 </tbody>
 </table></div>
-<p>控制器/固件寄存器诊断应由对应负责人使用已验证流程采集，避免未经确认的寄存器访问或侵入式工具影响现场。读写压力、断电、故障注入测试需要另行安排安全台架与数据备份，不属于现场只读采证。</p>
-<h3 id="a7-修复方向与验收边界">A.7 修复方向与验收边界</h3>
-<p>以下是排查和整改方向，<strong>不是已实施或已验证的修复</strong>：</p>
-<ol>
-<li><strong>主故障：修复底层存储错误。</strong> 优先查明 UFS 异常及 close EIO 的来源；不能简单忽略关闭失败，或把 FBE −4 强制改成成功。</li>
-<li><strong>Recovery 兼容性：统一 Android 与 QNX 的 BCB 协议。</strong> 让 QNX 正确识别目标 Android 发出的合法恢复请求，并保留其参数语义。不能把 <code>--prompt_and_wipe_data</code> 粗暴改成会直接清数据的 <code>--wipe_data</code>。</li>
-<li><strong>错误传播：检查并向上返回 <code>mount_via_fs_mgr()</code> 的失败，保留 keyslot 原始编程错误。</strong> 后者不能被 invalidate 的返回值覆盖；清理错误应另行记录。同时审查后续 init 行为与错误分类，避免把错误传播修正误认为已经修复存储后端。</li>
-<li><strong>可观测性：记录非敏感的原始错误与生命周期。</strong> 区分传输结果、FBE status、devctl 返回和 errno；用可打印形式输出空 slot，避免日志在 NUL 字符处截断；记录 VM 清理结果和 retry count。</li>
-</ol>
-<p>验收应分别覆盖正常整机重启、仅 guest 重启、能力检查失败、槽位操作失败、userdata 挂载失败和 Recovery 参数兼容。修复 Recovery 分支后，应能在首次合法请求时进入对应恢复流程；但只有底层加密存储在受控重复测试中恢复稳定、且首错证据消失，才能认为主故障得到解决。</p>
-<p>本案例的最终定位是：<strong>已确认加密存储错误到 Recovery 的传播链，也确认了启动参数兼容和挂载返回值处理问题；UFS/块设备最初异常的底层原因仍待 BSP/存储侧补证。</strong></p>
+<p>最后一轮先解析 BCB 参数，再更新重试计数，因此 <code>No recovery command found</code> 和 <code>is_recovery:1</code> 可以同时出现。若首次检查读到的已经是非 <code>'y'</code>，在其余条件不变时，第 7 次检查就会归零。</p>
+<p><code>Got 3 arguments from boot message</code> 的计数包含程序名和两个选项。结合 <code>init_user0</code> 失败记录，源码对应的选项是 <code>--prompt_and_wipe_data</code> 和 <code>--reason=init_user0_failed</code>。参数内容属于推断，现有日志也未证实执行了数据清除。</p>
+<h3 id="73-证据边界">7.3 证据边界</h3>
+<p>UFS 的 OCS 异常比 FBE 关闭设备失败早约 0.3 秒。历史摘录缺少可关联两者的请求标识，也没有将失败的槽位操作对应到某次超级块读取。UFS 首次异常的原因和 <code>close()</code> 报告 <code>EIO</code> 的来源仍未确定。</p>
+<p>QNX 的 FBE 核心库和 UFS 驱动以预编译文件交付。第 6 节的关闭错误处理取自本地库样本，其构建标识（Build ID）尚未与故障设备比对。第 1、2 节的设备命名和 fstab 来自本地 Gen4 配置，现场未保留该轮实际加载的 fstab。</p>
+<h2 id="8-源码索引">8. 源码索引</h2>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>实现位置</th>
+<th>关键配置或入口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>QNX <code>la_dp_enabled_a.config</code>、<code>la_dp_enabled_b.config</code></td>
+<td><code>vdev-virtio-blk.so</code> 的 <code>hostdev</code>、<code>vmid</code>、<code>dio</code></td>
+</tr>
+<tr>
+<td>Android <code>*-vm-la.dtsi</code>、<code>fstab_AB_dynamic_partition_variant.gen4.qti</code>、<code>system/core/fs_mgr/fs_mgr_fstab.cpp</code></td>
+<td><code>rename_blk</code>、<code>androidboot.fstab_suffix</code>、<code>GetFstabPath()</code></td>
+</tr>
+<tr>
+<td>Android <code>init.target.rc</code>、<code>system/core/rootdir/init.rc</code>、<code>system/core/fs_mgr/fs_mgr.cpp</code></td>
+<td><code>CheckpointManager::Update()</code>、<code>read_ext4_superblock()</code>、<code>mount_with_alternatives()</code>、<code>fs_mgr_mount_all()</code></td>
+</tr>
+<tr>
+<td>Android <code>system/core/libcutils/partition_utils.cpp</code>、<code>system/vold/Checkpoint.cpp</code></td>
+<td><code>partition_wiped()</code>、<code>cp_needsCheckpoint()</code>、<code>cp_commitChanges()</code></td>
+</tr>
+<tr>
+<td>Android <code>system/vold/MetadataCrypt.cpp</code>、<code>FsCrypt.cpp</code>、<code>Keystore.cpp</code></td>
+<td><code>fscrypt_mount_metadata_encrypted()</code>、<code>create_crypto_blk_dev()</code>、<code>fscrypt_init_user0()</code>、<code>Keystore::exportKey()</code></td>
+</tr>
+<tr>
+<td>Linux <code>fs/crypto/inline_crypt.c</code>、<code>drivers/md/dm-default-key.c</code>、<code>fs/ext4/super.c</code></td>
+<td><code>fscrypt_set_bio_crypt_ctx()</code>、<code>default_key_ctr()</code>、<code>default_key_map()</code>、<code>ext4_fill_super()</code></td>
+</tr>
+<tr>
+<td>Linux <code>block/blk-crypto.c</code>、<code>blk-mq.c</code>、<code>keyslot-manager.c</code>、<code>blk-core.c</code></td>
+<td><code>blk_crypto_start_using_key()</code>、<code>blk_mq_submit_bio()</code>、<code>blk_ksm_get_slot_for_key()</code>、<code>errno_to_blk_status()</code></td>
+</tr>
+<tr>
+<td>Linux <code>drivers/block/virtio_blk.c</code>、<code>virtio_blk_qti_crypto.c</code></td>
+<td><code>virtblk_get_ice_info()</code>、<code>virtblk_crypto_qti_keyslot_program()</code></td>
+</tr>
+<tr>
+<td>Linux <code>drivers/soc/qcom/crypto-qti-virt.c</code></td>
+<td><code>send_fbe_req()</code>、<code>verify_crypto_capabilities()</code>、<code>crypto_qti_virt_program_key()</code></td>
+</tr>
+<tr>
+<td>QNX <code>fde.h</code>、<code>disk_accessor/drvr.c</code>、<code>drvr_devb.c</code></td>
+<td><code>fbe_verify_crypto_capabilities()</code> 接口、<code>drvr_close_lun()</code>、<code>devb_close_lun()</code></td>
+</tr>
+<tr>
+<td>Android <code>system/core/init/builtins.cpp</code>、<code>reboot.cpp</code>、<code>first_stage_init.cpp</code></td>
+<td><code>ExecVdcRebootOnFailure()</code>、<code>queue_fs_event()</code>、<code>ResetPVM()</code>、<code>ForceNormalBoot()</code></td>
+</tr>
+<tr>
+<td>Android <code>hardware/qcom/bootctrl/1.1/libboot_control_qti/libboot_control_qti.cpp</code></td>
+<td><code>mark_boot_successful()</code></td>
+</tr>
+<tr>
+<td>Android <code>bootable/recovery/bootloader_message/bootloader_message.cpp</code>、<code>recovery_main.cpp</code>、<code>recovery.cpp</code></td>
+<td><code>write_bootloader_message()</code>、<code>get_args()</code>、<code>prompt_and_wipe_data()</code></td>
+</tr>
+<tr>
+<td>QNX <code>sdm-host_la.dts</code>、<code>vdev-msm.c</code>、<code>vmm_lifecycle.c</code>、<code>vmm_drv.c</code></td>
+<td><code>vm_restart_mode_manual</code>、<code>VM_EVENT_RESTART_SELF</code>、<code>GVM_EVENT_DOWN</code>、<code>START_GUEST</code></td>
+</tr>
+<tr>
+<td>QNX <code>lcm_utils.c</code>、<code>vmm_drv.h</code>、<code>vmm_fsm.c</code>、<code>vmm_utils.c</code></td>
+<td><code>check_for_recovery_boot_slot_info()</code>、<code>MAX_RETRY_CNT</code>、<code>get_gvm_boot_slot_info()</code>、<code>get_config_linux()</code></td>
+</tr>
+</tbody>
+</table></div>
 
     </article>
 

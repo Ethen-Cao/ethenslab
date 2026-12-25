@@ -1,13 +1,29 @@
-flowchart TB
-    U["更早：UFS OCS invalid status<br/>具体请求关联仍待补证"]
-    A["QNX FBE capability 路径<br/>close(fd) 失败，errno=5 EIO"]
-    B["FDE 返回 -4<br/>FDE_BLOCK_DEVICE_ERROR"]
-    C["Android capability 检查失败<br/>内层 program_key 返回 -EINVAL<br/>本次外层清理又失败为 -ECOMM"]
-    D["加密块 I/O / userdata 挂载失败<br/>/data 不可正常使用"]
-    E["keystore2 数据库打不开<br/>下游症状"]
-    F["init_user0 失败"]
-    G["Android 写 BCB<br/>请求 reboot,recovery"]
-    U -.->|"时序相关；尚无请求级因果闭环"| A
-    A --> B --> C --> D
-    D --> E
-    D --> F --> G
+sequenceDiagram
+    participant I as Android
+    participant M as misc / la_misc
+    participant Q as qvm / vdev-msm
+    participant V as vmm_service
+    participant L as vmm_lifecycle
+    Note over I,L: 本轮 GVM · init_user0 失败，Android 请求 Recovery
+    I->>M: 写入 BCB
+    M-->>I: fsync 成功
+    I->>I: reboot,recovery
+    Note over I,Q: 以观察到 PSCI_SYSTEM_RESET 为例
+    Q->>V: VM_EVENT_RESTART_SELF
+    V->>L: GVM_EVENT_DOWN
+    Note over V,L: 手动重启模式，未请求关机
+    L->>V: 经 /dev/vmm 请求启动
+    V->>M: 加载镜像前读取 BCB
+    M-->>V: --prompt_and_wipe_data，reserved[2] = 0
+    V->>V: 参数未命中<br/>更新重试计数
+    Note over I,L: 下一轮 GVM · 按更新后的计数选择启动模式
+    alt 计数大于 0
+        V->>Q: 普通启动配置
+        Q->>I: androidboot.force_normal_boot=1
+    else 计数为 0
+        V->>Q: Recovery 启动配置
+        Q->>I: 启动 Recovery
+        I->>M: 读取原有参数
+        M-->>I: 提示选项和原因
+        I->>I: 显示恢复选项
+    end

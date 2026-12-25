@@ -1,27 +1,30 @@
 sequenceDiagram
-    participant K as blk-crypto / keyslot manager
-    participant W as virtblk_crypto_qti_keyslot_program
-    participant A as Android QTI crypto 前端
-    participant F as QNX fde_be / libfde_lib
-    participant D as QNX 块设备 / ICE 管理
-    K->>W: keyslot_program(key, slot)
-    W->>A: crypto_qti_virt_program_key(key, slot)
-    A->>F: HAB：VERIFY_CRYPTO_CAPS
-    F->>D: 访问设备并查询 / 校验能力
-    D-->>F: 结果及设备操作状态
-    F-->>A: response.status
-    alt 能力检查成功
-        A->>F: HAB：SET_KEY_V2(wrapped key, virt_slot)
-        F->>D: 设置 / 关联硬件密钥资源
-        D-->>F: 操作结果
-        F-->>A: response.status
-        A-->>W: 成功
-        W-->>K: 成功，可提交相关 I/O
-    else 能力检查失败
-        A-->>W: -EINVAL；尚未执行 SET_KEY_V2
-        W->>A: invalidate_key(slot)，尝试清理
-        A->>F: HAB：CLEAR_KEY_V2
-        F-->>A: 清理结果
-        A-->>W: 案例中为 -ECOMM
-        W-->>K: 该版本返回被清理结果覆盖的 err
+    participant B as blk-mq / blk-crypto
+    participant C as QTI 槽位回调
+    participant A as crypto-qti-virt
+    participant F as QNX fde_be
+    B->>B: 查找目标密钥
+    alt 命中已有槽位
+        B->>B: 增加引用，继续提交请求
+    else 未命中，取得空闲槽位
+        B->>C: keyslot_program
+        C->>A: program_key
+        A->>F: FBE_VERIFY_CRYPTO_CAPS
+        alt 校验和设置均成功
+            F-->>A: status = 0
+            A->>F: FBE_SET_KEY_V2
+            F-->>A: status = 0
+            A-->>C: 0
+            C-->>B: 0
+            B->>B: 关联槽位，继续提交请求
+        else 案例中的校验与清理失败
+            F-->>A: status = -4
+            A-->>C: -EINVAL (-22)
+            C->>A: invalidate_key
+            A->>F: FBE_CLEAR_KEY_V2
+            Note over A,F: 清理失败
+            A-->>C: -ECOMM (-70)
+            C-->>B: 返回清理错误
+            B->>B: 以 I/O 错误结束 BIO
+        end
     end

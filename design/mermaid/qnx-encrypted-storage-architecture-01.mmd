@@ -1,6 +1,25 @@
-flowchart LR
-    A["文件系统提交 BIO"] --> B{"由 FBE 文件内容路径覆盖？"}
-    B -->|"是"| C["使用文件内容的加密上下文<br/>设置 skip_dm_default_key"]
-    B -->|"否：需要 metadata 保护"| D["dm-default-key 设置<br/>metadata 密钥与 DUN"]
-    C --> E["blk-crypto / virtio-blk<br/>携带本次请求选定的上下文"]
-    D --> E
+sequenceDiagram
+    participant I as init / fs_mgr
+    participant D as vdc
+    participant V as vold
+    participant K as Android 内核
+    Note over I,K: late-fs · /metadata 已挂载，已有加密卷，本轮无块级检查点
+    I->>K: pread 读取 userdata 超级块区域
+    K-->>I: 返回完整数据
+    I->>I: ext4 校验未通过<br/>跳过原设备挂载
+    I->>D: cryptfs mountFstab
+    D->>V: IVold.mountFstab
+    V->>V: 读取卷密钥材料
+    V->>K: 装载并激活 default-key 表
+    K-->>V: 映射设备就绪
+    V->>K: 挂载映射设备至 /data
+    K-->>V: ext4 挂载成功
+    V-->>D: 成功
+    D-->>I: 正常退出
+    Note over I,K: post-fs-data · 系统密钥与用户 0
+    I->>D: cryptfs enablefilecrypto
+    D->>V: IVold.fbeEnable
+    V->>K: 安装系统密钥
+    I->>D: cryptfs init_user0
+    D->>V: IVold.initUser0
+    V->>K: 加载 DE 密钥并准备目录
