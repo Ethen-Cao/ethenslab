@@ -1,0 +1,214 @@
+{
+  "version": 2,
+  "meta": {
+    "id": "process-library-subsystem",
+    "title": "PVM GPU Control Backend",
+    "subtitle": "Process boundaries, peer libraries and local IPC",
+    "description": "The HAB RPC backend uses two peer libraries. libgsl.so sends control and resource requests to the separate kgsl process over a GSL tiny RPC socket.",
+    "scope": "subsystem",
+    "view": "layered",
+    "colorMode": "origin",
+    "exampleKind": "verified-architecture"
+  },
+  "canvas": {
+    "width": 1240,
+    "height": 686
+  },
+  "sources": [
+    {
+      "id": "gpu",
+      "title": "SA8797 GPU architecture, PVM backend",
+      "locator": "kb-source/platform/virtualization/sa8797-sa8397-gpu-architecture.md#33-pvm-gpu-后端",
+      "kind": "technical"
+    },
+    {
+      "id": "rgs",
+      "title": "GSL tiny RPC socket endpoints and kgsl service artifacts",
+      "locator": "Local GSL IPC endpoint review, source artifacts omitted from distribution",
+      "kind": "technical"
+    },
+    {
+      "id": "hab",
+      "title": "VirtIO HAB transport components",
+      "locator": "kb-source/platform/graphics/display-virtio-hab-datapath.md",
+      "kind": "technical"
+    }
+  ],
+  "containers": [
+    {
+      "id": "pvm",
+      "kind": "domain",
+      "title": "Linux PVM",
+      "domainType": "vm",
+      "x": 16,
+      "y": 16,
+      "w": 1208,
+      "h": 654,
+      "platform": "linux"
+    },
+    {
+      "id": "userspace",
+      "kind": "layer",
+      "title": "GPU Backend Services",
+      "parent": "pvm",
+      "order": 0,
+      "x": 32,
+      "y": 104,
+      "w": 1176,
+      "h": 292,
+      "role": "services"
+    },
+    {
+      "id": "hab-server",
+      "kind": "process",
+      "title": "gsl_hab_server",
+      "parent": "userspace",
+      "evidence": [
+        "gpu"
+      ],
+      "x": 48,
+      "y": 188,
+      "w": 578,
+      "h": 192
+    },
+    {
+      "id": "kgsl",
+      "kind": "process",
+      "title": "kgsl",
+      "parent": "userspace",
+      "evidence": [
+        "gpu",
+        "rgs"
+      ],
+      "x": 850,
+      "y": 188,
+      "w": 342,
+      "h": 192
+    },
+    {
+      "id": "kernel",
+      "kind": "layer",
+      "title": "Linux Kernel",
+      "parent": "pvm",
+      "order": 1,
+      "x": 32,
+      "y": 452,
+      "w": 1176,
+      "h": 202,
+      "role": "kernel"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "uhab",
+      "entityType": "library",
+      "canonicalName": "libuhab.so",
+      "description": "HAB RPC transport",
+      "parent": "hab-server",
+      "origin": "vendor",
+      "evidence": [
+        "gpu",
+        "hab"
+      ],
+      "x": 112,
+      "y": 272,
+      "w": 262,
+      "h": 92,
+      "layerRole": "services"
+    },
+    {
+      "id": "gsl",
+      "entityType": "library",
+      "canonicalName": "libgsl.so",
+      "description": "Local GSL client",
+      "parent": "hab-server",
+      "origin": "vendor",
+      "evidence": [
+        "gpu",
+        "rgs"
+      ],
+      "x": 398,
+      "y": 272,
+      "w": 212,
+      "h": 92,
+      "layerRole": "services"
+    },
+    {
+      "id": "rgs",
+      "entityType": "library",
+      "canonicalName": "libGSLKernel.so",
+      "description": "RGS implementation",
+      "parent": "kgsl",
+      "origin": "vendor",
+      "evidence": [
+        "gpu",
+        "rgs"
+      ],
+      "x": 866,
+      "y": 272,
+      "w": 310,
+      "h": 92,
+      "layerRole": "services"
+    },
+    {
+      "id": "hab-device",
+      "entityType": "kernel-interface",
+      "interfacePath": "/dev/hab",
+      "moduleName": "msm_hab",
+      "description": "HAB channels and vhost transport",
+      "parent": "kernel",
+      "origin": "vendor",
+      "evidence": [
+        "hab"
+      ],
+      "x": 64,
+      "y": 542,
+      "w": 358,
+      "h": 96,
+      "layerRole": "kernel"
+    }
+  ],
+  "edges": [
+    {
+      "id": "gsl-rgs",
+      "from": "gsl",
+      "to": "rgs",
+      "relation": "ipc",
+      "mechanism": "GSL tiny RPC socket",
+      "fromSide": "right",
+      "toSide": "left",
+      "labelPosition": {
+        "x": 730,
+        "y": 280
+      },
+      "evidence": [
+        "rgs",
+        "gpu"
+      ]
+    },
+    {
+      "id": "uhab-device",
+      "from": "uhab",
+      "to": "hab-device",
+      "relation": "call",
+      "label": "ioctl",
+      "labelPosition": {
+        "x": 296,
+        "y": 424
+      },
+      "evidence": [
+        "hab"
+      ]
+    }
+  ],
+  "deployment": {
+    "profile": "single-domain",
+    "domain": "pvm",
+    "excerpt": true,
+    "evidence": [
+      "gpu",
+      "rgs",
+      "hab"
+    ]
+  }
+}

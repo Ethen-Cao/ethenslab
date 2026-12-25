@@ -59,4 +59,6 @@ git push origin master
 
 ## 本机工作资料
 
+自研 Codex Skill 由 [tools/skills](tools/skills/) 统一维护。检查仓库来源和脚本后，在仓库根目录运行 `python3 tools/link-skills.py`，为每个 Skill 建立全局软链接。`python3 tools/link-skills.py --check` 只读检查链接。已存在的实体目录或指向其他位置的链接会阻止安装，先备份并合并差异。全局链接会直接使用当前检出版本。私有参考文件放在各 Skill 的 `.local/`，不随 Git 克隆。
+
 Git 忽略 `kb-source/inbox/`、`migration/`、`build/` 和 `tests/ui/`。收件箱保存原工作资料和早期工具，本机的 `migration/ACCEPTANCE.md` 记录备份位置和复核方法。请另行备份工作资料、草稿及其专属图源和附件，新克隆不含这些文件。

@@ -1,0 +1,140 @@
+{
+  "version": 2,
+  "components": {
+    "start": ["Initial", "开始处理", "待核实"],
+    "end": ["Final", "流程结束", "待核实"],
+    "playing": ["Playing", "媒体会话处于活动状态", "待核实"],
+    "preparing": ["Preparing for Suspend", "保存播放状态并收敛输出", "待核实"],
+    "check": ["Preparation Result", "按资源状态选择分支", "待核实"],
+    "suspended": ["Ready", "等待唤醒通知", "待核实"],
+    "rollback": ["Resuming", "撤销已完成的准备动作", "待核实"],
+    "split": ["Fork", "并行准备", "待核实"],
+    "save": ["Save Position", "记录当前曲目和位置", "待核实"],
+    "release": ["Release Output", "停止向设备提交音频数据", "待核实"],
+    "verify": ["Verify Output", "确认设备已释放", "待核实"],
+    "join": ["Join", "等待两个动作结束", "待核实"],
+    "ack": ["Report Ready", "报告准备成功", "待核实"],
+    "reject": ["Reject Suspend", "报告尚未释放的资源", "待核实"],
+    "merge": ["Merge", "合并互斥分支", "待核实"],
+    "api": ["IPowerParticipant", "电源通知接口", "原生"],
+    "media": ["MediaParticipant", "车载媒体电源适配器", "OEM"],
+    "session": ["PlaybackSession", "播放会话", "OEM"]
+  },
+  "views": {
+    "power-state": {
+      "type": "state",
+      "mode": "standard",
+      "title": "媒体服务的休眠准备状态",
+      "frame": "MediaPowerState",
+      "layout": [["start"], ["playing"], ["preparing"], ["check"], ["suspended", "rollback"]],
+      "symbols": {"start":"initial", "check":"choice"},
+      "members": {
+        "preparing":["entry / pause()", "do / releaseOutput()", "exit / reportResult()"],
+        "suspended":["entry / saveSession()"],
+        "rollback":["entry / reopenOutput()"]
+      },
+      "links": [
+        {"src":"start","dst":"playing"},
+        {"src":"playing","dst":"preparing","label":"Suspend Request"},
+        {"src":"preparing","dst":"check","label":"Preparation Complete"},
+        {"src":"check","dst":"suspended","guard":"Resources Released"},
+        {"src":"check","dst":"rollback","guard":"Device Busy"}
+      ]
+    },
+    "composite-state": {
+      "type":"state",
+      "mode":"standard",
+      "title":"媒体会话的休眠准备与唤醒",
+      "frame": "MediaSessionPowerState",
+      "width":1080,
+      "height":810,
+      "layout":[["start"],["playing"],["preparing"],["suspended"]],
+      "symbols":{"start":"initial"},
+      "domains":[
+        {"id":"playback","type":"state","name":"Media Session","box":[138,160,804,610]},
+        {"id":"standby","type":"state","name":"Suspend Sequence","box":[220,372,640,368],"parent":"playback"}
+      ],
+      "parents":{"playing":"playback","preparing":"standby","suspended":"standby"},
+      "boxes":{
+        "start":[525,82,30,30],
+        "playing":[340,230,400,80],
+        "preparing":[340,440,400,100],
+        "suspended":[340,620,400,80]
+      },
+      "links":[
+        {"src":"start","dst":"playing"},
+        {"src":"playing","dst":"preparing","label":"Suspend Request","labelAt":[640,340]},
+        {"src":"preparing","dst":"suspended","guard":"Resources Released"},
+        {"src":"suspended","dst":"playing","label":"Wake Event",
+         "points":[[740,660],[800,660],[800,270],[740,270]],"labelAt":[872,294]}
+      ]
+    },
+    "service-lanes": {
+      "type":"activity",
+      "mode":"standard",
+      "title":"媒体会话与音频服务的休眠协作",
+      "frame": "SuspendMediaServices",
+      "width":1080,
+      "height":700,
+      "layout":[["start"],["save","release"],["ack","verify"],["end"]],
+      "symbols":{"start":"initial","end":"final"},
+      "domains":[
+        {"id":"controller","type":"lane","name":"Media Session Service","box":[40,90,490,570]},
+        {"id":"audio","type":"lane","name":"Audio Service","box":[550,90,490,570]}
+      ],
+      "parents":{"start":"controller","save":"controller","ack":"controller","end":"controller",
+                 "release":"audio","verify":"audio"},
+      "boxes":{
+        "start":[270,160,30,30],
+        "save":[135,256,300,80],
+        "release":[645,256,300,80],
+        "verify":[645,420,300,80],
+        "ack":[135,420,300,80],
+        "end":[270,566,30,30]
+      },
+      "links":[
+        {"src":"start","dst":"save"},
+        {"src":"save","dst":"release"},
+        {"src":"release","dst":"verify"},
+        {"src":"verify","dst":"ack"},
+        {"src":"ack","dst":"end"}
+      ]
+    },
+    "prepare-actions": {
+      "type":"activity",
+      "mode":"standard",
+      "title":"媒体服务的并行准备与应答",
+      "frame": "PrepareMediaServices",
+      "layout":[["start"],["split"],["save","release"],["join"],["check"],["ack","reject"],["merge"],["end"]],
+      "symbols":{"start":"initial","end":"final","check":"decision","split":"fork","join":"join","merge":"merge"},
+      "links":[
+        {"src":"start","dst":"split"},
+        {"src":"split","dst":"save"},
+        {"src":"split","dst":"release"},
+        {"src":"save","dst":"join"},
+        {"src":"release","dst":"join"},
+        {"src":"join","dst":"check"},
+        {"src":"check","dst":"ack","guard":"All Succeeded"},
+        {"src":"check","dst":"reject","guard":"Any Failed"},
+        {"src":"ack","dst":"merge"},
+        {"src":"reject","dst":"merge"},
+        {"src":"merge","dst":"end"}
+      ]
+    },
+    "media-types": {
+      "type":"class",
+      "mode":"standard",
+      "title":"电源通知接口与会话所有权",
+      "frame": "MediaSession",
+      "width":1080,
+      "layout":[["api"],["media","session"]],
+      "symbols":{"api":"interface"},
+      "members":{"media":["- active: bool"],"session":["- positionMs: long"]},
+      "operations":{"api":["+ prepare(): bool","+ resume(): void"],"media":["+ prepare(): bool","+ resume(): void"],"session":["+ save(): void","+ close(): void"]},
+      "links":[
+        {"src":"media","dst":"api","relation":"realization"},
+        {"src":"media","dst":"session","relation":"composition","label":"owns"}
+      ]
+    }
+  }
+}

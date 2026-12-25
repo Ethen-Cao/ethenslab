@@ -1,0 +1,274 @@
+{
+  "title": "演示台架 导航播报结束后音乐未恢复调查报告",
+  "shortTitle": "导航播报与音乐恢复 · 模拟案例",
+  "doc": "DEMO-AUDIO",
+  "meta": {
+    "车辆型号": "音频测试台架（虚构示例）",
+    "车辆标识": "演示设备 A",
+    "系统版本": "Demo 2.0",
+    "构建分支": "演练分支",
+    "故障日期": "示例日",
+    "时区": "北京时间 UTC+8",
+    "涉及模块": "NavDemo / AudioArbiter / MediaDemo"
+  },
+  "symptoms": [
+    {
+      "source": "测试反馈",
+      "text": "播报结束后，音乐音量仍然很低。",
+      "id": "S1",
+      "refs": [
+        "E1"
+      ]
+    },
+    {
+      "source": "测试反馈",
+      "text": "切换歌曲后音量恢复。",
+      "id": "S2",
+      "refs": [
+        "E1"
+      ]
+    }
+  ],
+  "lead": "台架记录显示，播报结束后播放器仍在使用较低的增益。切歌时增益恢复，具体的听感恢复时间待核实。",
+  "leadFindingRefs": [
+    "F1"
+  ],
+  "boundary": "三条日志使用同一台架时钟。演示材料未采集扬声器输出，无法仅凭软件增益记录确认实际声压。",
+  "findings": [
+    {
+      "domain": "MediaDemo",
+      "level": "已证实",
+      "claim": "播报结束后一次增益采样仍为 0.2。",
+      "basis": "结束事件后 0.3 秒，播放器仍记录低增益，切歌后记录为 1.0。",
+      "summary": "播报结束 0.3 秒后，播放器增益仍为 0.2。切换曲目时增益回到 1.0。",
+      "refs": [
+        "E1",
+        "E2"
+      ],
+      "id": "F1",
+      "symptomRefs": [
+        "S1",
+        "S2"
+      ],
+      "summaryTitle": "播报结束后音乐音量仍低"
+    },
+    {
+      "domain": "AudioArbiter",
+      "level": "待确认",
+      "claim": "播报结束后恢复增益的通知可能未到达播放器。",
+      "basis": "当前节选未覆盖发送与接收回调。",
+      "gap": "需要同时核查通知发送、接收和应用增益的记录，区分未送达与已收到但未执行。",
+      "summary": "恢复通知可能未送达，播放器收到后未执行也可能出现相同现象。",
+      "refs": [
+        "E2",
+        "E3"
+      ],
+      "id": "F2",
+      "symptomRefs": [
+        "S1"
+      ],
+      "summaryTitle": "音量恢复通知可能未送达"
+    }
+  ],
+  "events": [
+    {
+      "at": "08:10:03.000",
+      "domain": "导航",
+      "label": "播报结束",
+      "kind": "记录",
+      "text": "导航记录播报结束。",
+      "refs": [
+        "E2"
+      ]
+    },
+    {
+      "at": "08:10:03.300",
+      "domain": "播放器",
+      "label": "增益仍为 0.2",
+      "kind": "故障",
+      "text": "采样值为 0.2。",
+      "refs": [
+        "E2"
+      ]
+    },
+    {
+      "at": "08:10:07.000",
+      "domain": "播放器",
+      "label": "切歌，增益恢复",
+      "kind": "恢复",
+      "text": "切歌后播放器记录增益 1.0。",
+      "refs": [
+        "E2"
+      ]
+    }
+  ],
+  "components": {
+    "nav": [
+      "NavDemo",
+      "导航播报",
+      "OEM"
+    ],
+    "policy": [
+      "AudioArbiter",
+      "音频仲裁",
+      "原生"
+    ],
+    "media": [
+      "MediaDemo",
+      "应用播放增益",
+      "OEM"
+    ]
+  },
+  "diagrams": [
+    {
+      "type": "architecture",
+      "title": "播报结束后的增益恢复路径",
+      "layout": [
+        [
+          "nav"
+        ],
+        [
+          "policy"
+        ],
+        [
+          "media"
+        ]
+      ],
+      "links": [
+        {
+          "src": "nav",
+          "dst": "policy",
+          "kind": "控制",
+          "label": "通知播报结束",
+          "basis": "设计"
+        },
+        {
+          "src": "policy",
+          "dst": "media",
+          "kind": "控制",
+          "label": "请求恢复增益",
+          "offset": -48,
+          "basis": "设计"
+        },
+        {
+          "src": "media",
+          "dst": "policy",
+          "kind": "反馈",
+          "label": "返回实际增益",
+          "offset": 48,
+          "basis": "设计"
+        }
+      ],
+      "note": "设计要求播放器回报实际增益。现场节选没有覆盖这一环节。",
+      "refs": [
+        "E3"
+      ]
+    },
+    {
+      "type": "sequence",
+      "title": "播报结束与播放器采样",
+      "layout": [
+        "nav",
+        "policy",
+        "media"
+      ],
+      "links": [
+        {
+          "src": "nav",
+          "dst": "policy",
+          "when": "时刻待查",
+          "kind": "推测",
+          "label": "可能已发出结束通知",
+          "basis": "推测"
+        },
+        {
+          "src": "policy",
+          "dst": "media",
+          "when": "时刻待查",
+          "kind": "推测",
+          "label": "恢复通知可能未送达",
+          "basis": "推测",
+          "findingRefs": [
+            "F2"
+          ]
+        }
+      ],
+      "note": "虚线为待查调用。已记录的结束事件和采样值见故障事件时序图。",
+      "refs": [
+        "E2",
+        "E3"
+      ]
+    }
+  ],
+  "intervals": [
+    {
+      "label": "播报结束至低增益采样",
+      "kind": "观测",
+      "seconds": 0.3,
+      "refs": [
+        "E2"
+      ]
+    },
+    {
+      "label": "播报结束至切歌",
+      "kind": "观测",
+      "seconds": 4,
+      "refs": [
+        "E2"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "title": "补齐增益恢复的调用记录",
+      "category": "定位",
+      "desc": "在发送、接收和增益应用处记录同一个请求编号。",
+      "owner": "播放器组 / 音频组",
+      "status": "方案讨论中",
+      "refs": [
+        "E2",
+        "E3"
+      ],
+      "findingRefs": [
+        "F2"
+      ],
+      "affectedVersion": "Demo 2.0",
+      "targetVersion": "待确认"
+    }
+  ],
+  "checks": [
+    {
+      "question": "播放器是否从未恢复增益？",
+      "method": "核对切歌后的采样。",
+      "result": "切歌时增益为 1.0。仅能排除播放器增益始终未恢复。",
+      "level": "已排除",
+      "refs": [
+        "E2"
+      ],
+      "execution": "已执行"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "kind": "反馈",
+      "title": "测试人员描述",
+      "source": "演练记录 A · 第 1 行",
+      "text": "播报结束后音乐很轻，切歌后恢复。"
+    },
+    {
+      "id": "E2",
+      "kind": "日志",
+      "title": "同一台架时钟的三次采样",
+      "source": "演示日志 · 第 1–3 行",
+      "text": "08:10:03.000 NavDemo speech_end\n08:10:03.300 MediaDemo gain=0.2\n08:10:07.000 MediaDemo track_changed gain=1.0"
+    },
+    {
+      "id": "E3",
+      "kind": "设计",
+      "title": "模拟的音频设计约定",
+      "source": "演练规格 Demo 2.0 · 音频第 2 节",
+      "text": "导航通知仲裁器播报结束，仲裁器请求播放器恢复增益，播放器回报实际增益。"
+    }
+  ]
+}

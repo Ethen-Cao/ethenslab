@@ -1,0 +1,338 @@
+{
+  "version": 2,
+  "components": {
+    "manager": [
+      "systemd (PID 1)",
+      "协调休眠与恢复\n必需单元失败时回滚",
+      "原生"
+    ],
+    "unit": [
+      "sleep-notify@video-driver.service",
+      "After=sleep-apps.target\nRequiredBy=sleep-drivers.target",
+      "芯片厂商"
+    ],
+    "suspend": [
+      "systemd-suspend.service",
+      "Requires=sleep.target",
+      "原生"
+    ],
+    "notify": [
+      "pm-notify",
+      "应答与退出状态",
+      "芯片厂商"
+    ],
+    "sender": [
+      "libpm-server.so.0",
+      "AF_UNIX 客户端",
+      "芯片厂商"
+    ],
+    "sleep": [
+      "systemd-sleep",
+      "通过 sysfs 请求系统挂起",
+      "原生"
+    ],
+    "receiver": [
+      "libpm-client.so.0",
+      "AF_UNIX 服务端",
+      "芯片厂商"
+    ],
+    "video": [
+      "libvidc.so",
+      "检查活动会话与时钟投票",
+      "芯片厂商"
+    ],
+    "kernel": [
+      "Linux Kernel PM",
+      "冻结用户进程，挂起设备",
+      "原生"
+    ]
+  },
+  "relations": {
+    "enter": {
+      "src": "sender",
+      "dst": "receiver",
+      "label": "pm_event (pm-enter)",
+      "messageType": "sync"
+    },
+    "suspend-check": {
+      "src": "receiver",
+      "dst": "video",
+      "label": "vidc_lpm_suspend()",
+      "messageType": "sync"
+    }
+  },
+  "views": {
+    "components": {
+      "type": "architecture",
+      "mode": "standard",
+      "title": "Qualcomm pm-notify 组件架构（PVM · video-driver）",
+      "frame": "PowerNotification",
+      "description": "PVM 内 systemd 在应用阶段完成后启动 pm-notify。libpm-server.so.0 主动连接 videoCore 内 libpm-client.so.0 监听的本地套接字。libvidc.so 向 libpm-client.so.0 注册回调，休眠时由 pm_monitor 线程同步调用 vidc_lpm_suspend()。应答 success 和 failed 分别对应进程退出状态 0 和 255。所有必需通知成功后，systemd 通过 systemd-suspend.service 启动 systemd-sleep，写入 /sys/power/state 请求内核挂起。",
+      "width": 1360,
+      "height": 846,
+      "layout": [
+        [
+          "unit",
+          "manager",
+          "suspend"
+        ],
+        [
+          "notify",
+          "sender",
+          "sleep"
+        ],
+        [
+          "video",
+          "receiver",
+          "kernel"
+        ]
+      ],
+      "domains": [
+        {
+          "id": "tx",
+          "type": "process",
+          "name": "pm-notify (one-shot)",
+          "box": [
+            30,
+            290,
+            908,
+            184
+          ],
+          "align": "end"
+        },
+        {
+          "id": "rx",
+          "type": "process",
+          "name": "videoCore (persistent)",
+          "box": [
+            30,
+            612,
+            908,
+            196
+          ]
+        }
+      ],
+      "parents": {
+        "notify": "tx",
+        "sender": "tx",
+        "receiver": "rx",
+        "video": "rx"
+      },
+      "symbols": {
+        "unit": "artifact",
+        "suspend": "artifact"
+      },
+      "ports": {
+        "socket-out": {
+          "owner": "sender",
+          "interface": "/run/qcom_pm/video-driver.sock",
+          "role": "required"
+        },
+        "socket-in": {
+          "owner": "receiver",
+          "interface": "/run/qcom_pm/video-driver.sock",
+          "role": "provided"
+        }
+      },
+      "boxes": {
+        "manager": [
+          568,
+          78,
+          242,
+          116
+        ],
+        "unit": [
+          30,
+          78,
+          434,
+          116
+        ],
+        "suspend": [
+          914,
+          78,
+          416,
+          116
+        ],
+        "notify": [
+          92,
+          338,
+          310,
+          114
+        ],
+        "sender": [
+          638,
+          338,
+          264,
+          114
+        ],
+        "sleep": [
+          972,
+          338,
+          300,
+          114
+        ],
+        "video": [
+          92,
+          660,
+          310,
+          126
+        ],
+        "receiver": [
+          638,
+          660,
+          264,
+          126
+        ],
+        "kernel": [
+          972,
+          660,
+          300,
+          126
+        ]
+      },
+      "details": {
+        "notify": "success → 0\nfailed → 255",
+        "sender": "connect / send / recv",
+        "receiver": "bind / listen / accept\npm_monitor 线程",
+        "video": "vidc_lpm_suspend()\nvidc_lpm_resume()",
+        "kernel": "进入低功耗状态"
+      },
+      "links": [
+        {
+          "src": "manager",
+          "dst": "unit",
+          "label": "Apps\nready",
+          "relation": "dependency"
+        },
+        {
+          "src": "manager",
+          "dst": "suspend",
+          "label": "Drivers\nready",
+          "relation": "dependency"
+        },
+        {
+          "src": "unit",
+          "dst": "notify",
+          "label": "ExecStart · pm-enter\nExecStopPost · pm-exit",
+          "relation": "dependency",
+          "labelAt": [
+            394,
+            244
+          ]
+        },
+        {
+          "src": "notify",
+          "dst": "sender",
+          "label": "pm_send_notif()",
+          "relation": "call"
+        },
+        {
+          "src": "sender",
+          "dst": "receiver",
+          "label": "/run/qcom_pm/video-driver.sock\n↓ pm_event  ·  ↑ success / failed",
+          "relation": "assembly",
+          "srcPort": "socket-out",
+          "dstPort": "socket-in",
+          "labelAt": [
+            508,
+            538
+          ]
+        },
+        {
+          "src": "video",
+          "dst": "receiver",
+          "label": "pm_register()",
+          "relation": "register"
+        },
+        {
+          "src": "receiver",
+          "dst": "video",
+          "label": "synchronous",
+          "relation": "callback"
+        },
+        {
+          "src": "suspend",
+          "dst": "sleep",
+          "label": "ExecStart",
+          "relation": "dependency",
+          "labelAt": [
+            1190,
+            244
+          ]
+        },
+        {
+          "src": "sleep",
+          "dst": "kernel",
+          "label": "Write\n/sys/power/state",
+          "relation": "dependency",
+          "labelAt": [
+            1218,
+            538
+          ]
+        }
+      ]
+    },
+    "ready": {
+      "type": "sequence",
+      "title": "video-driver 休眠准备通过",
+      "frame": "VideoSuspendReady",
+      "layout": [
+        "sender",
+        "receiver",
+        "video"
+      ],
+      "width": 1120,
+      "links": [
+        {
+          "ref": "enter"
+        },
+        {
+          "ref": "suspend-check"
+        },
+        {
+          "src": "video",
+          "dst": "receiver",
+          "label": "return 0",
+          "messageType": "reply"
+        },
+        {
+          "src": "receiver",
+          "dst": "sender",
+          "label": "success",
+          "messageType": "reply"
+        }
+      ]
+    },
+    "rejected": {
+      "type": "sequence",
+      "title": "video-driver 休眠准备被拒绝",
+      "frame": "VideoSuspendRejected",
+      "layout": [
+        "sender",
+        "receiver",
+        "video"
+      ],
+      "width": 1120,
+      "links": [
+        {
+          "ref": "enter"
+        },
+        {
+          "ref": "suspend-check"
+        },
+        {
+          "src": "video",
+          "dst": "receiver",
+          "label": "Negative result",
+          "messageType": "reply"
+        },
+        {
+          "src": "receiver",
+          "dst": "sender",
+          "label": "failed",
+          "messageType": "reply"
+        }
+      ]
+    }
+  }
+}

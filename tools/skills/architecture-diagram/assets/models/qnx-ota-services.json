@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "meta": {
+    "id": "qnx-ota-services",
+    "title": "QNX OTA Service Layout",
+    "subtitle": "Local update tools and the MCU transport path",
+    "description": "The updater launches three programs. The MCU update client contacts rpcd over a Unix domain socket. The RPC daemon uses the SPI resource manager.",
+    "scope": "subsystem", "view": "layered", "colorMode": "technical", "exampleKind": "layout-specimen", "specimen": true
+  },
+  "canvas": {"width": 1264, "height": 704},
+  "deployment": {"profile": "single-domain", "domain": "pvm", "excerpt": true, "evidence": ["deployment"]},
+  "sources": [
+    {"id": "deployment", "kind": "layout", "title": "QNX PVM services and executable ownership", "locator": "tools/skills/architecture-diagram/references/modeling.md#qnx-example"},
+    {"id": "tools", "kind": "layout", "title": "Script launch, bank selection and decompression", "locator": "tools/skills/architecture-diagram/references/modeling.md#qnx-example"},
+    {"id": "mcu", "kind": "layout", "title": "MCU update executable and linked client", "locator": "tools/skills/architecture-diagram/references/modeling.md#qnx-example"},
+    {"id": "rpc", "kind": "layout", "title": "Unix socket and SPI service calls", "locator": "tools/skills/architecture-diagram/references/modeling.md#qnx-example"}
+  ],
+  "containers": [
+    {"id": "pvm", "kind": "domain", "title": "QNX PVM", "domainType": "vm", "platform": "qnx", "x": 16, "y": 16, "w": 1232, "h": 672},
+    {"id": "services", "kind": "layer", "role": "services", "title": "Services", "parent": "pvm", "order": 0, "x": 32, "y": 104, "w": 1200, "h": 568}
+  ],
+  "nodes": [
+    {"id": "updater", "entityType": "process", "canonicalName": "updater", "description": "Update coordinator", "parent": "services", "layerRole": "services", "evidence": ["deployment"], "x": 288, "y": 188, "w": 240, "h": 92},
+    {"id": "update-ic", "entityType": "script", "canonicalName": "flash_bank.sh", "description": "Inactive bank update", "parent": "services", "layerRole": "services", "evidence": ["tools"], "x": 48, "y": 376, "w": 224, "h": 92},
+    {"id": "zstd", "entityType": "process", "canonicalName": "zstd", "description": "Patch decompression", "parent": "services", "layerRole": "services", "evidence": ["tools"], "x": 48, "y": 564, "w": 224, "h": 92},
+    {"id": "bank", "entityType": "process", "canonicalName": "select_bank", "description": "Bank selection", "parent": "services", "layerRole": "services", "evidence": ["tools"], "x": 296, "y": 376, "w": 224, "h": 92},
+    {"id": "mcu", "entityType": "process", "canonicalName": "mcu_flash", "description": "MCU update client", "parent": "services", "layerRole": "services", "evidence": ["mcu"], "x": 544, "y": 376, "w": 224, "h": 92},
+    {"id": "rpc-client", "entityType": "library", "canonicalName": "librpc.so", "parent": "services", "processRef": "mcu", "layerRole": "services", "evidence": ["mcu", "rpc"], "x": 544, "y": 564, "w": 224, "h": 92},
+    {"id": "rpcd", "entityType": "process", "canonicalName": "rpcd", "description": "MCU RPC daemon", "parent": "services", "layerRole": "services", "evidence": ["rpc"], "x": 960, "y": 188, "w": 256, "h": 92},
+    {"id": "spi-client", "entityType": "library", "canonicalName": "libspi.so", "parent": "services", "processRef": "rpcd", "layerRole": "services", "evidence": ["rpc"], "x": 960, "y": 376, "w": 256, "h": 92},
+    {"id": "spi", "entityType": "process", "canonicalName": "spi_host", "description": "SPI resource manager", "parent": "services", "layerRole": "services", "evidence": ["rpc"], "x": 960, "y": 564, "w": 256, "h": 92}
+  ],
+  "edges": [
+    {"id": "launch-script", "from": "updater", "to": "update-ic", "relation": "launch", "label": "popen()", "fromSide": "left", "toSide": "top", "via": [{"x": 160}], "evidence": ["tools"], "labelPosition": {"x": 224, "y": 206}},
+    {"id": "launch-bank", "from": "updater", "to": "bank", "relation": "launch", "label": "Launch", "labelPosition": {"x": 464, "y": 328}, "evidence": ["tools"]},
+    {"id": "launch-mcu", "from": "updater", "to": "mcu", "relation": "launch", "label": "popen()", "fromSide": "right", "toSide": "top", "via": [{"x": 656}], "evidence": ["mcu"], "labelPosition": {"x": 592, "y": 206}},
+    {"id": "decompress", "from": "update-ic", "to": "zstd", "relation": "launch", "label": "Run", "labelPosition": {"x": 207, "y": 516}, "evidence": ["tools"]},
+    {"id": "rpc-call", "from": "mcu", "to": "rpc-client", "relation": "call", "evidence": ["mcu", "rpc"]},
+    {"id": "socket", "from": "rpc-client", "to": "rpcd", "relation": "ipc", "mechanism": "Unix domain socket", "fromSide": "right", "toSide": "left", "via": [{"x": 864}], "labelPosition": {"x": 809, "y": 206}, "evidence": ["rpc"]},
+    {"id": "spi-call", "from": "rpcd", "to": "spi-client", "relation": "call", "label": "Transfer", "labelPosition": {"x": 998, "y": 328}, "evidence": ["rpc"]},
+    {"id": "spi-message", "from": "spi-client", "to": "spi", "relation": "ipc", "mechanism": "QNX I/O messages", "label": "devctlv()", "labelPosition": {"x": 1020, "y": 516}, "evidence": ["rpc"]}
+  ]
+}
