@@ -1,0 +1,41 @@
+@startuml
+!theme plain
+hide footbox
+participant "PVM\nv4q_be_server" as BE
+participant "GVM\nV4L2 Proxy" as FE
+participant "GVM 内核\n/dev/video61" as DR
+participant "GVM\nEVS HAL" as HAL
+participant "CarService\n与 EVS 管理器" as EVS
+
+== 首次打开环视流 ==
+EVS -> HAL : openCamera
+HAL -> DR : open
+DR -> FE : OPEN_INPUT
+FE -> BE : OPEN  [91]
+BE --> FE : 打开结果
+FE --> DR : 完成打开
+DR --> HAL : 视频设备 fd
+
+== 建立共享缓冲区 ==
+HAL -> DR : REQBUFS(4)
+HAL -> DR : 首个有效 EXPBUF(i)
+DR -> FE : ALLOC_BUFS(4)
+FE -> FE : 分配缓冲区并导出
+FE -> BE : ALLOCBUFS  [91]\n数量与导出标识
+BE -> BE : 导入并登记输出槽
+BE --> FE : 应答
+FE -> DR : SET_BUFS\n提交本地 fd 数组
+DR --> HAL : 返回槽 i 的 fd
+HAL -> DR : 初始 CAPTURE QBUF
+
+== 开始采集 ==
+EVS -> HAL : startVideoStream
+HAL -> DR : STREAMON
+DR -> FE : START_INPUT
+FE -> BE : START  [91]
+BE <-> FE : 建立工作通道 92 和 93
+BE -> BE : 启动采集与聚合
+BE --> FE : 应答
+FE --> DR : 启动结果
+DR --> HAL : STREAMON 返回
+@enduml

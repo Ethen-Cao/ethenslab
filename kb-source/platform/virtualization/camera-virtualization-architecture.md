@@ -1,11 +1,11 @@
 ---
 title: 环视摄像头虚拟化架构与图像交付
 type: platform-realization
-status: unreviewed
+status: reviewed
 publish: true
-description: 以环视摄像头为例，说明主机采集、跨虚拟机共享和 Android 消费图像时的接口约定与缓冲区生命周期。
+description: SA8397 四路环视的图像布局、HAB 共享池、V4L2 队列与 Android EVS 帧交付。
 date: '2026-08-26'
-updated: '2026-08-26'
+updated: '2026-12-24'
 tags:
 - 环视摄像头
 - 图像缓冲区
@@ -23,301 +23,236 @@ url: /gunyah/camera-virtualization-architecture/
 
 # 环视摄像头虚拟化架构与图像交付
 
-> 本文描述 AVM Camera 在 PVM、GVM、Hypervisor 和 Camera Hardware 之间的分层架构、组件职责、接口契约、数据路径及 Buffer 生命周期。文中的产品、项目、车辆及设备唯一标识均使用通用角色名。
+在 SA8397 上，Android 应用通过一个虚拟摄像头（virtual camera）取得全景环视（Around View Monitor，AVM）的四路画面。前、后、左、右四路图像由 Linux 主虚拟机（Primary Virtual Machine，PVM）采集，按 2×2 排列写入同一块共享内存（shared memory）。Android 客户虚拟机（Guest Virtual Machine，GVM）中的扩展视野系统（Extended View System，EVS）从 `/dev/video61` 读取整帧，转换格式后交给应用。
 
-## 1. 设计目标与范围
+**一帧图像可以包含四个不同采集时刻的画面。** 例如左路短时缺帧时，其他三路仍可更新，应用也能持续收到新帧。PVM 只按矩形区域复制图像。生成鸟瞰图还需要畸变校正（distortion correction）、投影（projection）和融合（blending）。
 
-### 1.1 设计目标
+## 1. 系统架构
 
-虚拟化 Camera 架构需要在保持 Camera Hardware 由 PVM 统一管理的前提下，向 Android GVM 提供符合 V4L2 和 Automotive EVS 模型的 Camera stream。架构设计目标包括：
+![四路环视的组件分层与跨虚拟机接口](images/avm-components.svg)
 
-- 明确 PVM、GVM、Hypervisor 与 Camera Hardware 的职责边界；
-- 将 Camera 生命周期控制与大容量图像数据传输分离；
-- 通过共享 Buffer 避免跨 VM 逐帧复制完整图像；
-- 通过显式 Buffer ownership 保证生产者和消费者不会并发改写同一 Buffer；
-- 保持 GVM 上层符合 Android Car EVS 的标准分层和接口模型。
+虚线箭头由调用方指向所依赖的组件。两侧内核之间的实线表示 HAB 通道。图例中的“待核实”指组件的开发归属。[下载高清组件图（PNG）](../../assets/legacy/camera-virtualization-architecture.png)
 
-### 1.2 设计范围
+| 部署位置 | 主要组件 | 职责 |
+| --- | --- | --- |
+| PVM 相机服务 | `qcxserver` | 管理物理相机流，向加载了 `libqcxclient.so` 的采集进程提供 QCarCam 服务 |
+| PVM 环视后端 | `v4q_be_server` | `cV4qCamera` 管理相机会话，`v4q_QcarcamOneframe` 聚合图像，`cHabConnect` 负责跨域通信 |
+| GVM 相机代理 | `ais_v4l2_proxy_qcc6` | 分配并导出共享缓冲区（shared buffer），将帧通知转换为 Video4Linux2（V4L2）队列操作 |
+| GVM 内核 | `ais-v4l2loopback` | 在同一个虚拟视频节点上衔接代理的输出端（OUTPUT）和 EVS 的采集端（CAPTURE） |
+| GVM 的 EVS 服务 | `android.hardware.automotive.evs-v4q`、`evsmanagerd_v4q` | 硬件抽象层（Hardware Abstraction Layer，HAL）读取并转换图像，管理服务在客户端之间分发帧、回收引用 |
 
-本文覆盖前、后、左、右四路 Camera 从物理采集、PVM 四路聚合、HAB 跨 VM 共享、GVM V4L2/EVS 消费到 Android 客户端的完整架构。
+控制面（control plane）通过[虚拟化通信接口（Hypervisor Abstraction，HAB）](sa8397-hab-service-development.md)传递开关流命令、缓冲区标识和帧通知。数据面（data plane）使用已经映射到两侧的共享页。给一帧图像发通知时，PVM 只需告诉代理该读哪个槽位。
 
-本文不展开 Sensor 寄存器、SerDes 板级连接、ISP tuning 参数，也不把 PVM 的 2×2 图像载荷封装等同于最终鸟瞰算法。标定、畸变校正、几何投影、接缝融合和车模叠加属于独立的 AVM 算法或渲染域。
+## 2. PVM 四路采集与聚合
 
-### 1.3 架构原则
+### 2.1 图像布局
 
-| 原则 | 设计含义 |
+`avm4OneFrame.xml` 将 `/dev/v4q/hyp_camera/4avm` 配置为 `oneframe_type=4`。聚合器通过 `qcarcam_wrap_*` 为每一路打开独立的 QCarCam 输入流。单路分辨率为 1920 × 1536，采用 UYVY 4:2:2 打包格式，每两个像素依次占用 `U0 Y0 V0 Y1` 四个字节。
+
+![四路输入在 UYVY 共享帧中的位置和行内字节偏移](images/avm-layout.svg)
+
+`StitchingThread` 按行复制。每路每行占 3840 字节，聚合后的行跨度（stride）为 7680 字节。前、左两路分别从首行的字节偏移 0 和 3840 开始，右、后两路从第 1536 行的相同偏移开始。行号从 0 计。
+
+| 方向 | QCarCam 输入 ID | 就绪位 | 在 3840 × 3072 画面中的起点 (x, y) |
+| --- | ---: | --- | --- |
+| 前 | 8 | bit 0 | (0, 0) |
+| 后 | 9 | bit 1 | (1920, 1536) |
+| 左 | 10 | bit 2 | (1920, 0) |
+| 右 | 11 | bit 3 | (0, 1536) |
+
+### 2.2 哪些输入能组成一帧
+
+每一路收到新帧回调（callback）后，事件线程更新该路的缓冲区索引（buffer index），并在就绪位图（ready bitmap）中置位。四位全为 1 表示四路都提供了新帧。代码没有按四个时间戳（timestamp）配对，因此 `0x0F` 只能说明四路齐备，不能证明曝光同步。
+
+1. **触发聚合。** 允许回调后，四路齐备即可唤醒聚合线程。缺帧时，事件线程在收到新输入时检查时间间隔，达到 45 ms 或计时基准为 0 时也可唤醒。计时基准在开流时初始化，每次成功聚合后更新。若四路都没有新输入，45 ms 到期本身不会触发聚合。
+2. **启动检查。** 聚合线程醒来后先等待约 10 ms，再检查输出空闲队列。有空闲槽时才增加检查计数。前 5 次检查要求位图等于 `0x0F`，缺一路就跳过本次输出。跳过也计数。
+3. **稳态聚合。** 通过启动检查后，聚合线程取出一个输出槽，保存各路当前索引和位图，再按图中的位置复制像素。缺帧方向沿用已有索引。若某一路从启动起就没有成功交帧，索引初值为 0，该位置的内容不能视为有效历史画面。聚合回调完成后，就绪位图清零。
+
+例如，`snapshotBitmap=0x0B` 表示前、后、右三路有新帧，左路未更新。位图保留在 PVM 的聚合事件中，跨域帧通知没有携带这四个就绪位。通知中的 `timestamp` 在聚合完成后生成，不能还原四路各自的曝光时刻。
+
+## 3. HAB 通道与共享内存
+
+### 3.1 通道编号
+
+两端程序为环视流选择的 HAB 主号是 **`MM_VID_2 = 502`**。配置文件里的 `91`、`92`、`93` 是子号。完整通道标识（MMID）由 `HAB_MMID_CREATE(major, minor)` 生成，低 16 位存主号，第 16 至 23 位存子号。
+
+| 子号 | 完整 MMID | 方向 | 消息 |
+| ---: | --- | --- | --- |
+| 91 | `0x005B01F6` | GVM 请求，PVM 应答 | `OPEN`、`ALLOCBUFS`、`START`、`STOP`、`CLOSE` |
+| 92 | `0x005C01F6` | PVM → GVM | `WORK_GET_FRAME`，通知可读槽位，携带 `idx`、`frameId`、`timestamp` |
+| 93 | `0x005D01F6` | GVM → PVM | `WORK_RELEASE_FRAME`，归还处理使用 `idx` |
+
+GVM 的 `libuhab.so` 按主号选择视频组节点 `/dev/hab-vid`。初次探测分组节点遇到 `ENOENT` 或 `EACCES` 时，可以回退到 `/dev/hab`。PVM 的业务进程通过 `/dev/hab` 接入，`vhost-user-qti` 通过 `/dev/vhost-vid` 配置视频组后端。虚拟设备 ID 为 95，设备配置中的 6 个虚拟队列（virtqueue）由视频组使用，不能据此推算环视业务的通道数。
+
+### 3.2 缓冲区的建立
+
+共享池由 GVM 分配，PVM 写入。建立映射时，同一块内存先后有三种标识。
+
+| 标识 | 使用范围 | 作用 |
+| --- | --- | --- |
+| 文件描述符（file descriptor，fd） | 持有它的进程 | 代理将 DMA 缓冲区（DMA Buffer，DMA-BUF）的本地 fd 交给环回驱动，HAL 再取得自己的 fd |
+| `exportId` | HAB 导出与导入 | 代理在 `ALLOCBUFS` 中传递导出标识，后端用 `habImport` 建立映射 |
+| `idx` | 当前共享池 | 两端按相同的槽位次序查找缓冲区，每帧通知和归还都可重复使用该索引 |
+
+`cV4qCamera::processCmdAllocBufs` 按 `nExport` 导入缓冲区，再调用 `SetOutputBuffers` 登记输出池。开流时，后端将索引 `0` 到 `nExport - 1` 放入空闲队列。稳态传递一帧只需要读写已映射的像素和发送短消息，PVM 聚合时的逐行复制、GVM 的格式转换仍然消耗内存带宽。
+
+## 4. Android EVS 如何取得一帧
+
+### 4.1 从应用请求到视频节点
+
+应用通过 `CarEvsManager` 请求 `SERVICE_TYPE_SURROUNDVIEW` 视频流。当前 CarService 的资源覆盖配置（Runtime Resource Overlay，RRO）将该类型映射到 `/dev/video61`。`CarEvsService` 选中对应的状态机（state machine），通过 Java 本地接口（Java Native Interface，JNI）调用原生代码打开摄像头。
+
+`EvsServiceContext` 根据 `/dev/video` 前缀选择 `IEvsEnumerator/v4q`。该实例由 `evsmanagerd_v4q` 提供，向下连接 EVS HAL 的 `IEvsEnumerator/hw/0`。最终由 HAL 中的 `VideoCapture` 打开视频节点。其他摄像头的设备号和服务实例可能不同。
+
+### 4.2 同一个节点上的两条队列
+
+`/dev/video61` 是环回设备（loopback device）。代理从 OUTPUT 端提交新帧，HAL 在 CAPTURE 端取帧。两个端点都使用入队（queue buffer，`QBUF`）和出队（dequeue buffer，`DQBUF`）操作，含义取决于队列类型。
+
+| 顺序 | 发起方与操作 | 环回驱动的处理 | 计数器 |
+| ---: | --- | --- | --- |
+| 1 | 代理 `OUTPUT QBUF(i)` | 将槽 i 加入 `capbufs_list`，唤醒等待新帧的 HAL | `outQ` |
+| 2 | HAL `CAPTURE DQBUF` | 从 `capbufs_list` 取出槽 i，交给 HAL 读取 | `capDQ` |
+| 3 | HAL `CAPTURE QBUF(i)` | 流运行期间将槽 i 加入 `outbufs_list`，发出 `AIS_V4L2_OUTPUT_BUF_READY` 事件 | `capQ` |
+| 4 | 代理 `OUTPUT DQBUF` | 从 `outbufs_list` 取回槽 i，代理据此发送跨域归还消息 | `outDQ` |
+
+开流前，HAL 也会执行初始 `CAPTURE QBUF`。此时驱动的 `is_streaming` 为假，不会通知代理归还缓冲区。表中的四步描述开流后一次成功的交付。
+
+## 5. 缓冲区生命周期
+
+### 5.1 三个缓冲池的容量
+
+`avm4OneFrame.xml` 中的 `buffer_num=5` 决定**每路物理输入的采集深度**。跨虚拟机输出池另有一条分配路径。当前 HAL 的 `VideoCapture::open` 调用 `createCaptureBuffers(4)`，驱动将请求数传给代理。正常分配成功后，代理向 PVM 导出 4 个缓冲区。
+
+| 缓冲池 | 分配与使用 | 当前路径的有效像素容量 |
+| --- | --- | ---: |
+| PVM 采集输入池 | 4 路独立采集，每路 5 个 1920 × 1536 UYVY 缓冲区 | 4 × 5 × 5.625 = 112.5 MiB |
+| PVM/GVM 共享池 | GVM 分配，PVM 写入，HAL 读取。当前 `nExport=4` | 4 × 22.5 = 90 MiB |
+| EVS 客户端输出池 | HAL 按在途帧（frames in flight）配额管理，当前目标格式为 `YCRCB_420_SP` | 3840 × 3072 的 NV21 每帧 16.875 MiB |
+
+容量按有效像素计算，不含行对齐、分配器开销和元数据。共享池映射到两侧，计算物理内存占用时只计一次。其他版本应以实际导入的 `nExport` 和后端登记的 `num_fd` 为准。
+
+### 5.2 共享槽 i 与应用缓冲区 j
+
+![共享槽 i 和 EVS 输出缓冲区 j 的转换与归还](images/avm-pools.svg)
+
+`EvsV4lCamera::forwardFrame` 从共享槽 i 读取 UYVY，写入独立的 EVS 输出缓冲区 j。红色箭头表示像素转换，虚线表示对缓冲区的访问、通知和归还。当前 HAL 包含 C2D 加速路径和 CPU 转换函数 `fillNV21FromUYVY`，配置文件只能确认目标格式。
+
+转换完成后，HAL 调用 `VideoCapture::returnFrame(i)`，然后通过 `deliverFrame` 交付 j。此后有两条独立的归还路径。
+
+- **共享槽 i** 由代理取回并经子通道 93 归还。正常路径上，PVM 收到消息、检查槽位仍在使用并成功将其放回空闲队列后，才能再次选择该槽写入。
+- **应用缓冲区 j** 由应用调用 `CarEvsManager.returnFrameBuffer` 归还。CarService 根据成功分发的回调数维护引用计数（reference count）。最后一个应用引用释放后，归还请求才向下传递。`VirtualCamera` 按 `deviceId` 和 `bufferId` 匹配记录，异步交给 `HalCamera`。所有接收该帧的虚拟客户端都释放引用后，硬件 HAL 才收到 `doneWithFrame`。
+
+因此，即使应用还在显示 j，PVM 也可能已经用 i 写入了下一帧。应用持有 j 过久会占用 EVS 输出配额。诊断时要分别检查两个池，不能用应用的 `bufferId` 查找同号的 PVM 共享槽。
+
+![共享槽从 PVM 出队、GVM 读取到 PVM 再次入队的正常状态迁移](images/avm-slot.svg)
+
+## 6. 开流、交付与停流时序
+
+### 6.1 首个客户端开流
+
+![环视流首次打开、建立共享缓冲区和启动采集的时序](images/avm-start.svg)
+
+在当前 DMA-BUF 路径上，`VIDIOC_REQBUFS` 记录请求数量。首次对有效索引执行 `VIDIOC_EXPBUF` 时，若驱动尚未取得缓冲区，才发出 `AIS_V4L2_ALLOC_BUFS`。索引为 `-1U` 的探测调用只用于检查支持情况。
+
+代理将共享池的导出标识发给 PVM，收到 `ALLOCBUFS` 成功应答后，再通过 `AIS_V4L2_OUTPUT_PRIV_SET_BUFS` 把本机 fd 数组交给环回驱动。驱动调用 `dma_buf_get()` 获取引用，HAL 通过 `EXPBUF` 取得各槽的 fd。图中省略了重复的逐槽操作。
+
+`STREAMON` 触发代理处理 `START_INPUT`。代理启动工作通道的连接线程，再发送 `START`。PVM 后端连接两条工作通道，注册归还回调并启动采集。已有客户端在用同一路流时，EVS 管理服务可复用已运行的硬件流。
+
+### 6.2 一帧的交付与归还
+
+![一帧进入 V4L2 后，底层归还和应用交付可并行推进](images/avm-frame.svg)
+
+图中 HAL 的采集线程已在 `poll` 中等待。代理提交槽 i 后，驱动唤醒等待者。`VideoCapture::collectFrames` 确认可读，再通过 `CAPTURE DQBUF` 取得该槽。HAL 对 i 的归还调用先于 j 的交付，但代理接收驱动事件、取回 i、跨域发送消息都需要调度。应用已收到 j 时，槽 i 的归还消息可能仍在途中。
+
+### 6.3 最后一个客户端停止
+
+EVS 管理服务确认没有其他虚拟客户端继续播放后，才停止硬件流。停流与关闭设备分两个阶段。
+
+1. **停止采集。** `VideoCapture::stopStream` 等待采集线程退出，再执行 `STREAMOFF`。驱动向代理发送 `STOP_INPUT`。PVM 处理 `STOP`，停止采集、回收线程并清理输出队列，然后断开工作通道。驱动收到停流应答后清理两条 V4L2 队列。
+2. **解除映射。** HAL 关闭缓冲区 fd，通过 `REQBUFS(0)` 释放采集缓冲区，随后关闭视频节点。代理处理 `CLOSE_INPUT`，执行 `CLOSE` 和取消导出。PVM 的 `processCmdClose` 关闭设备，解除地址映射并调用 `habUnImport`。
+
+停流会重置队列和计数。若要追查在途帧，应在 `STREAMOFF` 前保存现场。停流成功不能证明每个槽都走完了正常的归还流程。
+
+## 7. 异常处理与恢复
+
+### 7.1 单路缺帧与缓冲池耗尽
+
+| 现象 | 发生位置 | 实现行为 |
+| --- | --- | --- |
+| 一个象限冻结，其他象限更新 | PVM 单路输入 | 稳态聚合可以沿用缺帧方向原有的输入索引。检查该方向的 `MISSING` 记录和位图 |
+| 四路输入仍有回调，整帧停止更新 | PVM 共享输出池 | 没有空闲槽时，聚合线程无法写下一帧。结合 `outputBufferQueue is empty` 排查槽位归还 |
+| V4L2 计数持续增长，应用间歇丢帧 | HAL 或 EVS 管理服务 | HAL 缺少可用输出缓冲区时可跳过本帧并归还底层槽。虚拟客户端达到配额也可能收到 `FRAME_DROPPED` |
+
+### 7.2 超时回收与迟到归还
+
+后端从**聚合线程取出输出槽时**开始计时，写入图像、等待调度和 GVM 处理都计入持有时间。看门狗（watchdog）的默认阈值为 300 ms，监控线程按约 200 ms 的等待周期检查占用状态。达到阈值后，线程尝试把槽重新放回空闲队列。实际回收时刻取决于扫描和调度，日志中的 `heldMs` 才是该次检查观察到的持有时长。
+
+强制回收只说明 PVM 重新取得了槽位，无法证明 GVM 已完成读取。考虑同一个槽先后承载帧 A 和帧 B 的情况。
+
+| 帧 A 的归还到达时 | `DeliveryOut` 看到的状态 | 处理边界 |
+| --- | --- | --- |
+| A 已超时回收，槽尚未再次出队 | 未占用 | 忽略迟到归还，相关日志关键词为 `ignore stale DeliveryOut` |
+| 同一槽已出队用于 B | 已占用 | 该分支按 `idx` 和占用位检查，无法据此区分 A 的迟到归还与 B 的正常归还 |
+
+第二种情况是实现上的判别限制。确认某次异常是否命中该条件，需要在同一会话内对齐 A 的超时回收、B 的出队和归还到达三个时刻。单条超时日志不足以证明画面已经被覆盖。
+
+### 7.3 控制超时与跨域连接中断
+
+开流超时和单帧超时由不同组件处理。GVM 代理在 `sendThenReceive` 中等待 HAB 命令应答的超时参数为 5000 ms。环回驱动对打开、分配、开流、停流和关闭事件各自设置 6000 ms 的等待上限。两个等待区间会重叠，不能将它们相加作为启动耗时，也不能用 300 ms 的输出槽回收阈值解释开流超时。
+
+代理检测到后端断开时，可通过 `triggerRecovery` 进入 `recoverLink`。恢复过程重建控制通道、重新打开设备，重新导出缓冲区并发送 `ALLOCBUFS`，再恢复工作通道、开流和帧回调。当前代理最多尝试 8 次，客户端停流或关闭可中止恢复。
+
+日志中的 `recoverLink succeed` 说明连接恢复流程已完成。是否恢复出图，还要检查 V4L2 计数是否继续增长、应用是否收到更新的画面。
+
+## 8. 运行状态核验与故障定位
+
+### 8.1 检查环回驱动
+
+将 `GVM_SERIAL` 设为 Android 虚拟机的 ADB 序列号。保持环视流开启，多次读取同一视频节点的状态。以下命令只读取驱动计数，不会另开视频流。
+
+```bash
+adb -s "$GVM_SERIAL" shell 'cat /sys/class/video4linux/video61/stream_status'
+```
+
+驱动同时输出 `op_status`、`stream` 和四个累计计数。示例用同一次开流期间两次采样的增量说明判断方法。
+
+| outQ | capDQ | capQ | outDQ | 下一步核对 |
+| ---: | ---: | ---: | ---: | --- |
+| +0 | +0 | +0 | +0 | 查看上一个时间窗口。检查是否已开流、PVM 是否仍有空闲输出槽、代理是否收到帧通知 |
+| +3 | +0 | +0 | +0 | 代理已经提交新帧。检查 HAL 的采集线程与 `CAPTURE DQBUF` |
+| +3 | +1 | +0 | +0 | HAL 取到一帧后未归还。检查格式转换、异常返回和 `returnFrame` |
+| +3 | +3 | +3 | +0 | HAL 已归还。检查代理是否处理 `OUTPUT_BUF_READY` 并执行 `OUTPUT DQBUF` |
+| +3 | +3 | +3 | +3 | 环回队列在推进。若 PVM 仍缺槽，查子通道 93 和 `DeliveryOut`。若只有应用画面不更新，查 EVS 交付和客户端归还 |
+
+一次采样可能正好跨过在途帧。连续几个窗口观察计数差是否持续扩大，比要求四个计数在某一刻相等更可靠。`outDQ` 增长只证明代理已从驱动取回索引。
+
+### 8.2 对齐两侧日志
+
+在 Linux 侧检查同一时段的后端日志，确认共享池数量、聚合缺帧方向和槽位回收情况。
+
+```bash
+journalctl -u v4qbeserver.service -b --no-pager |
+  grep -E 'oneframe num_fd|compose .* MISSING|outputBufferQueue is empty|watchdog .*output|ignore stale DeliveryOut'
+```
+
+在 Android 侧检查代理断链恢复、V4L2 操作失败和 EVS 丢帧记录。
+
+```bash
+adb -s "$GVM_SERIAL" logcat -d -b all -v threadtime |
+  grep -E 'BE disconnect|recoverLink|VIDIOC_(QBUF|DQBUF)|EvsV4lCamera|FRAME_DROPPED'
+```
+
+跨域关联需要区分会话、方向和槽位的复用次数。先核对两侧时钟偏差，再用同一段开流期间的事件顺序、`idx` 和时间戳匹配。代理提交 V4L2 时使用索引和时间戳，不应假定 PVM 的 `frameId`、V4L2 的 `sequence`、应用的 `bufferId` 三者相等。
+
+### 8.3 源码与版本依据
+
+本文对应 SA8397 上的 Linux PVM 与 Android 16 GVM。CarService、EVS 管理服务、V4L2 和 HAB 驱动可直接核对源码。相机后端、代理和 EVS HAL 在当前代码树中以预编译程序交付，内部行为依据对应二进制的符号、调试信息和调用指令核对。上表的计数增量是示例，未做实车采样。
+
+| 核对项 | 文件与入口 |
 | --- | --- |
-| Hardware 单一所有者 | Camera Hardware 及 QCarCam stream 由 PVM 管理，GVM 不直接访问物理 Camera |
-| 控制面与数据面分离 | HAB 消息传递生命周期、帧索引和归还事件；共享内存承载图像像素 |
-| GVM 分配、PVM 写入 | GVM 创建 GraphicBuffer 并导出，PVM 导入后作为跨 VM 输出池 |
-| 显式所有权转移 | `GET_FRAME(index)` 把 Buffer 交给 GVM，`RELEASE_FRAME(index)` 把所有权归还 PVM |
-| Android 标准分层 | GVM 通过 V4L2、EVS HAL、CarEvsService 和 CarEvsManager 向应用提供 Camera stream |
-
-## 2. Camera 总体架构
-
-
-![虚拟化 Camera 架构。PVM、GVM 与 Hypervisor 之间的摄像头控制、共享缓冲区和帧交付路径。](../../assets/legacy/camera-virtualization-architecture.png)
-
-虚拟化 Camera 架构。PVM、GVM 与 Hypervisor 之间的摄像头控制、共享缓冲区和帧交付路径。
-
-
-## 3. 分层组件设计
-
-### 3.1 PVM Camera 子系统
-
-| 层级 | 组件 | 架构职责 |
-| --- | --- | --- |
-| 应用/服务 | `v4q_be_server` | 接收 GVM 的 Camera 生命周期请求，创建 HAB 通道并管理跨 VM Camera 实例 |
-| Framework/Middleware | `hyp_camera::cV4qCamera` | 管理 Camera 实例、设备状态、输入输出 Buffer 与事件回调 |
-| Framework/Middleware | `v4q::v4q_QcarcamOneframe` | 管理前、后、左、右四路输入，选择有效帧并生成四合一输出 |
-| Platform Camera API | `libqcxclient.so` | 提供 QCarCam API，由后端内的 `qcarcam_wrap_*` 函数调用，完成 input 配置、Buffer 注册、stream 控制和帧回调 |
-| Platform Camera Service | `qcxserver` | 独立进程，管理 ISP use case、Camera request、硬件错误与恢复事件 |
-| 虚拟化后端 | `hyp_camera::cHabConnect` | 通过 `libuhab.so` 导入 GVM Buffer、发送帧通知并接收 Buffer 归还事件 |
-| 虚拟化后端管理 | `vhost-user-qti` | 由 `vhost-user-cam.service` 启动，通过 `/dev/vhost-cam` 配置 Camera VirtIO 后端队列 |
-| Linux Kernel / Camera | `/dev/kiumd` · `kiumd.ko`；`/dev/vfio/*` · VFIO；`/dev/scmi_camera` · `qcom_uscmi.ko` | 支撑 QCX 的 SMMU 映射、Camera 寄存器访问与资源控制；Camera 平台设备由 `vfio-platform` 绑定 |
-| Linux Kernel / HAB | `/dev/hab`、`/dev/vhost-cam` · `msm_hab.ko` | 分别提供 HAB 用户接口和 Camera VirtIO 后端管理接口，支撑共享页与消息通道 |
-
-PVM 是 Camera 数据生产侧，也是物理 Camera 的唯一所有者。`cV4qCamera`、`v4q_QcarcamOneframe` 和 `cHabConnect` 位于 `v4q_be_server` 内；`qcarcam_wrap_*` 是该程序内的接口封装函数。`cHabConnect` 经 `libuhab.so` 使用 `/dev/hab`，而 `/dev/vhost-cam` 由 `vhost-user-qti` 配置。四路输入和跨 VM 输出均由 PVM Camera 子系统统一调度。
-
-### 3.2 GVM Camera 子系统
-
-| Android 层级 | 组件 | 架构职责 |
-| --- | --- | --- |
-| Applications | AVM/EVS Client | 请求 surround-view stream、消费并归还 EVS Buffer |
-| Application Framework | `CarEvsManager`、`CarEvsService` | 提供应用 API、访问仲裁和 Camera service 状态机 |
-| Native Service | `evsmanagerd_v4q` | 向 CarService 提供 `IEvsEnumerator/v4q`，连接下层 `IEvsEnumerator/hw/0` 并转发 stream 与 Buffer 交付/归还 |
-| Native/HAL | `android.hardware.automotive.evs-v4q`：`EvsEnumerator`、`EvsV4lCamera` | 枚举虚拟 Camera，管理 EVS stream 和客户端 GraphicBuffer；在 `EvsV4lCamera` 中完成格式转换/复制 |
-| Native/HAL | `VideoCapture` | 从 V4L2 取得帧 index 和映射地址，消费后重新入队 |
-| Vendor Service | `ais_v4l2_proxy_qcc6`：`cFeCamera`、`cHabConnect` | 分配并导出共享 Buffer，把 HAB 帧事件转换为 V4L2 queue 操作 |
-| Android Kernel / V4L2 | `/dev/video61` · `ais-v4l2loopback.ko` | 当前 4AVM 的虚拟 Camera 节点，接收 Proxy 提交并向 EVS HAL 提供帧 |
-| Android Kernel / HAB | `/dev/hab-cam` · `msm_hab.ko` | Camera HAB 用户接口；`libuhab.so` 在节点不存在或访问被拒绝时可回退到 `/dev/hab` |
-
-GVM 是 Camera 数据消费侧。物理 Camera 的差异被收敛在 V4L2 Proxy 以下，上层保持 Android Automotive EVS 的标准接口模型。
-
-### 3.3 Hypervisor Layer
-
-Hypervisor 层提供 VM 隔离、共享页映射、doorbell/虚拟中断以及 HAB 通信基础。它只承载 Camera 控制消息、帧元数据和共享内存映射，不执行四路同步、像素拼接或颜色格式转换。
-
-### 3.4 Hardware Layer
-
-Hardware 层由 Camera Sensor、Serializer/Deserializer、MIPI CSI-2、ISP/IFE、Camera DMA 和 DDR 组成。图像由 Camera DMA 写入 PVM 可访问的输入 Buffer，随后进入 PVM Camera 软件栈。DDR 中的 QCarCam 输入池、跨 VM UYVY 输出池和 EVS 客户端输出池分别由采集、聚合和转换阶段写入。
-
-## 4. Camera 生命周期与时序设计
-
-### 4.1 启动与 Buffer 建立
-
-1. GVM 应用经 `CarEvsManager`、`CarEvsService` 和 `evsmanagerd_v4q` 请求 EVS Camera stream。
-2. GVM Camera HAL 打开 V4L2 节点并申请 capture Buffer。
-3. GVM Camera Proxy 分配 GraphicBuffer，并通过 HAB 导出共享内存句柄和 `exportId`。
-4. PVM `cV4qCamera` 通过 `cHabConnect` 导入并映射这些 Buffer，把它们登记为跨 VM 输出池；四路 QCarCam 各自注册独立的采集输入池。
-5. PVM Camera 后端创建帧通知通道和归还通道，再启动四路物理 Camera stream。
-
-### 4.2 稳态帧传输
-
-1. Camera Hardware 经 ISP/IFE 和 DMA 产生多路图像。
-2. PVM `v4q_QcarcamOneframe` 获取各路输入，按 ready bitmap 和最近有效帧执行 2×2 聚合。
-3. PVM 将结果写入 GVM 导出的共享 Buffer，然后发送 `WORK_GET_FRAME(index, frameId, timestamp)`。
-4. GVM Camera Proxy 根据 index 向 V4L2 loopback capture 路径执行 `QBUF`，EVS HAL 再通过 `DQBUF` 取帧。
-5. EVS HAL 将图像转换或复制到应用 Buffer，并把底层 V4L2 Buffer 重新入队。
-6. GVM Camera Proxy 收到 Buffer 可回收事件后发送 `WORK_RELEASE_FRAME(index)`。
-7. PVM 将对应 index 放回输出空闲队列。
-
-### 4.3 停止与释放
-
-停止顺序应与启动相反：先停止上层消费和新帧提交，再等待在途 Buffer 返回，最后解除 HAB export/import、V4L2 Buffer 和 QCarCam stream。若先解除共享内存而仍有 frame callback 或 release event 在途，会产生越界访问、重复归还或关闭超时。
-
-## 5. PVM 采集架构
-
-### 5.1 数据源
-
-AVM 的原始画面来自前、后、左、右四路车外 Camera。配置把四路 QCarCam input id 分别绑定到四个方向；每一路先经 SerDes 和 CSI 进入 ISP/IFE，再由 QCarCam 输出到 PVM 内存。因此，数据生产者是 PVM 所拥有的物理 Camera 子系统，Android GVM 只是共享帧的消费者。
-
-PVM Camera 输入契约从 ISP 输出开始，格式定义为 UYVY。Sensor 在线缆上的信号格式、SerDes 虚拟通道编排和 ISP 内部 pipeline 参数属于 Hardware/Platform Camera 的下层配置，不进入本架构接口。
-
-### 5.2 PVM 采集
-
-`v4q::v4q_QcarcamOneframe` 打开四个 input，每路配置为最终输出宽、高的一半，即 `1920×1536`。它通过 `qcarcam_wrap_*` 调用 `libqcxclient.so` 的 QCarCam API，为每一路注册一组输入 Buffer 后启动 stream；frame callback 通过返回的 Buffer index 和 timestamp 标记对应方向的新帧已经到达。
-
-四路输入共用一个合成线程。该线程不要求所有方向在同一个回调中同时到达，而是维护四方向的 ready bitmap 和最近一次有效 Buffer index，再决定是否生成下一帧四合一载荷。
-
-## 6. 数据格式契约
-
-| 链路位置 | 分辨率 | 格式 | 单帧有效载荷 | 说明 |
-| --- | ---: | --- | ---: | --- |
-| PVM 单路 QCarCam 输出 | `1920×1536` | UYVY 4:2:2 packed，16 bit/pixel | `5,898,240` byte，约 `5.625 MiB` | 前、后、左、右四路相同 |
-| PVM 四合一输出 | `3840×3072` | UYVY 4:2:2 packed，16 bit/pixel | `23,592,960` byte，约 `22.5 MiB` | 2×2 载荷；默认配置 5 个输出 Buffer |
-| PVM/GVM 共享 Buffer | `3840×3072` | UYVY | 约 `22.5 MiB` | HAB 消息不携带像素，像素留在共享页中 |
-| GVM V4L2 capture | `3840×3072` | `V4L2_PIX_FMT_UYVY` | 约 `22.5 MiB` | 部署配置对应 `/dev/video61`；架构上应视为 `/dev/videoX` |
-| GVM EVS 客户端 Buffer | `3840×3072` | `YCrCb 4:2:0 Semi-Planar` | 有效像素约 `16.875 MiB` | `fillNV21FromUYVY` 或 C2D 路径完成 UYVY 到 NV21 兼容布局的转换 |
-
-UYVY 每两个像素按 `U0 Y0 V0 Y1` 排列，stride 为 `width × 2`。PVM 四合一输出每行 `7680` byte。5 个原始输出 Buffer 的像素存储约为 `112.5 MiB`，还不包括四路输入池、GraphicBuffer 对齐、元数据和 EVS 客户端输出池。
-
-## 7. 多路 Camera 聚合设计
-
-### 7.1 四合一载荷布局
-
-PVM `v4q_QcarcamOneframe::StitchingThread` 将四路矩形图像组织为 2×2 载荷。每个象限通过逐行 `memcpy` 写入目标 UYVY Buffer，布局固定如下：
-
-| UYVY 象限 | 左半幅，x 为 0–1919 | 右半幅，x 为 1920–3839 |
-| --- | --- | --- |
-| 上半幅，y 为 0–1535 | Front 前视 | Left 左视 |
-| 下半幅，y 为 1536–3071 | Right 右视 | Rear 后视 |
-
-这一步没有读取标定参数，也没有调用几何投影、鱼眼畸变校正、曝光补偿、接缝查找或融合算法。因此，`3840×3072 UYVY` 是四路画面的承载格式，不应直接称为最终鸟瞰图。若量产界面存在俯视投影、车模叠加或无缝融合，这部分实现位于当前提供源码之外的 AVM 应用或专有渲染模块中。
-
-### 7.2 同步与缺帧策略
-
-- 启动后的前 5 次检查要求 ready bitmap 为 `0x0F`，即四路均有新帧；否则跳过输出。
-- 进入稳态后，只要至少一路产生新帧，缺失方向可以复用该方向最近一次有效 Buffer index。
-- 输出事件中的 bit 0、1、2、3 分别表示前、后、左、右方向在本次输出中是否有新帧。
-- 复用缓存让整条 stream 在单路短时缺帧时继续运行，但用户可能看到某一个象限冻结，而其他象限仍更新。
-- 如果四路都不再产生回调，合成线程没有新的触发源，四合一输出也会停止更新。
-
-## 8. 跨 VM 接口设计
-
-### 8.1 控制协议
-
-Camera 前后端通过 HAB 建立控制通道。协议命令包括 `OPEN`、`CLOSE`、`START`、`STOP` 和 `ALLOCBUFS`。控制请求采用请求/应答模式；当前连接封装的同步接收超时为 3000 ms。
-
-`START` 阶段还会建立两条单向工作通道：PVM 到 GVM 的帧通知通道，以及 GVM 到 PVM 的 Buffer 归还通道。把通知与归还拆开，可避免生产者和消费者在同一消息队列上互相阻塞。
-
-### 8.2 数据协议
-
-跨 VM 不逐帧复制约 22.5 MiB 的像素到 HAB 消息。数据面采用一次建立、多次复用的共享 Buffer：
-
-1. GVM 的 `cFeCamera` 分配 GraphicBuffer，取得 DMA-BUF fd。
-2. GVM 调用 HAB export，得到每个 Buffer 的 `exportId`，通过 `ALLOCBUFS` 发给 PVM。
-3. PVM `cV4qCamera` 调用 `cHabConnect::habImport` 并映射同一组物理页，再通过 `SetOutputBuffers` 登记输出 Buffer。
-4. PVM 把四合一 UYVY 像素直接写入目标共享 Buffer。
-5. PVM 发送 `WORK_GET_FRAME`，消息只包含 `idx`、`frameId` 和 `timestamp`。
-6. GVM 用同一个 `idx` 向 V4L2 capture 队列提交 Buffer。
-7. V4L2/EVS 完成消费后，GVM 发送 `WORK_RELEASE_FRAME(idx)`。
-8. PVM 只有在收到归还后，才应把该 index 放回可写队列。
-
-### 8.3 Hypervisor 的职责边界
-
-Gunyah 和 HAB 负责 VM 隔离、共享页映射、doorbell/虚拟中断和消息搬运，不参与四路同步、像素拼接或 UYVY 到 NV21 的颜色格式转换。图像算法分别运行在 PVM Camera 中间件和 GVM EVS HAL/应用侧。
-
-## 9. GVM Android Camera 架构
-
-GVM 的消费链路遵循 Android Automotive EVS 分层：
-
-1. AVM 或 EVS 客户端通过 `CarEvsManager` 请求 `SERVICE_TYPE_SURROUNDVIEW`。
-2. `CarEvsService` 负责访问仲裁和状态机；其 JNI `EvsServiceContext` 对 `/dev/video*` 请求选择 `IEvsEnumerator/v4q`。
-3. `evsmanagerd_v4q` 提供该管理实例，并连接 `android.hardware.automotive.evs-v4q` 提供的 `IEvsEnumerator/hw/0`。
-4. HAL 内的 `EvsEnumerator` 根据配置枚举虚拟 V4L2 Camera，并创建 `EvsV4lCamera`。
-5. `VideoCapture` 打开 `/dev/video61`，使用 MMAP/DMA-BUF 和 `VIDIOC_STREAMON`、`DQBUF`、`QBUF` 驱动采集循环。
-6. `EvsV4lCamera` 把 UYVY 共享帧转换或复制到 EVS 客户端 GraphicBuffer；目标为 `YCRCB_420_SP` 时选择 UYVY 到 NV21 的转换函数，也可以走 C2D 加速路径。
-7. HAL 通过 AIDL `deliverFrame` 交付 `BufferDesc`，经 `evsmanagerd_v4q` 到 CarService；JNI 从 native handle 构建 `HardwareBuffer`，Java 状态机再将 `CarEvsBufferDescriptor` 回调给应用。该过程传递句柄和元数据，不通过 Binder 复制完整像素。
-8. 应用显示完成后调用 `CarEvsManager.returnFrameBuffer`，归还经 CarService 和 `evsmanagerd_v4q` 向下传递，最终由 HAL 的 `doneWithFrame` 回收 EVS 输出 Buffer。
-
-这里有两套不同的 Buffer 生命周期：底层跨 VM UYVY Buffer 在 EVS 完成转换后即可归还 PVM；上层 EVS 输出 GraphicBuffer 由应用持有，直到应用显式归还。不能把两者的 index 或所有权混为一谈。
-
-## 10. Buffer Ownership 设计
-
-| 状态 | 所有者 | 允许操作 | 状态迁移 |
-| --- | --- | --- | --- |
-| Exported | GVM 分配，双方已映射 | 尚未写入 | `ALLOCBUFS` 完成后进入 PVM free queue |
-| PVM Free | PVM | 可选择为下一帧目标 | 合成线程 dequeue 后进入 PVM Writing |
-| PVM Writing | PVM | 仅 PVM 写 UYVY 像素 | 写完并发送 `WORK_GET_FRAME` 后进入 GVM In-flight |
-| GVM In-flight | GVM | V4L2/EVS 只读和转换；PVM 不应覆盖 | GVM 发送 `WORK_RELEASE_FRAME` 后回到 PVM Free |
-| EVS Client In-flight | Android 应用 | 显示或处理 EVS 输出 Buffer | 应用 `returnFrameBuffer` 经 EVS 管理链触发 HAL `doneWithFrame`，回到 EVS HAL 空闲池 |
-
-实现定义了默认 300 ms 的输出 Buffer watchdog。当 GVM 超时未归还时，watchdog 可以把对应 index 重新放回 PVM 输出队列；迟到的归还事件按 stale event 处理。该状态迁移属于异常恢复覆盖，不改变正常路径必须由 `WORK_RELEASE_FRAME` 归还所有权的接口契约。
-
-## 11. 部署架构与接口映射
-
-### 11.1 运行组件
-
-| VM | 运行组件 | 配置/设备入口 | 架构角色 |
-| --- | --- | --- | --- |
-| PVM | `v4q_be_server` | 逻辑设备 `/dev/v4q/hyp_camera/4avm` | Camera 后端、四路聚合、HAB producer |
-| PVM | `qcxserver` | `qcx_server.service` | 物理 Camera request、ISP 配置与采集管理 |
-| PVM | `vhost-user-qti` | `/dev/vhost-cam` | Camera VirtIO 后端队列配置 |
-| GVM | `ais_v4l2_proxy_qcc6` | `/dev/video61` | HAB consumer、V4L2 虚拟 Camera Proxy |
-| GVM | `android.hardware.automotive.evs-v4q` | `IEvsEnumerator/hw/0` | V4L2 capture、格式转换、EVS Buffer 管理 |
-| GVM | `evsmanagerd_v4q` | `IEvsEnumerator/v4q` | 连接 CarService 与硬件 HAL，转发 stream 和 Buffer 生命周期 |
-| GVM | `CarEvsService` | Car Service Binder API | Camera service 仲裁与应用接口 |
-
-### 11.2 HAB 通道映射
-
-| 通道 | PVM 方向 | GVM 方向 | 传递内容 |
-| --- | --- | --- | --- |
-| Command `91` | request/response | request/response | `OPEN`、`CLOSE`、`START`、`STOP`、`ALLOCBUFS` |
-| Work `92` | send | receive | `WORK_GET_FRAME(index, frameId, timestamp)` |
-| Work `93` | receive | send | `WORK_RELEASE_FRAME(index)` |
-
-### 11.3 4AVM 部署参数
-
-| 参数 | 配置值 | 架构含义 |
-| --- | --- | --- |
-| Physical inputs | Front `8`、Rear `9`、Left `10`、Right `11` | 四路 QCarCam input |
-| Single input | `1920×1536 UYVY` | ISP 后单路输入格式 |
-| Aggregated output | `3840×3072 UYVY` | PVM 四合一共享载荷 |
-| Shared output buffers | `5` | PVM/GVM 跨 VM Buffer 池 |
-| OneFrame type | `4` | 2×2 四路布局 |
-| GVM EVS output | `3840×3072 YCRCB_420_SP` | Android 客户端目标格式 |
-
-## 12. 接口契约与设计约束
-
-### 12.1 Camera 控制契约
-
-| 命令 | 发起方 | 接收方 | 作用 |
-| --- | --- | --- | --- |
-| `OPEN` | GVM | PVM | 创建后端 Camera 实例并打开 V4Q 设备 |
-| `ALLOCBUFS` | GVM | PVM | 传递 export id、Buffer 数量、大小和对齐信息 |
-| `START` | GVM | PVM | 建立帧通知/归还通道并启动四路 QCarCam stream |
-| `STOP` | GVM | PVM | 停止新帧生产和跨 VM 提交 |
-| `CLOSE` | GVM | PVM | 解除 Buffer import/export 并销毁 Camera 实例 |
-
-### 12.2 帧传输契约
-
-| 消息 | 必要字段 | 所有权变化 |
-| --- | --- | --- |
-| `WORK_GET_FRAME` | `idx`、`frameId`、`timestamp` | PVM → GVM |
-| `WORK_RELEASE_FRAME` | `idx` | GVM → PVM |
-
-图像像素不进入上述消息体。消息中的 `idx` 指向初始化阶段建立的共享 Buffer 池，双方必须对 Buffer 数量、大小、格式和 index 范围保持一致。
-
-### 12.3 架构不变量
-
-- 当前 4AVM 跨 VM Buffer 池固定为 5 个，`nExport` 和所有 Buffer index 必须落在协议容量内。
-- PVM 只能写处于 `PVM Free` 或 `PVM Writing` 状态的共享 Buffer。
-- GVM 收到 `WORK_GET_FRAME` 后只读该共享 Buffer，并在底层 V4L2/EVS 消费完成后归还。
-- PVM 四合一 UYVY Buffer 与 EVS 客户端 GraphicBuffer 是两个独立的 Buffer domain，具有不同的 index 和生命周期。
-- `3840×3072 UYVY` 是四路图像载荷容器，不代表已经完成鸟瞰几何合成。
-- 停止时必须先阻止新帧进入，再回收在途 Buffer，最后解除 HAB 映射和 Camera stream。
-
-### 12.4 异常与恢复边界
-
-- 单路暂时缺帧时，聚合器可以使用该方向最近一次有效帧维持四合一输出。
-- 四路均无新帧时，聚合器不产生新的共享输出帧。
-- GVM 未及时归还 Buffer 时，PVM 输出池会逐步耗尽；实现中的输出 Buffer watchdog 属于超时恢复路径，不属于正常所有权转移流程。
-- EVS 客户端持有全部输出 Buffer 时，EVS HAL 可以跳过新帧，以保持服务线程不被应用永久阻塞。
-
-## 13. 源码实现映射
-
-为避免记录本机绝对路径，以下使用 `PVM Tree`、`GVM Tree`、`GVM Kernel Source`、`PVM Camera Source` 和 `GVM Camera Source` 作为目录别名。
-
-| 架构组件 | 实现位置 |
-| --- | --- |
-| PVM 部署配置与后端程序 | `PVM Tree/<camera-recipe>/files/` |
-| 四路 Camera 配置 | `PVM Tree/<camera-recipe>/files/configfile/v4q/avm4OneFrame.xml` |
-| PVM HAB 通道配置 | `PVM Tree/<camera-recipe>/files/configfile/v4q_be_server.xml` |
-| `v4q::v4q_QcarcamOneframe` | `PVM Camera Source/v4q/v4q_Components/v4q_QcarcamOneframe/` |
-| `hyp_camera::cV4qCamera` | `PVM Camera Source/camera_fe/hyp_camera/v4q_be_server/src/cV4qCamera.cpp` |
-| `hyp_camera::cHabConnect` | `PVM Camera Source/camera_fe/hyp_common/hab_connect/cHabConnect.cpp` |
-| `qcarcam_wrap_*` | `PVM Camera Source/qcarcamwrap/src/qcarcam_wrap.cpp` |
-| `libqcxclient.so`、`qcxserver` | `PVM Tree/vendor/qcom/proprietary/qcx/build/lrh/qcx/`、`PVM Tree/vendor/qcom/proprietary/qcx/servicefiles/qcx_server.service` |
-| PVM Camera 硬件访问 | `PVM Tree/vendor/qcom/proprietary/qcx/platformmanager/linux_lrh/src/`、`PVM Tree/vendor/qcom/opensource/safelinux-cfg-modules/safelinux-modules/Kbuild` |
-| PVM `msm_hab.ko`、`vhost-user-qti` | `PVM Tree/vendor/qcom/opensource/mmhab-drv/`、`PVM Tree/vendor/qcom/opensource/vhost-user/vhost-user-cam.service` |
-| HAB 公共协议 | `PVM Camera Source/camera_fe/hyp_common/`、`GVM Camera Source/camcorder_fe/hyp_common/` |
-| GVM V4L2 Proxy 配置与程序 | `GVM Tree/<camera-vendor>/v4qhal/` |
-| GVM Camera HAB Front-end | `GVM Camera Source/camcorder_fe/hyp_camera/v4q_v4l2_proxy/` |
-| GVM EVS V4L2 HAL | `GVM Camera Source/camcorder_fe/v4qhal/` |
-| `evsmanagerd_v4q` | `GVM Tree/packages/services/Car/cpp/evs/manager/aidl_v4q/` |
-| GVM `ais-v4l2loopback.ko` | `GVM Kernel Source/common/drivers/ais-v4l2loopback/` |
-| GVM `msm_hab.ko` | `GVM Kernel Source/soc-repo/drivers/soc/qcom/hab/` |
-| Android Car EVS Framework | `GVM Tree/packages/services/Car/car-lib/`、`GVM Tree/packages/services/Car/service/` |
-
-正式树中的部署配置和运行二进制定义实际部署边界；配套 Camera 源码用于展开组件内部控制流。本文的架构边界、接口和数据格式均以正式部署配置为准。
+| 物理输入、视频节点、流格式 | `avm4OneFrame.xml`、`v4q_be_server.xml`、`v4q_v4l2_proxy.xml`、`evs_hal_configuration_override.xml` |
+| 通道编码与视频组后端 | `habmmid.h` 的 `HAB_MMID_CREATE`、`hab_ioctl.h` 的 `HAB_MMID_MAP_NODE`、`hab_virtio.c`、`vhost-user-vid.service` |
+| 虚拟设备队列和状态计数 | `drivers/ais-v4l2loopback/v4l2loopback.c` 中的 `vidioc_expbuf`、`vidioc_qbuf`、`vidioc_dqbuf`、`stream_status_show` |
+| 应用分发与归还 | `packages/services/Car` 修订 `ce9bfe69` 下的 `StateMachine.java`、`EvsServiceContext.cpp`、`StreamHandler.cpp` 以及 `aidl_v4q/src/{VirtualCamera,HalCamera}.cpp` |
+| PVM 聚合与回收 | `v4q_be_server`（Build ID 前缀 `00c41e70`）中的 `StitchingThread`、`MonitorThread`、`DeliveryOut` |
+| GVM 代理与格式转换 | `ais_v4l2_proxy_qcc6`（Build ID 前缀 `e8a9e6b3`）和 `android.hardware.automotive.evs-v4q`（Build ID 前缀 `a59bc09f`）的缓冲区分配、工作通道回调和 `forwardFrame` |

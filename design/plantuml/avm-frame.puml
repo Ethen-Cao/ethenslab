@@ -1,0 +1,33 @@
+@startuml
+!theme plain
+hide footbox
+participant "PVM\n聚合与后端" as BE
+participant "GVM\nV4L2 Proxy" as FE
+participant "GVM 内核\n/dev/video61" as DR
+participant "GVM\nEVS HAL" as HAL
+participant "EVS 管理器\n与 CarService" as EVS
+participant "环视应用" as APP
+
+HAL -> DR : poll 等待可读
+BE -> BE : 写入 UYVY 槽 i
+BE ->> FE : WORK_GET_FRAME\n(i, frameId, timestamp)
+FE -> DR : OUTPUT QBUF(i)
+DR --> HAL : poll 返回可读
+HAL -> DR : CAPTURE DQBUF
+DR --> HAL : 槽 i
+HAL -> HAL : 读 i 并转换到 j
+HAL -> DR : CAPTURE QBUF(i)
+par 共享槽 i 的归还
+DR ->> FE : OUTPUT_BUF_READY
+FE -> DR : OUTPUT DQBUF
+DR --> FE : 槽 i
+FE ->> BE : WORK_RELEASE_FRAME(i)
+BE -> BE : 检查占用并入队
+else EVS 缓冲区 j 的交付与归还
+HAL -> EVS : deliverFrame(j)
+EVS -> APP : 帧回调
+APP -> EVS : returnFrameBuffer
+EVS -> EVS : 逐级释放引用
+EVS -> HAL : doneWithFrame(j)
+end
+@enduml
