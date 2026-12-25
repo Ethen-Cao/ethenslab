@@ -5,7 +5,7 @@ status: unreviewed
 publish: true
 description: 用显示后端和用户态服务示例说明 HAB 通道建立、内存共享及消息完成语义，帮助选择合适的通信方式。
 date: '2026-10-21'
-updated: '2026-10-21'
+updated: '2026-12-25'
 tags:
 - 服务开发
 - VirtIO
@@ -106,14 +106,15 @@ VIRQ 标识独立的通知端点，使用专门的注册上下文和 Gunyah door
 
 ### 1.3 SA8397 软件分层
 
-![SA8397 HAB communication architecture](../../assets/images/hab/sa8397-hab-architecture.png)
+![SA8397 HAB 跨虚拟机通信架构](../../assets/images/hab/sa8397-hab-architecture.png)
 
+图中的 `hab_rpc_demo` 以 PVM 为服务端、GVM 为客户端。两个进程分别通过本地 `libuhab.so`（UHAB）访问 HAB Core。内核模块通过 KHAB 接入同一侧的 HAB Core。
 
-图中蓝色实线表示调用，蓝色点线表示通知，绿色实线表示共享队列读写，灰色虚线表示资源配置。两侧 UHAB、KHAB 汇入各自的 HAB Core；普通消息经 `hab_virtio` 与 `hab_vhost` 交换，队列通知由 Gunyah Virtio-MMIO 资源及两侧驱动衔接。
+实线箭头表示消息在共享内存中的传输方向。TX 和 RX 按 GVM 的收发方向命名。在这个示例中，请求经 TX 从右向左传递，响应经 RX 从左向右返回。虚线箭头表示接口调用和队列通知。底部两条无箭头实线表示两侧驱动与 Gunyah 虚拟设备的接口关系。
 
 | 层次 | PVM：Yocto Linux | GVM：Android |
 |---|---|---|
-| 用户态入口 | 服务链接 `libuhab.so`，通过 `/dev/hab` ioctl 调用 | 客户端链接 `libuhab.so`，通过 `/dev/hab*` ioctl 调用 |
+| 用户态入口 | `libuhab.so` 通过 `/dev/hab` 发起 `ioctl` | `libuhab.so` 按 MMID 选择设备节点，示例使用 `/dev/hab-misc`，也可回退到 `/dev/hab` |
 | 内核态入口 | KHAB 导出的 `habmm_*` 接口 | KHAB，供 `msm_drm`、`msm_virtio_snd`、`qcom_hgsl` 等调用 |
 | HAB Core | 建链、消息分发、共享对象管理 | 建链、消息分发、共享对象管理 |
 | 消息传输 | `hab_vhost` | `hab_virtio` |
