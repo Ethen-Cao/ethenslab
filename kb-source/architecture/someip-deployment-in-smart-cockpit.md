@@ -1,13 +1,14 @@
 ---
 title: 智能座舱中的 SOME/IP：协议、VLAN 与部署实践
 type: architecture
-status: unreviewed
+status: reviewed
 publish: true
-description: 用车速服务串联服务发现、端口分配和 VLAN 隔离，说明多个路由实例怎样连接座舱应用与外域 ECU。
+description: 车速与车门状态共用一条车载以太网干线，分属不同 VLAN。Linux 负责服务发现、事件订阅和信号解码，Android 通过车辆属性向应用分发数据。
 date: '2026-08-04'
-updated: '2026-08-04'
+updated: '2026-12-26'
 tags:
 - SOME/IP
+- SOME/IP-SD
 - 服务发现
 - 车载以太网
 - Automotive Ethernet
@@ -15,772 +16,310 @@ tags:
 - Linux
 - Android
 - Virtualization
-- Gunyah
 - IPC
 url: /gunyah/someip-deployment-in-smart-cockpit/
+attachments:
+- attachments/someip-system.drawio
+- attachments/someip-vlan.drawio
 ---
 
 # 智能座舱中的 SOME/IP：协议、VLAN 与部署实践
 
-## 1. 为什么用一个实际座舱来讲 SOME/IP
+## 1. 智能座舱通信架构
 
-SOME/IP 经常被概括成“跑在以太网上的汽车中间件协议”。这个说法没有错，但只记住这句话，仍然很难回答工程里的几个核心问题：
+座舱通过 SOME/IP（Scalable service-Oriented MiddlewarE over IP）接收外域电子控制单元（Electronic Control Unit，ECU）发布的车辆信号。服务接口（Service Interface）定义数据含义和访问方式，服务发现（Service Discovery，SD）协议公布服务实例（Service Instance）及其网络端点（Network Endpoint）。
 
-- 一个车速服务到底由谁提供、由谁消费？
-- `Service ID`、`Instance ID`、UDP/TCP 端口分别解决什么问题？
-- 为什么服务发现使用一个端口，真正的业务数据又使用另一组端口？
-- 同一台座舱主机为什么要创建多个 VLAN，并运行多个 SOME/IP 路由实例？
-- Linux 本地进程、Android Guest 和车外 ECU 之间，数据究竟经过哪些边界？
+在这套双虚拟机（Virtual Machine，VM）参考设计中，车辆动态控制器提供车速，车身控制器提供车门状态，动力系统控制器提供挡位。三个 ECU 与车载通信终端（Telematics Box，T-Box）共用一条通往座舱的车载以太网（Automotive Ethernet）干线（Trunk）。高级驾驶辅助系统（Advanced Driver Assistance System，ADAS）的控制器通过独立链路传输视频和数据。
 
-本文以一套双虚拟机智能座舱为案例。系统由以下部分组成：
+座舱板载交换机（On-board Ethernet Switch）将两路流量分别送至主机端口 A 和 B。端口 A 连接车辆网口 `net0`，转发时保留虚拟局域网（Virtual Local Area Network，VLAN）标签。端口 B 连接辅助驾驶网口 `net1`。
 
-- 多个车身、底盘、动力、辅助驾驶和网联 ECU；
-- 一台运行 Linux 的 Primary VM（后文简称 **PVM**）；
-- 一台运行 Android 的 Guest VM（后文简称 **GVM**）；
-- PVM 上按 VLAN 部署的 6 个 SOME/IP 路由实例；
-- PVM 上承载车辆服务代理的业务进程；
-- PVM 与 GVM 之间的 VIPC/VSOCK 通道；
-- Android Vehicle HAL、CarService 和座舱应用。
+![整车交换机、座舱板载交换机与双虚拟机网络拓扑](images/someip-system.svg)
 
-在这套部署中，车载以太网侧使用 SOME/IP，PVM 内部使用 Unix Domain Socket，PVM 与 GVM 之间使用 VSOCK。运行态可观察到 6 个 VLAN 路由实例和 76 个本地 SOME/IP 应用端点。
+[查看高清 PNG](images/someip-system.png) · [下载网络拓扑图源（draw.io）](attachments/someip-system.drawio)
 
-这个案例的价值不在于数字本身，而在于它展示了一种很典型的工程划分：
+Linux 主虚拟机（Primary Virtual Machine，PVM）管理两个物理网口。通信中间件（Middleware）分别在 `net0.101` 和 `net0.202` 接收车速和车门状态通知。车辆服务代理（Vehicle Service Proxy）解码报文载荷（Payload），通过虚拟机套接字（Virtual Machine Socket，VSOCK）将信号送往 Android 客户虚拟机（Guest Virtual Machine，GVM）。车辆硬件抽象层（Vehicle Hardware Abstraction Layer，VHAL）将信号映射为应用可读的车辆属性（Vehicle Property）。
 
-> **把面向整车网络的 SOME/IP 协议集中部署在 PVM，把面向 Android 应用的车辆接口留在 GVM，中间由一个受控的跨 VM 通道连接。**
+协议语义依据 AUTOSAR Foundation R25-11。拓扑、端口编号、服务名称、业务标识、网络配置和时序参数均为示例。
 
-本文使用的业务名、地址和进程名均只用于解释架构。具体产品可以采用不同的服务目录、网络规划和 SOME/IP 实现。
+## 2. SOME/IP 服务模型
 
-## 2. SOME/IP 到底是什么
+### 2.1 服务接口与实例
 
-SOME/IP 的全称是 **Scalable service-Oriented MiddlewarE over IP**。它定义了一套面向服务的车载通信协议，使应用能够在 IP 网络上完成：
+服务接口规定一组方法、事件和字段。一个服务接口可以有多个实例，每个实例通过一个或多个端点提供服务。车辆状态服务（Vehicle State Service）的接口版本为 `1.0`，车辆动态控制器提供实例 `0x0021`。在这组交互中，车辆动态控制器是服务端（Server），座舱是客户端（Client）。同一 ECU 可以同时提供本域服务并使用其他域的服务。
 
-1. 方法调用（Method）；
-2. 事件发布（Event）；
-3. 字段访问（Field）；
-4. 服务发现与事件订阅（SOME/IP-SD）；
-5. 参数序列化与反序列化。
+![车速字段的读取与通知使用 SOME/IP，事件组订阅使用 SOME/IP-SD](images/someip-stack.svg)
 
-SOME/IP 不是新的物理网络，也不替代 Ethernet、IP、UDP 或 TCP。它位于传输层之上：
+### 2.2 方法、事件与字段
 
-```text
-业务接口：VehicleDrivingInfo / PowerSysInfo / VehicleModeManager / ...
-    ↓
-SOME/IP：服务、方法、事件、请求/响应、序列化
-    ↓
-UDP / TCP：端到端传输
-    ↓
-IPv4 / IPv6：寻址与路由
-    ↓
-Ethernet + 802.1Q VLAN：二层转发、广播域和优先级
-```
+| 接口元素 | 通信语义 | 车辆状态服务示例 |
+| --- | --- | --- |
+| 方法（Method） | 客户端发起一次操作。请求应答（Request/Response）方法返回结果，单向方法（Fire & Forget）不返回响应 | 车速读取方法返回服务端保存的当前值 |
+| 事件（Event） | 服务端向订阅者发送通知（Notification），可按周期或条件触发 | 服务端每 20 ms 发送一次车速 |
+| 字段（Field） | 表示有当前值的状态，可定义读取方法（Getter）、写入方法（Setter）和通知器（Notifier） | `Speed` 为只读字段，提供 Getter 和 Notifier，未定义 Setter |
+| 事件组（Eventgroup） | 将一个或多个事件或字段通知器归入同一订阅单元 | `Speed` 事件组只包含车速通知器 |
 
-最短的理解方式是：
+车辆状态服务的服务标识（Service ID）为 `0x4210`。Getter 的方法标识（Method ID）为 `0x0011`，Notifier 的事件标识（Event ID）为 `0x8011`。二者共用车速值的编码，但有不同的消息标识。客户端订阅时使用事件组标识（Eventgroup ID）`0x0031`，服务端发送车速时使用事件标识 `0x8011`。事件组与事件的对应关系来自接口部署配置。
 
-> **SOME/IP 把“调用哪个服务的哪个方法”以及“这条消息属于哪个请求”编码到统一报文中，再借助 UDP/TCP 送到对端。**
+## 3. SOME/IP 报文与传输机制
 
-### 2.1 Service、Instance、Method 和 Event
+### 3.1 报头与寻址
 
-一个 SOME/IP 接口通常从服务目录或接口描述文件生成。几个最重要的对象如下。
+普通 SOME/IP 消息由 16 字节固定报头（Header）和可变长载荷组成。报头的多字节整数采用网络字节序（Network Byte Order），高位字节在前。[AUTOSAR SOME/IP 协议规范 §5.1](https://www.autosar.org/fileadmin/standards/R25-11/FO/AUTOSAR_FO_PRS_SOMEIPProtocol.pdf#page=19)
 
-| 对象 | 作用 | 示例 |
-|---|---|---|
-| Service | 一组相关能力的逻辑集合 | `VehicleDrivingInfo` |
-| Service ID | 标识服务类型，16 bit | `0x2000` |
-| Instance | 同一服务的一个实际提供者 | 前舱实例、后舱实例，或某个 ECU 实例 |
-| Instance ID | 标识服务实例，16 bit | `0x0001` |
-| Method | 客户端发起的一次操作 | 读取里程、设置工作模式 |
-| Event | 服务端主动发布的变化 | 车速变化、挡位变化 |
-| Eventgroup | 一组可一起订阅的 Event | 行驶状态事件组 |
-| Field | 具有 Getter、Setter 和/或 Notifier 语义的状态 | 当前驾驶模式 |
+![SOME/IP 固定报头的字节偏移、字段宽度与 Length 计数范围](images/someip-header.svg)
 
-`Field` 不是一种新的 SOME/IP 报文类型。它通常由方法和事件组合表达：Getter/Setter 使用 Method，Notifier 使用 Event。
+| 字节偏移 | 字段 | 含义 |
+| --- | --- | --- |
+| 0–3 | `Message ID` | 高 16 位为 Service ID，低 16 位为 Method ID 或 Event ID。车速读取为 `0x42100011`，通知为 `0x42108011` |
+| 4–7 | `Length` | 从 `Request ID` 起计至消息末尾，共 `8 + 载荷字节数`。消息总长为 `8 + Length` |
+| 8–11 | `Request ID` | 高 16 位为客户端标识（Client ID），低 16 位为会话标识（Session ID）。应答沿用请求中的值 |
+| 12–13 | `Protocol Version`、`Interface Version` | 各占 1 字节，分别表示协议版本和服务接口主版本 |
+| 14–15 | `Message Type`、`Return Code` | 各占 1 字节。消息类型区分请求、通知、应答和错误等，返回码表示处理结果 |
 
-### 2.2 Client 和 Server 是一次交互中的角色
+普通业务报头没有实例标识（Instance ID）。客户端从 SD 通告或静态配置取得实例与传输协议、IP 地址、端口的绑定，收发双方结合端点和 Service ID 区分实例。
 
-SOME/IP 中的 Server 提供服务，Client 消费服务。角色是针对某一个服务而言的，并不等于整台 ECU 的永久身份。
+[AUTOSAR R25-11 §5.2.1.3（`PRS_SOMEIP_00163`）](https://www.autosar.org/fileadmin/standards/R25-11/FO/AUTOSAR_FO_PRS_SOMEIPProtocol.pdf#page=59) 对服务端和客户端的端口分配有不同要求。同一 ECU 提供同一服务的多个实例时，服务端必须为各实例分配不同端口号。客户端访问这些实例时可以共用一个本地端口。不同服务可通过 Service ID 区分，允许共用端口。
 
-例如，座舱可以同时：
+### 3.2 车速通知的编码
 
-- 作为 `VehicleDrivingInfo` 的 Client，从底盘 ECU 获取车速和里程；
-- 作为 `MediaState` 的 Server，向其他 ECU 提供当前媒体播放状态；
-- 作为某些服务的 Client，同时作为另一些服务的 Server。
-
-因此不能简单地说“座舱是 Client”或“某台 ECU 是 Server”。正确说法应包含服务上下文。
-
-### 2.3 三种常见通信语义
-
-| 语义 | 方向 | 是否应答 | 典型用途 |
-|---|---|---:|---|
-| Request/Response | Client → Server → Client | 是 | 查询状态、执行操作并返回结果 |
-| Fire-and-Forget | Client → Server | 否 | 不需要业务应答的命令 |
-| Notification | Server → 已订阅 Client | 否 | 状态变化、周期数据、事件通知 |
-
-Notification 一般不应被理解成“服务端向整个网络无条件广播”。在 SOME/IP-SD 模型中，Client 先订阅 Eventgroup，Server 再按订阅关系发送事件；传输可以是单播，也可以按部署配置使用组播。
-
-## 3. SOME/IP 线协议
-
-### 3.1 固定 16 字节报头
-
-一个基础 SOME/IP 报文由 16 字节 Header 和可变长度 Payload 组成：
+示例接口用 32 位有符号大端整数（Big-Endian Integer）表示车速，单位为 cm/s，前进为正，倒车为负。以下为一条完整的 SOME/IP 通知，不含外层网络报头、分段和附加保护字段。
 
 ```text
-  0                   1                   2                   3
-  0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
- +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- |          Service ID           |        Method / Event ID      |
- +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- |                            Length                             |
- +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- |           Client ID           |          Session ID           |
- +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- | Proto Ver.    | Interface Ver.| Message Type  | Return Code   |
- +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
- |                         Payload ...                           |
- +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+42 10 80 11  00 00 00 0C  00 00 00 00  01 01 02 00
+00 00 04 E2
 ```
 
-| 字段 | 位宽 | 含义 |
-|---|---:|---|
-| Message ID | 32 bit | `Service ID + Method/Event ID`，决定消息属于哪个接口成员 |
-| Length | 32 bit | 从 Request ID 开始到 Payload 结束的字节数，即基础值 8 加 Payload 长度 |
-| Request ID | 32 bit | `Client ID + Session ID`，用于关联请求与响应 |
-| Protocol Version | 8 bit | SOME/IP 协议版本 |
-| Interface Version | 8 bit | 服务接口主版本，用于兼容性检查 |
-| Message Type | 8 bit | Request、Response、Notification、Error 等 |
-| Return Code | 8 bit | 请求处理结果；请求消息中通常为 `E_OK` |
-| Payload | 可变 | 按接口定义序列化后的参数或事件数据 |
+- `42 10 80 11` 对应车辆状态服务的车速通知器。载荷为 4 字节，`Length` 为 `0x0C`，整条消息共 20 字节。
+- 通知的 Client ID 为零。示例的业务通知未启用会话管理（Session Handling），Session ID 也为零。请求应答方法另行分配会话标识。
+- `01 01 02 00` 依次表示协议版本 1、接口主版本 1、`NOTIFICATION` 和 `E_OK`。
+- 载荷 `00 00 04 E2` 解码为 `1250`，对应 `12.50 m/s`，即 `45 km/h`。
 
-Message ID 可以进一步拆成：
+序列化（Serialization）规则由接口及其部署描述共同确定。两端须约定字段顺序、宽度、符号、字节序、数组长度编码、缩放比例和无效值。接口次版本参与服务发现，业务报头只携带主版本。接收端即使匹配了消息标识，也无法从这四个载荷字节推导出车速单位。
 
-```text
-Message ID = Service ID[16] + Method/Event ID[16]
-Request ID = Client ID[16]  + Session ID[16]
-```
+### 3.3 UDP、TCP 与分段
 
-Method ID 的最高位为 0，Event ID 的最高位为 1。因此同一个 Service 内，Method 与 Event 可以共享同一个 16 bit 编号空间而不冲突。
+示例的车速读取和通知都使用用户数据报协议（User Datagram Protocol，UDP）。车速以固定周期更新，接收端可以在单次丢包后使用下一条有效样本。UDP 不保证送达或顺序，连续丢包需要独立的超时判定。
 
-需要特别注意：**Instance ID 不在普通 SOME/IP Header 中。** 服务实例由 SOME/IP-SD、IP Endpoint 和连接上下文共同确定。看到 `Service ID` 相同，不代表两个报文一定来自同一个实例。
+传输控制协议（Transmission Control Protocol，TCP）提供可靠有序的字节流（Byte Stream）。接收端按 `Length` 还原消息边界，一次读取可能只有半条消息，也可能包含多条消息。丢包重传会延迟后续数据交付。
 
-### 3.2 Request ID 为什么重要
+当一条消息超过约定的 UDP 单包承载能力时，双方可配置 SOME/IP 传输协议（SOME/IP Transport Protocol，SOME/IP-TP）。发送端分段，接收端按偏移重组，并限制重组长度、并发数和等待时间。SOME/IP-TP 用于 UDP，传输方案还需考虑路径最大传输单元（Maximum Transmission Unit，MTU）。[AUTOSAR SOME/IP-TP §5.2.1.4](https://www.autosar.org/fileadmin/standards/R25-11/FO/AUTOSAR_FO_PRS_SOMEIPProtocol.pdf#page=60)
 
-一个 Client 可以连续发出多个异步请求。Server 返回 Response 时，Client 必须知道它对应哪个请求。
+## 4. SOME/IP 服务发现机制
 
-- Client ID 区分请求来源；
-- Session ID 区分同一 Client 发出的不同请求；
-- Server 返回响应时复制 Request ID；
-- Client 根据 Request ID 唤醒正确的等待者或执行正确的回调。
+### 4.1 服务通告与事件组订阅
 
-因此 UDP 虽然没有连接状态，SOME/IP 仍然可以在应用层实现请求与响应的关联。
+SOME/IP-SD 使用 UDP，示例采用端口 `30490`。SD 报文的 Message ID 为 `0xFFFF8100`，消息类型为 `NOTIFICATION`。载荷依次包含标志与保留位、条目数组长度、条目数组（Entries Array）、选项数组长度和选项数组（Options Array）。每个条目占 16 字节，通过索引和数量引用选项。一条 SD 消息可携带多个服务或订阅条目。
 
-### 3.3 序列化是协议兼容性的核心
+![车辆状态服务发现、车速事件组订阅及接受与拒绝分支](images/someip-deployment-in-smart-cockpit-m03.svg)
 
-Header 只解决“消息是谁的”。Payload 中的整数、结构体、数组、字符串和可选字段仍需双方使用一致的定义。
+| 条目 | 发送方向 | 携带的信息 |
+| --- | --- | --- |
+| `FindService` | 客户端向组播组（Multicast Group）发送 | 所需服务、实例和版本的匹配条件。已有有效通告时可直接使用 |
+| `OfferService` | 服务端周期组播，或按协议规则应答查找 | 服务、实例、主次版本、有效期及服务端业务端点 |
+| `SubscribeEventgroup` | 客户端向服务端单播（Unicast） | 目标实例、主版本、事件组、请求的有效期和事件接收端点 |
+| `SubscribeEventgroupAck` | 服务端向客户端单播 | 接受订阅并给出有效期。使用服务端组播交付时，提供相应的组播端点 |
+| `SubscribeEventgroupNack` | 服务端向客户端单播 | 拒绝订阅，条目类型与确认相同，有效期为零 |
 
-工程上通常从 ARXML、IDL 或统一接口模型生成：
+车速字段首次订阅成功后，服务端向客户端单播初始值（Initial Event），随后按接口约定周期发送通知。图中按逻辑顺序排列确认与初始值，两者使用不同的 UDP 端点，实际接收顺序可能变化。订阅确认只能证明对端已接受订阅，车速可用性还取决于有效载荷是否到达。
 
-- Client Stub；
-- Server Skeleton；
-- 编解码代码；
-- Service/Method/Event 常量；
-- 版本检查代码。
+### 4.2 启动与续订
 
-如果两端对数组长度、结构体成员顺序、对齐、字节序或接口版本理解不同，IP 和端口完全正常也无法正确通信。服务接口文件必须像协议一样纳入版本管理，而不能只靠口头约定。
+服务端在初始等待阶段（Initial Wait Phase）引入随机延时，分散多台 ECU 同时上电产生的通告。重复阶段（Repetition Phase）按配置次数重发，发送间隔逐次加倍。进入主阶段（Main Phase）后，启用周期通告的服务端按固定间隔发送 Offer。客户端收到匹配的 Offer 后停止重复查找，进入主阶段后不再周期性发送 Find。
 
-### 3.4 UDP、TCP 和 SOME/IP-TP 怎么选
+服务通告和订阅各有独立的生存时间（Time to Live，TTL），单位为秒。客户端收到新的有效 Offer 后刷新服务有效期。有限期订阅需在到期前续订，服务端接受续订后更新订阅状态。TTL 为 `0xFFFFFF` 时，通告或订阅可持续到下次重启，期间仍可显式撤销。
 
-SOME/IP 可以运行在 UDP 或 TCP 上。选择依据不是“哪一个更高级”，而是业务语义。
+| 条目类型 | TTL 大于零 | TTL 等于零 |
+| --- | --- | --- |
+| `0x01` | 通告服务 | `StopOfferService` 撤销服务 |
+| `0x06` | 请求或续订事件组 | `StopSubscribeEventgroup` 取消订阅 |
+| `0x07` | 接受订阅 | 拒绝订阅 |
 
-| 传输 | 优点 | 约束 | 常见业务 |
-|---|---|---|---|
-| UDP | 无建链、开销低、支持组播、单报文时延可控 | 无可靠重传、需控制报文大小和丢包语义 | 周期状态、事件、短 RPC |
-| TCP | 有序、可靠、适合持续连接和较大数据 | 有建链与队头阻塞，连接管理更复杂 | 配置、较大 RPC、可靠数据流 |
-| SOME/IP-TP | 对较大的 SOME/IP 消息分段和重组 | 两端必须支持并正确配置，仍需设计超时与资源上限 | 不适合直接放进单个 UDP 数据报的大 Payload |
+SD 按源地址和目的地址分别记录单播、组播的会话状态。发送端重启后将重启标志（Reboot Flag）置 1，直到 Session ID 首次回绕才清零。接收端结合前后两次标志与 Session ID 判断对端是否重启，不能把每条置位通告都当成一次重启。识别到服务端重启后，客户端废弃该端的旧服务与订阅状态，按新通告重新绑定端点，并恢复仍有本地需求的订阅。[AUTOSAR SOME/IP 服务发现规范 R25-11](https://www.autosar.org/fileadmin/standards/R25-11/FO/AUTOSAR_FO_PRS_SOMEIPServiceDiscoveryProtocol.pdf#page=57)
 
-部署时应尽量避免依赖 IP 分片。对大数据应优先评估 TCP、SOME/IP-TP，或者把“大块数据面”与“控制面”拆开。
+## 5. 车载以太网与 VLAN
 
-## 4. SOME/IP-SD：服务怎样被找到
+### 5.1 交换机端口与标签
 
-只定义 Service ID 和端口还不够。Client 需要知道服务当前是否在线、由哪个 IP/端口提供、接口版本是否匹配，以及 Eventgroup 应该怎样订阅。这些工作由 SOME/IP Service Discovery（SOME/IP-SD）完成。
+整车交换机的 P1 和 P2 分别接入车辆动态控制器和车身控制器，入口帧均为无标签帧（Untagged Frame）。P3 连接座舱板载交换机，在同一条干线上传输带标签帧（Tagged Frame）。下图只展开车速与车门状态所在的 VLAN 101 和 VLAN 202。
 
-SOME/IP-SD 自身也是一种 SOME/IP 消息，常见部署使用 UDP 端口 `30490`，其 Message ID 为 `0xFFFF8100`。
+![车辆状态服务通告从接入口 P1 进入 VLAN 101，经干线 P3 送至座舱，车身端口 P2 不接收该通告](images/someip-vlan.svg)
 
-### 4.1 四类最常见的 SD 动作
+[查看高清 PNG](images/someip-vlan.png) · [下载 VLAN 转发图源（draw.io）](attachments/someip-vlan.drawio)
 
-| 动作 | 发起方 | 目的 |
-|---|---|---|
-| OfferService | Server | 宣布一个 Service Instance 可用，并携带 Endpoint、版本和 TTL |
-| FindService | Client | 主动寻找匹配的 Service/Instance/Version |
-| SubscribeEventgroup | Client | 请求接收指定 Eventgroup |
-| SubscribeEventgroupAck | Server | 确认订阅，并给出订阅有效期 |
+IEEE 802.1Q 的单个 VLAN 标签占 4 字节。前 16 位为标签协议标识（Tag Protocol Identifier，TPID），普通客户 VLAN 标签使用 `0x8100`。后 16 位为标签控制信息（Tag Control Information，TCI），包含 3 位优先级代码点（Priority Code Point，PCP）、1 位丢弃资格指示（Drop Eligible Indicator，DEI）和 12 位 VLAN 标识（VLAN Identifier，VID）。[IEEE 802.1Q 桥接与 VLAN 标准](https://1.ieee802.org/maintenance/p802-1q-rev/)
 
-Endpoint Option 会说明业务数据应发往哪个 IPv4/IPv6 地址、UDP/TCP 端口。也就是说：
+整车交换机将接入口（Access Port）P1 的端口 VLAN 标识（Port VLAN ID，PVID）设为 101。车辆状态服务通告从 P1 进入时，交换机将其归入 VLAN 101，按 VLAN 成员关系和组播转发表选择出口，从 P3 发出时附加 VID 101。P2 只属于 VLAN 202，不接收该帧。座舱板载交换机将带标签帧转发至主机端口 A，Linux 按 VID 将报文交给 `net0.101`。反向的订阅请求从 P3 带标签进入，交换机从 P1 发出时移除标签。
 
-- `30490` 主要承载“在哪里、是否在线、怎样订阅”；
-- 服务配置中的业务端口承载真正的 Method、Response 和 Event。
+### 5.2 组播范围与跨网访问
 
-### 4.2 TTL 是服务生命周期，不只是一个数字
+VLAN 成员关系限定二层转发范围。在同一 VLAN 内，启用互联网组管理协议侦听（Internet Group Management Protocol Snooping，IGMP Snooping）的交换机根据组成员报告学习接收端口。动态成员表依赖查询器（Querier）和接收端持续更新。静态成员配置、未知组播处理策略和表项老化都会影响实际出口。[Linux 网桥组播转发机制](https://www.kernel.org/doc/html/latest/networking/bridge.html#multicast)
 
-Offer 和订阅都带有 TTL。接收方在 TTL 到期前没有看到刷新，就应认为相应状态失效。
+示例中，客户端在车辆网络加入 SD 组播组，车速业务通知按订阅端点单播。两条路径的目的地址和端口不同。即使 SD 组播可达，业务单播也可能被端口策略阻断。采用业务组播时，接收端还须加入对应业务组。
 
-- `OfferService + TTL > 0`：服务在一段时间内有效；
-- 周期 Offer：刷新服务存在性；
-- `StopOfferService` 或 TTL 为 0：服务立即下线；
-- Subscription TTL：限制事件订阅有效期，需要续订。
+座舱在两个 VLAN 上各有本地端点，不在二者之间转发以太网帧。跨 VLAN 的单播访问由三层路由和访问控制列表（Access Control List，ACL）决定。普通单播路由不会自动传播 SD 组播。跨网发布服务可由网关在目标网络重新通告并代理业务，通告内的端点须能从目标网络到达。
 
-这使 Client 能够发现 ECU 重启、网络切换和服务进程退出，而不是永远持有一个已经失效的 Endpoint。
+### 5.3 优先级与带宽预算
 
-### 4.3 Initial Wait、Repetition 和 Main Phase
+交换机按服务质量（Quality of Service，QoS）策略为帧分配内部优先级，并选择出口队列（Egress Queue）。P1 收到的无标签帧没有 PCP，交换机采用端口默认优先级或入口分类结果，在 P3 添加标签时可按映射写入 PCP。排队时延取决于调度策略、同队列突发流量和链路速率。
 
-典型 SD Server 启动后不会让所有 ECU 在同一时刻发送 Offer，而是经历：
+以下按 IPv4 无选项、单层 VLAN 标签、每帧一条车速通知计算 P3 的单向链路占用。
 
-1. **Initial Wait Phase**：随机等待，降低上电风暴；
-2. **Repetition Phase**：按增长间隔重复 Offer，提高启动阶段发现速度；
-3. **Main Phase**：进入较长周期的稳定 Offer。
+| 组成 | 字节或等效字节时间 |
+| --- | ---: |
+| SOME/IP 报头与车速载荷 | 16 + 4 |
+| UDP 与 IPv4 报头 | 8 + 20 |
+| 带标签的以太网帧头与帧校验序列（Frame Check Sequence，FCS） | 18 + 4 |
+| 前导码、帧起始定界符（Start Frame Delimiter，SFD）与最小帧间隙（Interframe Gap，IFG） | 8 + 12 |
 
-实际参数必须按整车网络规模、启动时间目标和交换机能力设计。把所有周期都设得很短，会让 SD 组播本身变成网络负载。
+从目的 MAC 地址到 FCS 共 70 字节。计入前导码、SFD 和帧间隙，一次发送占用 90 个字节时间。20 ms 周期对应每秒 50 帧，单路占用为 `90 × 8 × 50 = 36 000 bit/s`。若同一出口承载四份单播副本，占用为 144 kbit/s。组播在该出口只发一份时仍为 36 kbit/s，其他出口的占用按实际转发份数分别计算。以上未计入物理层编码、SD 收发及其他业务，启动期间的集中通告和初始值发送需单独评估。
 
-## 5. 案例：智能座舱中的端到端部署
+## 6. SOME/IP 在座舱中的部署架构
 
-下面的数据流程图把物理网络、PVM 本地 IPC 和跨虚拟机通信放在同一张图中。蓝色部分属于车载以太网 SOME/IP；黄色部分是本案例的 PVM 本地实现；紫色部分是 PVM 与 GVM 之间的内部通道。
+### 6.1 服务与网络配置
 
+车辆状态服务和车身控制服务分别部署在独立的 IPv4 子网。下表的单播地址来自 [RFC 5737 文档地址段](https://www.rfc-editor.org/rfc/rfc5737.html)，组播地址来自 [RFC 5771 文档组播地址段](https://datatracker.ietf.org/doc/html/rfc5771#section-9.2)。端口均为 UDP 端口。
 
-![智能座舱中的 SOME/IP：协议、VLAN 与部署实践](images/someip-deployment-in-smart-cockpit-inline-1.svg)
+| 配置项 | 车辆网络（Vehicle Network） | 车身网络（Body Network） |
+| --- | --- | --- |
+| 服务与数据 | Vehicle State Service，车速 | Body Control Service，车门状态 |
+| Service ID / Instance ID | `0x4210` / `0x0021` | `0x4290` / `0x0032` |
+| 接口主次版本 | `1.0` | `1.0` |
+| 交换机接入口 / VID | P1 / 101 | P2 / 202 |
+| 座舱子接口（Subinterface） | `net0.101` | `net0.202` |
+| 座舱地址 | `192.0.2.20/24` | `198.51.100.20/24` |
+| SD 组播端点 | `233.252.0.1:30490` | `233.252.0.2:30490` |
+| 服务端业务端点 | `192.0.2.10:55110` | `198.51.100.10:55110` |
+| 座舱事件接收端点 | `192.0.2.20:55120` | `198.51.100.20:55120` |
 
+两个服务均使用 UDP 端口 `55110`，座舱按子网分别绑定本地套接字（Socket）。车辆状态服务在 Offer 中声明的端点 `192.0.2.10:55110` 接收 Getter 请求，应答返回请求的源地址和源端口。
 
-### 5.1 图中的三段协议不能混为一谈
+座舱向 `192.0.2.10:30490` 单播发送 `SubscribeEventgroup`，在端点选项中声明 `192.0.2.20:55120`。服务端按该端点投递车速通知。事件接收端口与 Getter 请求的源端口相互独立。
 
-1. **ECU ↔ PVM：SOME/IP 线协议**  
-   这是能够在交换机端口和 PVM VLAN 接口上抓到的标准 SOME/IP/SD 报文。
-2. **someipd ↔ 车辆服务进程：本地 IPC**  
-   这是当前实现选择的 Unix Domain Socket，用来避免同机业务再次经过 IP 栈。它不是 AUTOSAR SOME/IP 线协议的一部分。
-3. **PVM ↔ GVM：VIPC/VSOCK**  
-   这是虚拟机内部架构。GVM 的 Android 应用不需要直接加入所有车载 VLAN，也不必直接运行车载 SOME/IP 路由器。
+### 6.2 Linux 通信进程与服务代理
 
-分清这三段非常重要。SOME/IP 规定了 ECU 之间如何表达服务通信，但并不要求同一台主机里的进程必须使用 Unix Socket，也不规定 Linux 与 Android Guest 必须使用 VSOCK。这些都属于产品部署选择。
+Linux 在 `net0` 上为车辆网络和车身网络分别建立子接口 `net0.101` 与 `net0.202`。SOME/IP 路由进程（SOME/IP Router）在两个子接口上分别加入本域的 SD 组播组，维护服务实例、远端端点、事件组与本地订阅者之间的映射。
 
-### 5.2 为什么让 PVM 终结车载 SOME/IP
+车速通知的目的地址 `192.0.2.20` 属于座舱本机。Linux 按 VID 将帧交给 `net0.101`，由 UDP 协议栈将报文交付本地端口 `55120` 上的套接字。路由进程按消息标识与订阅关系把车速载荷分发给本地代理。这条本机接收路径无需启用 [IP 转发（IP Forwarding）](https://www.kernel.org/doc/html/latest/networking/ip-sysctl.html)。
 
-把车载以太网入口集中在 PVM 有几个直接收益：
+![车辆状态服务向 Linux 发布车速，服务代理经 VSOCK 将车速送入 Android 车辆属性链路](images/someip-deployment-in-smart-cockpit-inline-1.svg)
 
-- Android Guest 不必拥有所有车载 VLAN 的二层访问权；
-- ECU 服务接口、版本兼容和网络策略集中管理；
-- Android 只暴露经过筛选的车辆属性和业务 API；
-- Guest 重启不要求车载交换机重新学习大量 Android 网络状态；
-- 可以在 PVM 统一完成服务代理、权限检查、数据整形和协议转换；
-- 车载网络与 Android 通用网络的故障域更清晰。
+两个网络共用一个路由进程。该进程重启时，两个网络的服务绑定与事件组订阅都需要恢复。若中间件不支持多接口，或两个网络要求独立重启，可按网络部署多个路由进程，分配独立的监听地址、本地通信路径和资源配额。路由进程数与 VLAN 数量没有协议层的固定对应关系。
 
-代价是 PVM 的车辆服务进程变成重要的汇聚点，需要设计容量、启动顺序、背压、健康监控和降级策略。
+构建阶段，代码生成器依据接口描述和部署配置生成客户端代理（Proxy）、服务端骨架（Skeleton）及编解码代码。运行时，车辆服务代理使用生成的客户端接口，通过 Unix 域套接字（Unix Domain Socket，UDS）向路由进程注册，声明所需的服务实例和事件组。中间件分配的本地应用标识用于进程间通信（Interprocess Communication，IPC）寻址。部分实现会将它映射到 Client ID，普通 SOME/IP 报头没有独立的本地应用标识字段。
 
-### 5.3 运行态中的应用端点
+### 6.3 车速信号的跨虚拟机传输与属性映射
 
-本案例在 `/tmp` 下为每个 VLAN 创建路由入口和应用端点，例如：
+代理在 Linux 侧完成报文校验、车速解码和单位换算，再通过 VSOCK 传输车速值与有效状态。VSOCK 通过上下文标识（Context Identifier，CID）和端口寻址。跨虚拟机消息格式、断线恢复和信号超时由两端约定，VSOCK 地址与车载 IP 端点分开配置。[Linux VSOCK 接口](https://man7.org/linux/man-pages/man7/vsock.7.html)
 
-```text
-/tmp/x4vlan12-0
-/tmp/x4vlan12-app-8192
-/tmp/x4vlan12-app-12288
-/tmp/x4vlan14-app-16384
-```
+Android 侧的 VHAL 后端将车速映射为 `PERF_VEHICLE_SPEED`，通过 Android 接口定义语言（Android Interface Definition Language，AIDL）定义的 Binder 接口上报属性事件。在 AOSP 的 AIDL 实现中，`CarService` 内部经 `AidlVehicleStub` 和 `VehicleHal` 转发事件，部署图省略了这两层。`PropertyHalService` 负责属性转换，`CarPropertyService` 按订阅关系分发，应用进程内的 `CarPropertyManager` 调用已注册的回调（Callback）。[AOSP VHAL](https://source.android.com/docs/automotive/vhal) · [CarPropertyService](https://android.googlesource.com/platform/packages/services/Car/+/refs/heads/main/service/src/com/android/car/CarPropertyService.java)
 
-十进制值与示例业务的对应关系为：
+### 6.4 Android 虚拟网卡的单播路径
 
-| Unix 端点中的十进制值 | 十六进制 | 本案例业务模块 |
-|---:|---:|---|
-| 8192 | `0x2000` | VehicleDrivingInfo |
-| 12288 | `0x3000` | PowerSysInfo |
-| 16384 | `0x4000` | VehicleModeManager |
+车载通信终端和动力系统控制器分别使用 `net0` 上另外两个 VLAN 子接口。两个子网的单播端点由示例配置静态指定，不依赖车速和车门状态服务的 SD 组播。
 
-这里采用了“本地 appid 与服务编号一致”的实现约定，便于配置和日志关联。**SOME/IP 标准并不要求本地 appid 必须等于 Service ID**，其他中间件完全可以使用独立的 Client ID 或内部句柄。
+Android 的两块虚拟网卡（Virtual Network Interface）通过 `virtio-net` 与 Linux 侧的 [TAP 接口](https://docs.kernel.org/networking/tuntap.html) 相连。Linux 按路由和访问策略在 TAP 接口与对应的 VLAN 子接口之间转发 IP 报文。
 
-同样，76 个本地端点也不代表 76 个进程。一个业务进程可以加载大量生成式 Client/Server 模块，每个模块拥有独立服务状态和路由身份。
+| Android 访问路径 | Linux 侧处理 | 外域目标 |
+| --- | --- | --- |
+| 数据网卡（Data NIC） | 从 Data TAP 接收报文，经网络地址转换（Network Address Translation，NAT）从数据 VLAN 发出 | 车载通信终端 |
+| 控制网卡（Control NIC） | 从 Control TAP 接收报文，按访问控制规则转发至动力系统 VLAN | 获准访问的动力系统单播端点 |
 
-## 6. 为什么智能座舱要划分 VLAN
+车速和车门状态通过 VSOCK 交付给 VHAL，不经过上述两块虚拟网卡。
 
-VLAN 是 IEEE 802.1Q 定义的二层逻辑网络。交换机可以在同一套物理链路上，根据 VLAN Tag 将流量分成多个相互隔离的广播域。
+## 7. 典型通信流程
 
-802.1Q Tag 中最常被部署人员关注的是：
+### 7.1 读取车速字段
 
-- **VID（12 bit）**：VLAN 编号；
-- **PCP（3 bit）**：二层优先级；
-- **DEI（1 bit）**：拥塞时的丢弃指示。
+当代理需要主动取得一次车速时，路由进程使用当前实例绑定的端点发送 Getter 请求。该方法没有入参，请求只含 16 字节报头。服务端读取当前样本，将编码后的车速作为应答载荷。
 
-Linux 上的 `eth1.12` 通常表示：在物理接口 `eth1` 上创建 VID 12 的 VLAN 子接口。它拥有独立的 IP 地址、路由、统计和抓包入口。
+![车速 Getter 请求与应答通过相同的 Request ID 关联](images/someip-deployment-in-smart-cockpit-m01.svg)
 
-### 6.1 VLAN 对 SOME/IP-SD 尤其重要
+| 报文字段 | 请求 | 成功应答 |
+| --- | --- | --- |
+| 方向 | `192.0.2.20:55121` → `192.0.2.10:55110` | `192.0.2.10:55110` → `192.0.2.20:55121` |
+| Message ID | `0x42100011` | `0x42100011` |
+| Request ID | `0x002A0007` | `0x002A0007` |
+| Message Type | `REQUEST`（`0x00`） | `RESPONSE`（`0x80`） |
+| Length / 载荷 | 8 / 空 | 12 / `00 00 04 E2` |
 
-SOME/IP-SD 依赖组播完成服务发布、查找和订阅管理。如果整车所有 ECU 都在一个二层广播域中：
+Client ID 为 `0x002A`，Session ID 为 `0x0007`。本次调用中，客户端套接字使用临时端口（Ephemeral Port）`55121`。其他调用的源端口取决于客户端的套接字绑定。客户端按端点、消息标识和请求标识匹配待处理调用，校验消息类型和返回码后交付结果。超时后到达的旧应答不能完成后续调用。对具有写入副作用的方法，超时只能说明客户端未按时取得结果，重试策略取决于操作的幂等性（Idempotency）。
 
-- 每个 ECU 都可能收到与自己无关的 Offer/Find；
-- 上电阶段的 SD 流量会集中到同一个域；
-- 任一异常组播源都可能影响整个网络；
-- 安全策略只能依赖主机自身过滤；
-- 抓包和归属分析更加困难。
+### 7.2 周期通知与 Android 属性订阅
 
-VLAN 将 SD 的可见范围限制在业务需要的网络中。服务跨 VLAN 发布时，必须通过显式的路由、网关或 Service Proxy，而不是“因为交换机接在一起就自然可见”。
+示例中，Linux 代理启动后持续订阅外域车速。图中应用是 Android 侧首个订阅车速的客户端，`CarService` 因而向 VHAL 发起订阅。多个应用共享同一份外域数据，注册和注销监听无需逐一向 ECU 发送 SD 请求。
 
-### 6.2 本案例的 VLAN 规划
+![已建立外域订阅后，Android 应用注册车辆属性监听并接收新车速](images/someip-deployment-in-smart-cockpit-m02.svg)
 
-下面是对运行态服务做业务归类后的简化视图。它不是唯一的划分方式，但体现了“按业务域、信任等级和流量特征分区”的原则。
+在支持可变更新率（Variable Update Rate，VUR）的 AOSP 实现中，`CarService` 按属性和区域合并应用的订阅请求。它取最高采样率（Sample Rate）和最小分辨率步长（Resolution），仅在全部订阅者均启用 VUR 时对底层订阅启用 VUR。合并参数未变化时，新增订阅者复用原有 VHAL 订阅。
 
-| VLAN | PVM 接口 | 主要业务范围 | 规划意义 |
-|---:|---|---|---|
-| 10 | `eth1.10` | 座舱通用、网联、系统服务 | 将通用控制与高频车辆状态分开 |
-| 11 | `eth1.11` | 空调、座椅、灯光、舒适功能 | 控制类 RPC 较多，便于按车身域管理 |
-| 12 | `eth1.12` | 行驶状态、动力、电源、轮胎 | 聚合车辆核心状态和周期事件 |
-| 13 | `eth1.13` | 辅助驾驶、泊车、场景数据 | 数据量和时效特征与车身控制不同 |
-| 14 | `eth1.14` | 模式管理、时间、设备管理 | 系统级服务形成单独策略边界 |
-| 19 | `eth0.19` | 跨域显示、标定和扩展数据 | 使用另一物理口并隔离扩展业务 |
+一条 `0x42108011` 通知到达座舱事件端口 `55120` 后，路由进程将载荷交给代理。代理将 `1250 cm/s` 换算为 `12.50 m/s`。VHAL 更新车速值、属性状态和时间戳（Timestamp），再向 `CarService` 报告变化。应用收到的 [`PERF_VEHICLE_SPEED`](https://developer.android.com/reference/android/car/VehiclePropertyIds#PERF_VEHICLE_SPEED) 是以 m/s 表示的有符号浮点值，和仪表显示车速 `PERF_VEHICLE_SPEED_DISPLAY` 分属不同属性。
 
-规划 VLAN 时不建议简单地“一项服务一个 VLAN”。VLAN 数量过多会增加交换机表项、IP 规划、路由、ACL、测试矩阵和运维成本。更可行的做法是先按以下维度分类，再决定合并边界：
+应用读取该属性需要 `Car.PERMISSION_SPEED` 权限。首次订阅时的回调可能报告当前值、不可用或错误状态。应用只在 [`CarPropertyValue`](https://developer.android.com/reference/android/car/hardware/CarPropertyValue) 的状态为 `STATUS_AVAILABLE` 时使用车速值。属性时间戳与 Android 的 `SystemClock.elapsedRealtimeNanos()` 使用相同时基。Linux 侧时间戳跨虚拟机传递时须先换算时基，示例报文本身不含 ECU 采样时间。
 
-1. 功能域和责任团队；
-2. 安全与信任等级；
-3. 是否允许跨域访问；
-4. 延迟、带宽和突发特征；
-5. 组播范围和订阅者数量；
-6. 启动与降级依赖；
-7. 物理链路冗余要求。
+外域通知周期与应用的属性采样率独立配置。[`CarPropertyManager`](https://developer.android.com/reference/android/car/hardware/property/CarPropertyManager) 启用 VUR 时，可过滤数值和状态均未变化的重复事件。外域每秒发送 50 条通知，单个应用的回调次数可能更少。
 
-### 6.3 VLAN 带来的六个工程收益
+对于可缓存属性，[`IVehicle.getValues`](https://android.googlesource.com/platform/hardware/interfaces/+/refs/heads/main/automotive/vehicle/aidl/android/hardware/automotive/vehicle/IVehicle.aidl) 允许直接返回缓存（Cache）中的值。一次 Android 属性读取成功，不能据此推断车辆网络上发生过 Getter 调用。
 
-#### 1. 限制广播和组播范围
+## 8. 可靠性与安全边界
 
-SD Offer、Find 和组播 Event 不会无条件扩散到所有 ECU，减少无关中断和协议栈处理。
+### 8.1 服务、订阅与信号有效性
 
-#### 2. 建立路由与访问控制边界
+| 状态 | 成立条件 | 失效与恢复 |
+| --- | --- | --- |
+| 服务可用 | 已匹配目标实例和版本，通告仍有效 | 撤销、过期或检测到重启后清理旧绑定，等待新通告 |
+| 订阅有效 | 事件组已获确认，订阅仍在有效期内 | 拒绝或到期后停止依赖原订阅。按本地需求与退避策略重新申请 |
+| 车速有效 | 已收到通过校验的样本，且未超过业务时限 | 样本超时后报告不可用。新样本通过校验后恢复 |
+| 应用取得有效车速 | 跨虚拟机通道正常，VHAL 已有有效值，调用方具备读取权限 | 通道重连后重新同步当前状态。权限不足时拒绝访问 |
 
-跨 VLAN 通信必须经过三层网关或服务代理，因此可以配置白名单、方向和端口策略。例如只允许座舱访问车辆状态服务，不允许反向访问 Android 通用网络。
+首次订阅获得确认时，如果尚未收到有效样本，车速仍为不可用。代理收到首条有效车速后才开始计算接收超时。此后每条有效样本重置计时。示例的发送周期为 20 ms，若连续 100 ms 未收到有效样本，代理将车速标为不可用。此时服务通告与订阅可能仍然有效。`0 m/s` 表示车辆静止，不能代替无效状态。
 
-#### 3. 缩小故障域
+代理用本地单调时钟（Monotonic Clock）计算接收间隔。4 字节载荷未携带采样时间或业务序号，接收间隔只能反映本端多久未收到有效报文，无法判断源端是否一直重复旧值。业务序号可用于识别重复样本。若还需判定从采样到显示的时间是否超限，源端须提供采样时间，接收端须能将其换算到本地时基。
 
-错误组播、地址冲突或某个业务的流量突发更容易限制在一个逻辑网络中。
+### 8.2 资源与访问控制
 
-#### 4. 提供 QoS 分类入口
+路由进程限制每个端点的并发请求数、订阅数、接收队列长度和分段重组开销。对于只关心当前值的车速消费者，队列积压时可以保留最新有效样本，同时保留失效与恢复状态变化。逐条审计的操作结果则需独立排队，记录拒绝、超时和丢弃次数。
 
-802.1Q PCP 可把不同优先级映射到交换机队列。车辆控制、状态事件和批量数据可以使用不同队列策略。
+交换机和主机按接口、源地址、目的地址、协议及端口限制访问。Getter 应答按请求的实际源端点放行。若客户端动态分配端口，主机可通过[连接跟踪（Connection Tracking）](https://netfilter.org/projects/nftables/manpage.html)识别应答报文。多个服务共用端口时，中间件还需按服务、实例、方法和事件组授权。Linux 本地代理校验 IPC 对端身份和订阅范围，Android 侧由车辆属性服务检查应用权限。
 
-#### 5. 便于独立抓包和统计
+端到端保护（End-to-End Protection，E2E）按配置采用循环冗余校验（Cyclic Redundancy Check，CRC）、计数器和数据标识等检测传输错误、重复或丢失。对发送方真实性和消息新鲜度（Freshness）有要求时，可按系统设计部署安全车载通信（Secure Onboard Communication，SecOC）。这些机制各有独立的配置和报文开销，前述 4 字节车速示例未包含保护字段。[AUTOSAR E2E](https://www.autosar.org/fileadmin/standards/R25-11/FO/AUTOSAR_FO_PRS_E2EProtocol.pdf) · [AUTOSAR SecOC](https://www.autosar.org/fileadmin/standards/R25-11/FO/AUTOSAR_FO_PRS_SecOCProtocol.pdf)
 
-Linux 可以直接在 `eth1.12` 等子接口抓包，交换机也能提供 per-VLAN 计数，定位服务归属更直接。
+## 9. 部署验证
 
-#### 6. 支持不同生命周期
+### 9.1 正常通信路径
 
-不同功能域可以使用独立地址、ACL、SD 参数和服务版本计划，减少一个域升级对其他域的影响。
+从 Linux 代理启动前开始记录整车交换机 P3 镜像口（Mirror Port）和 Linux 子接口的报文，保留干线的原始 VLAN 标签。车辆状态服务上线后，应用订阅车速。待应用收到有效的 `10.00 m/s` 后，台架将车速切换至 `12.50 m/s`，按 20 ms 周期持续发送，覆盖至少一个应用采样周期。下表为验收预期，未使用实车采集数据。
 
-### 6.4 VLAN 不是什么
+| 观测位置 | 预期结果 | 异常时的检查范围 |
+| --- | --- | --- |
+| 整车交换机 P3、座舱板载交换机与 Linux 子接口 | P3 镜像中车速帧带 VID 101、车身帧带 VID 202。Linux 在对应子接口收到数据 | 整车交换机入口 PVID、两级交换机的 VLAN 成员及出口标签、主机子接口 |
+| SD 服务通告 | 车辆网络可见实例 `0x4210 / 0x0021`，版本 `1.0`，端点 `192.0.2.10:55110` | 组播成员表、收包接口、版本匹配和通告有效期 |
+| SD 订阅 | 对 `0x0031` 的订阅声明 `192.0.2.20:55120`，确认条目的 TTL 大于零 | 目标实例、事件组、端点选项、订阅授权 |
+| UDP 业务端口 | `55120` 收到 `0x42108011` 通知。Getter 应答返回请求的实际源地址和源端口，Message ID 与 Request ID 均匹配原请求 | 业务端口策略、回程路由、消息类型与长度 |
+| Linux 路由进程和代理 | 本地订阅者收到 `00 00 04 E2`，代理输出 `12.50 m/s` 且状态有效 | 本地注册、接口版本、字节序和单位 |
+| VSOCK 与 VHAL | 两端对同一车速样本的数值、单位和状态一致，VHAL 更新对应属性 | 通道连接、消息边界、属性映射和时间戳 |
+| Android 应用 | 获得车速读取权限的订阅者收到有效的 `12.50 m/s` | 订阅参数、属性状态、权限和回调分发 |
 
-VLAN 经常被赋予超出其能力的期待，必须明确以下边界：
-
-- VLAN **不是加密**，同一 VLAN 内的报文仍可能是明文；
-- VLAN **不是身份认证**，错误接入或配置错误仍可能越权；
-- PCP **不自动保证时延**，还需要交换机队列、整形、带宽预算，必要时结合 TSN；
-- VLAN **不代替应用层权限**，Server 仍需检查方法调用者和业务状态；
-- VLAN **不代替 E2E 保护**，安全相关数据仍需按安全目标设计计数器、CRC、Freshness 或加密认证。
-
-## 7. 从服务目录到进程：一次实际部署需要配置什么
-
-SOME/IP 部署不是只写一个 UDP 端口。至少要同时维护服务模型、网络模型、进程模型和启动模型。
-
-### 7.1 服务目录
-
-服务目录是全系统唯一编号的来源，至少包含：
-
-- Service ID；
-- Instance ID；
-- Method/Event/Eventgroup ID；
-- Interface Major/Minor Version；
-- 参数类型、序列化和最大长度；
-- Client/Server 归属；
-- 更新周期、超时和错误语义；
-- 安全等级与访问者列表。
-
-编号必须由统一流程分配。不同团队各自决定 Service ID，最终很容易在网络集成阶段发生冲突。
-
-### 7.2 网络部署矩阵
-
-本案例中的三个服务可以抽象成下面的部署矩阵：
-
-| Service | Service ID | VLAN | 传输 | 业务端口示例 | 座舱角色 |
-|---|---:|---:|---|---:|---|
-| VehicleDrivingInfo | `0x2000` | 12 | UDP | 50101 | Client，消费行驶状态 |
-| PowerSysInfo | `0x3000` | 12 | UDP | 50101 | Client，消费电源状态 |
-| VehicleModeManager | `0x4000` | 14 | UDP | 50102 | Client/Server，取决于具体接口方向 |
-
-多个 Service 可以共享同一个 UDP/TCP Endpoint，接收方再通过 Message ID 分发，因此“端口号”不等于“服务编号”。反过来，同一个 Service 的不同 Instance 也可能位于不同 IP 或端口。
-
-完整矩阵还应包含：
-
-- Server IP/MAC；
-- SD 组播地址与端口；
-- Reliable/Unreliable Endpoint；
-- Client 所在 VLAN；
-- Event 是否单播或组播；
-- TTL、Offer 周期、订阅周期；
-- Switch ACL、IGMP Snooping 与 Querier；
-- PCP、队列和带宽预算。
-
-### 7.3 PVM 网络接口
-
-PVM 需要先创建 VLAN 子接口并配置地址。下面是概念配置，不绑定具体网络管理工具：
-
-```ini
-# VLAN 12
-parent = eth1
-name   = eth1.12
-vid    = 12
-address = 172.16.112.40/24
-
-# VLAN 14
-parent = eth1
-name   = eth1.14
-vid    = 14
-address = 172.16.114.40/24
-```
-
-对应的交换机端口必须允许这些 VLAN 通过；如果链路是 trunk，PVM 与交换机两端对 tagged/untagged、PVID 和允许列表的理解必须一致。
-
-### 7.4 SOME/IP 路由实例
-
-本案例为每个 VLAN 启动一个路由实例。概念配置可以表示为：
-
-```xml
-<routing-instance name="vlan12" interface="eth1.12">
-  <service id="0x2000" role="client" transport="udp" port="50101"/>
-  <service id="0x3000" role="client" transport="udp" port="50101"/>
-  <service-discovery transport="udp" port="30490"/>
-</routing-instance>
-
-<routing-instance name="vlan14" interface="eth1.14">
-  <service id="0x4000" role="client-server" transport="udp" port="50102"/>
-  <service-discovery transport="udp" port="30490"/>
-</routing-instance>
-```
-
-这段 XML 只表达配置对象之间的关系，不代表某一种中间件的真实 Schema。
-
-“一 VLAN 一进程”同样不是 SOME/IP 标准要求，而是本案例的隔离策略。它有这些特点：
-
-- 优点：接口绑定清晰、日志和资源独立、单实例故障范围较小；
-- 代价：进程、线程、连接、配置和监控数量增加；
-- 替代方案：一个 routing manager 管理多个接口，但必须保证路由键包含网络上下文，避免跨 VLAN 误投递。
-
-### 7.5 业务进程与生成库
-
-车辆服务进程加载生成式 Client/Server 库，并为每个模块完成：
-
-1. 注册本地应用身份；
-2. 连接对应 VLAN 的 routing manager；
-3. 注册服务状态、RPC、事件和错误回调；
-4. 启动 Find/Offer；
-5. 根据业务订阅 Eventgroup；
-6. 将 SOME/IP Payload 转换为内部业务对象；
-7. 通过 VSOCK 向 Android 暴露经过筛选的数据。
-
-一个进程承载多个服务可以减少进程数量和跨进程复制，但也会形成共享资源。工程上需要为高频事件、耗时回调和大 Payload 设置独立队列或线程池，避免一个服务拖慢其他服务。
-
-### 7.6 启动顺序
-
-推荐的依赖关系是：
-
-```text
-交换机/VLAN 链路可用
-  → PVM VLAN 接口与 IP 就绪
-  → SOME/IP routing manager 启动
-  → 车辆服务进程注册本地端点
-  → Server Offer / Client Find
-  → Eventgroup Subscribe
-  → VSOCK bridge 就绪
-  → Android Vehicle HAL 与应用开始消费
-```
-
-应用不能把“进程已经启动”当成“服务已经可用”。正确的 readiness 应同时考虑：
-
-- 本地 routing manager 是否连接成功；
-- 目标 Service Instance 是否处于 Available；
-- 接口版本是否匹配；
-- Eventgroup 是否已经收到 Subscribe ACK；
-- 跨 VM 通道是否已经建立；
-- 首个有效状态是否已经到达。
-
-## 8. 数据在系统中怎样流动
-
-### 8.1 Method：Android 查询车辆信息
-
-下面以 Android 查询车辆状态为例：
-
-![8.1 Method：Android 查询车辆信息](images/someip-deployment-in-smart-cockpit-m01.svg)
-
-这条链路中只有 `Router ↔ ECU` 一段使用 SOME/IP 线协议。Android App 不需要理解 Service ID、Session ID、SD TTL 或 ECU Endpoint。
-
-### 8.2 Event：车速变化推送到 Android
-
-事件链路在稳定运行前先有一个控制面过程：
-
-1. ECU 的 Server 发送 `OfferService`；
-2. PVM Client 记录 Service Instance 和 Endpoint；
-3. PVM Client 发送 `SubscribeEventgroup`；
-4. Server 返回 `SubscribeEventgroupAck`；
-5. ECU 发送 Notification；
-6. PVM 将事件反序列化为内部车辆对象；
-7. VHAL 更新车辆属性；
-8. CarService 将变化通知给有权限的 Android App。
-
-![8.2 Event：车速变化推送到 Android](images/someip-deployment-in-smart-cockpit-m02.svg)
-
-如果订阅 TTL 过期、Server StopOffer 或网络接口离线，Client 应撤销可用状态，而不是继续向 Android 提供陈旧数据。上层需要定义“未知”“不可用”和“最后一次有效值”的区别。
-
-### 8.3 为什么 SD 和业务流量要分开观察
-
-常见的四种状态是：
-
-| SD 现象 | 业务现象 | 可能含义 |
-|---|---|---|
-| 无 Offer | 无业务数据 | Server 未启动、VLAN/组播不通或版本/配置不匹配 |
-| 有 Offer | 请求无响应 | Endpoint、ACL、业务端口或 Server 处理有问题 |
-| Offer 正常 | 无 Event | 未订阅、订阅未 ACK、Eventgroup 配错或事件没有触发 |
-| Offer 与 Event 正常 | Android 无更新 | 问题位于 PVM 业务代理、跨 VM 通道或 Android 上层 |
-
-这张表不是故障手册，而是在说明部署边界：只有先知道一条数据属于控制面还是数据面，才能正确理解系统是否真正就绪。
-
-## 9. VLAN、Service ID、端口和本地 appid 的关系
-
-这些标识处于不同层级，很容易混淆：
-
-| 标识 | 所属层 | 解决的问题 | 是否出现在 SOME/IP Header |
-|---|---|---|---:|
-| VLAN ID | Ethernet L2 | 报文属于哪个逻辑广播域 | 否，在 802.1Q Tag 中 |
-| IP 地址 | L3 | Endpoint 位于哪台主机/接口 | 否，在 IP Header 中 |
-| UDP/TCP Port | L4 | 交给哪个传输端点 | 否，在 UDP/TCP Header 中 |
-| Service ID | SOME/IP | 属于哪类服务 | 是 |
-| Method/Event ID | SOME/IP | 调用哪个方法或发布哪个事件 | 是 |
-| Client/Session ID | SOME/IP | 请求由谁发起、属于哪一次调用 | 是 |
-| Instance ID | SOME/IP-SD/部署 | 同类服务的哪个实例 | 不在普通业务 Header 中 |
-| 本地 appid | 中间件实现 | 同机 routing manager 如何区分应用 | 不一定，非标准线协议字段 |
-
-可以把路由过程近似理解为逐层缩小范围：
-
-```text
-VLAN → IP → UDP/TCP Port → Service ID → Method/Event ID → 本地业务回调
-```
-
-任一层配置错误，最终表现都可能是“业务没有数据”，但它们属于完全不同的配置对象。
-
-## 10. 交换机和网络侧不能遗漏的配置
-
-主机配置正确不代表链路一定能工作。交换机至少需要核对：
-
-### 10.1 VLAN Membership
-
-- ECU access port 的 PVID；
-- 座舱 trunk port 允许的 VLAN 列表；
-- tagged/untagged 是否一致；
-- 不同交换机之间的 trunk 是否携带相同 VID。
-
-### 10.2 Multicast
-
-- SOME/IP-SD 组播地址是否允许转发；
-- IGMP Snooping 是否开启；
-- 网络中是否存在 Querier；
-- 静态组播表是否覆盖启动阶段；
-- 组播 Event 的出口端口是否只包含订阅者。
-
-错误的 Snooping/Querier 配置可能出现“刚启动能发现，过一段时间失效”，因为组播转发表老化后没有被正确维护。
-
-### 10.3 ACL 和防火墙
-
-ACL 应按实际流向配置，而不是简单允许整个子网：
-
-- SD 组播与 `30490/UDP`；
-- 业务 Endpoint 的 IP、协议和端口；
-- Client → Server 请求方向；
-- Server → Client Event/Response 方向；
-- 跨 VLAN 网关或 Service Proxy 的明确白名单。
-
-### 10.4 QoS 与带宽预算
-
-每个服务应给出：
-
-```text
-平均带宽 = 报文大小 × 周期频率 × 订阅者数量
-峰值带宽 = 启动/状态切换时的最大突发
-```
-
-组播可减少 Server 重复发送，但所有接收端仍需处理报文。单播则会随订阅者数量线性增加发送量。选择哪一种要结合交换机复制能力、订阅者数量和安全边界，而不是只看“组播更省流量”。
-
-## 11. 安全和可靠性设计
-
-### 11.1 最小权限
-
-- GVM 不直接加入不需要的车载 VLAN；
-- PVM 只向 Android 暴露必要车辆属性；
-- 高权限 Method 在业务层检查调用者和车辆状态；
-- 跨 VLAN 只允许经过审核的 Service/Method；
-- 调试端口和测试服务在量产配置中关闭。
-
-### 11.2 数据保护
-
-根据威胁模型和功能安全目标，可组合使用：
-
-- E2E Profile：检测重复、丢失、乱序和数据损坏；
-- SecOC 或应用层认证：验证消息来源和新鲜度；
-- MACsec/IPsec/TLS：保护链路或传输；
-- Switch ACL/防火墙：限制网络可达性；
-- SOME/IP-SD ACL：限制服务发现与订阅。
-
-VLAN 只是其中一个分区手段，不能替代这些机制。
-
-### 11.3 资源上限
-
-Server 和 routing manager 应限制：
-
-- 最大连接数；
-- 最大 Payload；
-- 同时未完成的 Request 数；
-- 每个 Client 的订阅数；
-- 事件队列深度；
-- 分段重组占用；
-- 单位时间调用频率。
-
-没有资源上限的“完全可靠队列”最终往往只是把过载推迟到内存耗尽。
-
-### 11.4 状态语义
-
-上层必须区分：
-
-- Valid：当前值有效；
-- Stale：曾经有效，但已超过更新期限；
-- Unavailable：服务或通道不可用；
-- Initializing：正在发现或等待首帧；
-- Invalid：收到数据但 E2E/反序列化校验失败。
-
-如果所有异常都被转换成默认值 `0`，Android 可能把“车速未知”误解成“车速为 0”。
-
-## 12. 部署完成后怎样验证
-
-验证目标不是只看到进程存在，而是逐层证明控制面和数据面都成立。
-
-### 12.1 VLAN 与地址
+Linux 可通过以下只读命令核对接口、组播成员、出接口选择和本地套接字。最后一条命令要求 `ss` 支持 VSOCK 地址族。VLAN 子接口收到的报文通常已完成解封装（Decapsulation）。即使在物理接口抓包，网卡硬件卸载（Hardware Offload）也可能影响标签的可见性。线上 VID 以保留原标签的干线镜像为准。
 
 ```bash
-ip -d link show eth1.12
-ip addr show dev eth1.12
-ip route show table all
+ip -d link show dev net0.101
+ip -d link show dev net0.202
+ip -4 addr show dev net0.101
+ip route get 192.0.2.10 from 192.0.2.20
+ip maddr show dev net0.101
+ss -uan
+ss -xan
+ss -a -f vsock
 ```
 
-确认 VID、父接口、UP 状态、地址和路由与网络矩阵一致。
+### 9.2 失效与恢复
 
-### 12.2 SD 控制面
+| 台架场景 | 预期行为 | 恢复条件 |
+| --- | --- | --- |
+| SD 正常，仅中断车速通知 | 服务与订阅仍有效。最后一次有效接收后满 100 ms，车速转为不可用 | 收到通过校验的新样本，恢复有效状态 |
+| 服务端撤销服务后重新上线，业务端口变化 | 客户端清理旧端点，停止向旧端口发起调用 | 按新 Offer 更新端点，订阅成功并取得有效值 |
+| Linux 路由进程重启 | 本地注册丢失，代理重新连接。恢复期间不将旧缓存标成新样本 | 重建本地注册、实例绑定和外域订阅 |
+| VSOCK 中断，Linux 仍正常接收车速 | Linux 端订阅保持有效，Android 端按通道状态与本地超时标记属性不可用 | 重连并同步最新有效样本，应用收到恢复事件 |
+| 车身服务使用有限 TTL，有效期内座舱未再收到该服务的 Offer | 车身服务通告过期，车辆网络的车速通知继续到达 | 车身服务重新通告并恢复对应订阅 |
 
-```bash
-ss -lunp | grep 30490
-tcpdump -ni eth1.12 'udp port 30490'
-```
-
-抓包中应能解释每条 Offer/Find/Subscribe 的 Service ID、Instance ID、版本、Endpoint 和 TTL。
-
-### 12.3 业务数据面
-
-```bash
-tcpdump -ni eth1.12 'udp port 50101 or tcp port 50101'
-```
-
-不仅检查“有包”，还应解码 Message ID、Request ID、Message Type、Return Code 和 Payload 长度。
-
-### 12.4 本地应用路由
-
-```bash
-ss -xap | grep x4vlan12
-```
-
-确认路由实例与业务模块都已建立本地端点。注意 socket 数量、进程数量和服务数量不是一回事。
-
-### 12.5 跨 VM 与 Android
-
-验证至少包括：
-
-- PVM/GVM VSOCK peer CID 与端口匹配；
-- Vehicle HAL 已建立订阅；
-- CarService 权限允许目标应用访问；
-- 服务不可用时 Android 能看到明确状态；
-- Guest 重启后能够自动重新同步首个有效值。
-
-## 13. 一份可执行的部署检查表
-
-### 服务设计
-
-- [ ] Service/Instance/Method/Event/Eventgroup ID 全局唯一；
-- [ ] Interface Version 和兼容策略明确；
-- [ ] Payload 类型、上限、字节序和序列化已冻结；
-- [ ] Method 超时、幂等性和错误码已定义；
-- [ ] Event 周期、触发条件、订阅和初值策略已定义。
-
-### 网络设计
-
-- [ ] 每个 Service Instance 已分配 VLAN、IP 和 Endpoint；
-- [ ] UDP/TCP/SOME-IP-TP 选择有业务依据；
-- [ ] SD 组播、TTL 和启动参数纳入整车预算；
-- [ ] Switch VLAN、IGMP、ACL、PCP 和队列配置一致；
-- [ ] 跨 VLAN 访问必须经过明确网关或代理。
-
-### 主机部署
-
-- [ ] VLAN 子接口在 routing manager 前就绪；
-- [ ] routing manager 绑定正确接口，而非 `0.0.0.0` 意外跨域；
-- [ ] 本地 appid 与服务目录的映射有文档；
-- [ ] 一个进程承载多服务时已做队列和线程隔离；
-- [ ] 启动、重连、StopOffer、订阅续租和 Guest 重启均已测试。
-
-### 可观测性
-
-- [ ] 日志包含 VLAN、Service/Instance、Method/Event、Client/Session；
-- [ ] 有 per-VLAN、per-Service、per-Client 的收发计数；
-- [ ] 监控 SD 可用状态、订阅数、队列深度和丢弃数；
-- [ ] 抓包点覆盖交换机、PVM VLAN 和跨 VM 边界；
-- [ ] 时间戳同步，能够关联不同 VM 与 ECU 的同一次请求。
-
-## 14. 常见误解
-
-### “看到 UDP 30490 就是在传业务数据”
-
-不准确。`30490/UDP` 主要是 SOME/IP-SD 控制面，Method/Event 通常使用服务配置的 Endpoint。
-
-### “Service ID 唯一，所以不需要 Instance ID”
-
-不准确。Service ID 标识服务类型；同一服务可以有多个实例，Instance ID 和 Endpoint 决定实际提供者。
-
-### “一个 Service 对应一个端口”
-
-不一定。多个 Service 可以共享 Endpoint，再由 Message ID 分发；一个 Service 的不同实例也可以使用不同 Endpoint。
-
-### “一个本地 appid 对应一个进程”
-
-不一定。appid 是中间件的本地路由身份，一个进程可以承载多个应用端点。
-
-### “用了 VLAN 就安全了”
-
-不准确。VLAN 提供二层隔离和策略边界，不提供加密、身份认证或应用权限。
-
-### “Android 网络正常就代表车载 SOME/IP 正常”
-
-不一定。GVM 通用 IP 网络、PVM↔GVM VSOCK、PVM 本地 IPC 和各车载 VLAN 是不同链路，必须按边界分别观察。
-
-## 15. 总结
-
-理解一套实际 SOME/IP 部署，可以抓住四条主线：
-
-1. **协议模型**：Service、Instance、Method、Event、Field 描述业务接口；
-2. **线协议**：Message ID 找到接口成员，Request ID 关联调用，Payload 按统一模型序列化；
-3. **控制面**：SOME/IP-SD 负责 Offer、Find、订阅、Endpoint 和生命周期；
-4. **部署边界**：VLAN 限制二层与组播范围，routing manager 连接网络和本地应用，VSOCK 将受控车辆数据送入 Android。
-
-在本文的座舱案例中，6 个 VLAN 并不是为了“多建几张网”，而是在同一物理以太网上建立 6 个业务、故障、策略和观测边界；6 个 SOME/IP 路由实例分别终结这些网络，再把服务交给一个车辆业务层，最终通过受控的跨 VM 接口服务 Android。
-
-当读者能够从一条业务调用中依次指出 VLAN、IP、Endpoint、Service、Method、Request ID、本地路由和跨 VM 接口时，就真正理解了 SOME/IP 从协议到部署的完整链路。
-
-## 参考资料
-
-1. [AUTOSAR Foundation R25-11 — SOME/IP Protocol Specification](https://www.autosar.org/fileadmin/standards/R25-11/FO/AUTOSAR_FO_PRS_SOMEIPProtocol.pdf)
-2. [AUTOSAR Foundation R25-11 — SOME/IP Service Discovery Protocol Specification](https://www.autosar.org/fileadmin/standards/R25-11/FO/AUTOSAR_FO_PRS_SOMEIPServiceDiscoveryProtocol.pdf)
-3. [AUTOSAR Foundation — Foundation Standards](https://www.autosar.org/standards/foundation)
-4. [IEEE 802.1Q-2022 — Bridges and Bridged Networks](https://1.ieee802.org/maintenance/p802-1q-rev/)
-5. [Linux Kernel Documentation — Ethernet Bridging and VLAN](https://www.kernel.org/doc/html/latest/networking/bridge.html)
+座舱内的端到端时延（End-to-End Latency）从 Linux 收到车速报文起算，到应用收到对应的属性回调为止，不含外域采样和网络传输时间。测量时，台架依次发送互不重复的车速值，分别记录报文到达、代理输出、VHAL 更新和应用回调时刻。只有能关联到同一样本、且时间戳已换算到统一时基时，才可计算跨虚拟机时延。两个时钟域未同步时，分别报告各自的处理时长。
