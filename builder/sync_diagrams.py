@@ -21,7 +21,8 @@ MANIFEST = "design/diagrams.json"
 BASELINE = "design/diagrams.lock.json"
 LOCAL_MANIFEST = "design/diagrams.local.json"
 LOCAL_BASELINE = "design/diagrams.local.lock.json"
-KINDS = {".puml": "plantuml", ".mmd": "mermaid"}
+KINDS = {".puml": "plantuml", ".mmd": "mermaid", ".json": "illustrations"}
+ILLUSTRATOR = ROOT / "tools/skills/technical-illustration"
 
 
 def safe_path(name, directory, suffix, where):
@@ -81,6 +82,9 @@ def _groups():
     for file in (ROOT / "design").rglob("*"):
         if file.is_symlink():
             raise ValueError(f"禁止符号链接 {file}")
+        # The manifests, locks and other tools' JSON models are not illustration sources.
+        if file.suffix.lower() == ".json" and not file.is_relative_to(ROOT / "design/illustrations"):
+            continue
         if file.suffix.lower() in KINDS and file not in sources:
             raise ValueError(f"未登记图源 {file.relative_to(ROOT)}")
     return groups
@@ -99,6 +103,9 @@ def load_source(source):
     kind = KINDS[source.suffix]
     if not text.strip():
         raise ValueError(f"{name}: 图源为空")
+    if kind == "illustrations":
+        key = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return Diagram("technical-illustration", text, name, f"illustrations/{key}.svg")
     item = Diagram.from_fence(kind, text, name)
     if kind == "plantuml":
         plantuml_source(item, require_theme=True)
@@ -139,12 +146,56 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def fingerprints(targets):
+def illustration_digest(sources):
+    if not any(path.suffix == ".json" for path in sources):
+        return None
+    # Include the renderer, the validator and the locally bundled scenes. Regenerated
+    # example SVGs and their review scripts must not invalidate published diagrams.
+    files = [ILLUSTRATOR / "assets/tokens.json"]
+    scripts = ILLUSTRATOR / "scripts"
+    files.extend(p for p in scripts.rglob("*.py")
+                 if "tests" not in p.relative_to(scripts).parts
+                 and p.name not in {"check.py", "schema.py", "gallery.py"})
+    files.extend((ILLUSTRATOR / "assets/icons").rglob("*.svg"))
+    entries = [(p.relative_to(ILLUSTRATOR).as_posix(), digest(p)) for p in sorted(files)]
+    return hashlib.sha256(json.dumps(entries).encode("utf-8")).hexdigest()
+
+
+def fingerprints(targets, renderer=None):
     # Include the mapping itself. Exchanging two otherwise valid SVGs must fail.
-    return {image.relative_to(ROOT).as_posix(): {
-                "source": source.relative_to(ROOT).as_posix(),
-                "source_sha256": digest(source), "svg_sha256": digest(image)}
-            for image, source in sorted(targets.items())}
+    renderer = renderer or illustration_digest(targets.values())
+    result = {}
+    for image, source in sorted(targets.items()):
+        entry = {"source": source.relative_to(ROOT).as_posix(),
+                 "source_sha256": digest(source), "svg_sha256": digest(image)}
+        if source.suffix == ".json":
+            entry["renderer_sha256"] = renderer
+        result[image.relative_to(ROOT).as_posix()] = entry
+    return result
+
+
+def render_illustration(item, staged):
+    """Run the same offline commands as the standalone skill on a captured source."""
+    svg = staged / item.path
+    svg.parent.mkdir(parents=True, exist_ok=True)
+    model = svg.with_suffix(".json")
+    model.write_text(item.source, encoding="utf-8")
+    for script, args in (("render.py", [model, svg]), ("validate.py", [model, "--svg", svg])):
+        command = [sys.executable, "-B", "-E", "-S", ILLUSTRATOR / "scripts" / script, *args]
+        try:
+            process = subprocess.run(command, cwd=staged, capture_output=True, encoding="utf-8",
+                                     errors="replace", timeout=45)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise item.error(f"{script}: {exc}") from exc
+        details = process.stderr.strip().replace(str(model), item.where)
+        if process.returncode:
+            raise item.error(details or f"{script} 退出状态 {process.returncode}")
+        if details and script == "validate.py":
+            print(f"{item.where}: {details}", file=sys.stderr)
+    try:
+        read_svg(svg)
+    except (OSError, ValueError, ET.ParseError) as exc:
+        raise item.error(str(exc)) from exc
 
 
 def check_baseline(lock, targets):
@@ -208,11 +259,20 @@ def sync(check=False, *, record=False, verify_only=False, if_needed=False):
         return
     targets = {image: src for group in pending.values() for image, src in group.items()}
     unique = {diagrams[src].path: diagrams[src] for src in sorted(set(targets.values()))}
+    renderer = illustration_digest(targets.values())
     with tempfile.TemporaryDirectory(prefix="kb-sync-") as temp:
         staged = Path(temp)
-        # render_diagrams also validates XML and rejects active or remote SVG content.
-        render_diagrams(unique.values(), staged)
+        fences = []
+        for item in unique.values():
+            if item.kind == "technical-illustration":
+                render_illustration(item, staged)
+            else:
+                fences.append(item)
+        if fences:
+            render_diagrams(fences, staged)
         # Rendering may take seconds. Don't bless edits made during that time.
+        if renderer != illustration_digest(targets.values()):
+            raise ValueError("重绘期间技术说明图渲染器或素材发生变化，请重试")
         if groups != _groups() or any(path.read_text(encoding="utf-8-sig") != item.source
                                         for path, item in diagrams.items()):
             raise ValueError("重绘期间图源或映射发生变化，请重试")
@@ -237,7 +297,7 @@ def sync(check=False, *, record=False, verify_only=False, if_needed=False):
     else:
         env = environment()
         for lock, group in pending.items():
-            data = {"policy": 1, "environment": env, "images": fingerprints(group)}
+            data = {"policy": 1, "environment": env, "images": fingerprints(group, renderer)}
             payload = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()
             if not lock.exists() or lock.read_bytes() != payload:
                 install(lock, payload)

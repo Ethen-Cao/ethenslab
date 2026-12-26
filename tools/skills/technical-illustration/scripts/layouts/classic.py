@@ -4,7 +4,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 
-from drawing import check, element, fields, label, measure
+from drawing import check, element, fields, label, legacy_measure as measure
 
 INK, RED, WHITE = "#202124", "#D93025", "#FFFFFF"
 BANDS = {
@@ -48,8 +48,8 @@ def text(g, x, y, s, color, size, room, bold=False, left=False):
     ).text = s
 
 
-def layout(model):
-    fields(model, "title description columns width rows edges")
+def layout(model, *, ops=OPS, ends=ENDS):
+    fields(model, "title description columns width rows edges", "title description rows edges")
     label(model["title"])
     label(model["description"])
     cols, width = model.get("columns", 4), model.get("width", 1120)
@@ -61,7 +61,7 @@ def layout(model):
     check(isinstance(rows, list) and 2 <= len(rows) <= 12, "need 2..12 rows")
     nodes, layers, y = {}, [], 16
     for i, row in enumerate(rows):
-        fields(row, "role groups label nodes")
+        fields(row, "role groups label nodes", "role nodes")
         role = row["role"]
         check(role in (*BANDS, "output"), f"unknown role {role}")
         check(
@@ -91,17 +91,18 @@ def layout(model):
         layers.append((role, y, h, bounds))
         prev = -1
         for item in row["nodes"]:
-            fields(item, "id x label note kind idle")
+            fields(item, "id x label note kind idle", "id x label")
             name, x = item["id"], item["x"]
-            check(ID.fullmatch(name) and name not in nodes, f"invalid or duplicate id {name}")
+            check(isinstance(name, str) and ID.fullmatch(name) and name not in nodes,
+                  f"invalid or duplicate id {name}")
             check(
                 type(x) in (int, float) and prev < x < cols and x > 0,
                 f"{name}: x must increase left to right in (0,{cols})",
             )
             prev = x
             kind = item.get("kind", {"source": "tile", "output": "output"}.get(role, "step"))
-            allowed = {"tile"} if role == "source" else ENDS if role == "output" else OPS | {"step"}
-            check(kind in allowed, f"{name}: invalid {role} kind {kind}")
+            allowed = {"tile"} if role == "source" else ends if role == "output" else ops | {"step"}
+            check(isinstance(kind, str) and kind in allowed, f"{name}: invalid {role} kind {kind}")
             check(type(item.get("idle", False)) is bool, f"{name}: idle must be boolean")
             label(item["label"])
             if "note" in item:
@@ -111,8 +112,8 @@ def layout(model):
                 (y + 64, y + h - 16)
                 if kind == "tile"
                 else (y + 6, y + h)
-                if kind in ENDS
-                else ((y + 71, y + h - 2) if kind in OPS else (y + 69, y + h - 21))
+                if kind in ends
+                else ((y + 71, y + h - 2) if kind in ops else (y + 69, y + h - 21))
             )
             band = next(((x1, x2) for x1, x2, _ in bounds if x1 < cx < x2), None)
             check(band, f"{name}: center in a gutter")
@@ -144,7 +145,7 @@ def layout(model):
     return width, y - 30, layers, nodes
 
 
-def connect(edges, nodes):
+def connect(edges, nodes, *, ops=OPS, ends=ENDS, bypass=False):
     check(isinstance(edges, list) and edges, "need a signal path")
     links = []
     for e in edges:
@@ -153,7 +154,8 @@ def connect(edges, nodes):
             f"invalid edge {e}",
         )
         a, b = e[:2]
-        check(a in nodes and b in nodes and a != b, f"unknown node or self loop {e}")
+        check(isinstance(a, str) and isinstance(b, str) and a in nodes and b in nodes and a != b,
+              f"unknown node or self loop {e}")
         src, dst = nodes[a], nodes[b]
         check(b not in src["outputs"], f"duplicate edge {e}")
         delta = dst["row"] - src["row"]
@@ -161,11 +163,13 @@ def connect(edges, nodes):
             check(src["band"] == dst["band"], f"{e}: same-row operators must share a band")
             lo, hi = sorted([src["cx"], dst["cx"]])
             check(
-                src["kind"] in OPS
-                and dst["kind"] in OPS
+                src["kind"] in ops
+                and dst["kind"] in ops
                 and not any(n["row"] == src["row"] and lo < n["cx"] < hi for n in nodes.values()),
                 f"{e}: same-row edges require adjacent operators",
             )
+        elif bypass and delta > 1:
+            check(src["x"] == dst["x"], f"{a}->{b}: bypass endpoints must share a column")
         else:
             check(delta == 1, f"{e}: connect successive rows")
         src["outputs"].append(b)
@@ -177,13 +181,13 @@ def connect(edges, nodes):
         if n.get("idle"):
             check(not a and not b, f"{k}: idle node has active edges")
             continue
-        check((a or kind == "tile") and (b or kind in ENDS), f"{k}: broken signal path")
-        if kind == "mix":
-            check(a >= 2 and b == 1, f"{k}: mix needs multiple inputs and one output")
+        check((a or kind == "tile") and (b or kind in ends), f"{k}: broken signal path")
+        if kind in {"mix", "merge"}:
+            check(a >= 2 and b == 1, f"{k}: {kind} needs multiple inputs and one output")
         elif kind == "split":
             check(a == 1 and b >= 2, f"{k}: split needs one input and multiple outputs")
         else:
-            check(a <= 1 and b <= 1, f"{k}: use explicit mix/split, switch selects one route")
+            check(a <= 1 and b <= 1, f"{k}: use an explicit operator, switch selects one route")
     reached = set()
     queue = [k for k, n in nodes.items() if not n["inputs"]]
     while queue:
@@ -196,7 +200,7 @@ def connect(edges, nodes):
     return links
 
 
-def port(n, peer, key, nodes):
+def port(n, peer, key, nodes, ops=OPS):
     ids = sorted((k for k in n[key] if nodes[k]["row"] != n["row"]), key=lambda k: nodes[k]["cx"])
     check(len(ids) <= 3, "more than three ports on the same side")
     # A vertically aligned signal stays straight. Give the second input its own port.
@@ -207,12 +211,12 @@ def port(n, peer, key, nodes):
     y = (
         n["bottom"]
         if key == "outputs"
-        else n["top"] + (round(28 - math.sqrt(28**2 - dx**2)) if dx and n["kind"] in OPS else 0)
+        else n["top"] + (round(28 - math.sqrt(28**2 - dx**2)) if dx and n["kind"] in ops else 0)
     )
     return n["cx"] + dx, y
 
 
-def routes(links, nodes, layers):
+def routes(links, nodes, layers, *, ops=OPS, ends=ENDS):
     lines = []
     for a, b, focus in links:
         n, m = nodes[a], nodes[b]
@@ -220,9 +224,11 @@ def routes(links, nodes, layers):
             sign = 1 if m["cx"] > n["cx"] else -1
             pts = [(n["cx"] + 28 * sign, n["cy"]), (m["cx"] - 28 * sign, m["cy"])]
         else:
-            x, y = port(n, b, "outputs", nodes)
-            u, v = port(m, a, "inputs", nodes)
-            turn = layers[m["row"]][1] - (22 if m["kind"] in ENDS else 32)
+            x, y = port(n, b, "outputs", nodes, ops)
+            u, v = port(m, a, "inputs", nodes, ops)
+            if m["row"] - n["row"] > 1:
+                check(x == u == n["cx"], f"{a}->{b}: bypass needs aligned ports")
+            turn = layers[m["row"]][1] - (22 if m["kind"] in ends else 32)
             pts = [(x, y)] + ([] if x == u else [(x, turn), (u, turn)]) + [(u, v)]
         lines.append((a, b, focus, pts))
     # Open crossings in this compact layout are ambiguous. Reject them before export.

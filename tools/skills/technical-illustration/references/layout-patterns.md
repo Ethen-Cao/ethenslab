@@ -2,6 +2,22 @@
 
 以下图片均由同名 JSON 生成。命令与格式见[图源与命令](rendering.md)。
 
+## 逐步讲解
+
+![原帧录像和裁剪预览两条支路](../assets/examples/mixed-fanout.svg)
+
+[编辑图源](../assets/examples/mixed-fanout.json) · [步骤一，原帧](../assets/examples/steps/mixed-fanout-record.svg) · [步骤二，局部预览](../assets/examples/steps/mixed-fanout-crop.svg)
+
+录像输入直接取完整画面。局部预览需要额外裁剪。各步保留另一条路径。读者可跟踪同一个路锥，分辨视野变化。
+
+## 地址引用
+
+![消息字段先引用调用缓冲区，参数描述再引用两个张量](../assets/examples/tensor-references.svg)
+
+[编辑图源](../assets/examples/tensor-references.json) · [追踪输入](../assets/examples/steps/tensor-references-read.svg) · [追踪输出](../assets/examples/steps/tensor-references-write.svg)
+
+箭头表示两级地址引用。张量实际由哪一端写、哪一端读，标在相应存储对象内。输出参数在调用前就能描述写入目标，数据要等到执行完成并可见后才能读取。
+
 ## 分发
 
 来源画一次。表达分支用途时，让同一特征跨图保持可识别，例如路锥、车辆与停车线。仪表局部来自原帧，中控保留整帧。辅助线仅示意叠加效果，不表示标定距离。
@@ -22,6 +38,10 @@
 
 [编辑音区混音](../assets/examples/aggregation.json)
 
+![远端事件筛选后再与本地事件汇聚](../assets/examples/preprocess.svg)
+
+[编辑带预处理的事件汇聚](../assets/examples/preprocess.json)
+
 ## 顺序处理
 
 阶段之间等距表示顺序。每个阶段说明一次变化，避免画出没有依据的耗时或线程边界。示例突出字幕叠加发生在图层合成阶段。
@@ -38,6 +58,10 @@
 
 [编辑耳机与头枕切换](../assets/examples/comparison.json)
 
+![主信号失效且备用信号有效时切换输入](../assets/examples/input-switch.svg)
+
+[编辑输入切换](../assets/examples/input-switch.json)。主备状态使用勾选、虚实边框和状态词共同标记。选择器图标也指向对应端点。
+
 ## 分层
 
 分清一个共享来源和两个本地来源。蓝色实线指向共享节目所到的两个混音点，灰色点线表示各区本地通路及混音输出。若读者还要判断具体硬件接口，另绘硬件图。
@@ -46,6 +70,14 @@
 
 [编辑节目共享](../assets/examples/layered.json)
 
+![三类独立音量请求送入同一队列](../assets/examples/layered-merge.svg)
+
+[编辑三输入汇聚](../assets/examples/layered-merge.json)。只描述入队，未指定仲裁策略。
+
+![原帧绕过显示处理，沿预留空列直达缓存](../assets/examples/layered-bypass.svg)
+
+[编辑同列跨层直连](../assets/examples/layered-bypass.json)。原帧不经过缩放或辅助线叠加。
+
 ## 指标分解
 
 总量突出，分项从同一零点开始。示例中 8、5、3 ms 是阶段耗时，0、8、13、16 ms 是相对起点的时刻。末点为合成完成，后续显示刷新未计入。
@@ -53,6 +85,22 @@
 ![单帧串行处理的示例耗时及累计时刻](../assets/examples/metrics.svg)
 
 [编辑单帧耗时](../assets/examples/metrics.json)
+
+![单帧处理耗时与总预算的差值](../assets/examples/budget.svg)
+
+[编辑预算示例](../assets/examples/budget.json)。预算标记与累计时间轴对齐。上方横条比较三个阶段，下方单独比较总量和预算。
+
+## 并行区间
+
+![串行与跨帧流水处理的总历时](../assets/examples/intervals.svg)
+
+[编辑时间区间](../assets/examples/intervals.json)。按帧分行，同组共享时钟。帧 B 开始解码时，帧 A 仍在后续阶段。重叠 8 ms 只减少两帧总历时。
+
+## 独立指标对照
+
+![两组单帧延迟 P95 采用相同刻度](../assets/examples/paired.svg)
+
+[编辑独立对照](../assets/examples/paired.json)。每组变化率分别以同组版本 A 的数值为分母。小尺寸相对降幅更大，大尺寸绝对减少的毫秒数更多。
 
 ## 经典分层图
 

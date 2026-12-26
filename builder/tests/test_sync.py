@@ -1,6 +1,7 @@
 """Validate the plain policy and the portable baseline without launching renderers."""
 
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,90 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sync_diagrams as sync
+
+
+class IllustrationSyncTests(unittest.TestCase):
+    """Run the bundled offline SVG renderer against a temporary repository."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        # Parent directory names must not affect the renderer fingerprint.
+        self.root = Path(tmp.name) / "tests" / "example"
+        self.enterContext(patch.object(sync, "ROOT", self.root))
+        self.enterContext(patch.object(sync, "environment", return_value={}))
+        self.row = dict(source="design/illustrations/video/preview.json",
+                        image="kb-source/images/preview.svg")
+        self.source = self.root / self.row["source"]
+        self.source.parent.mkdir(parents=True)
+        self.image = self.root / self.row["image"]
+        self.manifest = self.root / sync.MANIFEST
+        self.manifest.write_text(json.dumps([self.row]))
+        self.lock = self.root / sync.BASELINE
+        self.skill = self.root / "tools/skills/technical-illustration"
+        shutil.copyfile(sync.ILLUSTRATOR / "assets/examples/fanout.json", self.source)
+        for folder in ("scripts", "assets/icons"):
+            shutil.copytree(sync.ILLUSTRATOR / folder, self.skill / folder)
+        shutil.copyfile(sync.ILLUSTRATOR / "assets/tokens.json", self.skill / "assets/tokens.json")
+        self.enterContext(patch.object(sync, "ILLUSTRATOR", self.skill))
+
+    def test_only_scans_managed_json(self):
+        other = self.root / "design/diagrams/other.diagram.json"
+        other.parent.mkdir()
+        other.write_text("{}")
+        self.assertEqual(sync.load_map(), {self.image: self.source})
+        self.manifest.write_text("[]")
+        with self.assertRaisesRegex(ValueError, "未登记图源.*preview.json"):
+            sync.load_map()
+        self.manifest.write_text(json.dumps([dict(self.row, source="design/diagrams/other.diagram.json")]))
+        with self.assertRaisesRegex(ValueError, "需要 design/illustrations"):
+            sync.load_map()
+
+    def test_render_compare_and_verify_dependencies(self):
+        with patch.object(sync, "render_diagrams", side_effect=AssertionError("not a code fence")), \
+                patch.object(sync.subprocess, "run", wraps=sync.subprocess.run) as run:
+            sync.sync()
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("--svg", run.call_args.args[0])
+            self.assertNotIn(str(self.source), [str(a) for a in run.call_args.args[0]])
+            sync.sync(if_needed=True)
+            sync.sync(verify_only=True)
+            self.assertEqual(run.call_count, 2)
+            sync.sync(check=True)
+            self.assertEqual(run.call_count, 4)
+        self.assertEqual(sync.read_svg(self.image).get("data-layout"), "fanout")
+        baseline = json.loads(self.lock.read_bytes())["images"][self.row["image"]]
+        self.assertIn("renderer_sha256", baseline)
+        for name in ("scripts/layouts/flow.py", "assets/tokens.json", "assets/icons/parking.svg"):
+            dep = self.skill / name
+            old = dep.read_bytes()
+            dep.write_bytes(old + b"\n")
+            with self.subTest(path=name), self.assertRaisesRegex(ValueError, "基准不符"):
+                sync.sync(verify_only=True)
+            dep.write_bytes(old)
+        self.image.write_bytes(self.image.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "缺失或过期"):
+            sync.sync(check=True)
+
+    def test_invalid_input_keeps_previous_image_and_lock(self):
+        sync.sync()
+        before = self.image.read_bytes(), self.lock.read_bytes()
+        model = json.loads(self.source.read_bytes())
+        model["description"] = "/home/example/private"
+        self.source.write_text(json.dumps(model))
+        with self.assertRaisesRegex(ValueError, "preview.json.*render"):
+            sync.sync(if_needed=True)
+        self.assertEqual(before, (self.image.read_bytes(), self.lock.read_bytes()))
+
+    def test_static_svg_policy_after_validator(self):
+        def draw(command, **kwargs):
+            command[-1].write_text("<svg><rect/><script/></svg>")
+            return sync.subprocess.CompletedProcess(command, 0, "", "")
+
+        with patch.object(sync.subprocess, "run", side_effect=draw), self.assertRaisesRegex(ValueError, "script"):
+            sync.sync()
+        self.assertFalse(self.image.exists())
+        self.assertFalse(self.lock.exists())
 
 
 class SyncTests(unittest.TestCase):
@@ -171,6 +256,8 @@ class SyncTests(unittest.TestCase):
             self.assertFalse(self.lock.exists())
             sync.sync()
             self.assertTrue(self.lock.exists())
+            image = json.loads(self.lock.read_bytes())["images"]["kb-source/images/flow.svg"]
+            self.assertEqual(set(image), {"source", "source_sha256", "svg_sha256"})
             self.lock.unlink()
             with self.assertRaisesRegex(ValueError, "缺少"):
                 sync.sync(check=True)

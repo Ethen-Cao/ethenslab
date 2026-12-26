@@ -3,6 +3,7 @@
 import argparse
 import copy
 import json
+import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -25,7 +26,13 @@ NEW = {
     "pipeline": {"stream": {"display"}},
     "layered": LEGACY["mirror"],
     "comparison": {"before-source": {"before-headphones"}, "after-source": {"after-headrest"}},
-    "metrics": {},
+    "mixed-fanout": {"sensor": {"recorder", "display"}},
+    "preprocess": {"local": {"queue"}, "remote": {"queue"}},
+    "input-switch": {"before-main": {"before-output"}, "after-backup": {"after-output"}},
+    "layered-merge": {key: {"requests"} for key in ("wheel", "touch", "voice")},
+    "layered-bypass": {"sensor": {"raw", "overlay", "preview"}},
+    "tensor-references": {"request": {"input", "output"}},
+    "metrics": {}, "budget": {}, "intervals": {}, "paired": {},
 }
 
 
@@ -50,9 +57,11 @@ def check_details(model, root):
         links = {(n.get("data-from"), n.get("data-to")) for n in root.iter() if "data-from" in n.attrib}
         check(links == {tuple(e[:2]) for e in model["edges"]}, "layered edges changed")
     if mode == "comparison":
-        for output in model["outputs"]:
+        for output in model.get("outputs", model.get("sources")):
             left, right = [root.find(f".//*[@id='{s}-{output['id']}']") for s in ("before", "after")]
-            check(left.get("data-idle") != right.get("data-idle"), "selection did not change")
+            for group, state in zip((left, right), model["states"]):
+                check((group.get("data-idle") == "true") == (state["selected"] != output["id"]),
+                      "selector state and active route disagree")
             a, b = left.find("{*}rect"), right.find("{*}rect")
             check(all(a.get(k) == b.get(k) for k in ("y", "width", "height"))
                   and float(b.get("x")) - float(a.get("x")) == 480, "output moved between states")
@@ -60,8 +69,14 @@ def check_details(model, root):
         bars = [float(r.get("width")) for r in root.findall("{*}rect") if r.get("height") == "24"]
         check(len(bars) == 3 and [v / bars[0] for v in bars] == [1, 5/8, 3/8], "wrong bar ratios")
         times = [float(n.get("cx")) for n in root.findall("{*}circle")]
-        check(len(times) == 4 and [(x-times[0])/(times[-1]-times[0]) for x in times] ==
-              [0, 8/16, 13/16, 1], "incorrect timeline scale")
+        check(len(times) == 4 and all(math.isclose((x-times[0])/(times[-1]-times[0]), ratio, abs_tol=1e-5)
+              for x, ratio in zip(times, [0, 8/16, 13/16, 1])), "incorrect timeline scale")
+    if mode == "intervals":
+        check([(n.get("data-elapsed"), n.get("data-overlap")) for n in root.findall(".//*[@data-elapsed]")]
+              == [("32", "0"), ("24", "8")], "elapsed time or overlap drifted")
+    if mode == "paired":
+        check([(n.get("data-before"), n.get("data-after")) for n in root.findall(".//*[@data-before]")]
+              == [("12", "8"), ("28", "21")], "paired scale data drifted")
     if mode == "fanout" and "view" in model["input"]:
         for n in [model["input"], *(b["output"] for b in model["branches"])]:
             group = root.find(f".//*[@id='node-{n['id']}']")
@@ -86,7 +101,18 @@ def check_examples(preview):
             root = ET.fromstring(image)
             check(endpoints(root) == paths, f"{name}: unexpected signal paths")
             check_details(model, root)
-            print(f"OK  {variant}/{name} · {audit(image)}")
+            print(f"OK  {variant}/{name} · {audit(image, model=model)}")
+            for step in model.get("steps", []):
+                view, vw, vh = render(model, step=step["id"])
+                check(endpoints(ET.fromstring(view)) == paths, "explanation changed active paths")
+                check(source.parent.joinpath("steps", name + "-" + step["id"] + ".svg").read_bytes() == view,
+                      f"outdated step {name}/{step['id']}")
+                print(f"OK  steps/{name}-{step['id']} · {audit(view, model=model)}")
+                if preview:
+                    file = preview / "steps" / (name + "-" + step["id"])
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.with_suffix(".svg").write_bytes(view)
+                    file.with_suffix(".png").write_bytes(at_width(view, vw, vh, 760))
             if preview:
                 base = preview / variant / name
                 base.parent.mkdir(parents=True, exist_ok=True)
@@ -176,3 +202,6 @@ if __name__ == "__main__":
     check_examples(args.preview)
     check_variants()
     check_errors()
+    if args.preview:
+        from gallery import write_gallery
+        write_gallery(args.preview, NEW, LEGACY)

@@ -2,16 +2,28 @@
 
 ## 正式插图
 
-原始图源位于 `design/mermaid/` 和 `design/plantuml/`。一张图对应一份可编辑图源，同一图片允许多篇文章引用。正文使用相对链接，例如 `![电源恢复时序](images/recovery.svg)`，在 VS Code 中无需绘图扩展即可显示。
+Mermaid 图源位于 `design/mermaid/`，PlantUML 图源位于 `design/plantuml/`，技术说明图的 JSON 模型位于 `design/illustrations/`。一张图对应一份可编辑图源，同一图片允许多篇文章引用。正文使用相对链接，例如 `![电源恢复时序](images/recovery.svg)`，在 VS Code 中无需绘图扩展即可显示。
 
 | 使用范围 | 映射清单 | 同步器维护的摘要 |
 | --- | --- | --- |
 | 至少一篇公开文档引用 | `design/diagrams.json` | `design/diagrams.lock.json` |
 | 仅草稿引用，保存在本机 | `design/diagrams.local.json` | `design/diagrams.local.lock.json` |
 
-1. 新建或编辑 `.mmd` 或 `.puml` 文件。在对应清单里登记相对仓库根目录的 `source` 和 `image`，后者必须是 `kb-source/` 内的 `.svg`。首次使用本机清单时可创建一个 JSON 数组。两份清单不能重复登记同一图源或图片。
+1. 在对应目录新建或编辑 `.mmd`、`.puml` 或 `.json` 文件。在对应清单里登记相对仓库根目录的 `source` 和 `image`，后者必须是 `kb-source/` 内的 `.svg`。首次使用本机清单时可创建一个 JSON 数组。两份清单不能重复登记同一图源或图片。
 2. 文章改为公开时，将对应条目从本机清单移至公开清单。若最后一篇引用该图的公开文章转回草稿，则反向移动。清单没有条目时可保留空数组 `[]`。
 3. 执行 `./wiki build` 按需离线重绘、更新摘要及 Git 忽略规则。检查实际图中的中文和线条，核对图注，再提交。同步器和构建器均不改写 Markdown。两份本机文件可同时缺省，草稿专属图源和 SVG 需另行备份。
+
+## 技术说明图
+
+从 [technical-illustration 示例](../tools/skills/technical-illustration/SKILL.md)复制图源到 `design/illustrations/`，也可按专题建立子目录。以下为一条清单记录。
+
+```json
+{"source": "design/illustrations/video/preview.json", "image": "kb-source/platform/media/images/preview.svg"}
+```
+
+同步器将模型快照写入临时目录，用仓库内的 `render.py` 离线生成静态 SVG，再由 `validate.py --svg` 对比重绘结果、检查可读性和图内引用。通过仓库的静态 SVG 检查后才写入成图。模型包含讲解步骤时，同步默认全貌，并检查每步。SVG 不内嵌模型。公开图源会随仓库提交，发布前同时核对模型、说明与成图的脱敏情况。
+
+JSON 图源只在 `design/illustrations/` 下登记。技术说明图的摘要额外包含 `renderer_sha256`，覆盖绘制与校验脚本、视觉参数和内置场景素材。更改这些依赖后应重新同步并审阅成图。其他图源沿用原摘要格式。此类 SVG 的绘制和校验仅需 Python 标准库，字体实测和 PNG 导出另见[图源与命令](../tools/skills/technical-illustration/references/rendering.md)。
 
 ## 围栏代码块
 
