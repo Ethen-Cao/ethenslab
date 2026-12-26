@@ -11,7 +11,9 @@ def vec(v, n=3):
     return isinstance(v, list) and len(v) == n and all(map(number, v))
 
 
-PART_FIELDS = "at shape group material source precision revision label repeat connector contact"
+PART_FIELDS = (
+    "at shape group material source precision revision label repeat connector contact ports mating"
+)
 CHECK_FIELDS = {
     "aligned": ("axes parts tolerance", ""),
     "keepout": ("part bounds obstacles", ""),
@@ -77,12 +79,21 @@ class Contract:
         if not isinstance(mapping.get("components", {}), dict):
             raise ValueError(f"{prefix}mapping.components: expected object")
         for row, path in rows(mapping, prefix + "mapping", "channels"):
-            self.fields(row, path, "channel edge connector contact part", "output vc")
+            self.fields(row, path, "channel edge connector contact part", "output vc services")
 
     def part(self, part, path, *, defaults=False):
         self.fields(part, path, "" if defaults else "id", PART_FIELDS)
         if "repeat" in part:
             self.fields(part["repeat"], path + ".repeat", "count delta")
+        if "ports" in part or "mating" in part:
+            if (
+                defaults
+                or not isinstance(part.get("shape"), dict)
+                or part["shape"].get("kind") != "catalog"
+            ):
+                raise ValueError(f"{path}: ports and mating require a catalog part")
+            for port, key in rows(part, path, "ports"):
+                self.fields(port, key, "id", "connector contact label", closed=True)
         if "shape" not in part:
             return
         shape = part["shape"]
@@ -100,7 +111,12 @@ class Contract:
         require_fields(shape, path + ".shape", required[shape["type"]])
         # Shape-specific validators keep their closed field sets in compatibility mode.
         for row, key in rows(shape, path + ".shape", "openings"):
-            self.fields(row, key, "cut mate", closed=True)
+            if isinstance(row, dict) and "feature" in row:
+                self.fields(row, key, "cut feature", closed=True)
+                if row["feature"] != "vent":
+                    raise ValueError(f"{key}: invalid free opening")
+            else:
+                self.fields(row, key, "mate", "cut", closed=True)
 
     def parts_and_checks(self, assembly, path):
         for part, key in rows(assembly, path, "parts"):
@@ -144,8 +160,16 @@ class Contract:
             assembly,
             "assembly",
             "version variant unit parts",
-            "verticalTravel palette materials defaults checks include",
+            "verticalTravel palette materials defaults checks include installation",
         )
+        if "installation" in assembly:
+            self.fields(
+                assembly["installation"],
+                "assembly.installation",
+                "base cover",
+                "boardLinks",
+                closed=True,
+            )
         if "palette" not in assembly:
             require_fields(assembly, "assembly", "materials")
         if not isinstance(assembly.get("materials", {}), dict):
@@ -171,6 +195,8 @@ def check_references(assembly, parts, known):
         shape = part["shape"]
         if shape.get("kind") == "panel":
             for opening, path in rows(shape, part["id"] + ".shape", "openings"):
+                if "feature" in opening:
+                    continue
                 require_fields(opening, path, "mate")
                 reference(opening["mate"], path + ".mate")
     for rule, path in rows(assembly, "assembly", "checks"):

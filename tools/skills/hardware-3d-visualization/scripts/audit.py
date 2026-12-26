@@ -263,3 +263,19 @@ def verify(out, inputs=None):
         privacy.require_clean(manifest["privacy"])
     privacy.require_clean(privacy.scan(out, expected=expected))
     return manifest
+
+
+def companion_video(primary, directory):
+    """Validate a second render with the same mechanical and editorial baseline."""
+    require("demo.mp4" not in primary["outputs"], "primary build already has a video")
+    require(primary.get("inputs"), "missing project record")
+    other = verify(directory, primary["inputs"])
+    for key in ("toolVersion", "variant", "concept", "reviews", "staticRecipe"):
+        require(key in primary and primary[key] == other.get(key), f"video build differs: {key}")
+    for name in ("product.glb", "scene.json", "system.drawio"):
+        require(
+            name in primary["outputs"] and primary["outputs"][name] == other["outputs"].get(name),
+            f"video build differs: {name}",
+        )
+    require("demo.mp4" in other["outputs"], "missing companion video")
+    return directory, other["outputs"]["demo.mp4"]

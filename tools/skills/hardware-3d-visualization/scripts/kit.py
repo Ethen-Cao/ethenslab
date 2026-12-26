@@ -127,8 +127,12 @@ def solid(kind, params):
 class Builder:
     def __init__(self):
         self.ops = []
+        self.port = None
+        self.port_ids = []
+        self.roll = 0
         self.ink = False
         self.flat_ink = False
+        self.reverse_ink = False
         self.reverse = False
 
     def add(self, m, c, kind, params, axis="z", tilt=0):
@@ -136,6 +140,7 @@ class Builder:
             len(c) == 3 and all(map(math.isfinite, c)) and axis in ("x", "y", "z"), "invalid part frame"
         )
         self.ops.append((m, c, kind, params, axis, tilt, self.ink))
+        self.port_ids.append(self.port)
 
     def box(self, m, c, size, radius=0, bevel=0, holes=(), tilt=0):
         w, h, d = size
@@ -216,10 +221,12 @@ class Builder:
                 pts, tris = geo.shape_mesh(dict(type="box", size=s, radius=r, bevel=b), None)
             elif kind == "rim":
                 pts, tris = rim_mesh(*params)
-            elif kind == "decal":
+            elif kind in ("decal", "decal90"):
                 from markings import decal
 
                 pts, tris = decal(params)
+                if kind == "decal90":
+                    pts = [(-y, x, z) for x, y, z in pts]
             elif kind == "turn":
                 prof, n = params
                 rings = [[(x, y, z) for x, y in circle(d, n)] for d, z in prof if d]
@@ -228,24 +235,20 @@ class Builder:
                 pts, tris = prism(*params)
             dest, inds = buckets[m]
             start = len(dest)
+            flip = self.reverse != (ink and self.reverse_ink)
             for v in pts:
                 x, y, z = transform(v, axis, tilt)
-                dest.append(
-                    (
-                        (x + c[0]) * (-1 if self.reverse else 1),
-                        (y + c[1]) * (-1 if self.reverse else 1),
-                        z + c[2],
-                    )
-                )
+                x, y, z = x + c[0], y + c[1], z + c[2]
+                for _ in range(self.roll // 90):
+                    x, z = z, -x
+                dest.append((-x, -y, z) if flip else (x, y, z))
             inds.extend((i + start, j + start, k + start) for i, j, k in tris)
         for m, (pts, tris) in buckets.items():
             yield m, pts, tris
 
-    def cad(self):
-        import cadquery as cq
-
-        objects = []
-        for m, c, kind, params, axis, tilt, ink in self.ops:
+    def entities(self):
+        for op in self.ops:
+            m, c, kind, params, axis, tilt, ink = op
             if ink:
                 continue
             obj = solid("revolve", params[0]) if kind == "turn" else solid(kind, params)
@@ -255,9 +258,16 @@ class Builder:
                 obj = obj.rotate((0, 0, 0), (0, 1, 0), 90)
             if tilt:
                 obj = obj.rotate((0, 0, 0), (1, 0, 0), math.degrees(tilt))
-            objects.append(obj.translate(tuple(c)))
+            yield op, obj.translate(tuple(c))
+
+    def cad(self):
+        import cadquery as cq
+
+        objects = [obj for _, obj in self.entities()]
         need(objects, "no structural solids")
         obj = cq.Compound.makeCompound(objects)
+        if self.roll:
+            obj = obj.rotate((0, 0, 0), (0, 1, 0), self.roll)
         if self.reverse:
             obj = obj.rotate((0, 0, 0), (0, 0, 1), 180)
         need(obj.isValid() and obj.Solids(), "invalid component solid")
@@ -277,7 +287,19 @@ def component(shape, lod):
 
     b = Builder()
     b.flat_ink = shape.get("detail") == "industrial" or shape.get("printStyle") == "outline"
-    if shape["kind"] in board_parts.KINDS:
+    if shape["kind"] == "catalog":
+        import catalog
+
+        catalog.build(b, shape, lod)
+    elif shape["kind"] in ("mountWing", "coolingRib"):
+        import machining
+
+        machining.build(b, shape, lod)
+    elif shape["kind"] == "identityPlate":
+        import installation
+
+        installation.badge(b, shape, lod)
+    elif shape["kind"] in board_parts.KINDS:
         board_parts.build(b, shape, lod)
     else:
         industrial.build(b, shape, lod)

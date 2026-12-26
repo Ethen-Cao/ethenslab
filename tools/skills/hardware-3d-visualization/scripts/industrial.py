@@ -232,7 +232,11 @@ def panel(b, s, lod):
     boxes = []
     for i, opening in enumerate(s["openings"]):
         need(
-            isinstance(opening, dict) and isinstance(opening.get("mate"), str) and opening["mate"],
+            isinstance(opening, dict)
+            and (
+                (isinstance(opening.get("mate"), str) and opening["mate"])
+                or opening.get("feature") in ("mount", "vent")
+            ),
             f"openings[{i}].mate: expected part ID",
         )
         cut = opening.get("cut")
@@ -241,7 +245,7 @@ def panel(b, s, lod):
         )
         x, z, a, c = (*cut, cut[-1]) if len(cut) == 3 else cut
         need(
-            opening.keys() == {"cut", "mate"}
+            opening.keys() in ({"cut", "mate"}, {"cut", "feature"})
             and a > 0
             and c > 0
             and abs(x) + a / 2 < w / 2
@@ -277,6 +281,9 @@ def panel(b, s, lod):
             "mark over aperture",
         )
 
+    # Turn the lettering around Z for a +Y panel. Keep the opening and
+    # label centres in the panel's original X coordinates.
+    b.reverse_ink = s.get("rear", False)
     for i, legend in enumerate(s.get("legends", [])):
         need(
             isinstance(legend, list) and len(legend) == 4, f"legends[{i}]: expected X, Z, label, height"
@@ -293,6 +300,7 @@ def panel(b, s, lod):
             tick_z = z - height * 0.93
             check_print(x, tick_z, 1.85, 0.28)
         if lod:
+            x = -x if b.reverse_ink else x
             b.text("ink", label, (x, -d / 2 - 0.008, z), height, "front")
             if ticks:
                 # Ink is a display layer only. Do not create extra STEP bodies.

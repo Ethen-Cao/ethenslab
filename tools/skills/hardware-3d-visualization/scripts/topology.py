@@ -98,6 +98,7 @@ def _mapping(mapping, system, links, parts):
     if mapping.get("channels") == []:
         return {}
     channels, contacts, objects, streams, hubs = {}, {}, {}, {}, set()
+    used_edges = set()
     fields = ("channel", "edge", "connector", "contact", "part")
     for row in _records(mapping, "channels", fields):
         channel, edge, connector, contact, part = (row[f] for f in fields)
@@ -110,6 +111,19 @@ def _mapping(mapping, system, links, parts):
             raise ValueError(f"{channel}: unknown edge {edge!r}")
         if links[edge]["channel"] != channel:
             raise ValueError(f"{edge}.channel: system={links[edge]['channel']} mapping={channel}")
+        services = row.get("services", [])
+        if not isinstance(services, list) or not all(
+            isinstance(item, str) and item in links for item in services
+        ):
+            raise ValueError(f"{channel}: invalid service edges")
+        for key in [edge, *services]:
+            if key in used_edges:
+                raise ValueError(f"{channel}: duplicate mapped edge {key}")
+            if {links[edge]["source"], links[edge]["target"]}.isdisjoint(
+                {links[key]["source"], links[key]["target"]}
+            ):
+                raise ValueError(f"{channel}: disconnected service edge {key}")
+            used_edges.add(key)
         if "output" not in row and "vc" not in row:
             continue
         output = _text(row.get("output"), f"{channel}.output")
@@ -189,7 +203,12 @@ def validate(system, mapping, part_ids, baseline=None):
             "edge",
             ("source", "target", "channel", "signal", "direction", "label", "basis", "lineRole"),
         ),
-        *_changes(old_rows, rows, "mapping", ("edge", "connector", "contact", "part", "output", "vc")),
+        *_changes(
+            old_rows,
+            rows,
+            "mapping",
+            ("edge", "connector", "contact", "part", "output", "vc", "services"),
+        ),
         *(
             f"components.{key}: baseline={old_groups.get(key)} current={groups.get(key)}"
             for key in sorted(old_groups.keys() | groups.keys())
@@ -684,7 +703,7 @@ def _layout(nodes, links, mixed):
     return positions, x - max(112, gap[order[-1]]) + 40, 224 + count * 104
 
 
-def _route(root, link, position, peers, sample, label):
+def _route(root, link, position, peers, sample, label, links):
     key, source, target = (link[f] for f in ("id", "source", "target"))
     sx, sy, width = position[source]
     tx, ty, _ = position[target]
@@ -720,15 +739,28 @@ def _route(root, link, position, peers, sample, label):
     if sy != ty:
         # Keep a long horizontal label area on the less crowded side.
         inbound = len(right) >= len(left)
-        turn = (
-            tx - 32 - 16 * int(4 * min(b, 1 - b)) if inbound else sx + 32 + 16 * int(4 * min(a, 1 - a))
-        )
+        # Lay out from the outermost peer towards the axis. If two outlets
+        # both turn upwards, symmetric |offset| routing merges their trunks.
+        group, field, centre = (right, "source", ty) if inbound else (left, "target", sy)
+        ordinate = position[link[field]][1]
+        above = ordinate < centre
+        side = [k for k in group if (position[links[k][field]][1] < centre) == above]
+        if not above:
+            side.reverse()
+        if len(side) > 1:
+            distance_from_edge = 32 + 16 * side.index(key)
+        else:
+            anchor = b if inbound else a
+            distance_from_edge = 32 + 16 * int(4 * min(anchor, 1 - anchor))
+        turn = tx - distance_from_edge if inbound else sx + distance_from_edge
         points = ET.SubElement(geom, "Array", {"as": "points"})
         for y in (sy, ty):
             ET.SubElement(points, "mxPoint", x=str(turn), y=str(y))
         distance = tx - sx + abs(ty - sy)
         at = (turn - sx) / distance - 1 if inbound else 1 - (tx - turn) / distance
-    dense = sy == ty and max(len(left), len(right)) > 2
+    # For a single straight branch in a fan the label fits above the line.
+    # Only tightly spaced parallel lines between the same pair need a knockout.
+    dense = sy == ty and len(set(left).intersection(right)) > 2
     style = (
         "shape=text;edgeLabel=1;align=center;verticalAlign=middle;strokeColor=none;"
         "html=0;whiteSpace=nowrap;fontColor=#263445;fontFamily=Roboto Mono;fontSize=12;"
@@ -868,7 +900,15 @@ def export_drawio(system, path):
         end = "source" if side == "in" else "target"
         group.sort(key=lambda k: position[links[k][end]][1])
     for link in links.values():
-        _route(root, link, position, peers, samples[link["signal"]], _line_label(link, len(bases) > 1))
+        _route(
+            root,
+            link,
+            position,
+            peers,
+            samples[link["signal"]],
+            _line_label(link, len(bases) > 1),
+            links,
+        )
     _cells(root)  # reject collisions with generated label, title or legend IDs
     ET.indent(drawing)
     with Path(path).open("xb") as output:

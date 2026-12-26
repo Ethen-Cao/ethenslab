@@ -265,6 +265,54 @@ class DisclosureTests(unittest.TestCase):
             (self.out / name).write_text("{}")
         privacy.require_clean(privacy.scan(self.out))
 
+    def test_separate_video_must_match_the_primary_build(self):
+        (self.out / "product.glb").write_bytes(glb())
+        (self.out / "scene.json").write_text("{}")
+        (self.out / "system.drawio").write_text(
+            "<mxfile><diagram><mxGraphModel><root/></mxGraphModel></diagram></mxfile>"
+        )
+        primary = dict(
+            toolVersion="1.4",
+            variant="unit",
+            concept=True,
+            inputs={"system": "a"},
+            reviews={"assembly": "pending"},
+            staticRecipe={"geometry": "a"},
+            outputs=audit.inventory(self.out),
+        )
+        other = self.root / "motion"
+        shutil.copytree(self.out, other)
+        clip = other / "demo.mp4"
+        clip.write_bytes(b"clip")
+
+        def save(**fields):
+            record = {**primary, "status": "complete", "outputs": audit.inventory(other), **fields}
+            (other / "manifest.json").write_text(json.dumps(record))
+
+        save()
+        video = audit.companion_video(primary, other)
+        dest = self.root / "paired.zip"
+        with self.assertRaisesRegex(ValueError, "outside"):
+            privacy.bundle(self.out, primary["outputs"], other / "bad.zip", video=video)
+        privacy.bundle(self.out, primary["outputs"], dest, video=video)
+        with ZipFile(dest) as archive:
+            self.assertEqual(set(archive.namelist()), {"product.glb", "demo.mp4"})
+            self.assertEqual(archive.read("demo.mp4"), b"clip")
+        save(variant="another")
+        with self.assertRaisesRegex(ValueError, "variant"):
+            audit.companion_video(primary, other)
+        (other / "scene.json").write_text('{"other":1}')
+        save()
+        with self.assertRaisesRegex(ValueError, "scene.json"):
+            audit.companion_video(primary, other)
+        clip.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            privacy.bundle(self.out, primary["outputs"], self.root / "different.zip", video=video)
+        clip.write_bytes(b"/home/owner")
+        save()
+        with self.assertRaisesRegex(ValueError, "Disclosure"):
+            audit.companion_video(primary, other)
+
     def test_bundle_only_requested_models_and_media(self):
         (self.out / "product.glb").write_bytes(glb())
         (self.out / "scene.json").write_text("{}")

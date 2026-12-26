@@ -404,13 +404,21 @@ def require_clean(report):
         raise ValueError("Disclosure check blocked delivery: " + (detail or "no verified artifacts"))
 
 
-def bundle(root, outputs, destination, editable=False):
+def bundle(root, outputs, destination, editable=False, *, video=None):
     """Export an allowlist from a verified build, never the local work directory."""
     require(
         destination.suffix.lower() == ".zip"
         and not destination.resolve().is_relative_to(root.resolve()),
         "Use a new ZIP outside the build directory",
     )
+    if video is not None:
+        directory, digest = video
+        require(
+            not destination.resolve().is_relative_to(directory.resolve()),
+            "ZIP must be outside the video build",
+        )
+        require("demo.mp4" not in outputs, "primary build already has a video")
+        outputs = {**outputs, "demo.mp4": digest}
     names = [item for item in PRESENTATION if item in outputs]
     require("product.glb" in names, "missing model")
     if editable:
@@ -421,7 +429,8 @@ def bundle(root, outputs, destination, editable=False):
         archive = Path(tmp) / "review.zip"
         with ZipFile(archive, "x", compression=ZIP_DEFLATED, compresslevel=5) as z:
             for name in names:
-                data = (root / name).read_bytes()
+                parent = directory if video is not None and name == "demo.mp4" else root
+                data = (parent / name).read_bytes()
                 require(sha256(data).hexdigest() == outputs[name], "output changed during packaging")
                 z.writestr(name, data)
         with ZipFile(archive) as z:

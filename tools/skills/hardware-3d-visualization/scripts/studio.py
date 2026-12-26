@@ -6,17 +6,20 @@ from pathlib import Path
 
 
 PHOTOGRAPHY = Path(__file__).resolve().parents[1] / "assets/photography.json"
+PRECISION = PHOTOGRAPHY.with_name("finishes-gateway.json")
 
 
 def finishes(config):
     """The opt-in appearance library augments the v1 material names, not its format."""
     style = config.get("photography")
-    if style not in (None, "engineering", "product", "macro"):
+    if style not in (None, "engineering", "product", "macro", "precision"):
         raise ValueError("Invalid photography mode")
     result = config.get("finishes", {}).copy()
-    if style in ("product", "macro"):
-        for name, extra in json.loads(PHOTOGRAPHY.read_text(encoding="utf-8")).items():
-            result[name] = {**result.get(name, {}), **extra}
+    if style in ("product", "macro", "precision"):
+        layers = (PHOTOGRAPHY, PRECISION) if style == "precision" else (PHOTOGRAPHY,)
+        for layer in layers:
+            for name, extra in json.loads(layer.read_text(encoding="utf-8")).items():
+                result[name] = {**result.get(name, {}), **extra}
     return result
 
 
@@ -76,6 +79,60 @@ RIGS = {
 }
 
 
+# Keep the factory plastic and fasteners readable under the fins. The thin
+# overhead strip defines the fin tops. Its broad, dim neighbour prevents
+# the adjoining facets from falling all the way to the dark tent colour.
+PRECISION_RIGS = {
+    "studio": {
+        "span": 160,
+        "world": (0.143, 0.152, 0.171),
+        "paper": (1.12, 1.16, 1.24),
+        "lights": [
+            ("Key", (-197, -227, 305), (244, 262), 3.28, (1, 0.973, 0.949)),
+            ("Panel fill", (-25, -302, 21), (254, 68), 0.47, (1, 0.988, 0.963)),
+            ("Rear edge", (220, 195, 130), (44, 312), 0.61, (0.805, 0.905, 1)),
+            ("Rib strip", (-196, 262, 156), (227, 48), 0.70, (0.91, 0.957, 1)),
+            ("Top fill", (-89, 139, 328), (198, 267), 1.09, (0.924, 0.963, 1)),
+            ("Right edge", (221, -193, 96), (55, 273), 0.43, (0.95, 0.98, 1)),
+            ("Cavity fill", (29, -182, 68), (106, 72), 0.14, (1, 0.984, 0.953)),
+        ],
+    },
+    "exploded": {
+        "span": 247,
+        "world": (0.285, 0.307, 0.336),
+        "paper": (1.62, 1.71, 1.81),
+        "lights": [
+            ("Key", (-243, -291, 250), (353, 257), 3.26, (1, 0.972, 0.955)),
+            ("Panel fill", (17, -315, 41), (295, 178), 0.85, (1, 0.99, 0.98)),
+            ("Rear edge", (270, 176, 146), (81, 331), 0.69, (0.835, 0.92, 1)),
+            ("Rim", (-313, 139, 202), (305, 136), 0.64, (0.946, 0.986, 1)),
+            ("Top fill", (-41, 26, 342), (184, 238), 0.97, (1, 1, 1)),
+            ("Right edge", (251, -200, 106), (98, 274), 0.86, (0.93, 0.976, 1)),
+        ],
+    },
+    "macro": {
+        "span": 160,
+        "world": (0.179, 0.19, 0.21),
+        "paper": (1.09, 1.13, 1.2),
+        "lights": [
+            ("Key", (-188, -230, 244), (235, 219), 2.26, (1, 0.982, 0.953)),
+            ("Pin strip", (-18, -251, -19), (196, 32), 0.29, (1, 0.955, 0.9)),
+            ("Cavity fill", (5, -221, 14), (97, 109), 0.185, (1, 0.991, 0.968)),
+            ("Right edge", (189, -59, 70), (32, 273), 0.48, (0.85, 0.918, 1)),
+            ("Left edge", (-197, 42, 86), (61, 228), 0.54, (0.93, 0.965, 1)),
+            ("Top fill", (6, 124, 298), (191, 251), 1.1, (0.945, 0.971, 1)),
+            ("Lens strip", (201, -209, 108), (59, 225), 0.40, (0.94, 0.973, 1)),
+        ],
+    },
+}
+
+
+def rig_for(preset, photography=None):
+    if photography == "precision" and preset in PRECISION_RIGS:
+        return PRECISION_RIGS[preset]
+    return RIGS[preset]
+
+
 # Optical adjustments for the product preset. Narrow strip reflections separate
 # the rim from the backdrop without burying the roots of fins in deeper shadows.
 # (relative width, relative height, relative flux); world illumination is unchanged.
@@ -98,7 +155,7 @@ SHAPING = {
 
 def lights(preset, span, photography=None):
     """Return unit offsets, emitter sizes in metres, power in watts and RGB."""
-    rig = RIGS[preset]
+    rig = rig_for(preset, photography)
     ratio = span * 1000 / rig["span"]
     for name, offset, size, watts, rgb in rig["lights"]:
         if photography in ("product", "macro"):
@@ -135,6 +192,28 @@ def finish(material, values):
     link = tree.links.new
     coord = node("TexCoord", -1610, 100)
     uvw = coord.outputs["Object"]
+    if "brushAxis" in values:
+        # Direction is local to the extrusion, never to the camera. Fade
+        # anisotropy with projected tangent length on the two end faces.
+        axis = node("VectorTransform", -1390, -550)
+        axis.vector_type = "VECTOR"
+        axis.convert_from = "OBJECT"
+        axis.convert_to = "WORLD"
+        axis.inputs["Vector"].default_value = values["brushAxis"]
+        link(axis.outputs["Vector"], shader.inputs["Tangent"])
+        geom = node("NewGeometry", -1390, -850)
+        cross = node("VectorMath", -1140, -560)
+        cross.operation = "CROSS_PRODUCT"
+        link(axis.outputs["Vector"], cross.inputs[0])
+        link(geom.outputs["Normal"], cross.inputs[1])
+        span = node("VectorMath", -900, -560)
+        span.operation = "LENGTH"
+        link(cross.outputs["Vector"], span.inputs[0])
+        weight = node("Math", -650, -640)
+        weight.operation = "MULTIPLY"
+        weight.inputs[1].default_value = values["anisotropy"]
+        link(span.outputs["Value"], weight.inputs[0])
+        link(weight.outputs[0], shader.inputs["Anisotropic"])
     scales = node("VectorMath", -1350, 100)
     scales.operation = "MULTIPLY"
     scales.inputs[1].default_value = values.get("stretch", (1, 1, 1))

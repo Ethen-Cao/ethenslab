@@ -13,6 +13,9 @@ from tempfile import TemporaryDirectory
 
 import audit
 import geometry
+import catalog
+import interference
+import mounting
 import project
 import privacy
 import topology
@@ -30,9 +33,15 @@ def inputs(root, files, parts):
         summary["palette/industrial"] = project.digest(project.PALETTE)
     if "photography" in files["presentation"].get("studio", {}):
         summary["palette/photography"] = project.digest(ROOT / "assets/photography.json")
+        if files["presentation"]["studio"]["photography"] == "precision":
+            summary["palette/precision"] = project.digest(ROOT / "assets/finishes-gateway.json")
     if (root / "system.drawio").is_file():
         summary["system.drawio"] = project.digest(root / "system.drawio")
     for p in parts:
+        if mounting.is_catalog(p):
+            family, _ = catalog.lookup(p["shape"]["spec"])
+            summary.setdefault("catalog/materials", project.digest(catalog.COLORS))
+            summary.setdefault("catalog/" + family, project.digest(catalog.TABLES / (family + ".json")))
         if p["shape"]["type"] == "step":
             summary["STEP/" + p["id"]] = project.digest(root / p["shape"]["file"])
     return summary
@@ -183,6 +192,12 @@ def static_recipe():
             "mini_coax",
             "enclosure",
             "project",
+            "catalog",
+            "mounting",
+            "interference",
+            "machining",
+            "installation",
+            *("components/" + name for name in catalog.FAMILIES),
         )
     }
 
@@ -300,6 +315,11 @@ def main():
     audit_cmd.add_argument("--project", type=Path)
     check = sub.add_parser("check", help="validate data, spatial rules and GLB roundtrip")
     check.add_argument("project", type=Path)
+    check.add_argument(
+        "--interference",
+        action="store_true",
+        help="check internal volumes in catalog and legacy sockets with CadQuery",
+    )
     bundle = sub.add_parser("package", help="verify, then export only presentation files to a new ZIP")
     bundle.add_argument("directory", type=Path)
     bundle.add_argument("--out", type=Path, required=True)
@@ -307,6 +327,9 @@ def main():
         "--editable", action="store_true", help="include the editable Blender and STEP models"
     )
     bundle.add_argument("--project", type=Path)
+    bundle.add_argument(
+        "--video-from", type=Path, help="add MP4 from a verified build of the same model and diagram"
+    )
     build = sub.add_parser("build", help="generate a new review set")
     build.add_argument("project", type=Path)
     build.add_argument(
@@ -317,6 +340,7 @@ def main():
     build.add_argument("--out", type=Path, required=True)
     for flag, helptext in [
         ("step", "CadQuery STEP assembly"),
+        ("interference", "also check legacy port internals with CadQuery"),
         ("preview", "local draw.io PNG"),
         ("viewer", "offline interactive HTML"),
         ("video", "H.264 MP4 and viewer"),
@@ -329,6 +353,12 @@ def main():
     build.add_argument(
         "--font", type=Path, help="authorized font for Blender labels (overrides HARDWARE_3D_FONT)"
     )
+    for cmd in (build, check):
+        cmd.add_argument(
+            "--assembly-fit",
+            action="store_true",
+            help="test cross-instance solid intersections at the closed pose with CadQuery",
+        )
     for cmd in (build, check, audit_cmd, bundle):
         cmd.add_argument("--strict", action="store_true", help="reject unrecognized project fields")
 
@@ -348,14 +378,15 @@ def main():
         directory = args.out if args.command == "audit" else args.directory
         verified = audit.verify(directory, hashes)
         if args.command == "package":
-            privacy.bundle(directory, verified["outputs"], args.out, args.editable)
+            video = audit.companion_video(verified, args.video_from) if args.video_from else None
+            privacy.bundle(directory, verified["outputs"], args.out, args.editable, video=video)
             print(json.dumps(dict(archive=args.out.name, privacy="passed", reviews=verified["reviews"])))
         else:
             print(verified["status"])
         return
     report = dict(
         version=1,
-        toolVersion="1.3",
+        toolVersion="1.4",
         staticRecipe=static_recipe(),
         status="incomplete",
         privacy=dict(status="not_checked"),
@@ -373,12 +404,31 @@ def main():
         },
         pending=files["requirements"]["openItems"],
     )
+    if args.interference or (
+        getattr(args, "step", False) and any(map(interference.check_internals, parts))
+    ):
+        import cadquery
+
+        report["tools"]["cadquery"] = cadquery.__version__
+        report["interference"] = interference.inspect_assembly(parts, include_legacy=args.interference)
+    if args.assembly_fit:
+        import cadquery
+
+        report["tools"]["cadquery"] = cadquery.__version__
+        fit = report["assemblyFit"] = interference.inspect_fit(parts, root)
+        project.require(
+            fit["ok"], f"assembly-fit: {len(fit['overlaps'])} solid conflicts: {fit['overlaps'][:5]}"
+        )
     if args.command == "check":
         with TemporaryDirectory() as tmp:
             generate(root, files, parts, warnings, Path(tmp), report)
         print(
             json.dumps(
-                {k: report[k] for k in ["glb", "spatialChecks", "warnings"]},
+                {
+                    k: report[k]
+                    for k in ["glb", "spatialChecks", "interference", "assemblyFit", "warnings"]
+                    if k in report
+                },
                 ensure_ascii=False,
                 indent=2,
             )

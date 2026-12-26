@@ -38,6 +38,20 @@ class TopologyTests(unittest.TestCase):
         topology.export_drawio(self.system, self.drawing)
         return ET.parse(self.drawing)
 
+    def test_independent_switch_outlets(self):
+        self.system = json.loads((EXAMPLE.parent / "gateway" / "system.json").read_text())
+        graph = self.export()
+        topology.check_drawio(self.system, self.drawing)
+
+        def turns(key):
+            return [int(p.attrib["x"]) for p in graph.findall(f".//object[@id='{key}']//Array/mxPoint")]
+
+        top, low = turns("net1"), turns("net2")
+        self.assertEqual(len(top), 2)
+        self.assertEqual([x + 16 for x in top], low)
+        label = graph.find(".//mxCell[@id='view-label']/mxGeometry/mxPoint")
+        self.assertLess(float(label.attrib["y"]), 0)
+
     def test_baseline_and_layout_independence(self):
         self.assertTrue(self.validation())
         self.system["nodes"].reverse()

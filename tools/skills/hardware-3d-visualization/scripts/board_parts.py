@@ -45,6 +45,19 @@ def _centres(n, pitch):
     return [(i - (n - 1) / 2) * pitch for i in range(n)]
 
 
+def _lining(b, s, material, centre, diameter, h, bore=0):
+    # Drilled plates use 32-sided cutouts. Match their boundary in STEP too.
+    if s.get("matchedDrills"):
+        from kit import circle
+
+        loops = [circle(diameter, 32)]
+        if bore:
+            loops.append(circle(bore, 32))
+        b.extrude(material, centre, loops, h, "z")
+    else:
+        b.cyl(material, centre, diameter, h, bore=bore, sides=32)
+
+
 def _plate(b, s, lod):
     board = s["kind"] == "pcb"
     w, d, h = s["size"]
@@ -71,7 +84,7 @@ def _plate(b, s, lod):
     else:
         b.box("copper", (0, 0, 0), (w, d, h), radius=r, holes=holes)
     for x, y, dia in holes:
-        b.cyl("gold" if board else "nickel", (x, y, 0), dia, h, bore=dia - 0.2, sides=32)
+        _lining(b, s, "gold" if board else "nickel", (x, y, 0), dia, h, bore=dia - 0.2)
 
 
 def _package(b, s, lod):
@@ -243,6 +256,12 @@ def build(b, s, lod):
     _require(type(lod) is int and 0 <= lod <= 2, "invalid board detail")
     _require(isinstance(k, str) and k in KINDS and s.get("type") == "component", "unknown board part")
     fields = set(_FIELDS[k]) | {"kind", "type"}
+    if k == "edgeAdapter" and "joint" in s:
+        _require(s["joint"] == "flush", "invalid panel joint")
+        fields.add("joint")
+    if k in ("pcb", "spreader") and "matchedDrills" in s:
+        _require(type(s["matchedDrills"]) is bool, "invalid drilled lining option")
+        fields.add("matchedDrills")
     if k == "pcb" and "fiducials" in s:
         _require(type(s["fiducials"]) is bool, "invalid fiducial option")
         fields.add("fiducials")
@@ -323,16 +342,22 @@ def _edge(b, s, lod):
         # The two shoes face the panel and PCB. A sloped bar joins their centre planes.
         b.box("resin", (0, -d / 2 + 0.55, rise), (w, 1.1, 2.1), 0.13, 0.06)
         b.box("black", (0, d / 2 - 0.48, 0), (w, 0.96, 1.84), 0.1, 0.04)
-        run = d - 1.54
-        _require(run > 0, "adapter too short")
-        b.box(
-            "dark",
-            (0, -0.02, rise / 2),
-            (w - 0.9, math.hypot(run, rise), 0.68),
-            0.11,
-            0.04,
-            tilt=-math.atan2(rise, run),
-        )
+        if s.get("joint") == "flush":
+            # The ends of the web are normal to Y, independent of slope.
+            y0, y1 = -d / 2 + 1.1, d / 2 - 0.96
+            profile = [(y0, rise - 0.34), (y1, -0.34), (y1, 0.34), (y0, rise + 0.34)]
+            b.extrude("dark", (0, 0, 0), [[(-z, y) for y, z in profile]], w - 0.9, "x")
+        else:
+            run = d - 1.54
+            _require(run > 0, "adapter too short")
+            b.box(
+                "dark",
+                (0, -0.02, rise / 2),
+                (w - 0.9, math.hypot(run, rise), 0.68),
+                0.11,
+                0.04,
+                tilt=-math.atan2(rise, run),
+            )
         b.box("satin", (0, d / 2 - 0.48, 0.97), (w - 0.4, 0.7, 0.1))
         for k in (-1, 1):
             b.box(
@@ -380,6 +405,6 @@ def _fiducials(b, s):
     for sign in (-1, 1):
         x, y = sign * (w / 2 - 3.3), sign * (d / 2 - 3.3)
         holes.append([x, y, 2.35])
-        b.cyl("dark", (x, y, h / 2 - 0.06), 2.35, 0.12, bore=1.2)
-        b.cyl("gold", (x, y, h / 2 - 0.06), 1.2, 0.12)
+        _lining(b, s, "dark", (x, y, h / 2 - 0.06), 2.35, 0.12, bore=1.2)
+        _lining(b, s, "gold", (x, y, h / 2 - 0.06), 1.2, 0.12)
     return holes

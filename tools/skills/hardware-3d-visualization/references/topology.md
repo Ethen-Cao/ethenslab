@@ -24,6 +24,8 @@
 {"channel":"LAN1","edge":"net1","connector":"J2","contact":"A","part":"jack5"}
 ```
 
+一个物理接点可在 `services` 中列出附带的供电或控制边 ID。例如 `{"channel":"C1","edge":"in1","connector":"J1","contact":"A","part":"cam1","services":["bias1"]}` 只计一个物理接点。辅助边须已在系统图中声明，与主边至少共享一个端点，且不得占用其他记录的主边或辅助边。基准复核会比较这组 ID。端点相连只说明图的连通性。是否共缆、怎样耦合、极性与电气限制仍需接线资料确认。未提供辅助边时保持原行为。
+
 视频经前端汇聚时补充 `output` 和 `vc`，两项必须同时出现。下例将同轴通道 `C1` 接至 `J1` 的 `A` 接点，对应模型件 `jack1`。视频从 `in1` 进入前端，再占用 `out1` 上的虚拟通道 0。
 
 ```json
@@ -49,7 +51,7 @@ python3 -B scripts/topology.py diff "$case_dir/system.json" "$review_dir/new.dra
 python3 -B -m unittest discover -s tests -p test_topology.py -v
 ```
 
-- `export` 仅新建文件。它复用相邻 [cockpit-system-diagram](../../cockpit-system-diagram/SKILL.md) 的纯方框模板、离线字体和图例。概览支持相邻列从左到右连线，单节点每侧最多 4 条边。适用于一页内的简明主链。展开端口、分支总线、跨列路由、板级边界、无源件贯通与预留链路沿用[原生工作流](../../cockpit-system-diagram/references/native-workflow.md)，逐图检查。平面概览的每条边使用独立通道键。
+- `export` 仅新建文件。它复用相邻 [cockpit-system-diagram](../../cockpit-system-diagram/SKILL.md) 的纯方框模板、离线字体和图例。概览支持相邻列从左到右连线，单节点每侧最多 4 条边。适用于一页内的简明主链。展开端口、分支总线、跨列路由、板级边界、无源件贯通与预留链路沿用[原生工作流](../../cockpit-system-diagram/references/native-workflow.md)，逐图检查。平面概览的每条边使用独立通道键。同一侧的多条折线向同一方向汇入或引出时，按对端顺序错开拐点。对照导出的实图检查独立的网络通道是否出现共线段或标签压线。
 - `extract` 只读打印各页已识别的节点、端口、父级、边与疑点。可指定页 ID。读取 UTF-8 原生、压缩或转义 XML，支持 `object`、`UserObject` 与裸 `mxCell`。单文件及每个解压页上限 32 MiB。无页 ID 的旧页使用临时序号并报告，裸 `mxGraphModel` 以 `graph` 标识。旧图缺失的通道键、方向或角色留待人工匹配。导出的核对数据可能含原图标识，应留在本机。
 - `diff` 以系统指定的页 ID 定位图页。对比节点、各边两端、`channelKey`、箭头、信号族、主辅线及依据类别。坐标、字号、折点和对象排列不参与拓扑比对。退出码 0 表示核对字段一致，1 表示存在差异或疑点，2 表示输入无效。
 - 本工具生成的概览还核对标题、含配置和依据的副标题、名称、可见边标签与节点父级。标题对象以 `hardwareView=compact-v1` 标识，旧版按纯方框器件、列号及链路依据识别。概览节点均属于默认图层 `1`，把外设拖入处理器将触发 `parent` 差异。已有分层原生图保留自身标题和容器层次，需要核对归属的节点在 `system.json` 显式记录 `parent`。

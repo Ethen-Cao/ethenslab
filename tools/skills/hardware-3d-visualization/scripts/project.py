@@ -9,6 +9,7 @@ import re
 import board_parts
 import kit
 import mini_coax
+import mounting
 import topology
 from contracts import Contract, check_references, number, require_fields, vec
 
@@ -99,7 +100,7 @@ def shape_check(s, root, part):
         )
         check(s.keys() <= {"type", "diameter", "height", "bore", "axis"})
     elif kind == "component":
-        check(ident(s.get("kind")))
+        check(ident(s.get("kind")) and "_section" not in s)
         # Validate the component once per declaration, before array expansion and exports.
         try:
             kit.component(s, 0)
@@ -172,7 +173,7 @@ def instances(assembly, groups, sources, root):
             used.add(p["group"])
             parts.append(dict(p, id=uid, at=[v + i * d for v, d in zip(p["at"], delta)]))
     require(set(groups) == used, f"empty groups {set(groups) - used}")
-    return parts
+    return mounting.expand_ports(parts, groups)
 
 
 def expand(root, assembly, contract=None):
@@ -205,7 +206,7 @@ def studio(pres, materials, ids):
     )
     require(type(config.get("guides", False)) is bool, "studio.guides expects boolean")
     mode = config.get("photography", "product")
-    require(mode in ("engineering", "product", "macro"), "invalid photography mode")
+    require(mode in ("engineering", "product", "macro", "precision"), "invalid photography mode")
     lod = config.get("lod", 2)
     require(type(lod) is int and lod in (0, 1, 2), "invalid studio detail")
     for key in ("closed", "open"):
@@ -308,6 +309,7 @@ def load(root, *, strict=False):
         "camera angles are radians, vertical fov in degrees",
     )
     expand(root, assembly, contract)
+    mounting.prepare(assembly)
     parts = instances(assembly, groups, sources, root)
     ids = {p["id"]: p for p in parts}
     check_references(assembly, parts, ids)
@@ -387,7 +389,12 @@ def checks(assembly, parts, bounds):
             continue
         a, b = bounds[panel["id"]]
         for opening in panel["shape"]["openings"]:
+            if "feature" in opening:
+                continue
             uid = opening["mate"]
+            if mounting.is_catalog(by_id[uid]):
+                rows.append(mounting.aperture(panel, by_id[uid], opening))
+                continue
             x, z, w, *rest = opening["cut"]
             x += panel["at"][0]
             z += panel["at"][2]
@@ -401,7 +408,11 @@ def checks(assembly, parts, bounds):
                 shape = mate["shape"]
                 if shape.get("kind") == "power":
                     require(
-                        not shape.get("rear") and mate["at"][1] <= a[1] + 1e-6,
+                        (
+                            mate["at"][1] >= b[1] - 1e-6
+                            if shape.get("rear")
+                            else mate["at"][1] <= a[1] + 1e-6
+                        ),
                         f"{uid}: flange inside panel",
                     )
                     diameter = 13
@@ -422,6 +433,11 @@ def checks(assembly, parts, bounds):
                     result="body envelope only",
                 )
             )
+    mounting.check_mounts(parts, bounds, rows)
+    if "installation" in assembly:
+        import installation
+
+        rows.extend(installation.verify(assembly, parts, bounds))
     uncovered = {p["id"] for p in parts if p["shape"].get("profile") == "mini"}
     for rule in assembly.get("checks", []):
         kind = rule["type"]
@@ -573,6 +589,11 @@ def scene(files, parts, warnings, bounds, groups):
     }
 
     def mini_fields(p):
+        if mounting.is_catalog(p):
+            extra = dict(face="rear" if p["shape"].get("rear") else "front", spec=p["shape"]["spec"])
+            if "mount" in p:
+                extra["housing"] = p["mount"]
+            return extra
         if p["shape"].get("profile") != "mini":
             return {}
         extra = dict(face="rear" if p["shape"].get("rear") else "front")
@@ -592,7 +613,7 @@ def scene(files, parts, warnings, bounds, groups):
             {
                 k: v
                 for k, v in row.items()
-                if k in ("channel", "connector", "contact", "part", "edge", "output", "vc")
+                if k in ("channel", "connector", "contact", "part", "edge", "output", "vc", "services")
             }
             for row in files["mapping"]["channels"]
         ],

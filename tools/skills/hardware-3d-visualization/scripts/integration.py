@@ -32,15 +32,14 @@ def _cross(a, b, p):
     return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
 
 
-def _face(part, axis, plane, material=None):
-    """Convex contact outline in the nominated plane. Internal drills are handled separately."""
+def _triangles(part, axis, plane, material=None):
+    """Coplanar triangles projected onto the two free axes."""
     shape = part["shape"]
     if shape["type"] == "box":
         groups = [(part["material"], *shape_mesh(shape, None))]
     else:
         groups = component(shape, 0).meshes(include_ink=False)
     # Use the bearing face, never the projected body or an isolated tangency point.
-    points = set()
     for name, verts, tris in groups:
         if material and name != material:
             continue
@@ -51,7 +50,12 @@ def _face(part, axis, plane, material=None):
         }
         for tri in tris:
             if all(i in flat for i in tri):
-                points.update(flat[i] for i in tri)
+                yield tuple(flat[i] for i in tri)
+
+
+def _face(part, axis, plane, material=None):
+    """Convex contact outline. Internal drills are handled separately."""
+    points = {p for tri in _triangles(part, axis, plane, material) for p in tri}
 
     def half(seq):
         chain = []
@@ -69,6 +73,19 @@ def _face(part, axis, plane, material=None):
 
 def _contains(outer, inner):
     return all(_cross(a, b, p) >= -1e-6 for a, b in zip(outer, outer[1:] + outer[:1]) for p in inner)
+
+
+def _engages(outline, triangle):
+    """Positive-area intersection by separating axes. Reject edge-only contact."""
+    if abs(_cross(*triangle)) < 1e-10:
+        return False
+    for outer, inner in ((outline, triangle), (triangle, outline)):
+        for a, b in zip(outer, outer[1:] + outer[:1]):
+            first = [_cross(a, b, p) for p in outer]
+            second = [_cross(a, b, p) for p in inner]
+            if min(max(first), max(second)) - max(min(first), min(second)) <= 1e-10:
+                return False
+    return True
 
 
 def _distance_to_face(p, hull):
@@ -110,8 +127,14 @@ def edge(rule, ids, bounds):
     (sl, sh), (al, ah), (rl, rh), (pl, ph) = [bounds[rule[k]] for k in keys]
     rear = s["shape"].get("rear", False)
     label = f"{s['id']} to {p['id']}"
+    from mounting import is_catalog, full_shape
+    from catalog import describe
+
+    catalog_board = (
+        is_catalog(s) and not s.get("mount") and describe(full_shape(s))["termination"] == "board"
+    )
     need(
-        s["shape"].get("kind") in ("power", "quad", "rj45", "usb_a", "usb_c", "hdmi")
+        (catalog_board or s["shape"].get("kind") in ("power", "quad", "rj45", "usb_a", "usb_c", "hdmi"))
         and a["shape"].get("kind") == "edgeAdapter"
         and r["shape"].get("kind") == "edgeReceiver"
         and p["shape"].get("kind") == "pcb",
@@ -139,15 +162,16 @@ def edge(rule, ids, bounds):
         and min(sh[2], ah[2]) - max(sl[2], al[2]) > 0.4,
         label + ": unsupported adapter",
     )
-    # The rear plate on a shielded socket, or the circular barrel on a power socket,
-    # is smaller than its flange. Require full coverage of the adapter's flat shoe.
+    # A common tail may span separate inserts. Its convex envelope alone
+    # cannot prove contact, especially when the outer housing is hollow.
     tail_y = sl[1] if rear else sh[1]
     body = s["shape"]["kind"]
-    backing = {"quad": "resin", "power": None}.get(body, "dark")
-    need(
-        _contains(_face(s, 1, tail_y, backing), _face(a, 1, tail_y, "resin")),
-        label + ": tail misses housing",
-    )
+    backing = None if catalog_board else {"quad": "resin", "power": None}.get(body, "dark")
+    tail = dict(s, shape=full_shape(s)) if catalog_board else s
+    foot = _face(a, 1, tail_y, "resin")
+    need(_contains(_face(tail, 1, tail_y, backing), foot), label + ": tail misses housing")
+    if catalog_board:
+        need(any(_engages(foot, t) for t in _triangles(tail, 1, tail_y)), label + ": no tail contact")
     # Contact at the PCB end uses the common flat area of two slightly different bevels.
     edge_y = rh[1] if rear else rl[1]
     shoe = _face(a, 1, edge_y, "black")
@@ -221,7 +245,9 @@ def checks(assembly, parts, bounds):
             for p in parts
             if p["shape"].get("kind") == "panel"
             for cut in p["shape"]["openings"]
+            if "mate" in cut and ids[cut["mate"]]["shape"].get("kind") != "catalog"
         }
+        sockets.update(k for k in seen if ids[k]["shape"].get("kind") == "catalog")
         need(seen == required | sockets, "edgeLink coverage incomplete for panel mates")
     # Check newly installed devices against *other* devices on that same board.
     for part in parts:

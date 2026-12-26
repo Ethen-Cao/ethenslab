@@ -4,7 +4,7 @@ const {Vector3, Color} = THREE;
 
 // Linear HDR panels in a dark tent. The floor card returns light to the front
 // of metal parts. The cards only enter the specular/diffuse environment map.
-export function studio(renderer, {closed = 'studio', open = 'exploded'} = {}) {
+export function studio(renderer, {closed = 'studio', open = 'exploded', photography} = {}) {
   const scene = new THREE.Scene(), tent = new THREE.Scene();
   tent.background = new Color(.11, .123, .14);
   const plane = new THREE.PlaneGeometry();
@@ -24,6 +24,13 @@ export function studio(renderer, {closed = 'studio', open = 'exploded'} = {}) {
   panel([-1.3, 3.5, -1], 1.4, 2.6, [4.4, 4.55, 4.7]);
   panel([2.3, 1.9, 2.6], .93, 3, [5, 5.2, 5.5]);
   panel([0, -2, 0], 10, 9, [.86, .87, .89]);
+  if (photography === 'precision') {
+    // Slim specular edges at the rib crowns and a dark reflection in the channels.
+    tent.background.setRGB(.055, .065, .087);
+    panel([1.85, 3.2, .25], .38, 4.6, [10.8, 11.8, 13.4]);
+    panel([3.7, .3, .3], 1.35, 2.6, [.013, .019, .025]);
+    panel([.45, .38, 3.4], 4.2, .24, [3.7, 3.9, 4.25]);
+  }
   const generator = new THREE.PMREMGenerator(renderer);
   scene.environment = generator.fromScene(tent, .035, .1, 20, {size:128}).texture;
   generator.dispose();
@@ -35,6 +42,10 @@ export function studio(renderer, {closed = 'studio', open = 'exploded'} = {}) {
   rim.position.set(3, 2.8, -4);
   scene.add(key, rim);
   const profiles = {studio:[.97, .98, .45], exploded:[.88, 1.55, .74], engineering:[1.18, .4, .35]};
+  if (photography === 'precision') {
+    profiles.studio = [.89, .93, .71];
+    profiles.exploded = [.85, 1.54, .81];
+  }
   function light(progress) {
     const [env, front, back] = profiles[closed].map((v, i) => THREE.MathUtils.lerp(v, profiles[open][i], progress));
     scene.environmentIntensity = env;
@@ -183,6 +194,7 @@ function surface(original, {field, unit, origin, dims, peers}, noise, finish = {
     Object.assign(shader.uniforms, {
       occluders:{value:field}, gridMin:{value:origin}, voxel:{value:unit}, gridSize:{value:dims},
       noiseMap:{value:noise}, frequency:{value:frequency}, spread:{value:spread}, bump:{value:.28 * depth / grain},
+      brushAxis:{value:new Vector3(...(finish.brushAxis ?? [0,0,0])).normalize()},
       turnPitch:{value:pitch * .001}, largeScale:{value:mottle ? 1000 / (64 * mottle) : 0},
     });
     // Statically named slots also work on WebGL 2 drivers that do not support
@@ -211,7 +223,7 @@ function surface(original, {field, unit, origin, dims, peers}, noise, finish = {
       samplePos = (modelMatrix * vec4(transformed, 1.)).xyz;`);
     shader.fragmentShader = varyings + declarations + neighbourShader + `
       uniform highp sampler3D occluders, noiseMap;
-      uniform vec3 gridMin, gridSize, frequency;
+      uniform vec3 gridMin, gridSize, frequency, brushAxis;
       uniform float voxel, spread, bump, turnPitch, largeScale;
     ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
@@ -240,14 +252,22 @@ function surface(original, {field, unit, origin, dims, peers}, noise, finish = {
         roughnessFactor += (texture(noiseMap, partPos * largeScale).a - .5) * .039;
       }
       #ifdef USE_ANISOTROPY
-        // This finish is only assigned to lathe parts aligned to local GLB Z.
-        // Radial tangent on faces, axial tangent on cylindrical walls.
-        float radius = length(partPos.xy);
-        vec3 radial = radius < .00001 ? vec3(1.,0.,0.) : vec3(partPos.xy / radius, 0.);
-        vec3 axis = abs(dir.z) > .7 ? radial : vec3(0., 0., 1.);
-        float phase = mix(partPos.z, radius, step(.7, abs(dir.z))) / max(.000001, turnPitch);
-        float visible = smoothstep(.00012, .0004, radius) * (1. - smoothstep(.18, .48, fwidth(phase)));
-        float groove = visible * sin(6.2831853 * phase);
+        vec3 axis = brushAxis;
+        float groove = 0.;
+        if (turnPitch > 0.) {
+          float radius = length(partPos.xy);
+          vec3 radial = radius < .00001 ? vec3(1.,0.,0.) : vec3(partPos.xy / radius, 0.);
+          axis = abs(dir.z) > .7 ? radial : vec3(0., 0., 1.);
+          float phase = mix(partPos.z, radius, step(.7, abs(dir.z))) / turnPitch;
+          float visible = smoothstep(.00012, .0004, radius) * (1. - smoothstep(.18, .48, fwidth(phase)));
+          groove = visible * sin(6.2831853 * phase);
+        }
+        // Project the brush direction into the tangent plane. Use a stable
+        // transverse axis on end faces normal to the brush and on caps.
+        if (abs(dot(axis,dir)) > .985 || dot(axis,axis) < .01) {
+          axis = abs(dir.x) < .85 ? vec3(1.,0.,0.) : vec3(0.,1.,0.);
+        }
+        axis = normalize(axis - dir * dot(axis, dir));
         vec3 tangentAxis = mat3(viewMatrix) * axis;
         normal = normalize(normal + tangentAxis * groove * .024);
         roughnessFactor += groove * .044;

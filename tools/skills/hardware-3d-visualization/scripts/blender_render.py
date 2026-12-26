@@ -110,6 +110,19 @@ def aim(obj, target):
     obj.rotation_euler = (target - obj.location).to_track_quat("-Z", "Y").to_euler()
 
 
+def seamless_horizon(scene):
+    # Low, face-on views may include the edge of the floor. Continue the
+    # distant paper for camera rays only. Preserve the keyed studio lighting.
+    tree = scene.world.node_tree
+    sky = tree.nodes.new("ShaderNodeBackground")
+    sky.inputs[0].default_value = (2.3, 2.43, 2.63, 1)
+    mix = tree.nodes.new("ShaderNodeMixShader")
+    tree.links.new(tree.nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"], mix.inputs[0])
+    tree.links.new(tree.nodes["Background"].outputs[0], mix.inputs[1])
+    tree.links.new(sky.outputs[0], mix.inputs[2])
+    tree.links.new(mix.outputs[0], tree.nodes["World Output"].inputs["Surface"])
+
+
 def backdrop(scene, bounds):
     lo, hi = bounds
     span = max(hi - lo)
@@ -158,7 +171,7 @@ def light_frame(scene, floor, extents, preset, legacy, target=None, photography=
     span = max(hi - lo)
     center = (lo + hi) * 0.5 if target is None else target
     if not legacy:
-        rig = studio.RIGS[preset]
+        rig = studio.rig_for(preset, photography)
         paper = floor.active_material.node_tree.nodes["Principled BSDF"]
         paper.inputs["Base Color"].default_value = (0.624, 0.64, 0.657, 1)
         for socket, color in (
@@ -224,7 +237,7 @@ def pose(scene, model, groups, opened):
     return corners
 
 
-def closeup(scene, obj, extents, opened, surround=None, rear=False):
+def closeup(scene, obj, extents, opened, surround=None, rear=False, precision=False):
     """Try the panel, sides, rear and top. Keep the first well-exposed angle."""
     camera = scene.camera
     lo, hi = extents
@@ -240,12 +253,15 @@ def closeup(scene, obj, extents, opened, surround=None, rear=False):
         )
         frame_center.y += (1 if rear else -1) * surround.dimensions.y * 0.4
         frame_center.z -= surround.dimensions.z * 0.035
-        height = max(surround.dimensions.z * 1.62, surround.dimensions.x * 1.40 / aspect)
+        padding = (1.36, 1.25) if precision else (1.62, 1.40)
+        height = max(surround.dimensions.z * padding[0], surround.dimensions.x * padding[1] / aspect)
     distance = height * camera.data.lens / camera.data.sensor_height
     deps = bpy.context.evaluated_depsgraph_get()
     for angle in (
         (((-0.30, 1, 0.216) if rear else (0.30, -1, 0.216)),)
         if surround is not None
+        else ((-0.12, 1, 0.23), (-0.3, 1, 0.28), (0.3, 1, 0.28))
+        if rear
         else (
             (0.29 if opened else 0.12, -1, 0.52 if opened else 0.27),
             (1, -0.25, 0.27),
@@ -651,6 +667,8 @@ def render(args):
         raise ValueError("For non-ASCII group labels supply an authorized --font or use English names")
     out.mkdir(parents=True, exist_ok=True)
     scene = configure(args)
+    if any("spec" in p for p in model["parts"]):
+        seamless_horizon(scene)
     groups, parts = load_product(scene, src, model)
     scene.camera = link(scene, "Studio camera", bpy.data.cameras.new("Studio camera"))
     report = {
@@ -701,6 +719,7 @@ def render(args):
                 opened,
                 parts.get(info.get("housing")),
                 info.get("face") == "rear",
+                photography == "precision",
             )
             if focus:
                 target, distance, hits, focus_depth = focus

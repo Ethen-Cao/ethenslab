@@ -16,7 +16,7 @@
 
 ### 兼容与严格检查
 
-v1.3 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五份主文件、基准文件和装配片段内记录中多出的字段给出定位警告，例如 `system.links[0].source_ref`。拼写错误的字段不会代替 `sourceRef`。定稿前运行 `python3 -B scripts/hardware.py check assets/examples/studio --strict`，将示例路径替换为项目目录。严格模式遇到未知字段即停止。原有的形状、开孔、布光、微纹理和装配片段顶层仍使用封闭字段集。两种模式都拒绝缺失必填项、未知实例引用和以布尔值代替尺寸。
+v1.4 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五份主文件、基准文件和装配片段内记录中多出的字段给出定位警告，例如 `system.links[0].source_ref`。拼写错误的字段不会代替 `sourceRef`。定稿前运行 `python3 -B scripts/hardware.py check assets/examples/studio --strict`，将示例路径替换为项目目录。严格模式遇到未知字段即停止。原有的形状、开孔、布光、微纹理和装配片段顶层仍使用封闭字段集。两种模式都拒绝缺失必填项、未知实例引用和以布尔值代替尺寸。
 
 自定义信息写在对应记录的 `extensions` 对象中，例如 `"extensions":{"displayOrder":2}`。解析器只在内存中移除这些信息，保留磁盘中的图源。扩展字段不参与建模、标注或验收。以实体 ID 为键的 `materials` 与 `components` 映射中，每个键都表示实体。扩展应放在材料记录或 `mapping` 顶层。图源另行交付时仍须检查扩展内容。
 
@@ -60,15 +60,19 @@ v1.3 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五�
 | --- | --- | --- |
 | `assembly.json` | `"palette":"industrial"` | 载入[材料表](../assets/materials.json)，同名 `materials` 项整项覆盖。指定材料的 sRGB 色值、金属度与粗糙度。可选 `finish` 控制微纹理 |
 | `assembly.json` | `"include":["boards.json"]` | 顺序追加同目录片段中的 `parts` 与可选 `checks`。片段共享默认值、来源和 ID 空间。禁止路径跳转和嵌套。清单记录片段与材料表摘要 |
+| `assembly.json` | `installation` | [底板与盖板基准](gateway.md#新项目选项)指定 `base`、`cover`。启用 `boardLinks:true` 后逐件核对板端目录总成的连接 |
 | `assembly.json` | `"verticalTravel":true` | 检查仅沿 Z 方向的跨组分解运动。三轴混合运动省略该项，另作人工检查 |
 | `presentation.json` | `"studio":{"closed":"studio","open":"exploded","lod":2,"macro":"jack1"}` | 合拢、展开分别选择灯光。细节可选 0、1、2，默认 2。特写按实例 ID 指定，省略时不生成第三张静态图 |
-| `presentation.json` | `studio.photography`、`studio.guides` | 可选 `engineering`、`product` 或 `macro`。开启 `guides:true` 后，在沿 Z 分解的跨组板孔与支承件间绘制对位线，见[摄影模式与分镜](blender.md#摄影模式与分镜) |
+| `presentation.json` | `studio.photography`、`studio.guides` | 可选 `engineering`、`product`、`macro` 或 `precision`。开启 `guides:true` 后，在沿 Z 分解的跨组板孔与支承件间绘制对位线，见[摄影模式与分镜](blender.md#摄影模式与分镜) |
 
 每个 `component` 必须标为 `proxy`。零件主材用于 STEP 的部件级颜色，GLB 按内部材料分区。优先使用材料表提供的名字。配色调整应覆盖对应材料，包括组件中使用的金属、树脂和绝缘体。同一实例的材质分区一起移动和拾取。
 
 | `shape.kind` | 局部基准与形态 |
 | --- | --- |
+| `mountWing`、`coolingRib` | [双槽安装耳与圆肩鳍片](machining.md)，分别以包围盒中心和根部中心定位 |
+| `identityPlate` | [金属底边、涂层铭牌与纵向平面印字](gateway.md#新项目选项)，原点位于底面中心 |
 | `panel` | 外框中心。厚度沿 Y，`size` 按 X、Y、Z 声明，`finish` 指定板面材料，`openings` 定义贯穿孔 |
+| [`catalog`](component-library.md) | `spec` 指定规格，`at` 对准面板外表面。可选 `rear` 和 `roll`。零件记录可另加 `ports` 和 `mating` |
 | `quad`、`coax` | 四联壳体中心和单支同轴底面。壳体可选 `marks` 为四个互异字符。每个接点单独映射，按从前看左上、右上、左下、右下排列 |
 | `rj45`、`usb_a`、`usb_c`、`hdmi` | 外壳中心。示意屏蔽壳、绝缘件和触点，触点阵列简化，不能据此判断针序或协议版本 |
 | `power` | 锁紧螺母的支承面，直径 13 mm 筒身穿入机箱，正面有定位键和四个示意针脚 |
@@ -99,6 +103,8 @@ v1.3 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五�
 
 ### 面板与印字
 
+目录件允许只填写 `{"mate":"实例 ID"}`，加载时自动派生切口和锁紧孔。开孔绑定外壳，接点从外壳内拆分。通风槽使用 `feature: "vent"` 加 `cut` 单独开孔。背板的印字和刻度在 +Y 外侧，从背面可正读。坐标中心仍按全局 X 的方向在面板上定位。旧式零件继续显式定义切口。参见[面板样例](../assets/examples/io_fixture/assembly.json)。
+
 面板可用 `returnRadius` 延续机壳俯视圆角，或用 `faceRadius` 修整前视外框，两者互斥。`seats` 定义螺钉头部的圆柱沉孔。`"printStyle":"outline"` 将相交笔画合成共面轮廓，适用于接口近景。
 
 下例为单块前面板的形状字段。开孔坐标以面板中心为原点，矩形用 `[x,z,宽,高]`，圆形用 `[x,z,直径]`。插座独立放置。孔的 `mate` 对应装配实例。可选标记用 `[x,z,文字,高度]`，使用大写英文字母、数字、空格和 `-./`。文字长度为 1 至 64 个字符，至少含一个非空格字符，字高为 0.4 至 6 mm。默认只印文字。如需恢复旧版定位短线，可在面板形状中设置 `"ticks":true`，为每条标记增加一条 1.85 × 0.28 mm 的短线。文字与短线只出现在细节 1 和 2 的展示网格中，STEP 省略印字。所有细节级别均检查面板文字与四联座标记的字符集，并校验文字和短线的外包络是否超出面板或覆盖开孔。
@@ -111,7 +117,7 @@ v1.3 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五�
 }
 ```
 
-面板自动检查开孔越界、孔间重叠、插座深度与边缘余量。圆孔仅支持 Y 轴圆柱及正向电源筒身。矩形使用插座外包围盒，圆孔检查直径、轴心偏差与支承面位置。孔间距使用外接矩形，判断偏保守。外壳开口需要使用所选器件厂家图纸复核。
+面板自动检查开孔越界、孔间重叠、插座深度与边缘余量。目录件按实际穿板段检查矩形或圆形截面。旧式零件的矩形孔检查插座外包围盒，圆孔适用于 Y 轴圆柱和前后置电源筒身，检查直径、轴心偏差及支承面。孔间距使用外接矩形，判断偏保守。外壳开口需要使用所选器件厂家图纸复核。
 
 ## 真实模型与混合建模
 
@@ -129,6 +135,8 @@ uv pip install --python .local/cad/bin/python cadquery==2.6.1
 按部件粒度准备文件。例如将散热件替换为 `{"type":"step","file":"cad/spreader.step","rotate":[0,0,90]}`，调整对应来源、版本和基准。导入器按 STEP 文件中的单位换算，保留实体相对位置。一个 STEP 内的多个实体作为一个展示实例，沿用指定材质。若各零件需要独立拾取和展开，先从工程软件分别导出并保留共同装配基准。导入前后至少核对已知长度、前面方向和一个不对称特征。
 
 ## 空间与动作检查
+
+[合拢态实体检查](solid-checks.md)选项 `--assembly-fit` 在 CadQuery 环境中对同组及跨组的不同实例执行实体求交。它独立于零件内部校验和以下运动检查。新建完整装配宜同时运行三项。旧版示意件维持原几何，显式求交可能暴露简化重叠。
 
 `assembly.checks` 按声明的实例核查间距、安装基准和接触面。模型旋转或替换后复查所选区域。
 

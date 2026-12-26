@@ -76,11 +76,15 @@ if (studio) {
     }
   }
   if (macro != null && !seen.has(macro)) throw Error('Unknown macro target: ' + macro);
-  if (photography !== undefined && !['product', 'macro', 'engineering'].includes(photography)) {
+  if (photography !== undefined && !['product', 'macro', 'engineering', 'precision'].includes(photography)) {
     throw Error('Invalid photography preset');
   }
-  const table = photography === 'product' || photography === 'macro'
+  const table = ['product', 'macro', 'precision'].includes(photography)
     ? JSON.parse(readFileSync(join(here, '../assets/photography.json'), 'utf8')) : {};
+  if (photography === 'precision') {
+    const extra = JSON.parse(readFileSync(join(here, '../assets/finishes-gateway.json'), 'utf8'));
+    for (const [name, overrides] of Object.entries(extra)) table[name] = {...table[name], ...overrides};
+  }
   const surfaces = gltf.materials.flatMap(({name}) => {
     const base = Object.hasOwn(finishes, name) ? finishes[name] : null;
     const profile = Object.hasOwn(table, name) ? table[name] : null;
@@ -91,6 +95,11 @@ if (studio) {
     const surface = {grain, spread, depth, stretch};
     for (const key of ['mottle', 'coat', 'coatRoughness', 'roughness', 'pitch', 'anisotropy']) {
       if (Number.isFinite(profile?.[key])) surface[key] = profile[key];
+    }
+    if (profile?.brushAxis) {
+      if (!vector(profile.brushAxis) || Math.hypot(...profile.brushAxis) < 1e-6) throw Error('Invalid brush direction: ' + name);
+      const [x, y, z] = profile.brushAxis;
+      surface.brushAxis = [x, z, -y]; // part millimetres to GLB axes
     }
     return [[name, surface]];
   });

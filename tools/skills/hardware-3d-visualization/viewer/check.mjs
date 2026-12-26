@@ -69,18 +69,25 @@ async function review(page) {
   const value = async () => Number(await progress.inputValue());
   const center = () => page.screenshot({clip:{x:420, y:220, width:440, height:280}});
   const baseline = await center();
-  // Reverse from an actual mesh hit. Compare before/after within one event-loop turn.
+  // Slow software rendering can consume the whole transition in one real
+  // frame. Drive the browser clock, while retaining the actual hit and toggle.
+  const epoch = Date.UTC(2026, 0, 1);
+  await page.clock.install({time:new Date(epoch)});
+  await page.clock.pauseAt(new Date(epoch + 60000));
   await page.locator('canvas').click();
-  const reversal = await page.waitForFunction(() => {
+  await page.clock.fastForward(560);
+  const [from, to] = await page.evaluate(() => {
     const slider = document.querySelector('#progress');
     const before = +slider.value;
-    if (before <= .1) return false;
     document.querySelector('#toggle').click();
     return [before, +slider.value];
   });
-  const [from, to] = await reversal.jsonValue();
-  assert(from > 0 && from < 1 && from === to, 'Reverse jumped');
-  await page.waitForFunction(() => +document.querySelector('#progress').value === 0);
+  assert(from > 0 && from < 1 && from === to, 'Reverse jumped: ' + from + ' to ' + to);
+  await page.clock.fastForward(200);
+  assert(await value() > 0 && await value() < from, 'Reverse did not travel towards closed');
+  await page.clock.fastForward(1600);
+  assert.equal(await value(), 0, 'Reverse did not return to the assembled pose');
+  await page.clock.resume();
   await page.emulateMedia({reducedMotion:'reduce'});
   await progress.press('PageUp');
   assert(await value() > 0 && await value() < 1, 'Slider did not pause between layers');
@@ -204,8 +211,21 @@ async function reviewFrames(page) {
   const macro = expected.studio?.macro ?? expected.channels[0]?.part;
   const housing = expected.parts.find(p => p.id === macro)?.housing ?? macro;
   const contacts = expected.parts.filter(p => p.housing && p.housing === housing);
-  assert.deepEqual(detail.stats.pins ?? [], contacts.map(p => ({part:p.id, id:p.id, material:'gold'})),
-    'The macro shot must see the metal pin inside every keyed cavity');
+  // The same central ray must reach each actual port, including slots whose
+  // contacts are off-axis. Keep the gold-pin requirement for legacy coax.
+  const hits = detail.stats.pins ?? [];
+  assert.deepEqual(hits.map(h => [h.part, h.id]), contacts.map(p => [p.id, p.id]),
+    'The macro shot must reach each port through its own opening');
+  const slots = new Set(['usb_a_stack', 'rj45_dual', 'rj45_quad']);
+  let visiblePins = 0;
+  for (const [i, port] of contacts.entries()) {
+    if (slots.has(port.spec)) {
+      assert(hits[i].material, 'Missing socket surface: ' + port.id);
+    } else {
+      assert.equal(hits[i].material, 'gold', 'Obstructed metal pin: ' + port.id);
+      visiblePins++;
+    }
+  }
   assert(open.pixels.equals(hold.pixels), 'Animated grain or lighting during the still hold');
   assert(closed.pixels.equals(end.pixels), 'Video did not return to the original closed frame');
   assert(!open.pixels.equals(separating.pixels), 'Opening transition did not move');
@@ -231,7 +251,7 @@ async function reviewFrames(page) {
         b.bounds[0][k] + b.offset[k] - a.bounds[1][k] - v) > span * .13);
     if (pairs.every(separated)) assert.equal(open.stats.peers, 0, 'Stale cross-layer shading');
   }
-  return {sampled:shots.length, visiblePins:detail.stats.pins?.length ?? 0, gridBytes:closed.stats.gridBytes, guides:open.stats.axes,
+  return {sampled:shots.length, visiblePins, visiblePorts:hits.length, gridBytes:closed.stats.gridBytes, guides:open.stats.axes,
     closedPeers:closed.stats.peers, openPeers:open.stats.peers};
 }
 

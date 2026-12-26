@@ -175,6 +175,9 @@ export async function loadAssembly(canvas, data) {
     if (subject && detail) {
       // Size against the shorter side, preserving context around even tiny
       // pins. Use current world transforms, including an in-flight explosion.
+      // Box3 updates descendants but not the moving parent. Read the new
+      // transform before framing, including a single jump to either end.
+      subject.updateWorldMatrix(true, false);
       const focus = new Box3().setFromObject(subject);
       center.lerp(focus.getCenter(new Vector3()), detail);
       const size = focus.getSize(new Vector3());
