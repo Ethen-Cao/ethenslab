@@ -5,7 +5,7 @@ status: unreviewed
 publish: true
 description: 以 ONNX Runtime 调用 QNN 为例，追踪请求如何跨虚拟机送到 HTP 以及结果如何返回，并给出分层调试入口。
 date: '2026-08-18'
-updated: '2026-08-18'
+updated: '2026-12-26'
 tags:
 - 端侧推理
 - 跨虚拟机
@@ -163,6 +163,14 @@ SA8397 提供四个 HTP/NSP 计算实例。GVM 将它们暴露为四个独立的
 1. 应用调用 `Run()`，ORT 将已分区的 QNN 子图及输入输出提交给 QNN EP（步骤 10）。
 2. Stub 通过 FastRPC 发送轻量的 Execute 控制指令，Skel 接收后调度 HTP 执行，completion 沿原控制路径返回（步骤 11-12）。
 3. 大块 tensor 通过已注册的 DMA-BUF 在 CPU 与 DSP 间共享。使用 QNN EP allocator、I/O Binding 并正确注册 buffer 时可以避免或减少拷贝；普通 CPU tensor 仍可能先复制到共享 buffer，因此不能把所有 `Run()` 路径都概括为“全程零拷贝”。
+
+#### 4.2.1 调用消息与张量存储
+
+图 3 以 Hybrid FastRPC 的一次常规调用为例，语音模型的输入和输出张量均已映射。蓝色箭头表示两级地址引用。请求中的 `addr` 指向调用缓冲区，`size` 给出该缓冲区按页取整的长度。缓冲区内的参数描述分别指向输入和输出张量。
+
+![GLink 消息、FastRPC 调用缓冲区和已映射张量之间的地址引用与读写方向](images/aistack-architecture-tensors.svg)
+
+普通应答中的 `ctx` 标识本次调用，`retval` 表示执行状态。调用成功且输出对 CPU 可见后，应用从输出缓冲区读取模型结果。
 
 ### 4.3 组件物理隔离
 
