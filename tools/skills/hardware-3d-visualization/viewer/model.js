@@ -1,0 +1,269 @@
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {studio, shade} from './studio.js';
+
+const {Vector3, Box3, MathUtils} = THREE;
+const {lerp, smoothstep} = MathUtils;
+// The only frame conversion. Inputs use mm, +Z up and -Y front. GLB uses m, +Y up and +Z front.
+const vector = ([x, y, z]) => new Vector3(x, z, -y).multiplyScalar(.001);
+
+function corners([min, max]) {
+  const points = [];
+  for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) {
+    for (const z of [min[2], max[2]]) points.push(vector([x, y, z]));
+  }
+  return points;
+}
+
+function axes(scene, guides = []) {
+  if (!guides.length) return () => 0;
+  const contacts = guides.map(({owners, lower, upper}) => ({owners, a:vector(lower), b:vector(upper)}));
+  const points = new THREE.BufferAttribute(new Float32Array(6 * contacts.length), 3);
+  const distance = new THREE.BufferAttribute(new Float32Array(2 * contacts.length), 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', points);
+  geometry.setAttribute('lineDistance', distance);
+  const material = new THREE.LineDashedMaterial({
+    color:0x286974, transparent:true, depthWrite:false, dashSize:.0021, gapSize:.0014, toneMapped:false,
+  });
+  const lines = new THREE.LineSegments(geometry, material);
+  lines.frustumCulled = false;
+  scene.add(lines);
+  return (boxes, opacity) => {
+    let count = 0;
+    if (opacity > 0) for (const {owners:[lo, hi], a, b} of contacts) {
+      const bottom = a.y + boxes[lo].shift.y;
+      const top = b.y + boxes[hi].shift.y;
+      if (top - bottom < .001) continue;
+      points.setXYZ(count++, a.x, bottom, a.z);
+      distance.setX(count, top - bottom);
+      points.setXYZ(count++, b.x, top, b.z);
+    }
+    lines.visible = count > 0;
+    if (count) {
+      material.opacity = .7 * opacity;
+      geometry.setDrawRange(0, count);
+      points.needsUpdate = distance.needsUpdate = true;
+    }
+    return count / 2;
+  };
+}
+
+export async function loadAssembly(canvas, data) {
+  const renderer = new THREE.WebGLRenderer({canvas, alpha: true, antialias: true});
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.32;
+  const compact = matchMedia('(pointer:coarse)').matches || navigator.deviceMemory <= 4;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, compact ? 1.5 : 2));
+  const bytes = atob(data.glb);
+  delete data.glb;
+  const raw = new Uint8Array(bytes.length);
+  for (let i = 0; i < raw.length; i++) raw[i] = bytes.charCodeAt(i);
+  const {scene: model, parser} = await new GLTFLoader().parseAsync(raw.buffer, '');
+  const nodes = new Map();
+  model.traverse(obj => {
+    const index = parser.associations.get(obj)?.nodes;
+    if (index != null) nodes.set(index, obj);
+  });
+  model.updateMatrixWorld(true);
+  // Multi-primitive GLB nodes are Groups in GLTFLoader. Select and move
+  // their common instance, never an individual material or shared mesh.
+  const parts = new Map(data.parts.map(part => [nodes.get(part.node), part]));
+  if (parts.has(undefined) || parts.size !== data.parts.length) throw Error('Unresolved GLB instances');
+  const byId = new Map([...parts].map(([obj, p]) => [p.id, obj]));
+  const macro = data.studio?.macro ?? data.contacts[0]?.part;
+  const groups = data.groups.map(g => {
+    const root = nodes.get(g.node);
+    return {...g, root, home: root.position.clone(), delta: vector(g.offset), vertices: corners(g.bounds)};
+  });
+  const {scene, light} = studio(renderer, data.studio);
+  const shading = shade(scene, groups, data.studio, compact);
+  const guideLines = axes(scene, data.studio?.guides);
+  scene.add(model);
+  const preset = data.camera;
+  const camera = new THREE.PerspectiveCamera(preset.fov);
+  const ray = new THREE.Raycaster();
+  const materials = new Map();
+  let selected = null;
+
+  function hit(x, y) {
+    const pos = new THREE.Vector2(x / canvas.clientWidth * 2 - 1, 1 - y / canvas.clientHeight * 2);
+    ray.setFromCamera(pos, camera);
+    const mesh = ray.intersectObject(model, true)[0]?.object;
+    let target = mesh;
+    while (target && !parts.has(target)) target = target.parent;
+    return {id:parts.get(target)?.id ?? null, material:mesh?.material.name};
+  }
+
+  function pick(x, y) {
+    return hit(x, y).id;
+  }
+
+  function select(id, highlight) {
+    for (const [mesh, original] of materials) {
+      mesh.material.dispose();
+      mesh.material = original;
+    }
+    materials.clear();
+    selected = byId.get(id);
+    if (highlight) selected?.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      materials.set(mesh, mesh.material);
+      mesh.material = mesh.material.clone();
+      mesh.material.onBeforeCompile = materials.get(mesh).onBeforeCompile;
+      mesh.material.customProgramCacheKey = materials.get(mesh).customProgramCacheKey;
+      // Warm selection contrasts with the blue moulding even in a shaded recess.
+      const contact = !!parts.get(selected).housing;
+      mesh.material.color.lerp(new THREE.Color(contact ? 0xffa334 : 0x009cb9), contact ? .4 : .68);
+      mesh.material.emissive?.setHex(contact ? 0x923f03 : 0x004359);
+      mesh.material.metalness *= .6;
+    });
+    return parts.get(selected);
+  }
+
+  function draw({progress, yaw, pitch, zoom, offsetY = 0, detail = 0, guides = 0,
+      faceYaw = 0, facePitch = 0}, record, labels) {
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const ratio = renderer.getPixelRatio();
+    if (canvas.width !== Math.floor(width * ratio) || canvas.height !== Math.floor(height * ratio)) {
+      renderer.setSize(width, height, false);
+    }
+    const union = new Box3();
+    const boxes = groups.map(g => {
+      const step = smoothstep(progress, ...g.interval);
+      const shift = g.delta.clone().multiplyScalar(step);
+      g.root.position.copy(g.home).add(shift);
+      const vertices = g.vertices.map(point => point.clone().add(shift));
+      const box = new Box3().setFromPoints(vertices);
+      union.union(box);
+      return {id:g.id, label:g.label, vertices, box, shift, root:g.root};
+    });
+    const center = union.getCenter(new Vector3());
+    light(smoothstep(progress, 0, 1));
+    const peers = shading.update(boxes, union.min.y);
+    const guideCount = guideLines(boxes, guides);
+
+    const target = selected ?? byId.get(macro);
+    const contact = parts.get(target);
+    // Detail/video show the whole keyed housing. Inspect one contact at a time.
+    const single = materials.size > 0 && !!contact?.housing;
+    const subject = contact?.housing && !single ? byId.get(contact.housing) : target;
+    const face = parts.get(subject)?.face;
+    let az = lerp(preset.yaw, preset.openYaw, progress) + yaw;
+    let el = lerp(preset.pitch, preset.openPitch, progress) + pitch;
+    if (face && detail) {
+      // Approach from the specified mating side by the shorter arc. Manual
+      // orbit in the detail view remains independent of the assembly view.
+      const delta = (face === 'rear' ? Math.PI : 0) + (single ? .05 : .15) - az;
+      az += detail * (Math.atan2(Math.sin(delta), Math.cos(delta)) + faceYaw);
+      el = lerp(el, (single ? .03 : .10) + facePitch, detail);
+    }
+    el = MathUtils.clamp(el, -1.55, 1.55);
+    const out = new Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+    const right = new Vector3(Math.cos(az), 0, -Math.sin(az));
+    const up = new Vector3().crossVectors(out, right);
+    const tangent = .8 * Math.tan(MathUtils.degToRad(preset.fov / 2));
+    camera.aspect = width / height;
+    // Fit the projected corners of each translated group, including depth foreshortening.
+    let distance = 0;
+    for (const {vertices} of boxes) for (const vertex of vertices) {
+      const v = vertex.clone().sub(center);
+      const extent = Math.max(Math.abs(v.dot(right)) / camera.aspect, Math.abs(v.dot(up)));
+      distance = Math.max(distance, v.dot(out) + extent / tangent);
+    }
+    let nearClip = distance / 500;
+    if (subject && detail) {
+      // Size against the shorter side, preserving context around even tiny
+      // pins. Use current world transforms, including an in-flight explosion.
+      const focus = new Box3().setFromObject(subject);
+      center.lerp(focus.getCenter(new Vector3()), detail);
+      const size = focus.getSize(new Vector3());
+      const span = Math.max(...size);
+      const visible = distance * (2 * tangent / .8) * Math.min(camera.aspect, 1);
+      let magnify = MathUtils.clamp(.175 * visible / span, 1, 9);
+      if (face) {
+        // Zoom optically, with the camera kept outside all moving groups.
+        const depth = Math.max(...boxes.flatMap(({vertices}) =>
+          vertices.map(v => v.clone().sub(center).dot(out))));
+        distance = Math.max(distance, depth * 1.02);
+        // Keep depth precision at the micron-scale printed legends.
+        nearClip = Math.max(nearClip, (distance - depth) * .5);
+        const field = distance * (2 * tangent / .8);
+        const framing = single ? .24 * Math.min(1, camera.aspect) / span :
+          Math.min(.72 * camera.aspect / size.x, .64 / size.y);
+        magnify = MathUtils.clamp(framing * field, 1, 24);
+      }
+      zoom *= magnify ** detail;
+    }
+    camera.position.copy(center).addScaledVector(out, distance);
+    camera.lookAt(center);
+    camera.near = nearClip;
+    camera.far = distance * 10;
+    camera.zoom = zoom;
+    camera.setViewOffset(width, height, 0, offsetY, width, height);
+    renderer.render(scene, camera);
+
+    const project = point => {
+      const v = point.clone().project(camera);
+      return {x: (1 + v.x) * width / 2, y: (1 - v.y) * height / 2};
+    };
+    let points;
+    if (record) {
+      function xy(point) {
+        const {x, y} = project(point);
+        return [x, y];
+      }
+      const {x, y, z} = camera.position;
+      // Check the actual projection matrix at the nearest and furthest
+      // assembly planes. Use the same one-millimetre ruler on both planes.
+      const depths = boxes.flatMap(({vertices}) => vertices.map(v => v.clone().sub(center).dot(out)));
+      const ruler = depth => {
+        const p = center.clone().addScaledVector(out, depth);
+        return project(p.clone().addScaledVector(right, .001)).x - project(p).x;
+      };
+      // Verify the actual first surface at each contact, not merely its
+      // projected centre (which may lie behind a shroud or an adjacent part).
+      const pins = [];
+      if (detail === 1 && !single && face) {
+        for (const [obj, p] of parts) if (p.housing === parts.get(subject).id) {
+          const {x, y} = project(new Box3().setFromObject(obj).getCenter(new Vector3()));
+          if (x > 0 && x < width && y > 0 && y < height) pins.push({part:p.id, ...hit(x, y)});
+        }
+      }
+      window.assemblyStats = {peers, axes:guideCount, compact, pins, gridBytes:shading.bytes,
+        near:ruler(Math.max(...depths)), far:ruler(Math.min(...depths))};
+      points = {
+        camera_mm:[x * 1000, -z * 1000, y * 1000],
+        groups_px:Object.fromEntries(boxes.map(({id, box}) => [id, xy(box.getCenter(new Vector3()))])),
+        parts_px:Object.fromEntries([...parts].map(([obj, part]) => [part.id, xy(obj.getWorldPosition(new Vector3()))])),
+      };
+    }
+    if (!labels) return {points, anchors:[]};
+    const anchors = boxes.map(({id, label, vertices, box, root}, i) => {
+      const center = box.getCenter(new Vector3());
+      const side = width > height && i % 2 === 0 ? -1 : 1;
+      const outer = vertices.reduce((a, b) => a.dot(right) * side > b.dot(right) * side ? a : b).clone();
+      outer.y = lerp(center.y, box.max.y, .52);
+      const anchor = project(center.clone().lerp(outer, .78));
+      if (progress > .66) {
+        // Follow a hit on the group when its box includes air, e.g. a PCB with tall standoffs.
+        const mid = project(center);
+        const dy = box.getSize(new Vector3()).y * height / (distance * tangent);
+        for (const step of [0, .15, .30, -.15, -.30]) {
+          const y = anchor.y + dy * step;
+          const x = lerp(anchor.x, mid.x, Math.abs(step));
+          ray.setFromCamera(new THREE.Vector2(x / width * 2 - 1, 1 - y / height * 2), camera);
+          if (ray.intersectObject(root, true).length) {
+            Object.assign(anchor, {x, y});
+            break;
+          }
+        }
+      }
+      const bounds = vertices.map(project);
+      return {id, label, ...anchor, side, left:Math.min(...bounds.map(p => p.x)),
+        right:Math.max(...bounds.map(p => p.x)), bottom:Math.max(...bounds.map(p => p.y))};
+    });
+    return {points, anchors};
+  }
+  return {draw, select, pick, macro};
+}

@@ -1,0 +1,434 @@
+"""Read-only disclosure checks on generated artifacts. Never log the matched data."""
+
+from base64 import b64decode
+from bisect import bisect_right
+import gzip
+from hashlib import sha256
+import io
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+from tempfile import TemporaryDirectory
+from urllib.parse import unquote_to_bytes
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+import zlib
+
+import topology
+from project import require
+
+PRESENTATION = ("hero.png", "exploded.png", "macro.png", "viewer.html", "demo.mp4", "product.glb")
+EDITABLE = ("product.blend", "product.step")
+KNOWN = {
+    *PRESENTATION,
+    *EDITABLE,
+    "demo.zip",
+    "scene.json",
+    "system.drawio",
+    "system.png",
+    "rendered.json",
+    "hero.json",
+    "exploded.json",
+    "web-hero.json",
+    "web-exploded.json",
+    "web-hero.png",
+    "web-exploded.png",
+}
+LIMIT = 512 * 1024**2
+MODEL = b'<script type="application/json" id="model">'
+PATHS = (
+    b"/home/",
+    b"/users/",
+    b"/root/",
+    b"/tmp/",
+    b"/private/var/",
+    b"/var/tmp/",
+    b"/volumes/",
+    b"/mnt/",
+    b"/run/user/",
+    b"/.local/",
+    b"/.codex/",
+    b"file://",
+    b"wxid_",
+    b"xwechat_files/",
+)
+# Single slash after a drive, so ordinary URLs do not trigger the check.
+DRIVE = re.compile(rb"(?<![a-z0-9\x80-\xff])[a-z]:/[^/\\\x00-\x1f\"?*:<>|]{1,255}(?:/|[\x00\"'<>]|$)")
+UNC = re.compile(rb"\\\\[a-z0-9_.\x80-\xff-]+\\[a-z0-9_. \x80-\xff-]+", re.I)
+TAIL = re.compile(rb"//[^\0\r\n]{0,80}\0[a-zA-Z0-9_.-]{0,80}/[a-zA-Z0-9_.\x80-\xff-]+/")
+
+
+def terms():
+    """Optional private word list stays outside the exported manifest and source."""
+    source = os.environ.get("HARDWARE_3D_PRIVATE_TERMS")
+    if not source:
+        return ()
+    try:
+        rows = Path(source).read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError):
+        raise ValueError("Cannot read HARDWARE_3D_PRIVATE_TERMS") from None
+    result = tuple(x.strip().encode().lower().replace(b"\\", b"/") for x in rows if x.strip())
+    require(result, "Empty HARDWARE_3D_PRIVATE_TERMS")
+    return result
+
+
+# Blender 5, little-endian BHead with 64-bit sizes and element counts.
+_BHEAD = struct.Struct("<4sIQQQ")
+_FLOAT3 = struct.Struct("<fff")
+
+
+def _mesh_positions(data):
+    """Recognize raw position arrays only in a complete, supported block chain.
+
+    Follow block sizes, never a byte search for DATA. A packed file or a string
+    can contain an entire look-alike header. Unrecognized layouts get no relief.
+    """
+    if not re.match(rb"BLENDER17-01v05[0-9]{2}", data):
+        return ()
+    cursor = 17
+    positions = []
+    mesh = position_name = dna = False
+    while cursor + _BHEAD.size <= len(data):
+        code, sdna, _, size, count = _BHEAD.unpack_from(data, cursor)
+        start = cursor + _BHEAD.size
+        cursor = start + size
+        if code == b"ENDB":
+            return positions if dna and not (sdna or size or count) and cursor == len(data) else ()
+        if dna or not size or not count or cursor > len(data):
+            return ()
+        if code == b"DNA1":
+            if sdna or count != 1 or size < 8 or not data.startswith(b"SDNANAME", start):
+                return ()
+            dna = True
+        if code != b"DATA":
+            mesh = code == b"ME\0\0" and sdna != 0 and count == 1
+        raw = mesh and code == b"DATA" and sdna == 0 and count == 1
+        if position_name and raw and size % _FLOAT3.size == 0:
+            positions.append((start, cursor))
+        position_name = raw and size == 9 and data[start:cursor] == b"position\0"
+    return ()
+
+
+def _coordinate_fragment(data, match, positions):
+    """A minimal drive token may span two floats. Retain genuine string boundaries."""
+    i, end = match.span()
+    if end - i != 5 or data[end - 1] or not i:
+        return False
+    previous = data[i - 1]
+    if not 0 < previous < 32 or previous in b"\t\n\v\f\r":
+        return False
+    index = bisect_right(positions, i, key=lambda pair: pair[0]) - 1
+    if index < 0:
+        return False
+    begin, stop = positions[index]
+    if i <= begin or end > stop:
+        return False
+    first = i - (i - begin) % _FLOAT3.size
+    return all(
+        math.isfinite(v)
+        for offset in range(first, end, _FLOAT3.size)
+        for v in _FLOAT3.unpack_from(data, offset)
+    )
+
+
+def _wide_windows_path(data, codec):
+    """Decode bounded candidates at any byte offset in a packed file or font."""
+    for separator, pattern in ((":\\", DRIVE), (":/", DRIVE), ("\\\\", UNC)):
+        needle = separator.encode(codec)
+        offset = data.find(needle)
+        while offset >= 0:
+            start = offset - 2 if pattern is DRIVE else offset
+            offset = data.find(needle, offset + 1)
+            if start < 0:
+                continue
+            # A scheme ending in a letter (such as https) is not a drive.
+            if pattern is DRIVE and start >= 2:
+                prior = data[start - 2 : start].decode(codec, errors="replace")
+                if prior.isascii() and prior.isalnum():
+                    continue
+            # Opposite-endian scans can be shifted by one byte. Ignore a
+            # partial last code unit so it cannot turn a bare root into a file.
+            text = data[start : start + 1024].decode(codec, errors="ignore").partition("\0")[0]
+            candidate = text.encode().lower()
+            if pattern is DRIVE:
+                candidate = candidate.replace(b"\\", b"/")
+            if pattern.match(candidate):
+                return True
+    return False
+
+
+def markers(data, private=(), *, blend=False):
+    normalized = data.lower().replace(b"\\", b"/")
+    flags = set()
+    home = str(Path.home()).replace("\\", "/").encode().lower()
+    if any(item in normalized for item in PATHS) or (len(home) > 3 and home in normalized):
+        flags.add("host-path")
+    # Mesh floats can accidentally start with drive-like bytes. Reject only
+    # complete, readable path components, including UTF-8 filenames.
+    positions = None
+    for pattern, payload, delimiter in [(DRIVE, normalized, b":/"), (UNC, data, b"\\\\")]:
+        if delimiter not in payload:
+            continue
+        for match in pattern.finditer(payload):
+            try:
+                match.group().decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if blend and pattern is DRIVE:
+                if positions is None:
+                    positions = _mesh_positions(data)
+                if _coordinate_fragment(data, match, positions):
+                    continue
+            flags.add("drive-path")
+            break
+    if blend:
+        # Embedded fonts may store identifying strings as 16-bit code units.
+        for codec in ("utf-16le", "utf-16be"):
+            # Normalize both the token and the file identically. A UTF-16
+            # non-ASCII code unit may itself contain an ASCII-valued byte.
+            def contains(token):
+                return token.decode().encode(codec).lower().replace(b"\\", b"/") in normalized
+
+            if any(map(contains, PATHS)) or (len(home) > 3 and contains(home)):
+                flags.add("host-path")
+            if any(map(contains, private)):
+                flags.add("private-term")
+            if _wide_windows_path(data, codec):
+                flags.add("drive-path")
+    if blend and TAIL.search(normalized):
+        flags.add("path-after-nul")
+    if any(token in normalized for token in private):
+        flags.add("private-term")
+    return flags
+
+
+def unpack_blend(path):
+    """Read all zstd frames, including data past the first NUL of each C buffer."""
+    with path.open("rb") as f:
+        prefix = f.read(7)
+    if prefix == b"BLENDER":
+        require(path.stat().st_size <= LIMIT, "oversized Blender stream")
+        data = path.read_bytes()
+    elif prefix.startswith(b"\x1f\x8b"):
+        with gzip.open(path, "rb") as f:
+            data = f.read(LIMIT + 1)
+    elif prefix.startswith(b"\x28\xb5\x2f\xfd"):
+        tool = shutil.which("zstd")
+        if not tool:
+            raise FileNotFoundError("zstd")
+        with subprocess.Popen(
+            [tool, "-qdc", "--", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        ) as proc:
+            data = proc.stdout.read(LIMIT + 1)
+            if len(data) > LIMIT:
+                proc.kill()
+            require(proc.wait() == 0, "zstd decode failed")
+    else:
+        raise ValueError("unsupported Blender encoding")
+    require(
+        len(data) <= LIMIT and data.startswith(b"BLENDER") and b"ENDB" in data[-64:],
+        "invalid Blender stream",
+    )
+    return data
+
+
+def png_metadata(data):
+    require(data.startswith(b"\x89PNG\r\n\x1a\n"), "invalid PNG")
+    offset = 8
+    while offset + 12 <= len(data):
+        size, kind = struct.unpack_from(">I4s", data, offset)
+        end = offset + size + 12
+        require(end <= len(data), "invalid PNG chunk")
+        if kind != b"IDAT":
+            body = data[offset + 8 : end - 4]
+            require(
+                zlib.crc32(kind + body) == struct.unpack_from(">I", data, end - 4)[0],
+                "PNG metadata checksum",
+            )
+            yield body
+            packed = None
+            if kind == b"zTXt":
+                _, text = body.split(b"\0", 1)
+                require(text[:1] == b"\0", "invalid zTXt")
+                packed = text[1:]
+            elif kind == b"iTXt":
+                _, text = body.split(b"\0", 1)
+                if text[:1] == b"\x01":
+                    _, _, packed = text[2:].split(b"\0", 2)
+            if packed is not None:
+                stream = zlib.decompressobj()
+                text = stream.decompress(packed, 16 * 1024**2)
+                require(stream.eof and not stream.unused_data, "invalid PNG text")
+                yield text
+        offset = end
+        if kind == b"IEND":
+            require(end == len(data), "trailing PNG data")
+            return
+    raise ValueError("incomplete PNG")
+
+
+def json_bytes(obj):
+    """Inspect decoded labels, keys and extras without JSON backslash escaping."""
+
+    def strings(value):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                yield k.encode()
+                yield from strings(v)
+        elif isinstance(value, list):
+            for v in value:
+                yield from strings(v)
+        elif isinstance(value, str):
+            yield value.encode()
+        elif isinstance(value, float):
+            require(math.isfinite(value), "nonfinite value")
+
+    return b"\0".join(strings(obj))
+
+
+def inspect_bytes(name, data, private, *, expected=None):
+    def look(payload):
+        return markers(payload, private)
+
+    if name.endswith(".png"):
+        flags = set()
+        for payload in png_metadata(data):
+            flags.update(look(payload))
+        return flags
+    if name == "viewer.html":
+        before, opening, rest = data.partition(MODEL)
+        encoded, closing, after = rest.partition(b"</script>")
+        require(opening and closing, "viewer payload missing")
+        model = json.loads(encoded)
+        glb = b64decode(model.pop("glb"), validate=True)
+        posters = model.pop("posters", [])
+        flags = (
+            look(before + after) | look(json_bytes(model)) | inspect_bytes("product.glb", glb, private)
+        )
+        if expected is not None:
+            require(sha256(glb).hexdigest() == expected.get("product.glb"), "embedded model differs")
+            require(isinstance(posters, list) and len(posters) in (0, 2), "incomplete viewer posters")
+        for index, image in enumerate(posters):
+            poster = b64decode(image, validate=True)
+            flags.update(inspect_bytes("poster.png", poster, private))
+            if expected is not None:
+                key = ("hero.png", "exploded.png")[index]
+                require(sha256(poster).hexdigest() == expected.get(key), "embedded poster differs")
+        return flags
+    if name == "product.glb":
+        magic, version, size, n, kind = struct.unpack_from("<4sIII4s", data)
+        require((magic, version, size, kind) == (b"glTF", 2, len(data), b"JSON"), "invalid glTF")
+        return look(json_bytes(json.loads(data[20 : 20 + n]))) | look(data[20 + n :])
+    if name.endswith(".json"):
+        return look(json_bytes(json.loads(data)))
+    if name == "system.drawio":
+        doc = topology._xml(data)
+        flags = look(data)
+
+        # Share page decoding with extract/diff. Inspect comments, labels and hidden attributes too.
+        def inspect_tree(root):
+            for item in root.iter():
+                flags.update(look(unquote_to_bytes(json_bytes(item.attrib))))
+                if item.text:
+                    flags.update(look(unquote_to_bytes(item.text)))
+
+        inspect_tree(doc)
+        for page in doc.findall("diagram"):
+            graph, expanded = topology.page_model(page)
+            if expanded is not None:
+                flags.update(look(expanded))
+                inspect_tree(graph)
+        return flags
+    if name == "demo.zip":
+        with ZipFile(io.BytesIO(data)) as archive:
+            require(
+                archive.namelist() == ["demo.mp4"] and archive.infolist()[0].file_size <= LIMIT,
+                "invalid video ZIP",
+            )
+            return (
+                look(archive.read("demo.mp4"))
+                | look(archive.comment)
+                | look(archive.infolist()[0].comment)
+            )
+    return look(data)
+
+
+def scan(directory, *, expected=None):
+    private = terms()
+    checked = []
+    findings = []
+    for p in sorted(directory.iterdir()):
+        if p.name == "manifest.json" and p.is_file() and not p.is_symlink():
+            continue
+        if p.name not in KNOWN or p.is_symlink() or not p.is_file():
+            findings.append({"file": "unlisted", "reason": "unexpected-entry"})
+            continue
+        try:
+            require(p.stat().st_size <= LIMIT, "artifact too large")
+            if p.name == "product.blend":
+                flags = markers(unpack_blend(p), private, blend=True)
+            else:
+                flags = inspect_bytes(p.name, p.read_bytes(), private, expected=expected)
+        except FileNotFoundError:
+            flags = {"zstd-required" if p.suffix == ".blend" else "missing-file"}
+        except (
+            OSError,
+            ValueError,
+            EOFError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            RecursionError,
+            struct.error,
+            zlib.error,
+            BadZipFile,
+        ):
+            flags = {"could-not-inspect"}
+        checked.append(p.name)
+        findings.extend({"file": p.name, "reason": kind} for kind in sorted(flags))
+    return dict(
+        status="passed" if checked and not findings else "blocked",
+        checked=checked,
+        findings=findings,
+        customTerms=bool(private),
+    )
+
+
+def require_clean(report):
+    if report.get("status") != "passed":
+        detail = ", ".join(f"{r['file']} ({r['reason']})" for r in report.get("findings", []))
+        raise ValueError("Disclosure check blocked delivery: " + (detail or "no verified artifacts"))
+
+
+def bundle(root, outputs, destination, editable=False):
+    """Export an allowlist from a verified build, never the local work directory."""
+    require(
+        destination.suffix.lower() == ".zip"
+        and not destination.resolve().is_relative_to(root.resolve()),
+        "Use a new ZIP outside the build directory",
+    )
+    names = [item for item in PRESENTATION if item in outputs]
+    require("product.glb" in names, "missing model")
+    if editable:
+        require(all(n in outputs for n in EDITABLE), "--editable requires Blender and STEP outputs")
+        names.extend(EDITABLE)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as tmp:
+        archive = Path(tmp) / "review.zip"
+        with ZipFile(archive, "x", compression=ZIP_DEFLATED, compresslevel=5) as z:
+            for name in names:
+                data = (root / name).read_bytes()
+                require(sha256(data).hexdigest() == outputs[name], "output changed during packaging")
+                z.writestr(name, data)
+        with ZipFile(archive) as z:
+            require(
+                z.namelist() == names
+                and all(sha256(z.read(n)).hexdigest() == outputs[n] for n in names),
+                "ZIP contents differ",
+            )
+        with archive.open("rb") as src, destination.open("xb") as dst:
+            shutil.copyfileobj(src, dst)

@@ -1,0 +1,266 @@
+/** Offline browser regression check for the bundled recorder example. */
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {dirname, join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {parseArgs} from 'node:util';
+import {pose} from './motion.mjs';
+
+const {values:{input, scene, fallback}} = parseArgs({options:{
+  input:{type:'string'}, scene:{type:'string'}, fallback:{type:'boolean'},
+}});
+if (!input?.endsWith('.html')) throw Error('Usage: node viewer/check.mjs --input viewer.html [--scene scene.json] [--fallback]');
+const expected = JSON.parse(readFileSync(scene ?? join(dirname(input), 'scene.json'), 'utf8'));
+const url = pathToFileURL(input).href;
+const local = createRequire(new URL('../.local/web/package.json', import.meta.url));
+const {chromium} = local('playwright-core');
+const options = process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'};
+const desktop = {width:1280, height:720};
+const issues = [];
+
+async function open(browser, capture = false) {
+  const target = url + (capture ? '?capture=1' : '');
+  const viewport = capture ? {width:768, height:432} : desktop;
+  const page = await browser.newPage({viewport, offline:true, hasTouch:!capture, serviceWorkers:'block'});
+  page.on('request', request => {
+    if (request.url() !== target) issues.push('Unexpected request: ' + request.url());
+  });
+  page.on('pageerror', error => issues.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error' && /THREE\.WebGLProgram|shader error/i.test(message.text())) {
+      issues.push(message.text());
+    }
+  });
+  await page.goto(target);
+  await page.waitForFunction(() => window.assemblyReady || window.assemblyError, null, {timeout:90000});
+  return page;
+}
+
+async function resize(page, width, height) {
+  await page.setViewportSize({width, height});
+  await page.waitForFunction(([w, h]) => {
+    const c = document.querySelector('canvas');
+    return c.width === w && c.height === h;
+  }, [width, height]);
+}
+
+async function checkLabels(page) {
+  const {ids, rects, width, top, bottom} = await page.evaluate(() => ({
+    ids:Array.from(document.querySelectorAll('[data-group]'), node => node.dataset.group),
+    rects:Array.from(document.querySelectorAll('#labels text'), node => node.getBoundingClientRect().toJSON()),
+    width:innerWidth, top:document.querySelector('header').getBoundingClientRect().bottom,
+    bottom:document.querySelector('footer').getBoundingClientRect().top,
+  }));
+  assert.deepEqual(ids.sort(), expected.groups.map(g => g.id).sort(), 'Missing group labels');
+  for (const [i, a] of rects.entries()) {
+    assert(a.left >= 0 && a.right <= width && a.top >= top && a.bottom <= bottom, 'Clipped or obscured label');
+    for (const b of rects.slice(i + 1)) {
+      assert(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom, 'Overlapping labels');
+    }
+  }
+}
+
+async function review(page) {
+  assert.equal(await page.evaluate(() => window.assemblyError), undefined);
+  assert.equal(await page.title(), expected.title);
+  assert.equal(await page.locator('#concept').isVisible(), expected.concept);
+  const progress = page.locator('#progress');
+  const value = async () => Number(await progress.inputValue());
+  const center = () => page.screenshot({clip:{x:420, y:220, width:440, height:280}});
+  const baseline = await center();
+  // Reverse from an actual mesh hit. Compare before/after within one event-loop turn.
+  await page.locator('canvas').click();
+  const reversal = await page.waitForFunction(() => {
+    const slider = document.querySelector('#progress');
+    const before = +slider.value;
+    if (before <= .1) return false;
+    document.querySelector('#toggle').click();
+    return [before, +slider.value];
+  });
+  const [from, to] = await reversal.jsonValue();
+  assert(from > 0 && from < 1 && from === to, 'Reverse jumped');
+  await page.waitForFunction(() => +document.querySelector('#progress').value === 0);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await progress.press('PageUp');
+  assert(await value() > 0 && await value() < 1, 'Slider did not pause between layers');
+  await progress.press('End');
+  await checkLabels(page);
+  const names = page.locator('#names');
+  const labelled = await center();
+  await names.click();
+  assert.equal(await names.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('[data-group]').count(), 0);
+  if (expected.studio?.guides?.length) {
+    assert(!labelled.equals(await center()), 'Guide overlay did not change with labels');
+  }
+  await names.click();
+  assert(labelled.equals(await center()), 'Restoring labels and guides changed the pose');
+  await progress.press('Home');
+  await page.mouse.move(640, 360);
+  await page.mouse.down();
+  await page.mouse.move(720, 400, {steps:3});
+  await page.mouse.up();
+  const rotated = await center();
+  assert(!rotated.equals(baseline) && await value() === 0, 'Drag did not orbit cleanly');
+  await page.mouse.wheel(0, -300);
+  assert(!(await center()).equals(rotated) && await value() === 0, 'Wheel did not zoom cleanly');
+  await page.click('#reset');
+
+  const macro = expected.studio?.macro ?? expected.channels[0]?.part;
+  if (macro) {
+    await page.click('#macro');
+    const subject = expected.parts.find(p => p.id === macro);
+    assert.equal(await page.textContent('#hint'), subject.label + ' · ' + subject.id);
+    assert(!(await center()).equals(baseline), 'Detail did not focus on the configured part');
+    await page.click('#macro');
+    assert(baseline.equals(await center()), 'Detail did not return to assembly');
+  }
+  await page.click('#inspect');
+  const parts = page.locator('#part');
+  const ids = await parts.locator('optgroup option').evaluateAll(options => options.map(o => o.value));
+  assert.deepEqual(ids.sort(), expected.parts.map(p => p.id).sort(), 'Part list does not match source instances');
+  await page.locator('canvas').click();
+  assert(ids.includes(await parts.inputValue()), 'Picking did not resolve a mesh to its parent instance');
+  await parts.selectOption('');
+  const choices = page.locator('#channel');
+  assert.equal(await choices.locator('option').count(), expected.channels.length + 1);
+  const views = [];
+  for (const row of expected.channels) {
+    await choices.selectOption(row.part);
+    const part = expected.parts.find(p => p.id === row.part);
+    assert.equal(await parts.inputValue(), row.part, 'Contact selected the wrong assembly instance');
+    assert.equal(await page.textContent('#hint'), part.label + ' · ' + row.part);
+    assert.equal(await choices.locator('option:checked').textContent(), [row.channel, row.connector, row.contact].join(' · '));
+    if (part.housing) {
+      // The inspection centre must pick the contact through its real opening,
+      // without falling back to the surrounding body or the rear of the case.
+      const [x, y] = await page.evaluate(() => [innerWidth / 2,
+        (document.querySelector('header').getBoundingClientRect().bottom + 6 +
+          document.querySelector('footer').getBoundingClientRect().top - 8) / 2]);
+      await page.mouse.click(x, y);
+      assert.equal(await parts.inputValue(), row.part, 'Obstructed contact: ' + row.part);
+    }
+    const detail = await center();
+    assert(!views.some(image => image.equals(detail)), 'Duplicate focus view for ' + row.part);
+    views.push(detail);
+  }
+  if (expected.channels.length) {
+    const first = expected.channels[0].part;
+    await parts.selectOption(first);
+    assert.equal(await choices.inputValue(), first);
+    assert(views[0].equals(await center()), 'Part and contact selections disagree');
+    await progress.press('End');
+    assert.equal(await parts.inputValue(), first, 'Moving the assembly cleared the active part');
+    assert.equal(await page.locator('[data-group]').count(), 0, 'Labels obscured detail');
+    await progress.press('Home');
+    assert(views[0].equals(await center()), 'Focus drift after a full cycle');
+  }
+  await page.click('#reset');
+  const button = page.locator('#toggle');
+  for (let i = 0; i < 20; i++) {
+    await button.click();
+    assert.equal(await value(), 1);
+    await button.click();
+    assert.equal(await value(), 0);
+  }
+  assert(baseline.equals(await center()), 'Image drift after repeated assembly');
+
+  await resize(page, 390, 844);
+  await page.touchscreen.tap(195, 422);
+  assert.equal(await value(), 1, 'Tap did not expand');
+  await checkLabels(page);
+  await resize(page, 844, 390);
+  await checkLabels(page);
+  await resize(page, 320, 568);
+  await checkLabels(page);
+  await page.click('#reset');
+  const region = {clip:{x:40, y:170, width:240, height:240}};
+  const original = await page.screenshot(region);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, coords) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints:coords.map(([x, y], id) => ({id, x, y})),
+  });
+  await touch('touchStart', [[120, 250], [200, 300]]);
+  await touch('touchMove', [[90, 230], [230, 330]]);
+  await touch('touchEnd', []);
+  assert(!(await page.screenshot(region)).equals(original) && await value() === 0, 'Pinch toggled or did not zoom');
+}
+
+async function reviewFrames(page) {
+  assert.equal(await page.evaluate(() => window.assemblyError), undefined);
+  assert.equal(await page.locator('#concept').isVisible(), expected.concept);
+  const shots = [];
+  for (const t of [0, .21, .42, .6, .72, .9, 1]) {
+    const stats = await page.evaluate(frame => {
+      window.renderAssembly(frame, true);
+      return window.assemblyStats;
+    }, pose(t));
+    assert(stats.near > stats.far && stats.far > 0, 'Perspective ruler reversed at t=' + t);
+    assert(stats.gridBytes > 0 && stats.gridBytes <= (stats.compact ? 12e6 : 40e6), 'Voxel budget exceeded');
+    shots.push({stats, pixels:await page.screenshot()});
+  }
+  const [closed, detail, separating, open, hold, , end] = shots;
+  const macro = expected.studio?.macro ?? expected.channels[0]?.part;
+  const housing = expected.parts.find(p => p.id === macro)?.housing ?? macro;
+  const contacts = expected.parts.filter(p => p.housing && p.housing === housing);
+  assert.deepEqual(detail.stats.pins ?? [], contacts.map(p => ({part:p.id, id:p.id, material:'gold'})),
+    'The macro shot must see the metal pin inside every keyed cavity');
+  assert(open.pixels.equals(hold.pixels), 'Animated grain or lighting during the still hold');
+  assert(closed.pixels.equals(end.pixels), 'Video did not return to the original closed frame');
+  assert(!open.pixels.equals(separating.pixels), 'Opening transition did not move');
+  assert.equal(closed.stats.axes, 0, 'Contact guides visible in assembled pose');
+  const offsets = new Map(expected.groups.map(g => [g.id, g.offset[2]]));
+  const parts = new Map(expected.parts.map(p => [p.id, p]));
+  const guides = (expected.studio?.guides ?? []).filter(({lower, upper}) => {
+    const a = parts.get(lower), b = parts.get(upper);
+    return b.bounds[0][2] + offsets.get(b.group) - a.bounds[1][2] - offsets.get(a.group) >= 1;
+  });
+  assert.equal(open.stats.axes, guides.length, 'Guide count disagrees with separated supports');
+  const groups = expected.groups;
+  if (groups.length > 1 && groups.length <= 12) {
+    const pairs = groups.flatMap((g, i) => groups.slice(i + 1).map(h => [g, h]));
+    const overlap = ([a, b]) => a.bounds[0].every((v, k) =>
+      v <= b.bounds[1][k] && a.bounds[1][k] >= b.bounds[0][k]);
+    if (pairs.some(overlap)) assert(closed.stats.peers > 0, 'Missing closed contact shading');
+    // Only require complete disengagement when every translated group
+    // has ample clearance relative to its full span on at least one axis.
+    const span = Math.max(...groups.flatMap(g => g.bounds[1].map((v, k) => v - g.bounds[0][k])));
+    const separated = ([a, b]) => a.offset.some((v, k) =>
+      Math.max(a.bounds[0][k] + v - b.bounds[1][k] - b.offset[k],
+        b.bounds[0][k] + b.offset[k] - a.bounds[1][k] - v) > span * .13);
+    if (pairs.every(separated)) assert.equal(open.stats.peers, 0, 'Stale cross-layer shading');
+  }
+  return {sampled:shots.length, visiblePins:detail.stats.pins?.length ?? 0, gridBytes:closed.stats.gridBytes, guides:open.stats.axes,
+    closedPeers:closed.stats.peers, openPeers:open.stats.peers};
+}
+
+const browser = await chromium.launch({...options, headless:true, args:['--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+let frames;
+try {
+  const page = await open(browser);
+  await review(page);
+  await page.close();
+  frames = await reviewFrames(await open(browser, true));
+} finally {
+  await browser.close();
+}
+if (fallback) {
+  const disabled = await chromium.launch({...options, headless:true, args:['--disable-webgl']});
+  try {
+    const page = await open(disabled);
+    const image = page.locator('#poster');
+    assert(await image.isVisible(), 'Missing fallback images');
+    assert.equal((await image.getAttribute('alt')).includes('Concept model'), expected.concept);
+    await image.evaluate(img => img.decode());
+    const before = await image.screenshot();
+    await page.click('#toggle');
+    await image.evaluate(img => img.decode());
+    assert(!before.equals(await image.screenshot()), 'Static preview did not change');
+  } finally {
+    await disabled.close();
+  }
+}
+assert.deepEqual(issues, []);
+console.log(JSON.stringify({parts:expected.parts.length, contacts:expected.channels.length, frames,
+  macro:expected.studio?.macro ?? expected.channels[0]?.part, cycles:20, touch:'emulated', fallback:!!fallback}));

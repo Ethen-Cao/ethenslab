@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+"""Build a review set from a hardware project. Always write to a fresh directory."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+import audit
+import geometry
+import project
+import privacy
+import topology
+import travel
+
+ROOT = Path(__file__).resolve().parent.parent
+SIBLING = ROOT.parent / "cockpit-system-diagram"
+
+
+def inputs(root, files, parts):
+    summary = {name + ".json": project.digest(root / (name + ".json")) for name in files}
+    for name in files["assembly"].get("include", []):
+        summary[name] = project.digest(root / name)
+    if "palette" in files["assembly"]:
+        summary["palette/industrial"] = project.digest(project.PALETTE)
+    if "photography" in files["presentation"].get("studio", {}):
+        summary["palette/photography"] = project.digest(ROOT / "assets/photography.json")
+    if (root / "system.drawio").is_file():
+        summary["system.drawio"] = project.digest(root / "system.drawio")
+    for p in parts:
+        if p["shape"]["type"] == "step":
+            summary["STEP/" + p["id"]] = project.digest(root / p["shape"]["file"])
+    return summary
+
+
+def diagram(root, system, out, report):
+    checker = SIBLING / "scripts/check-drawio.py"
+    project.require(
+        checker.is_file(),
+        "Missing cockpit-system-diagram/scripts/check-drawio.py. Install the sibling skill.",
+    )
+    result = out / "system.drawio"
+    if (root / "system.drawio").is_file():
+        shutil.copyfile(root / "system.drawio", result)
+    else:
+        topology.export_drawio(system, result)
+    topology.check_drawio(system, result)
+    check = subprocess.run([sys.executable, "-B", checker, result], capture_output=True)
+    try:
+        status = json.loads(check.stdout)
+        if not isinstance(status, dict) or type(status.get("ok")) is not bool:
+            raise ValueError("invalid status")
+    except ValueError as exc:
+        detail = check.stderr.decode("utf-8", errors="replace").strip()[-500:]
+        raise ValueError(
+            f"check-drawio.py exit {check.returncode}: invalid diagnostic JSON. {detail}"
+        ) from exc
+    report["diagram"] = {k: status[k] for k in ["errors", "warnings"] if k in status}
+    project.require(
+        check.returncode == 0 and status.get("ok"),
+        f"draw.io diagnostics (check-drawio.py exit {check.returncode}): "
+        + json.dumps(status.get("errors", []), ensure_ascii=False),
+    )
+
+
+def preview(out, system):
+    src = out / "system.drawio"
+    ids = [page["page"] for page in topology.extract(src)]
+    page = 1 + ids.index(system["page"])
+    with TemporaryDirectory() as tmp:
+        subprocess.run(
+            [
+                "drawio",
+                "--export",
+                f"--user-data-dir={tmp}",
+                "--disable-update",
+                "--timeout",
+                "45",
+                "--format",
+                "png",
+                "--page-index",
+                str(page),
+                "--scale",
+                "1.5",
+                "--border",
+                "16",
+                "--theme",
+                "light",
+                "--output",
+                out / "system.png",
+                src,
+            ],
+            check=True,
+        )
+    project.require((out / "system.png").is_file(), "draw.io did not produce system.png")
+
+
+def generate(root, files, parts, warnings, out, report):
+    groups = [
+        {key: g[key] for key in ["id", "label", "interval", "offset"]}
+        for g in files["presentation"]["groups"]
+    ]
+    bounds = geometry.glb(parts, files["assembly"]["materials"], groups, root, out / "product.glb")
+    report["spatialChecks"] = project.checks(files["assembly"], parts, bounds)
+    if files["assembly"].get("verticalTravel"):
+        report["spatialChecks"].append(travel.vertical(groups, parts, bounds))
+    scene = project.scene(files, parts, warnings, bounds, groups)
+    project.save(out / "scene.json", scene)
+    report["glb"] = audit.glb(out / "product.glb", scene, parts)
+    return scene
+
+
+def blender_command():
+    script = ROOT / "scripts/blender_render.py"
+    if "BPY_PYTHON" in os.environ:
+        exe = shutil.which(os.environ["BPY_PYTHON"])
+        project.require(exe, "BPY_PYTHON must name an executable Python with bpy installed")
+    else:
+        exe = shutil.which(str(ROOT / ".local/blender/bin/python"))
+    if exe:
+        # Preserve venv symlinks. Resolving the target would drop site-packages.
+        return [os.path.abspath(exe), "-B", script]
+    blender = shutil.which("blender")
+    project.require(blender, "Install Blender or set BPY_PYTHON to an interpreter with bpy")
+    return [
+        blender,
+        "--background",
+        "--factory-startup",
+        "--python-exit-code",
+        "1",
+        "--python",
+        script,
+        "--",
+    ]
+
+
+def render_stills(args, out, dims):
+    cmd = blender_command()
+    font = args.font or os.environ.get("HARDWARE_3D_FONT")
+    if font:
+        cmd.extend(["--font", Path(font).expanduser().resolve(strict=True)])
+    with TemporaryDirectory(prefix="studio-") as scratch:
+        env = os.environ.copy()
+        for name in (
+            "HOME",
+            "USERPROFILE",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_DATA_HOME",
+            "BLENDER_USER_CONFIG",
+            "BLENDER_USER_SCRIPTS",
+            "BLENDER_USER_DATAFILES",
+        ):
+            env[name] = str(Path(scratch) / name.lower())
+            Path(env[name]).mkdir(exist_ok=True)
+        env.pop("HARDWARE_3D_FONT", None)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        subprocess.run(
+            [*cmd, "--input", out, "--out", out, *dims, "--samples", str(args.samples)],
+            check=True,
+            env=env,
+            cwd=scratch,
+        )
+
+
+def static_recipe():
+    # Keep front-end changes independent from the offline mesh and stills recipe.
+    return {
+        name: project.digest(ROOT / "scripts" / (name + ".py"))
+        for name in (
+            "blender_render",
+            "studio",
+            "geometry",
+            "kit",
+            "markings",
+            "board_parts",
+            "industrial",
+            "mini_coax",
+            "enclosure",
+            "project",
+        )
+    }
+
+
+def reuse_stills(args, out, report, scene):
+    """Carry reviewed images forward only for an identical regenerated scene."""
+    previous = args.reuse_stills.resolve()
+    cached = audit.verify(previous, report["inputs"])
+    project.require(cached.get("toolVersion") == report["toolVersion"], "incompatible stills version")
+    project.require(cached.get("staticRecipe") == static_recipe(), "stills mismatch: generator changed")
+    expected = cached["outputs"]
+    for name in ["product.glb", "scene.json", "system.drawio"]:
+        project.require(project.digest(out / name) == expected.get(name), f"stills mismatch: {name}")
+    files = ["hero.png", "exploded.png", "rendered.json", "product.blend"]
+    if scene.get("studio", {}).get("macro"):
+        files.append("macro.png")
+    if args.step:
+        files.append("product.step")
+    for name in files:
+        project.require(name in expected, f"missing reusable file: {name}")
+        shutil.copyfile(previous / name, out / name)
+        project.require(project.digest(out / name) == expected[name], f"stale reused file: {name}")
+    rendered = project.read(out / "rendered.json")
+    project.require(
+        (rendered["width"], rendered["height"], rendered["samples"])
+        == (args.width, args.height, args.samples),
+        "stills mismatch: resolution or sampling",
+    )
+    if args.step:
+        report["tools"]["cadquery"] = cached["tools"]["cadquery"]
+        if "step" in cached:
+            report["step"] = cached["step"]
+    report["reused"] = {name: expected[name] for name in files}
+
+
+def visual(args, out, report, scene, parts):
+    dims = ["--width", str(args.width), "--height", str(args.height)]
+
+    def inspect_pose(engine, pose, points):
+        target = report.setdefault("perspectiveMaxPx", {}).setdefault(engine, {})
+        target[pose] = audit.perspective(
+            scene, parts, points, pose == "exploded", args.width, args.height
+        )
+
+    if args.images == "blender":
+        if not args.reuse_stills:
+            render_stills(args, out, dims)
+        rendered = project.read(out / "rendered.json")
+        report["tools"]["blender"] = rendered["blender"]
+        if "studio" in scene:
+            shots = ["hero", "exploded"]
+            if scene["studio"].get("macro"):
+                shots.append("macro")
+                project.require(
+                    rendered["macro"]["part"] == scene["studio"]["macro"], "macro target differs"
+                )
+            report["studio"] = dict(
+                lod=scene["studio"]["lod"],
+                shots={k: {field: rendered[k][field] for field in ("lighting", "image")} for k in shots},
+            )
+        for key in ("hero", "exploded"):
+            inspect_pose("blender", key, rendered[key])
+    if args.viewer or args.video or args.images == "web" or args.compare:
+        html = out / "viewer.html"
+        for name in ("three", "esbuild", "playwright-core"):
+            package = ROOT / ".local/web/node_modules" / name / "package.json"
+            if package.exists():
+                report["tools"][name] = project.read(package)["version"]
+        report["tools"]["node"] = subprocess.check_output(["node", "--version"], text=True).strip()
+        build = ["node", ROOT / "viewer/build.mjs", "--input", out, "--out", html]
+        subprocess.run(build, check=True)
+        capture = ["node", ROOT / "viewer/video.mjs", "--input", html, *dims]
+        if args.images == "web" or args.compare:
+            for i, pose in enumerate(["hero", "exploded"]):
+                name = ("web-" if args.compare else "") + pose
+                points = out / (name + ".json")
+                subprocess.run(
+                    [
+                        *capture,
+                        "--out",
+                        out / (name + ".png"),
+                        "--progress",
+                        str(i),
+                        "--projection",
+                        points,
+                    ],
+                    check=True,
+                )
+                inspect_pose("web", pose, project.read(points))
+                if args.compare:
+                    report.setdefault("projections", {})[pose] = audit.projections(
+                        rendered[pose], project.read(points), args.width, args.height
+                    )
+        if args.video:
+            report["tools"]["ffmpeg"] = (
+                subprocess.check_output(["ffmpeg", "-version"], text=True).splitlines()[0].split()[2]
+            )
+            path = out / "demo.mp4"
+            subprocess.run(
+                [*capture, "--out", path, "--fps", str(args.fps), "--seconds", str(args.seconds)],
+                check=True,
+            )
+            report["video"] = audit.video(path, args.width, args.height, args.fps, args.seconds)
+            if args.zip:
+                audit.package(out, write=True)
+        if args.fallback:
+            subprocess.run([*build, "--fallback"], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    audit_cmd = sub.add_parser("audit", help="verify files and optionally compare project inputs")
+    audit_cmd.add_argument("out", type=Path)
+    audit_cmd.add_argument("--project", type=Path)
+    check = sub.add_parser("check", help="validate data, spatial rules and GLB roundtrip")
+    check.add_argument("project", type=Path)
+    bundle = sub.add_parser("package", help="verify, then export only presentation files to a new ZIP")
+    bundle.add_argument("directory", type=Path)
+    bundle.add_argument("--out", type=Path, required=True)
+    bundle.add_argument(
+        "--editable", action="store_true", help="include the editable Blender and STEP models"
+    )
+    bundle.add_argument("--project", type=Path)
+    build = sub.add_parser("build", help="generate a new review set")
+    build.add_argument("project", type=Path)
+    build.add_argument(
+        "--reuse-stills",
+        type=Path,
+        help="copy verified Blender outputs from an identical build; with --step also copy the verified STEP",
+    )
+    build.add_argument("--out", type=Path, required=True)
+    for flag, helptext in [
+        ("step", "CadQuery STEP assembly"),
+        ("preview", "local draw.io PNG"),
+        ("viewer", "offline interactive HTML"),
+        ("video", "H.264 MP4 and viewer"),
+        ("zip", "bundle only the MP4"),
+        ("compare", "compare Blender and web projections"),
+        ("fallback", "embed renders for devices without WebGL"),
+    ]:
+        build.add_argument("--" + flag, action="store_true", help=helptext)
+    build.add_argument("--images", choices=["blender", "web"])
+    build.add_argument(
+        "--font", type=Path, help="authorized font for Blender labels (overrides HARDWARE_3D_FONT)"
+    )
+    for cmd in (build, check, audit_cmd, bundle):
+        cmd.add_argument("--strict", action="store_true", help="reject unrecognized project fields")
+
+    for name, value in [("width", 1280), ("height", 720), ("samples", 16), ("fps", 24), ("seconds", 8)]:
+        build.add_argument("--" + name, default=value, type=int)
+    args = parser.parse_args()
+    if args.command in ("audit", "package") and args.strict and not args.project:
+        parser.error("--strict requires --project to check source fields")
+    hashes = None
+    if args.command != "check":
+        privacy.terms()  # Fail early on a missing/empty local policy file.
+    if args.project:
+        root = args.project.resolve()
+        files, parts, warnings = project.load(root, strict=args.strict)
+        hashes = inputs(root, files, parts)
+    if args.command in ("audit", "package"):
+        directory = args.out if args.command == "audit" else args.directory
+        verified = audit.verify(directory, hashes)
+        if args.command == "package":
+            privacy.bundle(directory, verified["outputs"], args.out, args.editable)
+            print(json.dumps(dict(archive=args.out.name, privacy="passed", reviews=verified["reviews"])))
+        else:
+            print(verified["status"])
+        return
+    report = dict(
+        version=1,
+        toolVersion="1.3",
+        staticRecipe=static_recipe(),
+        status="incomplete",
+        privacy=dict(status="not_checked"),
+        validation="strict" if args.strict else "compatible",
+        variant=files["system"]["variant"],
+        concept=bool(warnings),
+        reviews=files["requirements"]["reviews"],
+        warnings=warnings,
+        inputs=hashes,
+        tools=dict(python=platform.python_version()),
+        scope=files["requirements"]["scope"],
+        counts={
+            **{k: files["requirements"][k] for k in ("target", "capacity", "enabled")},
+            "mappedConnectors": len({row["connector"] for row in files["mapping"]["channels"]}),
+        },
+        pending=files["requirements"]["openItems"],
+    )
+    if args.command == "check":
+        with TemporaryDirectory() as tmp:
+            generate(root, files, parts, warnings, Path(tmp), report)
+        print(
+            json.dumps(
+                {k: report[k] for k in ["glb", "spatialChecks", "warnings"]},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    if (
+        args.zip
+        and not args.video
+        or args.compare
+        and args.images != "blender"
+        or args.fallback
+        and not args.images
+    ):
+        parser.error("--zip needs --video, --compare needs --images blender, --fallback needs --images")
+    if (
+        not 240 <= min(args.width, args.height) <= max(args.width, args.height) <= 8192
+        or min(args.samples, args.seconds, args.fps) < 1
+    ):
+        parser.error("invalid resolution or render settings")
+    if args.font and args.images != "blender":
+        parser.error("--font requires --images blender")
+    if args.reuse_stills:
+        if args.images != "blender" or args.font or os.environ.get("HARDWARE_3D_FONT"):
+            parser.error("--reuse-stills needs --images blender and retains the original embedded font")
+        if args.out.resolve().is_relative_to(args.reuse_stills.resolve()):
+            parser.error("keep the new build outside the previous build")
+    elif args.images == "blender":
+        blender_command()
+    if args.video and args.fps * args.seconds < 2:
+        parser.error("MP4 requires at least two frames")
+    if args.video and (args.width % 2 or args.height % 2 or args.fps > 120 or args.seconds > 3600):
+        parser.error("MP4 requires even width and height, 1..120 fps, 1..3600 seconds")
+    args.viewer |= args.fallback
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    try:
+        diagram(root, files["system"], out, report)
+        scene = generate(root, files, parts, warnings, out, report)
+        if args.reuse_stills:
+            reuse_stills(args, out, report, scene)
+        elif args.step or any(p["shape"]["type"] == "step" for p in parts):
+            import cadquery
+
+            report["tools"]["cadquery"] = cadquery.__version__
+        if args.step and not args.reuse_stills:
+            geometry.step(parts, files["assembly"]["materials"], root, out / "product.step")
+            if any(p["shape"]["type"] == "component" for p in parts):
+                report["step"] = audit.step(out / "product.step", scene)
+        if args.preview:
+            preview(out, files["system"])
+        visual(args, out, report, scene, parts)
+        project.require(report["staticRecipe"] == static_recipe(), "generator changed during build")
+        project.require(inputs(root, files, parts) == hashes, "inputs changed during build")
+        report["status"] = "complete"
+    finally:
+        report["outputs"] = audit.inventory(out)
+        try:
+            if report["status"] == "complete":
+                report["privacy"] = privacy.scan(out, expected=report["outputs"])
+        finally:
+            project.save(out / "manifest.json", report)
+    audit.verify(out, hashes)
+    print(
+        json.dumps(
+            dict(
+                status=report["status"],
+                privacy=report["privacy"]["status"],
+                reviews=report["reviews"],
+                out=str(out),
+                warnings=warnings,
+            ),
+            ensure_ascii=False,
+        )
+    )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        OSError,
+        ImportError,
+        subprocess.CalledProcessError,
+    ) as exc:
+        sys.exit(f"Hardware review failed: {exc}")
