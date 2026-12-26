@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="68fc7628f91d7881">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="0b2695e8cf312b3c">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>ONNX Runtime 调用 QNN HTP 的推理流程 · 智能座舱工程知识库</title>
-<meta name="description" content="追踪 Android 应用从加载 ONNX 模型到读取推理结果的过程，区分 FastRPC 的控制调用与共享内存中的张量读写。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/ai/onnx-runtime/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="以量化 Sigmoid 为例，追踪 8 个浮点数从 C++ 应用进入计算图、经 CPU 和 HTP 处理后返回应用的过程。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/ai/onnx-runtime/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -418,31 +418,106 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#1-推理架构">1. 推理架构</a>
-</li>
-<li>
-  <a href="#2-从创建会话到执行推理">2. 从创建会话到执行推理</a>
+  <a href="#1-模型与推理">1. 模型与推理</a>
   <ul><li>
-  <a href="#21-创建会话与划分子图open">2.1 创建会话与划分子图（Open）</a>
+  <a href="#11-模型文件描述的计算">1.1 模型文件描述的计算</a>
 </li>
 <li>
-  <a href="#22-加载-dsp-侧的-skelload">2.2 加载 DSP 侧的 Skel（Load）</a>
-</li>
-<li>
-  <a href="#23-执行子图与读取结果execute">2.3 执行子图与读取结果（Execute）</a>
+  <a href="#12-一个-sigmoid-节点">1.2 一个 Sigmoid 节点</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#3-组件的存储与运行位置">3. 组件的存储与运行位置</a>
-</li>
-<li>
-  <a href="#4-集成与调试">4. 集成与调试</a>
+  <a href="#1-推理架构">2. 推理系统架构</a>
   <ul><li>
-  <a href="#41-skel-文件定位失败">4.1 Skel 文件定位失败</a>
+  <a href="#21-cpu-与-htp-的分工">2.1 CPU 与 HTP 的分工</a>
 </li>
 <li>
-  <a href="#42-skel-加载或建图失败">4.2 Skel 加载或建图失败</a>
+  <a href="#3-组件的存储与运行位置">2.2 软件组件与运行位置</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#2-从创建会话到执行推理">3. 应用如何执行推理</a>
+  <ul><li>
+  <a href="#21-创建会话与划分子图open">3.1 创建会话、提交输入与读取输出</a>
+</li>
+<li>
+  <a href="#32-同一模型的两种运行方式">3.2 同一模型的两种运行方式</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-计算图划分与硬件加速">4. 计算图划分与硬件加速</a>
+  <ul><li>
+  <a href="#41-量化与反量化对数值的影响">4.1 量化与反量化对数值的影响</a>
+</li>
+<li>
+  <a href="#42-同一张图的两种分区">4.2 同一张图的两种分区</a>
+</li>
+<li>
+  <a href="#43-ort-如何确定分区边界">4.3 ORT 如何确定分区边界</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-qnn-计算图的构建与编译">5. QNN 计算图的构建与编译</a>
+  <ul><li>
+  <a href="#51-从-onnx-分区到可执行图">5.1 从 ONNX 分区到可执行图</a>
+</li>
+<li>
+  <a href="#22-加载-dsp-侧的-skelload">5.2 HTP 远端运行环境</a>
+</li>
+<li>
+  <a href="#53-会话复用与上下文缓存">5.3 会话复用与上下文缓存</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#23-执行子图与读取结果execute">6. 一次 Run() 的执行过程</a>
+  <ul><li>
+  <a href="#61-cpu-生成分区输入">6.1 CPU 生成分区输入</a>
+</li>
+<li>
+  <a href="#62-htp-执行-qnn-分区">6.2 HTP 执行 QNN 分区</a>
+</li>
+<li>
+  <a href="#63-cpu-生成模型输出">6.3 CPU 生成模型输出</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#7-张量内存与数据传输">7. 张量内存与数据传输</a>
+  <ul><li>
+  <a href="#71-模型边界与分区边界">7.1 模型边界与分区边界</a>
+</li>
+<li>
+  <a href="#72-普通内存与-htp-共享内存">7.2 普通内存与 HTP 共享内存</a>
+</li>
+<li>
+  <a href="#73-io-绑定与零拷贝">7.3 I/O 绑定与零拷贝</a>
+</li>
+<li>
+  <a href="#74-内存与会话的生存期">7.4 内存与会话的生存期</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-集成与调试">8. 推理性能与运行验证</a>
+  <ul><li>
+  <a href="#81-会话创建首次推理与稳态推理">8.1 会话创建、首次推理与稳态推理</a>
+</li>
+<li>
+  <a href="#82-区分-cpu-执行与-htp-执行">8.2 区分 CPU 执行与 HTP 执行</a>
+</li>
+<li>
+  <a href="#83-融合节点的耗时与-cpu-回退">8.3 融合节点的耗时与 CPU 回退</a>
+</li>
+<li>
+  <a href="#41-skel-文件定位失败">8.4 Skel 文件定位与加载</a>
+</li>
+<li>
+  <a href="#42-skel-加载或建图失败">8.5 建图错误与执行异常</a>
 </li>
 </ul>
 </li>
@@ -462,7 +537,7 @@
       </nav>
 
       <h1 id="onnx-runtime-调用-qnn-htp-的推理流程" class="doc-title">ONNX Runtime 调用 QNN HTP 的推理流程</h1>
-        <p class="doc-lead">追踪 Android 应用从加载 ONNX 模型到读取推理结果的过程，区分 FastRPC 的控制调用与共享内存中的张量读写。</p>
+        <p class="doc-lead">以量化 Sigmoid 为例，追踪 8 个浮点数从 C++ 应用进入计算图、经 CPU 和 HTP 处理后返回应用的过程。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台实现</span>
@@ -470,99 +545,423 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill" data-updated>更新于 2026-12-22</span>
+          <span class="meta-pill mono" title="适用软件基线">Android · ONNX Runtime 1.24.0（517e06c680）· QNN EP</span>
+          <span class="meta-pill" title="适用硬件范围">Qualcomm Hexagon HTP · SA8397 V81 部署示例</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-26</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<h2 id="1-推理架构">1. 推理架构</h2>
-<p>在 Android 应用中，ONNX Runtime（ORT）负责解析模型和划分计算图。当应用为 QNN 执行提供程序（QNN Execution Provider，QNN EP）选择 HTP 后端时，ORT 将受支持的子图交给 QNN。DSP 侧的服务端库 Skel 负责调度 Hexagon Tensor Processor（HTP）执行计算。</p>
-<p>图 1 以 Skel 运行在 DSP 签名保护域（Signed PD）中的部署为例。应用创建会话并完成 Skel 加载后，就可以反复提交推理请求。每次推理都涉及两条路径。</p>
+<p>ONNX Runtime（ORT）是执行 ONNX 模型的推理引擎。例如，车载语音服务可以在启动时加载声学模型，创建推理会话（inference session）。每收到一组新的语音特征，服务就用同一个会话调用 <code>Run()</code>，取得各候选音素的得分。</p>
+<p>在高通平台上，ORT 可以通过 Qualcomm AI Engine Direct（QNN）调用 Hexagon 张量处理器（Hexagon Tensor Processor，HTP）。<strong>创建会话时</strong>，ORT 确定哪些运算交给 CPU，哪些交给 HTP，QNN 为 HTP 编译相应的计算图。<strong>调用 <code>Run()</code> 时</strong>，ORT 按数据依赖调度这些运算，直到应用请求的输出全部就绪。</p>
+<h2 id="1-模型与推理">1. 模型与推理</h2>
+<h3 id="11-模型文件描述的计算">1.1 模型文件描述的计算</h3>
+<p>推理（inference）是用已有模型处理新输入的过程。以声学模型为例，每次输入的语音特征都可能变化，计算步骤和训练得到的权重（weights）保持不变。</p>
+<p><a href="https://onnx.ai/onnx/intro/concepts.html">开放神经网络交换格式（Open Neural Network Exchange，ONNX）</a>用计算图（computational graph）描述模型中的运算。图中包含输入输出的名称、类型和形状，节点之间的数据依赖，以及计算所需的常量。权重通常作为常量随模型交付。</p>
 <ul>
-<li><strong>控制路径</strong>　蓝色实线表示调用，蓝色虚线表示完成通知。推理时，CPU 侧通过 FastRPC 提交执行请求，DSP 侧在计算结束后返回完成状态。</li>
-<li><strong>数据路径</strong>　绿色箭头表示张量的传递方向。CPU 侧将输入写入已注册的 DMA-BUF 共享缓冲区，DSP 侧读取输入并写回输出，CPU 侧再读取结果。</li>
+<li><strong>张量（tensor）</strong> 是带有元素类型和形状（shape）的多维数组。例如，8 个连续的 <code>float</code> 可以按 <code>[1, 2, 2, 2]</code> 排列。最外层只有一组，组内有两个矩阵，每个矩阵有 2 行、2 列。</li>
+<li><strong>算子（operator）</strong> 定义一种运算，例如矩阵乘法或逐元素求值。图中的一个节点（node）表示对某个算子的一次使用，节点的输出可以作为下一个节点的输入。</li>
 </ul>
-<figure><img src="/ethenslab/platform/ai/images/onnx-runtime-p01.svg" alt="Qualcomm SoC 上 QNN 与 HTP 的推理架构及生命周期" /><figcaption>图 1　Qualcomm SoC 上 QNN 与 HTP 的推理架构及生命周期</figcaption></figure>
-<h2 id="2-从创建会话到执行推理">2. 从创建会话到执行推理</h2>
-<h3 id="21-创建会话与划分子图open">2.1 创建会话与划分子图（Open）</h3>
-<p>应用调用 <code>CreateSession</code> 创建推理会话。ORT 在 CPU 上读取 <code>model.onnx</code>，根据 QNN EP 报告的算子支持情况划分计算图。DSP 无需直接解析原始 ONNX 文件。</p>
-<p>QNN EP 初始化 HTP 后端 <code>libQnnHtp.so</code>。后端加载 CPU 侧的代理库 Stub，由 Stub 调用 FastRPC 客户端。客户端通过 <code>ioctl</code> 与内核驱动通信，建立通往 DSP 的会话。在图示部署中，DSP 侧的 QuRT 为 Skel 提供受保护的运行环境。</p>
-<h3 id="22-加载-dsp-侧的-skelload">2.2 加载 DSP 侧的 Skel（Load）</h3>
-<p>Skel 库保存在 Android 侧，加载后在 DSP 侧运行。加载时的文件读取请求与建立会话时的请求方向相反。</p>
-<ol>
-<li>DSP 加载器通过 FastRPC 向 CPU 侧发起反向调用（Upcall），请求读取 <code>libQnnHtpVxxSkel.so</code>。</li>
-<li>FastRPC 客户端按平台默认搜索路径或 <code>ADSP_LIBRARY_PATH</code> 定位并读取文件，通过共享内存向 DSP 提供 Skel 镜像。</li>
-<li>DSP 加载器将镜像装入保护域。Skel 就绪后，QNN 后端完成计算图的准备工作。</li>
-</ol>
-<h3 id="23-执行子图与读取结果execute">2.3 执行子图与读取结果（Execute）</h3>
-<p>应用可以在同一会话中多次调用 <code>Run()</code>，复用已准备好的图和已加载的 Skel。</p>
-<ol>
-<li>应用提供输入张量，ORT 将对应子图的执行请求交给 QNN EP。使用共享缓冲区时，CPU 侧将输入写入已注册的内存。</li>
-<li>Stub 通过 FastRPC 提交执行请求和缓冲区句柄。Skel 接收请求，调度 HTP 读取输入并执行计算。</li>
-<li>DSP 侧将结果写入输出缓冲区，再通过 FastRPC 返回完成状态。CPU 侧收到通知后，从输出缓冲区读取结果。</li>
-</ol>
-<p>能否实现<strong>零拷贝</strong>取决于缓冲区的分配和绑定方式。如果应用提供的是普通 CPU 张量，运行时仍可能先将数据复制到共享缓冲区。使用 QNN EP 分配器和 I/O 绑定时，应分别核对每个输入、输出张量绑定的内存与后端注册的缓冲区是否一致。</p>
-<h2 id="3-组件的存储与运行位置">3. 组件的存储与运行位置</h2>
-<p>模型文件 <code>model.onnx</code> 可以保存在 APK 的 <code>assets</code> 或应用私有目录中。</p>
-<p>代理库 <code>libQnnHtpVxxStub.so</code> 和服务端库 <code>libQnnHtpVxxSkel.so</code> 可以存放在同一个原生库目录中，但两者在不同的处理器上运行。文件名中的 <code>xx</code> 表示目标 HTP 架构的版本号。</p>
+<h3 id="12-一个-sigmoid-节点">1.2 一个 Sigmoid 节点</h3>
+<p><a href="https://onnx.ai/onnx/operators/onnx__Sigmoid.html">Sigmoid</a> 是一种激活函数（activation function）。对于输入张量中的每个元素 <code>x</code>，它分别计算 <code>1 / (1 + exp(−x))</code>，将结果写到输出张量的相同位置。输入和输出的形状一致。</p>
+<figure><img src="/ethenslab/platform/ai/images/onnx-runtime-sigmoid.svg" alt="Sigmoid 逐元素计算的浮点参考结果，蓝色标出第 4 个元素" /><figcaption>图 1　Sigmoid 逐元素计算的浮点参考结果，蓝色标出第 4 个元素</figcaption></figure>
+<p>图 1 中的输入 <code>X</code> 包含 8 个 32 位浮点数（FP32），共 32 字节。按存储顺序，第 4 个元素为 <code>1.02</code>，对应的输出约为 <code>0.7350</code>。整个张量只需一个 Sigmoid 节点。</p>
+<p>配套模型在 Sigmoid 两侧增加了量化（quantization）和反量化（dequantization）节点，明确哪些数据用 8 位无符号整数（<code>uint8</code>）表示。每个量化值只占 1 字节，HTP 可以使用支持这种数据类型的运算实现。应用仍然传入和接收 8 个浮点数，取整则会影响输出精度。</p>
+<h2 id="1-推理架构">2. 推理系统架构</h2>
+<h3 id="21-cpu-与-htp-的分工">2.1 CPU 与 HTP 的分工</h3>
+<p>ONNX 描述每个节点要完成的运算，具体实现由运行时选择。ORT 通过执行提供程序（Execution Provider，EP）接入不同的计算设备。每个 EP 向 ORT 报告支持的节点，并提供相应的执行方法。</p>
+<figure><img src="/ethenslab/platform/ai/images/onnx-runtime-system.svg" alt="ORT 将计算任务分配给 CPU EP 和 QNN EP 的两条执行路径" /><figcaption>图 2　ORT 将计算任务分配给 CPU EP 和 QNN EP 的两条执行路径</figcaption></figure>
+<p><a href="/ethenslab/platform/ai/attachments/onnx-runtime-system.drawio">下载系统原理图源（draw.io）</a></p>
+<p>CPU EP 在 CPU 上直接执行算子。QNN 执行提供程序（QNN Execution Provider，QNN EP）把分配给它的子图（subgraph）转换为 QNN 图。QNN 的后端（backend）负责让这张图在指定硬件上运行。</p>
+<p>图 2 右侧的 HTP 后端由 <code>libQnnHtp.so</code> 提供。它负责为 HTP 编译计算图，并在推理时提交计算。<a href="https://onnxruntime.ai/docs/execution-providers/QNN-ExecutionProvider.html">QNN EP</a> 也支持 CPU 后端 <code>libQnnCpu.so</code>，与 ORT 自带的 CPU EP 是两套独立的实现。</p>
+<p>HTP 适合并行处理大量张量元素。一次推理中，CPU 可以先量化输入，HTP 使用量化结果执行子图，CPU 再将子图输出转换为浮点数。若子图很小，数据转换和跨处理器调用的开销可能超过节省的计算时间。8 个元素的 Sigmoid 示例只用于说明分工。</p>
+<h3 id="3-组件的存储与运行位置">2.2 软件组件与运行位置</h3>
+<p>在 Android 上，ORT、CPU EP、QNN EP 和 HTP 后端都位于应用进程中。图 3 展开了图 2 右侧从软件到硬件的调用路径。HTP 后端通过 FastRPC 向数字信号处理器（Digital Signal Processor，DSP）一侧提交远程过程调用（Remote Procedure Call，RPC）。DSP 侧的服务端库和运行时位于保护域（Protection Domain，PD）内。</p>
+<figure><img src="/ethenslab/platform/ai/images/onnx-runtime-p01.svg" alt="Android 应用进程、FastRPC 驱动与 DSP 侧 HTP 运行时的调用关系" /><figcaption>图 3　Android 应用进程、FastRPC 驱动与 DSP 侧 HTP 运行时的调用关系</figcaption></figure>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
-<th>组件</th>
+<th>图中组件</th>
 <th>运行位置</th>
-<th>职责</th>
+<th>职责与交互</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>ORT</td>
-<td>Android 应用进程</td>
-<td>解析模型，划分计算图</td>
+<td>ONNX Runtime</td>
+<td>应用进程</td>
+<td>解析模型、优化计算图、划分任务，按数据依赖调度节点并交付模型输出。</td>
+</tr>
+<tr>
+<td>CPU EP</td>
+<td>应用进程</td>
+<td>执行分配给 CPU 的算子，例如在模型两端转换数据类型。</td>
 </tr>
 <tr>
 <td>QNN EP</td>
-<td>Android 应用进程</td>
-<td>将支持的子图交给 QNN</td>
+<td>应用进程</td>
+<td>向 ORT 报告支持的分区（partition），为各分区准备 QNN 图，将 ORT 张量绑定到 QNN 图的输入和输出。</td>
 </tr>
 <tr>
-<td>HTP 后端</td>
-<td>Android 应用进程</td>
-<td>管理计算图和执行上下文</td>
+<td>QNN HTP Backend</td>
+<td>应用进程</td>
+<td><code>libQnnHtp.so</code> 管理设备（device）、上下文（context）和图，通过代理库（Stub）调用 DSP 侧实现。</td>
 </tr>
 <tr>
-<td>Stub</td>
-<td>Android 应用进程</td>
-<td>编组参数，发起远程调用</td>
+<td>HTP Stub</td>
+<td>应用进程</td>
+<td><code>libQnnHtpV81Stub.so</code> 封装远端方法和参数，调用 FastRPC 客户端。</td>
 </tr>
 <tr>
-<td>FastRPC 客户端</td>
-<td>Android 用户空间</td>
-<td>提交调用，处理文件读取请求</td>
+<td>FastRPC Client</td>
+<td>应用进程</td>
+<td><code>libcdsprpc.so</code> 通过设备节点和 <code>ioctl</code> 提交 RPC 请求。</td>
 </tr>
 <tr>
-<td>FastRPC 驱动</td>
+<td>FastRPC Driver</td>
 <td>Linux 内核</td>
-<td>传递跨处理器的请求和应答</td>
+<td>管理缓冲区映射（buffer mapping），发送调用消息，按调用标识匹配应答。</td>
 </tr>
 <tr>
-<td>Skel</td>
-<td>DSP 保护域</td>
-<td>接收请求，调度 HTP 计算</td>
+<td>FastRPC Service</td>
+<td>DSP 侧</td>
+<td>根据远端对象句柄（handle）分派请求，返回调用状态。</td>
+</tr>
+<tr>
+<td>HTP Skel</td>
+<td>DSP 侧</td>
+<td>服务端库（Skeleton，Skel）<code>libQnnHtpV81Skel.so</code> 解析方法和参数，调用 HTP 运行时。</td>
+</tr>
+<tr>
+<td>HTP Runtime</td>
+<td>DSP 侧</td>
+<td><code>libQnnHtpV81.so</code> 在 DSP 保护域内调度计算，向指定的输出缓冲区写入结果。</td>
 </tr>
 </tbody>
 </table></div>
-<p>部分旧平台使用 ION 分配共享缓冲区。排查 FastRPC 调用时，应以应用进程实际加载的客户端库为准。部分平台使用 <code>libadsprpc.so</code>，而 <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>中的 HTP 通路使用 <code>libcdsprpc.so</code>。</p>
-<h2 id="4-集成与调试">4. 集成与调试</h2>
-<h3 id="41-skel-文件定位失败">4.1 Skel 文件定位失败</h3>
-<p>先确认 Skel 的部署方式。如果系统镜像已提供匹配的 Skel，检查平台默认搜索路径。如果 Skel 随 APK 分发，检查对应 ABI 的 <code>jniLibs</code> 目录和安装后的实际文件，确认 FastRPC 客户端能读取该文件。</p>
-<p>若平台通过 <code>ADSP_LIBRARY_PATH</code> 搜索 Skel，且文件已解压到应用的原生库目录，可在初始化 ORT 和 QNN 之前设置搜索路径。以下示例假定 <code>nativeLibraryDir</code> 指向该目录，并允许覆盖原有配置。</p>
-<pre><code class="language-c">setenv(&quot;ADSP_LIBRARY_PATH&quot;,
-       nativeLibraryDir, 1);
+<p>图 3 中的 <code>Inference App</code> 为示例应用。SA8397 部署样例中的 HTP 后端、V81 Stub、Skel 和运行库均标有 <code>AISW_VERSION: 2.46.300</code>。跨虚拟机的通道建立和地址映射见 <a href="/ethenslab/platform/ai/aistack-architecture/">SA8397 双虚拟机 AI 推理架构</a>。</p>
+<h2 id="2-从创建会话到执行推理">3. 应用如何执行推理</h2>
+<h3 id="21-创建会话与划分子图open">3.1 创建会话、提交输入与读取输出</h3>
+<p><a href="/ethenslab/platform/ai/attachments/onnx-runtime-sigmoid.zip">下载量化 Sigmoid 示例（模型、C++ 源码、模型生成脚本和 CPU 参考输出）</a></p>
+<p>示例模型 <code>sigmoid.onnx</code> 有一个输入 <code>X</code> 和一个输出 <code>Y</code>，均为形状 <code>[1, 2, 2, 2]</code> 的 FP32 张量。程序在创建会话时选择执行设备。<code>Run()</code> 使用模型中的名称关联输入数据与所需的输出。</p>
+<pre><code class="language-cpp">#include &lt;array&gt;
+#include &lt;iostream&gt;
+#include &lt;string_view&gt;
+#include &lt;onnxruntime_cxx_api.h&gt;
+
+int main(int argc, char** argv) {
+    const bool cpu_only = argc == 3 &amp;&amp; std::string_view(argv[2]) == &quot;--cpu&quot;;
+    if (argc != 2 &amp;&amp; !cpu_only) {
+        std::cerr &lt;&lt; &quot;Usage: sigmoid sigmoid.onnx [--cpu]\n&quot;;
+        return 1;
+    }
+    Ort::Env env(ORT_LOGGING_LEVEL_WARNING, &quot;sigmoid&quot;);
+    Ort::SessionOptions options;
+    if (!cpu_only) {
+        options.AppendExecutionProvider(&quot;QNN&quot;, {
+            {&quot;backend_path&quot;, &quot;libQnnHtp.so&quot;},
+            {&quot;offload_graph_io_quantization&quot;, &quot;1&quot;}
+        });
+    }
+    Ort::Session session(env, argv[1], options);
+
+    const char* inputs[] = {&quot;X&quot;};
+    const char* outputs[] = {&quot;Y&quot;};
+    std::array&lt;int64_t, 4&gt; shape{1, 2, 2, 2};
+    std::array&lt;float, 8&gt; x{-2, -1, 0, 1.02f, 2, -0.5f, 0.5f, 1.5f};
+    auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    auto input = Ort::Value::CreateTensor&lt;float&gt;(
+        memory, x.data(), x.size(), shape.data(), shape.size());
+
+    auto result = session.Run(Ort::RunOptions{nullptr}, inputs, &amp;input, 1, outputs, 1);
+    auto info = result[0].GetTensorTypeAndShapeInfo();
+    if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+        info.GetElementCount() != x.size()) return 2;
+    const float* y = result[0].GetTensorData&lt;float&gt;();
+    for (size_t i = 0; i &lt; x.size(); ++i) {
+        std::cout &lt;&lt; x[i] &lt;&lt; &quot; -&gt; &quot; &lt;&lt; y[i] &lt;&lt; '\n';
+    }
+}
 </code></pre>
-<p>如果还需搜索其他目录，应保留原有路径。排查反向文件请求时，可在提供 <code>apps_std_fopen_with_env</code> 的 FastRPC 实现中核对请求的文件名和打开结果。</p>
-<h3 id="42-skel-加载或建图失败">4.2 Skel 加载或建图失败</h3>
-<p>优先使用同一套 QNN SDK 中与目标 HTP 架构匹配的 Stub 和 Skel。若文件已找到但加载失败，检查保护域的签名校验结果。若 Skel 已成功加载而建图失败，再检查后端、Stub 和 Skel 的接口版本，以及子图中的算子和张量类型是否受支持。</p>
+<p><code>Ort::Session</code> 构造期间，ORT 解析模型，确定各节点由谁执行，生成执行计划（execution plan）。<code>CreateTensor</code> 在已有的数组 <code>x</code> 上创建张量，<code>x.size()</code> 表示元素个数，<code>shape.size()</code> 表示维数。</p>
+<p>同步调用 <code>Run()</code> 时，两个 <code>1</code> 分别表示一个输入张量、一个输出张量。程序从 <code>result[0]</code> 取得指针 <code>y</code>，在输出张量释放前读完数据。连续推理时可以保留 <code>env</code>、<code>session</code> 和输入张量，在上一次同步调用返回后更新 <code>x</code>，再次调用 <code>Run()</code>。</p>
+<h3 id="32-同一模型的两种运行方式">3.2 同一模型的两种运行方式</h3>
+<p>在有 ONNX Runtime C++ 开发包的 Linux 主机上，按示例包中的说明编译后，可直接使用 CPU 运行。</p>
+<pre><code class="language-bash">./sigmoid sigmoid.onnx --cpu
+</code></pre>
+<p>使用 ORT 1.24.2 的 CPU EP 运行示例，8 个输出与 ONNX 参考实现一致。第 4 行打印 <code>1.02 -&gt; 0.730469</code>。图 1 的纯浮点计算得到约 <code>0.7350</code>。两者的差异来自模型中增加的量化和反量化节点，在 CPU 上也能复现。</p>
+<p>目标设备需要包含 QNN EP 的 ORT 构建、匹配的 HTP 后端库和 DSP 运行环境。使用为该设备编译的程序，省略 <code>--cpu</code> 后执行同一模型。</p>
+<pre><code class="language-bash">./sigmoid sigmoid.onnx
+</code></pre>
+<p>程序注册 QNN EP，通过 <code>backend_path</code> 指定后端库。<code>offload_graph_io_quantization=1</code> 允许 CPU EP 处理模型两端的数据转换。若改用 <code>backend_type=htp</code> 选择后端，需移除 <code>backend_path</code>。</p>
+<p>后续的实现分析对应 <a href="https://github.com/microsoft/onnxruntime/tree/517e06c6807f946d6a8589f876db94bde2a49f21">ORT 1.24.0 构建提交 517e06c680</a>。示例的实测数据来自主机 CPU。SA8397 部分说明 HTP 的调用路径，未做该模型的板端实测。</p>
+<h2 id="4-计算图划分与硬件加速">4. 计算图划分与硬件加速</h2>
+<h3 id="41-量化与反量化对数值的影响">4.1 量化与反量化对数值的影响</h3>
+<p>示例在 Sigmoid 的输入端和输出端各放置一对节点，先用 <a href="https://onnx.ai/onnx/operators/onnx__QuantizeLinear.html#quantizelinear-21"><code>QuantizeLinear</code>（Q）</a> 将浮点值编码为整数，再用 <a href="https://onnx.ai/onnx/operators/onnx__DequantizeLinear.html#dequantizelinear-21"><code>DequantizeLinear</code>（DQ）</a> 将整数转换为浮点值。这种表示方式称为 QDQ。</p>
+<p>每对节点共享一组参数。缩放因子（scale）表示相邻两个整数编码之间的实数间隔，零点（zero point）是实数 0 对应的整数编码。量化将 <code>x / scale</code> 舍入到最近的整数，恰好居中时取偶数，再加上零点，并将结果限制在 <code>[0, 255]</code>。反量化按 <code>(q − zero_point) × scale</code> 计算对应的浮点值。</p>
+<p>输入端的 <code>(scale, zero_point)</code> 为 <code>(1/16, 128)</code>，输出端为 <code>(1/256, 0)</code>。以 <code>x[3] = 1.02</code> 为例，五个节点依次产生下列结果。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>第 4 个元素经过的节点</th>
+<th>计算过程</th>
+<th>输出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>输入量化 Q</td>
+<td><code>1.02 × 16 = 16.32</code>，取整后加 128</td>
+<td><code>144</code></td>
+</tr>
+<tr>
+<td>输入反量化 DQ</td>
+<td><code>(144 − 128) / 16</code></td>
+<td><code>1.0</code></td>
+</tr>
+<tr>
+<td>Sigmoid</td>
+<td><code>1 / (1 + exp(−1))</code></td>
+<td>约 <code>0.731059</code></td>
+</tr>
+<tr>
+<td>输出量化 Q</td>
+<td><code>0.731059 × 256</code> 取整，零点为 0</td>
+<td><code>187</code></td>
+</tr>
+<tr>
+<td>输出反量化 DQ</td>
+<td><code>187 / 256</code></td>
+<td><code>0.73046875</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>反量化无法恢复取整时丢失的精度。</strong> <code>1.02</code> 和 <code>1.00</code> 都编码为 <code>144</code>，所以 Sigmoid 实际接收到 <code>1.00</code>。输出端再次量化后，结果从约 <code>0.731059</code> 变为 <code>0.73046875</code>。程序按默认精度打印为 <code>0.730469</code>。</p>
+<h3 id="42-同一张图的两种分区">4.2 同一张图的两种分区</h3>
+<p>ORT 把交给同一个 EP 一起处理的一组节点称为分区。图 4 上排是原始模型，下两排均注册了 QNN EP 并选择 HTP 后端。两种配置只改变模型两端的 Q 和 DQ 由谁执行。<code>--cpu</code> 则完全不注册 QNN EP。</p>
+<figure><img src="/ethenslab/platform/ai/images/onnx-runtime-partition.svg" alt="量化 Sigmoid 的五个节点、参考值与两种 CPU 和 HTP 分区方案" /><figcaption>图 4　量化 Sigmoid 的五个节点、参考值与两种 CPU 和 HTP 分区方案</figcaption></figure>
+<ul>
+<li><strong><code>offload_graph_io_quantization=1</code>（默认）</strong>　CPU EP 执行最外侧的 Q 和 DQ。中间的 <code>DQ → Sigmoid → Q</code> 组成一个 QNN 分区，输入和输出都是 <code>uint8</code>。按照表中的参考计算，第 4 个元素进入分区时为 <code>144</code>，离开时为 <code>187</code>。</li>
+<li><strong><code>offload_graph_io_quantization=0</code></strong>　在图示模型全部节点都能由 QNN 处理时，五个节点组成一个分区。分区直接接收和输出 FP32 张量，图内的量化约束依然有效。</li>
+</ul>
+<p>两种分区方案取自 ORT 的 <a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/test/providers/qnn/qnn_basic_test.cc#L1318-L1389">EPOffloadsGraphIOQuantDequant 测试</a>。配套模型沿用测试中的 Sigmoid 拓扑、形状和算子集（opset）21，另选输入值和量化参数。图中数字用于追踪参考计算，硬件实现可以把量化参数合入算子，五个 ONNX 节点并不对应固定的硬件调度次数。</p>
+<h3 id="43-ort-如何确定分区边界">4.3 ORT 如何确定分区边界</h3>
+<p>加载普通 ONNX 模型后，ORT 先做通用图优化，例如通过常量折叠（constant folding）预先计算只依赖常量的节点。随后，<a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/framework/graph_partitioner.cc#L145-L166">图分区器</a>按 EP 优先级查询支持范围。</p>
+<p><a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/qnn_execution_provider.cc#L893-L1075">QNNExecutionProvider::GetCapability</a> 在需要时初始化后端。QNN EP 将算子及相关的 Q、DQ 节点组合成算子单元（NodeUnit），检查后端是否支持其属性、数据类型、形状和量化参数。因此，算子名称相同，支持结果也可能不同。</p>
+<p>QNN EP 把支持的节点按数据依赖组合成候选分区。分配确定后，ORT 用一个融合节点（fused node）代表一个 QNN 分区。图 4 的默认配置最终有三个调度单元，分别是 CPU 量化节点、QNN 融合节点和 CPU 反量化节点。即使将配置改为 <code>0</code>，其他模型中 HTP 不支持的算子仍可能留在 CPU 上。</p>
+<h2 id="5-qnn-计算图的构建与编译">5. QNN 计算图的构建与编译</h2>
+<h3 id="51-从-onnx-分区到可执行图">5.1 从 ONNX 分区到可执行图</h3>
+<p>ONNX 规定了 Sigmoid 的数学含义、张量类型和量化规则。HTP 后端执行一张图时，需要知道目标设备支持哪些运算、各运算如何连接，以及输入输出采用什么格式。QNN EP 用 QNN 接口描述分区，后端据此检查并编译计算图。</p>
+<p>以图 4 中间一行的分区为例，输入 <code>Xq</code> 与输出 <code>Yq</code> 的形状都是 <code>[1, 2, 2, 2]</code>，类型都是 <code>uint8</code>，两者的量化参数却不同。同一个整数 <code>144</code> 在 <code>Xq</code> 中表示 <code>(144 − 128) / 16 = 1.0</code>，在 <code>Yq</code> 中则表示 <code>144 / 256 = 0.5625</code>。建图时，QNN EP 将各自的量化参数写入张量描述。</p>
+<figure><img src="/ethenslab/platform/ai/images/onnx-runtime-compile.svg" alt="从三个 ONNX 节点构建 QNN 图并为 ORT 融合节点注册计算回调" /><figcaption>图 5　从三个 ONNX 节点构建 QNN 图并为 ORT 融合节点注册计算回调</figcaption></figure>
+<p>对于普通 ONNX 模型，QNN EP 在能力查询阶段通过 <code>SetupBackend</code> 加载后端、创建设备并准备上下文。设备指定计算目标，上下文管理图及相关资源。分区确定后，<a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/qnn_execution_provider.cc#L1157-L1219">CompileFromOrtGraph</a> 为每个分区创建一个 <code>QnnModel</code>。同一会话可以包含多张 QNN 图。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>处理结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/builder/qnn_model.cc#L93-L177"><code>ComposeGraph</code></a></td>
+<td>根据算子单元生成 QNN 运算，创建输入、输出和常量的张量描述，用张量连接各运算。</td>
+</tr>
+<tr>
+<td><code>FinalizeGraphs</code></td>
+<td>调用 <code>graphFinalize</code>。后端检查运算和连接关系，完成图编译，准备后续执行。</td>
+</tr>
+<tr>
+<td><code>SetupQnnInputOutput</code></td>
+<td>将 QNN 图的输入和输出与 ORT 融合节点的参数索引关联，记录每个张量需要的字节数。</td>
+</tr>
+<tr>
+<td><a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/qnn_execution_provider.cc#L1096-L1120"><code>CreateComputeFunc</code></a></td>
+<td>为融合节点注册计算回调（compute callback）。每次调度该节点，回调都使用对应的 <code>QnnModel</code> 执行图。</td>
+</tr>
+</tbody>
+</table></div>
+<p>这条路径要求分区输入输出的形状在建图时确定。对于示例模型，编译完成时已知 <code>Xq</code> 和 <code>Yq</code> 各占 8 字节。到 <code>Run()</code> 执行时，QNN EP 才绑定本次调用的输入和输出地址。</p>
+<h3 id="22-加载-dsp-侧的-skelload">5.2 HTP 远端运行环境</h3>
+<p>图 3 中的 Stub 和 Skel 分别运行在 Android 应用进程和 DSP 保护域中。Stub 封装方法与参数，FastRPC 负责传递请求，Skel 在 DSP 侧解析请求并调用运行时。设备可以要求使用签名保护域（Signed PD），具体取决于平台配置和镜像的签名要求。</p>
+<p>当 Skel 随应用交付且启用反向文件服务时，DSP 加载器可通过反向调用（upcall）请求 Android 侧读取 Skel 文件。装入目标保护域后，后续调用可以复用这份库。具体加载时机由后端和平台决定。</p>
+<h3 id="53-会话复用与上下文缓存">5.3 会话复用与上下文缓存</h3>
+<p>同一会话连续处理多组输入时，ORT 复用内存中的执行计划和已编译图。进程重启后，原来的会话已不存在。QNN EP 可以在首次建图时将上下文序列化为二进制数据（QNN context binary），缩短下一次创建会话的时间。</p>
+<figure><img src="/ethenslab/platform/ai/images/onnx-runtime-context.svg" alt="新会话从原始 ONNX 模型建图与从 EPContext 模型恢复图的两条路径" /><figcaption>图 6　新会话从原始 ONNX 模型建图与从 EPContext 模型恢复图的两条路径</figcaption></figure>
+<p>设置会话选项 <code>ep.context_enable=1</code> 可以生成<a href="https://onnxruntime.ai/docs/execution-providers/QNN-ExecutionProvider.html#qnn-context-binary-cache-feature">上下文缓存</a>。默认生成的模型名以 <code>_ctx.onnx</code> 结尾，其中的 <code>EPContext</code> 节点引用外置二进制文件。部署时要保留引用关系，也可用 <code>ep.context_embed_mode=1</code> 将二进制数据嵌入模型。</p>
+<p>加载含 <code>EPContext</code> 节点的模型时，QNN EP 通过 <code>contextCreateFromBinary</code> 恢复兼容的上下文，用 <code>graphRetrieve</code> 按名称取回图，再建立输入输出映射和计算回调。若程序仍将原始 <code>sigmoid.onnx</code> 传给 <code>Ort::Session</code>，在同一目录存放缓存文件不会切换到恢复路径。</p>
+<h2 id="23-执行子图与读取结果execute">6. 一次 Run() 的执行过程</h2>
+<p>图 7 采用图 4 中 CPU EP 负责两端转换的配置。CPU 先将 32 字节的 <code>X</code> 量化为 8 字节的 <code>Xq</code>。QNN 分区接收 <code>Xq</code>，产出同为 8 字节的 <code>Yq</code>，再由 CPU 反量化为 32 字节的 <code>Y</code>。</p>
+<figure><img src="/ethenslab/platform/ai/images/onnx-runtime-run.svg" alt="从应用调用 Run() 到 DSP 写入分区结果、CPU 反量化并交付模型输出" /><figcaption>图 7　从应用调用 Run() 到 DSP 写入分区结果、CPU 反量化并交付模型输出</figcaption></figure>
+<h3 id="61-cpu-生成分区输入">6.1 CPU 生成分区输入</h3>
+<p>ORT 根据执行计划调度 <code>QuantizeLinear</code>。CPU EP 读取应用提供的 <code>X</code>，生成量化张量 <code>Xq</code>。前四个浮点数 <code>[-2, -1, 0, 1.02]</code> 编码为 <code>[96, 112, 128, 144]</code>。整个 <code>Xq</code> 包含 8 个编码值。</p>
+<h3 id="62-htp-执行-qnn-分区">6.2 HTP 执行 QNN 分区</h3>
+<p>融合节点的回调进入 <a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/builder/qnn_model.cc#L268-L389">QnnModel::ExecuteGraph</a>。QNN EP 按参数索引取得 <code>Xq</code>，向 ORT 申请或复用 <code>Yq</code> 的输出缓冲区（buffer），核对字节数，再将两端的内存绑定到 QNN 张量描述符（tensor descriptor）。</p>
+<p>QNN EP 通过函数表调用同步接口 <code>graphExecute</code>，对应 QNN API 的 <code>QnnGraph_execute</code>。HTP 后端接收图句柄和输入输出张量数组，经 FastRPC 调用 DSP 侧的运行时。一次图执行涉及多少次远程调用由后端决定。</p>
+<p><strong>执行状态和计算结果通过不同的方式交付。</strong> <code>graphExecute</code> 的返回值表示执行是否成功。成功返回时，分区输出缓冲区中已有 8 个 <code>uint8</code> 结果。按 ONNX 参考计算，<code>Yq</code> 的第 4 个编码为 <code>187</code>。HTP 的实际输出需要在目标设备上读取。</p>
+<h3 id="63-cpu-生成模型输出">6.3 CPU 生成模型输出</h3>
+<p>ORT 继续调度 <code>DequantizeLinear</code>。CPU EP 按输出端的量化参数把 <code>Yq</code> 转换成 FP32 张量 <code>Y</code>。若第 4 个编码为 <code>187</code>，应用读到的 <code>y[3]</code> 就是 <code>187 / 256 = 0.73046875</code>。</p>
+<p><code>graphExecute</code> 成功返回只表示当前 QNN 分区执行完毕。<code>Run()</code> 成功返回时，应用请求的模型输出才全部就绪。对于含多个 QNN 分区的模型，一次 <code>Run()</code> 可以执行多张 QNN 图。</p>
+<h2 id="7-张量内存与数据传输">7. 张量内存与数据传输</h2>
+<h3 id="71-模型边界与分区边界">7.1 模型边界与分区边界</h3>
+<p>图 7 中，应用为输入 <code>X</code> 提供缓冲区，运行时为两个中间张量和模型输出分配或复用存储。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>张量</th>
+<th>写入方</th>
+<th>读取方</th>
+<th>类型与有效数据量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>X</code></td>
+<td>应用</td>
+<td>CPU 输入量化节点</td>
+<td>FP32，32 字节</td>
+</tr>
+<tr>
+<td><code>Xq</code></td>
+<td>CPU 输入量化节点</td>
+<td>QNN 分区</td>
+<td><code>uint8</code>，8 字节</td>
+</tr>
+<tr>
+<td><code>Yq</code></td>
+<td>QNN 分区</td>
+<td>CPU 输出反量化节点</td>
+<td><code>uint8</code>，8 字节</td>
+</tr>
+<tr>
+<td><code>Y</code></td>
+<td>CPU 输出反量化节点</td>
+<td>应用</td>
+<td>FP32，32 字节</td>
+</tr>
+</tbody>
+</table></div>
+<p>表中只统计张量元素的字节数。运行时可以复用内存，实际分配量还受到对齐、缓冲区复用和设备要求的影响。FastRPC 的传输量也不能由这些数字直接推算。</p>
+<h3 id="72-普通内存与-htp-共享内存">7.2 普通内存与 HTP 共享内存</h3>
+<p>ORT 张量持有内存信息（<code>OrtMemoryInfo</code>）。<a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/builder/qnn_model.cc#L241-L266">QNN EP 的内存绑定函数</a>逐个检查输入和输出张量的设备类型与内存类型，决定如何填写 <code>Qnn_Tensor_t</code>。同一个图的不同张量可以使用不同路径。</p>
+<figure><img src="/ethenslab/platform/ai/images/onnx-runtime-memory.svg" alt="QNN EP 将普通内存绑定为 clientBuf，将已注册的共享内存绑定为 memHandle" /><figcaption>图 8　QNN EP 将普通内存绑定为 clientBuf，将已注册的共享内存绑定为 memHandle</figcaption></figure>
+<ul>
+<li><strong>普通内存（<code>RAW</code>）</strong>　<code>clientBuf</code> 记录 ORT 张量的数据指针和字节数。QNN EP 在此处传递指针，后端如何把数据提供给 DSP 取决于其内存实现。</li>
+<li><strong>共享内存（<code>MEMHANDLE</code>）</strong>　对匹配 HTP 共享内存分配器（shared memory allocator）的张量，QNN EP 在当前 QNN 上下文中查找已注册的内存。首次使用时申请注册，后续可复用 <code>memHandle</code>。这个句柄与操作系统的文件描述符（file descriptor，FD）、DSP 设备地址分属不同接口。</li>
+</ul>
+<p>这个版本的 QNN EP 默认关闭 <code>enable_htp_shared_memory_allocator</code>。设为 <code>1</code> 后，QNN EP 可以提供 HTP 共享内存分配器。已有的普通 CPU 张量仍按其实际内存属性绑定。</p>
+<h3 id="73-io-绑定与零拷贝">7.3 I/O 绑定与零拷贝</h3>
+<p><a href="https://onnxruntime.ai/docs/performance/tune-performance/iobinding.html">输入输出绑定（I/O Binding）</a>允许应用指定模型输入和输出使用的缓冲区。零拷贝（zero-copy）是否成立，取决于生产者与消费者能否直接使用同一块存储，还要考虑数据类型、布局转换和缓存同步。</p>
+<p>图 7 的示例若改用 I/O 绑定，应用可以指定 <code>X</code> 和 <code>Y</code> 的 FP32 缓冲区。QNN 分区使用的是 <code>Xq</code> 和 <code>Yq</code> 两个 <code>uint8</code> 中间张量。该版本 QNN EP 的 <a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/qnn_execution_provider.cc#L1463-L1491">GetOrtDeviceByMemType</a> 对中间值返回默认 CPU 设备。即使启用了 HTP 共享内存分配器，这两个中间张量也不会自动改用 <code>MEMHANDLE</code>。</p>
+<p>量化和反量化改变了数据表示，不能把它们的耗时都算作内存复制。判断额外复制发生在哪里，需要分别核对边界张量的分配器、实际绑定方式和后端传输记录。</p>
+<h3 id="74-内存与会话的生存期">7.4 内存与会话的生存期</h3>
+<p>应用提供的缓冲区必须保持有效，直到所有引用它的调用结束。HTP 共享内存的注册记录属于特定的 QNN 上下文。释放共享缓冲区时，若对应上下文仍然有效，QNN EP 会注销相应句柄。会话销毁时，未被其他会话共享的图和上下文随所属对象释放。</p>
+<h2 id="4-集成与调试">8. 推理性能与运行验证</h2>
+<h3 id="81-会话创建首次推理与稳态推理">8.1 会话创建、首次推理与稳态推理</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>测量区间</th>
+<th>计时边界</th>
+<th>主要影响因素</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>会话创建</td>
+<td>构造 <code>Ort::Session</code> 前至构造完成</td>
+<td>模型读取、图优化、分区、后端初始化、在线建图或缓存恢复</td>
+</tr>
+<tr>
+<td>首次推理</td>
+<td>同一会话第一次 <code>Run()</code> 的入口至返回</td>
+<td>首次分配、按需注册、后端首次执行开销</td>
+</tr>
+<tr>
+<td>稳态推理</td>
+<td>预热后每次 <code>Run()</code> 的入口至返回</td>
+<td>CPU 节点、分区间的数据转换、HTP 排队与计算、同步等待</td>
+</tr>
+</tbody>
+</table></div>
+<p>比较原模型与缓存模型时，分别记录会话创建和首次推理耗时。比较分区方案时，固定输入、线程配置、设备性能模式和温度条件，记录预热次数、样本数及稳态耗时的中位数和第 95 百分位数（P95）。在<a href="/ethenslab/platform/ai/language-inference-architecture/">车载语音推理</a>中，如果特征提取和解码由模型外的模块完成，端到端时延还包括这两部分。</p>
+<h3 id="82-区分-cpu-执行与-htp-执行">8.2 区分 CPU 执行与 HTP 执行</h3>
+<p>第 3 节的程序默认打印输入和输出。诊断时，在构造 <code>Ort::Session</code> 之前加入以下两行。第一行将会话日志级别设为 <code>INFO</code>，以便查看 QNN EP 的分区统计。第二行启用 ORT 性能分析（profiling），将各节点的执行事件写入 JSON 文件。</p>
+<pre><code class="language-cpp">options.SetLogSeverityLevel(ORT_LOGGING_LEVEL_INFO);
+options.EnableProfiling(&quot;ort-sigmoid&quot;);
+</code></pre>
+<p>程序正常退出后，可在工作目录中查看以 <code>ort-sigmoid</code> 开头的记录文件。若目录不可写，需将文件名前缀改为可写路径。筛选 <code>cat</code> 为 <code>Node</code> 的执行事件，读取 <code>args.op_name</code> 和 <code>args.provider</code>。</p>
+<p>以 ORT 1.24.2 在 Linux 主机上运行 <code>--cpu</code> 为例，优化后的图只有三个节点。中间的三个运算合并成了 <code>QLinearSigmoid</code>。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>执行顺序</th>
+<th>算子 <code>op_name</code></th>
+<th>执行方 <code>provider</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>QuantizeLinear</code></td>
+<td><code>CPUExecutionProvider</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>QLinearSigmoid</code></td>
+<td><code>CPUExecutionProvider</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>DequantizeLinear</code></td>
+<td><code>CPUExecutionProvider</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>图 7 的方案同样有三个调度单元，但中间的融合节点应由 <code>QNNExecutionProvider</code> 执行。节点数量相同，执行设备可能不同。确认 HTP 参与计算还需核对本次会话加载的后端。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>核对项</th>
+<th>观测依据</th>
+<th>能够确认的事实</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>后端选择</td>
+<td>QNN EP 配置、后端初始化日志与库版本</td>
+<td>当前会话使用的后端及初始化结果</td>
+</tr>
+<tr>
+<td>分区覆盖</td>
+<td><code>GetCapability</code> 记录的分区数和支持节点数</td>
+<td>普通 ONNX 图中 QNN EP 支持的范围</td>
+</tr>
+<tr>
+<td>实际调度</td>
+<td><a href="https://onnxruntime.ai/docs/performance/tune-performance/profiling-tools.html">ORT 性能分析</a>中的节点事件与 EP 归属</td>
+<td>本次运行执行了哪些 CPU 节点和 QNN 融合节点</td>
+</tr>
+<tr>
+<td>后端执行</td>
+<td>QNN EP 配置 <code>profiling_level=basic</code> 或 <code>detailed</code>，通过 <code>profiling_file_path</code> 指定输出文件</td>
+<td>QNN 图耗时，详细级别下还可查看后端提供的逐层记录</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>qnn-net-run</code> 直接调用 QNN，验证的是原生 QNN 通路。它的执行记录无法说明 ORT 如何分配节点。</p>
+<p>分区日志中的 <code>Number of partitions supported by QNN EP</code> 反映能力查询结果。对缓存模型，QNN EP 统计的是匹配的 <code>EPContext</code> 节点，无法直接与原模型的算子覆盖率比较。</p>
+<h3 id="83-融合节点的耗时与-cpu-回退">8.3 融合节点的耗时与 CPU 回退</h3>
+<p>如果 <code>Run()</code> 变慢而后端耗时稳定，可以比较 CPU 节点和 QNN 融合节点各自的耗时。多个线程并发执行同一个 <code>QnnModel</code> 时，<code>graph_exec_mutex_</code> 将该图的 <code>graphExecute</code> 调用串行化。等待互斥锁（mutex）、设置功耗参数和提取性能记录都可能延长融合节点的执行时间。<strong>融合节点的耗时已包含同步后端调用，两层耗时不能相加。</strong></p>
+<p>在只注册 QNN EP、由 ORT 隐式加入 CPU EP 的会话中，可用 <code>session.disable_cpu_ep_fallback=1</code> 禁用 CPU 回退（CPU fallback）。该配置还会将 <code>offload_graph_io_quantization</code> 置为 <code>0</code>。若仍有节点需要 CPU EP，会话初始化失败。这项检查会改变分区条件，不能替代原配置的执行记录。</p>
+<h3 id="41-skel-文件定位失败">8.4 Skel 文件定位与加载</h3>
+<p>Android 动态链接器（dynamic linker）负责加载主机侧的后端与 Stub。DSP 加载器通过反向文件服务读取 Skel 时，Android 侧必须能打开实际的库文件。若 Skel 随安装包交付且未解压到原生库目录，按该目录拼接的文件路径可能不存在。</p>
+<p>远端库搜索路径取决于 FastRPC 客户端实现和部署方式。<code>ADSP_LIBRARY_PATH</code> 与 <code>DSP_LIBRARY_PATH</code> 的支持情况随版本而异，实际搜索目录可从客户端的文件打开记录中确认。若文件打开成功但无法装载，可能的原因包括 HTP 架构版本不匹配、Stub 与 Skel 接口不兼容或签名校验失败。</p>
+<h3 id="42-skel-加载或建图失败">8.5 建图错误与执行异常</h3>
+<p>对于 QNN EP 不支持的算子，若 CPU EP 提供相应实现且会话允许 CPU 回退，ORT 可在分区时将该节点分配给 CPU。已经分配给 QNN 的图若在 <code>graphFinalize</code> 阶段失败，错误会沿编译路径返回，可能导致会话创建失败。</p>
+<p>执行期间发生 DSP 子系统重启（Subsystem Restart，SSR）时，远端会话和句柄可能失效。该版本的 QNN EP 在 <code>graphExecute</code> 返回 <code>QNN_COMMON_ERROR_SYSTEM_COMMUNICATION</code> 时上报 <code>ENGINE_ERROR</code>。应用需要丢弃本次无效输出，在设备恢复后重新创建受影响的会话。执行失败不会使当前融合节点自动在 CPU 上重算。</p>
 
     </article>
 
