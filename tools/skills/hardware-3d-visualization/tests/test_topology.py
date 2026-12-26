@@ -59,6 +59,21 @@ class TopologyTests(unittest.TestCase):
         self.system["nodes"][0]["column"] = 6
         self.assertEqual(self.validation(self.base), [])
 
+    def test_diff_finds_panel_interface_without_disclosing_source(self):
+        gateway = EXAMPLE.parent / "gateway"
+        base = {
+            name: json.loads((gateway / (name + ".json")).read_text()) for name in ("system", "mapping")
+        }
+        self.system = deepcopy(base["system"])
+        self.export()
+        edge = next(e for e in self.system["links"] if e["id"] == "net1")
+        edge["label"] = "Changed"
+        changes = topology.diff(self.system, self.drawing, base)["changes"]
+        row = next(item for item in changes if item["id"] == "net1")
+        self.assertIn("lan1", row["affectedParts"])
+        self.assertNotIn("lan2", row["affectedParts"])
+        self.assertNotIn("sourceRef", row)
+
     def test_self_consistent_swaps_require_independent_schedule(self):
         for i, channel in enumerate(("C2", "C1")):
             self.system["links"][i]["channel"] = channel

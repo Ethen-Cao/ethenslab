@@ -265,6 +265,22 @@ def verify(out, inputs=None):
     return manifest
 
 
+VIEWER_FILES = (
+    "index.html",
+    "build.mjs",
+    "viewer.js",
+    "model.js",
+    "studio.js",
+    "motion.mjs",
+    "video.mjs",
+)
+
+
+def viewer_recipe(root):
+    """Tie an offline page to the same viewer, camera motion and capture implementation."""
+    return {name: digest(root / "viewer" / name) for name in VIEWER_FILES}
+
+
 def companion_video(primary, directory):
     """Validate a second render with the same mechanical and editorial baseline."""
     require("demo.mp4" not in primary["outputs"], "primary build already has a video")
@@ -272,6 +288,16 @@ def companion_video(primary, directory):
     other = verify(directory, primary["inputs"])
     for key in ("toolVersion", "variant", "concept", "reviews", "staticRecipe"):
         require(key in primary and primary[key] == other.get(key), f"video build differs: {key}")
+    if "viewer.html" in primary["outputs"]:
+        # Stills and movies can have different poster bytes and frame sizes.
+        # Up to v1.4 there was no viewer recipe in the build manifest.
+        recipe = primary.get("viewerRecipe")
+        if primary["toolVersion"] not in ("1.0", "1.1", "1.2", "1.3", "1.4"):
+            require(
+                isinstance(recipe, dict) and recipe.keys() >= set(VIEWER_FILES),
+                "missing or incomplete viewerRecipe",
+            )
+        require(recipe == other.get("viewerRecipe"), "video build differs: viewerRecipe")
     for name in ("product.glb", "scene.json", "system.drawio"):
         require(
             name in primary["outputs"] and primary["outputs"][name] == other["outputs"].get(name),

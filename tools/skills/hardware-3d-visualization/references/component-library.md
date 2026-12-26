@@ -6,14 +6,16 @@
 
 ## 选件
 
-先核对机械系列、插合口数与固定方式，再从[规格表](../assets/catalog/)选择 ID。下表中的数目按规格计算。一个带四个插合口的壳体仍占一个安装位置。要使用已确认的厂商模型，按[真实模型与混合建模](assembly.md#真实模型与混合建模)导入 STEP。
+先核对机械系列、插合口数与固定方式，再从[规格表](../assets/catalog/)选择 ID。下表按规格计数，共 8 族 57 款。一个带四个插合口的壳体仍占一个安装位置。要使用已确认的厂商模型，按[真实模型与混合建模](assembly.md#真实模型与混合建模)导入 STEP。
+
+接口用途和面板形态应分别核对。例如设备侧以 RJ45 承载诊断通信时选 `rj45`。只有模型本体带有 16 位梯形诊断母座时才选 `obd16_socket`。协议、对端和配套线束由项目资料确定，不能从“诊断”字样推定插座、引脚或接线关系。
 
 | 组件族 | 数量 | 主要范围 |
 | --- | ---: | --- |
-| [shrouded_io](coax.md) | 7 | 单口、双联、横排四联、四腔小型同轴，单口编码同轴，双芯差分，四芯屏蔽 |
+| [shrouded_io](coax.md) | 10 | 单口、双联、横排四联、四腔小型同轴，单口编码同轴，双芯差分，四芯屏蔽 |
 | [circular_io](coax.md) | 9 | M8、M12 多种针排，SMA、BNC、直流圆孔与四针电源 |
 | [shielded_io](slots.md) | 11 | 双面 USB-C、叠层 USB-A、HDMI、DisplayPort、单口及多口 RJ45 |
-| [multipin_io](panel-library.md) | 6 | DE-9、HD-15、DB-25、32 与 64 位混合线束 |
+| [multipin_io](panel-library.md) | 7 | DE-9、HD-15、DB-25、16 位诊断母座、32 与 64 位混合线束 |
 | [terminal_power](panel-library.md) | 7 | 插拔端子排、C14 外形、XT30 和 XT60 外形 |
 | [cage_storage](slots.md) | 4 | SFP 空笼、防尘盖、带双工模块、microSD |
 | [panel_controls](panel-library.md) | 5 | 灯圈按钮、复位、拨码和音频口 |
@@ -65,7 +67,7 @@ python3 -B scripts/catalog.py check
 
 | 操作 | 验证内容 | 限制 |
 | --- | --- | --- |
-| `catalog.py check` | 三档细节、前后镜像外廓、3 mm 示例板的切口净距、分口完整性 | 检查规格，不包含装配现场 |
+| `catalog.py check` | 三档细节、前后安装与四档转角合计 24 种姿态，核对 3 mm 示例板切口净距、内外深度和分口完整性 | `checkedPoses` 计穿板校验次数。报告的净距和深度取最高细节。现场板厚由装配图源另行指定 |
 | `hardware.py check` | 实际板厚、内外面、安装孔、穿板截面、安装件外廓和已声明插拔区 | 圆孔按 48 边形内切半径保守检查。零件间外廓采用轴对齐包围盒，可能拒绝错位交织的结构 |
 | `catalog.py check --cad` | 最高细节的 CAD 与网格有符号外廓，以及同件内部实体的交叠 | 先按包围盒筛选，后计算实体公共体积。大于 10⁻⁷ mm³ 时失败。零体积贴合允许，印字不参与 |
 | [`hardware.py check --assembly-fit`](solid-checks.md) | 同组及跨组的不同装配实例 | 只检查闭合位置，不含插拔操作与运动过程 |

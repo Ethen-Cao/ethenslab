@@ -12,6 +12,8 @@ const {values:{input, scene, fallback}} = parseArgs({options:{
 }});
 if (!input?.endsWith('.html')) throw Error('Usage: node viewer/check.mjs --input viewer.html [--scene scene.json] [--fallback]');
 const expected = JSON.parse(readFileSync(scene ?? join(dirname(input), 'scene.json'), 'utf8'));
+const zh = expected.language === 'zh-CN';
+const interfaces = expected.interfaces ?? [];
 const url = pathToFileURL(input).href;
 const local = createRequire(new URL('../.local/web/package.json', import.meta.url));
 const {chromium} = local('playwright-core');
@@ -61,9 +63,43 @@ async function checkLabels(page) {
   }
 }
 
+async function checkInterface(page, row) {
+  const port = page.locator('#port');
+  await port.selectOption(row.part);
+  assert.equal(await page.locator('#part').inputValue(), row.part, 'Wrong assembly part for ' + row.ref);
+  const channel = expected.channels.find(c => c.part === row.part);
+  assert.equal(await page.locator('#channel').inputValue(), channel?.part ?? '', 'Stale channel contact');
+  const info = page.locator('#portInfo');
+  assert(await info.isVisible(), 'Missing panel interface details');
+  const face = row.face === 'front' ? (zh ? '前面板' : 'Front') : (zh ? '后面板' : 'Rear');
+  const state = {proposal:zh ? '建议方案' : 'Proposed', requirement:zh ? '需求' : 'Requirement',
+    confirmed:zh ? '已确认' : 'Confirmed'}[row.status];
+  const text = await info.textContent();
+  for (const value of [row.ref, row.form, row.role, row.protocol, row.peer, row.mark,
+    row.path?.join(' — '), face, state].filter(Boolean)) {
+    assert(text.includes(value), 'Missing interface field for ' + row.ref);
+  }
+  const layout = await page.evaluate(() => {
+    const visible = el => !el.hidden && el.offsetWidth > 0;
+    const bounds = el => el.getBoundingClientRect();
+    const rects = [...document.querySelectorAll('#portInfo, #choices select, #bar')].filter(visible).map(bounds);
+    const info = document.querySelector('#portInfo');
+    const top = bounds(document.querySelector('header')).bottom;
+    return {
+      fits:rects.every(a => a.left >= 0 && a.right <= innerWidth && a.top > top && a.bottom <= innerHeight),
+      separate:rects.every((a, i) => rects.slice(i + 1).every(b => a.left >= b.right || a.right <= b.left ||
+        a.top >= b.bottom || a.bottom <= b.top)),
+      scrollable:info.scrollWidth === info.clientWidth && (info.scrollHeight <= info.clientHeight ||
+        getComputedStyle(info).overflowY === 'auto'),
+    };
+  });
+  assert(layout.fits && layout.separate && layout.scrollable, 'Interface controls overlap or clip ' + row.ref);
+}
+
 async function review(page) {
   assert.equal(await page.evaluate(() => window.assemblyError), undefined);
   assert.equal(await page.title(), expected.title);
+  assert.equal(await page.locator('html').getAttribute('lang'), expected.language ?? 'en');
   assert.equal(await page.locator('#concept').isVisible(), expected.concept);
   const progress = page.locator('#progress');
   const value = async () => Number(await progress.inputValue());
@@ -118,17 +154,34 @@ async function review(page) {
   if (macro) {
     await page.click('#macro');
     const subject = expected.parts.find(p => p.id === macro);
-    assert.equal(await page.textContent('#hint'), subject.label + ' · ' + subject.id);
+    const count = expected.detailParts?.length;
+    const hint = count ? (zh ? count + ' 个接口特写' : 'Detail · ' + count + ' ports') : subject.label + ' · ' + subject.id;
+    assert.equal(await page.textContent('#hint'), hint);
     assert(!(await center()).equals(baseline), 'Detail did not focus on the configured part');
     await page.click('#macro');
     assert(baseline.equals(await center()), 'Detail did not return to assembly');
   }
   await page.click('#inspect');
   const parts = page.locator('#part');
+  const port = page.locator('#port');
+  assert.equal(await port.isVisible(), interfaces.length > 0);
+  const ports = await port.locator('optgroup option').evaluateAll(options => options.map(o => o.value));
+  assert.deepEqual(ports.sort(), interfaces.map(row => row.part).sort(), 'Interface list differs from source');
   const ids = await parts.locator('optgroup option').evaluateAll(options => options.map(o => o.value));
   assert.deepEqual(ids.sort(), expected.parts.map(p => p.id).sort(), 'Part list does not match source instances');
   await page.locator('canvas').click();
   assert(ids.includes(await parts.inputValue()), 'Picking did not resolve a mesh to its parent instance');
+  await parts.selectOption('');
+  const samples = new Set([interfaces[0], interfaces.find(row => /RJ-?45/i.test(row.form)),
+    interfaces.find(row => row.face === 'rear')].filter(Boolean));
+  for (const row of samples) {
+    await checkInterface(page, row);
+    await parts.selectOption('');
+    assert.equal(await port.inputValue(), '');
+    assert(await page.locator('#portInfo').isHidden(), 'Stale interface after clearing part');
+    await parts.selectOption(row.part);
+    assert.equal(await port.inputValue(), row.part, 'Part did not select its interface');
+  }
   await parts.selectOption('');
   const choices = page.locator('#channel');
   assert.equal(await choices.locator('option').count(), expected.channels.length + 1);
@@ -137,6 +190,7 @@ async function review(page) {
     await choices.selectOption(row.part);
     const part = expected.parts.find(p => p.id === row.part);
     assert.equal(await parts.inputValue(), row.part, 'Contact selected the wrong assembly instance');
+    assert.equal(await port.inputValue(), ports.includes(row.part) ? row.part : '', 'Stale interface after contact selection');
     assert.equal(await page.textContent('#hint'), part.label + ' · ' + row.part);
     assert.equal(await choices.locator('option:checked').textContent(), [row.channel, row.connector, row.contact].join(' · '));
     if (part.housing) {
@@ -164,6 +218,7 @@ async function review(page) {
     assert(views[0].equals(await center()), 'Focus drift after a full cycle');
   }
   await page.click('#reset');
+  assert(await page.locator('#portInfo').isHidden(), 'Interface still present after reset');
   const button = page.locator('#toggle');
   for (let i = 0; i < 20; i++) {
     await button.click();
@@ -179,8 +234,17 @@ async function review(page) {
   await checkLabels(page);
   await resize(page, 844, 390);
   await checkLabels(page);
+  if (interfaces.length) {
+    await page.click('#inspect');
+    await checkInterface(page, interfaces.at(-1));
+    await page.click('#inspect');
+  }
   await resize(page, 320, 568);
   await checkLabels(page);
+  if (interfaces.length) {
+    await page.click('#inspect');
+    await checkInterface(page, interfaces[0]);
+  }
   await page.click('#reset');
   const region = {clip:{x:40, y:170, width:240, height:240}};
   const original = await page.screenshot(region);
@@ -210,7 +274,8 @@ async function reviewFrames(page) {
   const [closed, detail, separating, open, hold, , end] = shots;
   const macro = expected.studio?.macro ?? expected.channels[0]?.part;
   const housing = expected.parts.find(p => p.id === macro)?.housing ?? macro;
-  const contacts = expected.parts.filter(p => p.housing && p.housing === housing);
+  const contacts = expected.detailParts?.map(id => expected.parts.find(p => p.id === id)) ??
+    expected.parts.filter(p => p.housing && p.housing === housing);
   // The same central ray must reach each actual port, including slots whose
   // contacts are off-axis. Keep the gold-pin requirement for legacy coax.
   const hits = detail.stats.pins ?? [];
@@ -219,7 +284,8 @@ async function reviewFrames(page) {
   const slots = new Set(['usb_a_stack', 'rj45_dual', 'rj45_quad']);
   let visiblePins = 0;
   for (const [i, port] of contacts.entries()) {
-    if (slots.has(port.spec)) {
+    const independentCoax = /^(mini_|fakra_)/.test(port.spec) || expected.channels.some(c => c.part === port.id);
+    if (slots.has(port.spec) || (expected.detailParts && !independentCoax)) {
       assert(hits[i].material, 'Missing socket surface: ' + port.id);
     } else {
       assert.equal(hits[i].material, 'gold', 'Obstructed metal pin: ' + port.id);
@@ -271,7 +337,7 @@ if (fallback) {
     const page = await open(disabled);
     const image = page.locator('#poster');
     assert(await image.isVisible(), 'Missing fallback images');
-    assert.equal((await image.getAttribute('alt')).includes('Concept model'), expected.concept);
+    assert.equal((await image.getAttribute('alt')).includes(zh ? '概念模型' : 'Concept model'), expected.concept);
     await image.evaluate(img => img.decode());
     const before = await image.screenshot();
     await page.click('#toggle');
@@ -282,5 +348,5 @@ if (fallback) {
   }
 }
 assert.deepEqual(issues, []);
-console.log(JSON.stringify({parts:expected.parts.length, contacts:expected.channels.length, frames,
+console.log(JSON.stringify({parts:expected.parts.length, contacts:expected.channels.length, interfaces:interfaces.length, frames,
   macro:expected.studio?.macro ?? expected.channels[0]?.part, cycles:20, touch:'emulated', fallback:!!fallback}));

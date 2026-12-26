@@ -119,6 +119,8 @@ def generate(root, files, parts, warnings, out, report):
     if files["assembly"].get("verticalTravel"):
         report["spatialChecks"].append(travel.vertical(groups, parts, bounds))
     scene = project.scene(files, parts, warnings, bounds, groups)
+    if "interfaces" in scene:
+        report["interfaces"] = scene["interfaces"]
     project.save(out / "scene.json", scene)
     report["glb"] = audit.glb(out / "product.glb", scene, parts)
     return scene
@@ -192,6 +194,7 @@ def static_recipe():
             "mini_coax",
             "enclosure",
             "project",
+            "interfaces",
             "catalog",
             "mounting",
             "interference",
@@ -254,6 +257,12 @@ def visual(args, out, report, scene, parts):
                 project.require(
                     rendered["macro"]["part"] == scene["studio"]["macro"], "macro target differs"
                 )
+                if "detailParts" in scene:
+                    hits = rendered["macro"].get("visibleByPart", {})
+                    project.require(
+                        hits.keys() == set(scene["detailParts"]) and min(hits.values()) >= 4,
+                        "not all detail targets are visible",
+                    )
             report["studio"] = dict(
                 lod=scene["studio"]["lod"],
                 shots={k: {field: rendered[k][field] for field in ("lighting", "image")} for k in shots},
@@ -261,6 +270,7 @@ def visual(args, out, report, scene, parts):
         for key in ("hero", "exploded"):
             inspect_pose("blender", key, rendered[key])
     if args.viewer or args.video or args.images == "web" or args.compare:
+        report["viewerRecipe"] = audit.viewer_recipe(ROOT)
         html = out / "viewer.html"
         for name in ("three", "esbuild", "playwright-core"):
             package = ROOT / ".local/web/node_modules" / name / "package.json"
@@ -305,6 +315,9 @@ def visual(args, out, report, scene, parts):
                 audit.package(out, write=True)
         if args.fallback:
             subprocess.run([*build, "--fallback"], check=True)
+        project.require(
+            report["viewerRecipe"] == audit.viewer_recipe(ROOT), "viewer or motion changed during build"
+        )
 
 
 def main():
@@ -323,7 +336,13 @@ def main():
     bundle = sub.add_parser("package", help="verify, then export only presentation files to a new ZIP")
     bundle.add_argument("directory", type=Path)
     bundle.add_argument("--out", type=Path, required=True)
-    bundle.add_argument(
+    mode = bundle.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--offline",
+        action="store_true",
+        help="include only the standalone viewer and the MP4 if available",
+    )
+    mode.add_argument(
         "--editable", action="store_true", help="include the editable Blender and STEP models"
     )
     bundle.add_argument("--project", type=Path)
@@ -379,14 +398,21 @@ def main():
         verified = audit.verify(directory, hashes)
         if args.command == "package":
             video = audit.companion_video(verified, args.video_from) if args.video_from else None
-            privacy.bundle(directory, verified["outputs"], args.out, args.editable, video=video)
+            privacy.bundle(
+                directory,
+                verified["outputs"],
+                args.out,
+                args.editable,
+                video=video,
+                offline=args.offline,
+            )
             print(json.dumps(dict(archive=args.out.name, privacy="passed", reviews=verified["reviews"])))
         else:
             print(verified["status"])
         return
     report = dict(
         version=1,
-        toolVersion="1.4",
+        toolVersion="1.5",
         staticRecipe=static_recipe(),
         status="incomplete",
         privacy=dict(status="not_checked"),
@@ -426,7 +452,14 @@ def main():
             json.dumps(
                 {
                     k: report[k]
-                    for k in ["glb", "spatialChecks", "interference", "assemblyFit", "warnings"]
+                    for k in [
+                        "glb",
+                        "interfaces",
+                        "spatialChecks",
+                        "interference",
+                        "assemblyFit",
+                        "warnings",
+                    ]
                     if k in report
                 },
                 ensure_ascii=False,

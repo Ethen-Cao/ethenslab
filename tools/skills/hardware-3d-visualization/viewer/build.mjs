@@ -15,7 +15,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const local = createRequire(new URL('../.local/web/package.json', import.meta.url));
 const esbuild = local('esbuild');
 const read = name => readFileSync(join(input, name));
-const {version, title, variant, concept, camera, groups, parts, channels = [], studio} = JSON.parse(read('scene.json'));
+const {version, title, variant, concept, camera, groups, parts, channels = [], studio,
+  language, interfaces, detailParts} = JSON.parse(read('scene.json'));
 const binary = read('product.glb');
 if (binary.toString('ascii', 0, 4) !== 'glTF' || binary.readUInt32LE(4) !== 2 ||
     binary.readUInt32LE(8) !== binary.length || binary.toString('ascii', 16, 20) !== 'JSON') {
@@ -68,6 +69,37 @@ const contacts = channels.map(({part, channel, connector, contact}) => {
 const {yaw, pitch, openYaw, openPitch, fov} = camera;
 const data = {title, variant, concept, camera: {yaw, pitch, openYaw, openPitch, fov},
   groups: layers, parts: instances, contacts, glb: binary.toString('base64')};
+const byPart = new Map(parts.map(p => [p.id, p]));
+if (language !== undefined) {
+  if (!['zh-CN', 'en'].includes(language)) throw Error('Invalid viewer language');
+  data.language = language;
+}
+if (interfaces !== undefined) {
+  if (!Array.isArray(interfaces)) throw Error('Invalid interface list');
+  const assigned = new Set();
+  const label = s => typeof s === 'string' && s.trim().length > 0;
+  // Do not embed internal source records, reviewer notes or unrecognised properties.
+  data.interfaces = interfaces.map(({part, ref, form, role, protocol, peer, status, face, mark, path}, i) => {
+    if (assigned.has(part) || ![part, ref, form, role].every(label) ||
+        !['front', 'rear'].includes(face) || face !== byPart.get(part)?.face ||
+        !['proposal', 'requirement', 'confirmed'].includes(status) ||
+        [protocol, peer, mark].some(s => s !== undefined && !label(s)) ||
+        (path !== undefined && (!Array.isArray(path) || !path.length || !path.every(label)))) {
+      throw Error('Invalid interface or mounting face at index ' + i);
+    }
+    assigned.add(part);
+    return {part, ref, form, role, protocol, peer, status, face, mark, path};
+  });
+}
+if (detailParts !== undefined) {
+  const face = byPart.get(studio?.macro)?.face;
+  if (!Array.isArray(detailParts) || detailParts.length < 2 || !face ||
+      detailParts[0] !== studio.macro || new Set(detailParts).size !== detailParts.length ||
+      detailParts.some(id => byPart.get(id)?.face !== face)) {
+    throw Error('Detail parts must start with the macro target and share its mounting face');
+  }
+  data.detailParts = detailParts;
+}
 if (studio) {
   const {closed, open, macro, photography, finishes = {}, guides = []} = studio;
   for (const preset of [closed, open]) {
@@ -106,7 +138,6 @@ if (studio) {
   data.studio = {closed, open, macro, photography, finishes:Object.fromEntries(surfaces)};
   // Only checked support-to-hole contacts supplied by the assembly validator.
   // No inference from the centres of overlapping boxes or component names.
-  const byPart = new Map(parts.map(p => [p.id, p]));
   const byGroup = new Map(layers.map((g, i) => [g.id, i]));
   if (!Array.isArray(guides)) throw Error('Invalid guide list');
   data.studio.guides = guides.map(({xy, lower, upper}) => {

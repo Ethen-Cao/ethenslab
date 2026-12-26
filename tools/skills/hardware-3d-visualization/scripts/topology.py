@@ -175,6 +175,20 @@ def _components(mapping, nodes):
     return {node: sorted(parts) for node, parts in groups.items()}
 
 
+def _directory(mapping):
+    directory = {}
+    entries = mapping.get("interfaces", [])
+    if not isinstance(entries, list):
+        raise ValueError("mapping.interfaces: expected array")
+    for item in entries:
+        if not isinstance(item, dict):
+            raise ValueError("mapping.interfaces: expected object")
+        key = _text(item.get("ref"), "interface.ref")
+        _text(item.get("part"), "interface.part")
+        _unique(directory, key, item, "interface reference")
+    return directory
+
+
 def validate(system, mapping, part_ids, baseline=None):
     """Check one profile and, when supplied, its independent connection schedule."""
     nodes, links = _system(system)
@@ -208,6 +222,23 @@ def validate(system, mapping, part_ids, baseline=None):
             rows,
             "mapping",
             ("edge", "connector", "contact", "part", "output", "vc", "services"),
+        ),
+        *_changes(
+            _directory(baseline["mapping"]),
+            _directory(mapping),
+            "interfaces",
+            (
+                "part",
+                "spec",
+                "role",
+                "sourceRef",
+                "protocol",
+                "peer",
+                "mark",
+                "markPanel",
+                "route",
+                "aggregate",
+            ),
         ),
         *(
             f"components.{key}: baseline={old_groups.get(key)} current={groups.get(key)}"
@@ -563,6 +594,7 @@ def diff(system, path, baseline=None):
     snapshot = extract(path, system["page"])[0]
     old = system
     old_nodes, old_links, bindings, groups = nodes, links, [], {}
+    routed = defaultdict(set)
     if baseline is not None:
         if not isinstance(baseline, dict):
             raise ValueError("expected baseline object")
@@ -572,6 +604,18 @@ def diff(system, path, baseline=None):
             raise ValueError("baseline page or variant differs from system")
         bindings = _mapping(baseline.get("mapping"), old, old_links, None).values()
         groups = _components(baseline["mapping"], old_nodes)
+        # A port can be tied to several edges in the reference drawing.
+        # Only report the impacted instances. The source record stays private.
+        for row in _directory(baseline["mapping"]).values():
+            route = row.get("route", [])
+            if not isinstance(route, list) or any(
+                not isinstance(e, str) or e not in old_links for e in route
+            ):
+                raise ValueError("baseline.mapping.interfaces: invalid route")
+            for edge in route:
+                routed[edge].add(row["part"])
+                for side in ("source", "target"):
+                    routed[old_links[edge][side]].add(row["part"])
 
     changes = []
     drawn = {item["id"]: item for item in snapshot["links"]}
@@ -594,8 +638,9 @@ def diff(system, path, baseline=None):
             if identity in group
             for side in ("source", "target")
         }
-        rows = [r for r in bindings if identity in (r["edge"], r.get("output"))]
+        rows = [r for r in bindings if identity in (r["edge"], r.get("output"), *r.get("services", []))]
         affected = {part for node in endpoints | {identity} for part in groups.get(node, [])}
+        affected.update(routed[identity])
         changes.append(
             {
                 "id": identity,

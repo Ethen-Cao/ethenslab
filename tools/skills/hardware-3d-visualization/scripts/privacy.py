@@ -15,7 +15,7 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import unquote_to_bytes
-from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 import zlib
 
 import topology
@@ -404,8 +404,9 @@ def require_clean(report):
         raise ValueError("Disclosure check blocked delivery: " + (detail or "no verified artifacts"))
 
 
-def bundle(root, outputs, destination, editable=False, *, video=None):
+def bundle(root, outputs, destination, editable=False, *, video=None, offline=False):
     """Export an allowlist from a verified build, never the local work directory."""
+    require(not (offline and editable), "--offline and --editable are mutually exclusive")
     require(
         destination.suffix.lower() == ".zip"
         and not destination.resolve().is_relative_to(root.resolve()),
@@ -419,8 +420,14 @@ def bundle(root, outputs, destination, editable=False, *, video=None):
         )
         require("demo.mp4" not in outputs, "primary build already has a video")
         outputs = {**outputs, "demo.mp4": digest}
-    names = [item for item in PRESENTATION if item in outputs]
-    require("product.glb" in names, "missing model")
+    require("product.glb" in outputs, "missing model")
+    if offline:
+        require("viewer.html" in outputs, "--offline requires a build with viewer.html")
+        names = ["viewer.html"]
+        if "demo.mp4" in outputs:
+            names.append("demo.mp4")
+    else:
+        names = [item for item in PRESENTATION if item in outputs]
     if editable:
         require(all(n in outputs for n in EDITABLE), "--editable requires Blender and STEP outputs")
         names.extend(EDITABLE)
@@ -430,9 +437,19 @@ def bundle(root, outputs, destination, editable=False, *, video=None):
         with ZipFile(archive, "x", compression=ZIP_DEFLATED, compresslevel=5) as z:
             for name in names:
                 parent = directory if video is not None and name == "demo.mp4" else root
-                data = (parent / name).read_bytes()
+                source = parent / name
+                require(not source.is_symlink() and source.is_file(), "output changed during packaging")
+                data = source.read_bytes()
                 require(sha256(data).hexdigest() == outputs[name], "output changed during packaging")
-                z.writestr(name, data)
+                if offline:
+                    # Fixed ZIP epoch, regular-file permissions and order. Do not
+                    # inherit source paths, host timestamps or OS-specific fields.
+                    entry = ZipInfo(name)
+                    entry.create_system = 3
+                    entry.external_attr = 0o100644 << 16
+                    z.writestr(entry, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+                else:
+                    z.writestr(name, data)
         with ZipFile(archive) as z:
             require(
                 z.namelist() == names

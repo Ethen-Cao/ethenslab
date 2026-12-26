@@ -179,7 +179,7 @@ def measure(shape, thickness, lod):
 
 def check_one(key, cad=False):
     family, rec = lookup(key)
-    row = {"id": key, "family": family}
+    row = {"id": key, "family": family, "checkedPoses": 0}
     for lod in range(3):
         shape = dict(type="component", kind="catalog", spec=key)
         b = kit.component(shape, lod)
@@ -191,7 +191,19 @@ def check_one(key, cad=False):
             < 1e-5,
             f"{key}: reversal",
         )
-        row.update(measure(shape, 3, lod))
+        # The cutout follows the clocking of the connector. Both panel clearance
+        # and signed depth must stay invariant, including for asymmetric tails.
+        ref = measure(shape, 3, lod)
+        for rear in (False, True):
+            for roll in (0, 90, 180, 270):
+                if rear or roll:
+                    mounted = dict(shape, rear=rear, roll=roll)
+                    need(
+                        measure(mounted, 3, lod) == ref,
+                        f"{key}: inconsistent mounting at LOD {lod}, rear={rear}, roll={roll}",
+                    )
+                row["checkedPoses"] += 1
+        row.update(ref)
         if len(rec.get("ports", [])) > 1:
             for k in range(len(rec["ports"]) + 1):
                 kit.component(dict(shape, _section=k), lod)

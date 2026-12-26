@@ -313,6 +313,47 @@ class DisclosureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Disclosure"):
             audit.companion_video(primary, other)
 
+    def test_offline_bundle_is_minimal_and_checks_motion(self):
+        model = glb()
+        (self.out / "product.glb").write_bytes(model)
+        (self.out / "scene.json").write_text("{}")
+        (self.out / "system.drawio").write_bytes(
+            b"<mxfile><diagram><mxGraphModel><root/></mxGraphModel></diagram></mxfile>"
+        )
+        with self.assertRaisesRegex(ValueError, "viewer.html"):
+            privacy.bundle(self.out, audit.inventory(self.out), self.root / "bad.zip", offline=True)
+        (self.out / "viewer.html").write_bytes(
+            privacy.MODEL + json.dumps({"glb": b64encode(model).decode()}).encode() + b"</script>"
+        )
+        recipe = audit.viewer_recipe(ROOT)
+        self.save_manifest(
+            toolVersion="1.5",
+            variant="fixture",
+            inputs={"system": "a"},
+            concept=True,
+            reviews={},
+            staticRecipe={},
+            viewerRecipe=recipe,
+        )
+        primary = audit.verify(self.out)
+        other = self.root / "motion"
+        shutil.copytree(self.out, other)
+        (other / "demo.mp4").write_bytes(b"movie")
+        manifest = {**primary, "outputs": audit.inventory(other)}
+        project.save(other / "manifest.json", manifest)
+        video = audit.companion_video(primary, other)
+        archives = [self.root / "one.zip", self.root / "two.zip"]
+        for path in archives:
+            privacy.bundle(self.out, primary["outputs"], path, video=video, offline=True)
+            with ZipFile(path) as z:
+                self.assertEqual(z.namelist(), ["viewer.html", "demo.mp4"])
+                self.assertEqual(z.read("demo.mp4"), b"movie")
+        self.assertEqual(archives[0].read_bytes(), archives[1].read_bytes())
+        manifest["viewerRecipe"] = {**recipe, "motion.mjs": "changed"}
+        project.save(other / "manifest.json", manifest)
+        with self.assertRaisesRegex(ValueError, "viewerRecipe"):
+            audit.companion_video(primary, other)
+
     def test_bundle_only_requested_models_and_media(self):
         (self.out / "product.glb").write_bytes(glb())
         (self.out / "scene.json").write_text("{}")

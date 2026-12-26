@@ -1,4 +1,4 @@
-"""Illustrative panel D-sub and shrouded mixed pin/blade headers in local mm."""
+"""Illustrative D-sub, diagnostic socket and mixed pin/blade headers in local mm."""
 
 from kit import circle, need, rect
 
@@ -76,6 +76,36 @@ def _dsub(b, spec, p, lod):
                 )
 
 
+def _obd16(b, spec, p, lod):
+    """One polarised panel socket. The two rows are cavities, not separate ports."""
+    need(
+        p.keys() == {"style"} and not spec.get("holes") and not spec.get("ports"),
+        "invalid diagnostic socket layout",
+    )
+    # A moulded flange sits on the mounting plane. Only the tail passes the panel.
+    b.extrude("resin", (0, 8, 0), [rect(40, 18, r=1.4)], 16)
+    b.extrude("black", (0, -0.8, 0), [rect(46, 21.4, r=2.1)], 1.6)
+
+    def outline(inset):
+        # Wider at +Z. Maintain the same taper at the recessed insert and rim.
+        return [
+            (x * (1 + 0.009 * z), z) for x, z in rect(37.4 - 2 * inset, 16.6 - 2 * inset, r=1.65 - inset)
+        ]
+
+    sites = [(4 * (i - 3.5), z) for z in (4.3, -4.3) for i in range(8)]
+    keyway = rect(30, 2.2, r=0.32)
+    cavities = [rect(2.46, 1.66, x, z) for x, z in sites]
+    b.extrude("codeBlack", (0, -4, 0), [outline(0), outline(0.95)], 4.8)
+    b.extrude("resin", (0, -3.64, 0), [outline(0.95), keyway, *cavities], 4.08)
+    if lod == 2:
+        # Shallow wider entries ahead of the recessed female contacts.
+        entries = [rect(2.9, 2.1, x, z) for x, z in sites]
+        b.extrude("resin", (0, -5.84, 0), [outline(1.05), keyway, *entries], 0.32)
+    if lod:
+        for x, z in sites:
+            b.extrude("nickel", (x, -3.28, z), [rect(2.32, 1.52), rect(1.89, 0.98)], 3.36)
+
+
 def _mixed(b, spec, p, lod):
     need(
         p.keys() == {"style", "rows", "signalPins", "powerBlades"}
@@ -135,6 +165,8 @@ def build(b, spec, lod):
     p = spec["parameters"]
     if p.get("style") == "dsub":
         _dsub(b, spec, p, lod)
+    elif p.get("style") == "obd16":
+        _obd16(b, spec, p, lod)
     else:
         need(p.get("style") == "mixed", "unknown multipin style")
         _mixed(b, spec, p, lod)

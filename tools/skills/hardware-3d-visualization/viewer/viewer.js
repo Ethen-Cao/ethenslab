@@ -3,6 +3,9 @@ import {loadAssembly} from './model.js';
 const $ = selector => document.querySelector(selector);
 const data = JSON.parse($('#model').textContent);
 $('#model').remove();
+const zh = data.language === 'zh-CN';
+const tr = (english, chinese) => zh ? chinese : english;
+document.documentElement.lang = data.language ?? 'en';
 const capture = new URLSearchParams(location.search).has('capture');
 document.body.classList.toggle('capture', capture);
 document.title = $('h1').textContent = data.title;
@@ -10,8 +13,85 @@ $('#variant').textContent = data.variant ?? '';
 $('#concept').hidden = !data.concept;
 const canvas = $('canvas'), slider = $('#progress'), toggle = $('#toggle'), status = $('#status');
 const channel = $('#channel');
+const port = $('#port'), info = $('#portInfo');
+const interfaces = new Map((data.interfaces ?? []).map(row => [row.part, row]));
 const hint = $('#hint'), labels = $('#labels'), footer = $('footer');
 const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
+const explode = tr('Explode', '展开'), assemble = tr('Assemble', '合拢');
+const conceptLabel = tr('Concept model', '概念模型');
+$('#concept').textContent = conceptLabel;
+if (zh) {
+  canvas.setAttribute('aria-label', '可旋转、缩放和分解的三维装配模型');
+  $('nav').setAttribute('aria-label', '视图控制');
+  slider.setAttribute('aria-label', '分解进度');
+  status.textContent = '正在加载三维模型…';
+  for (const [id, name] of [['port','面板接口'], ['part','全部零件'], ['channel','通道接点']]) {
+    $('#' + id).setAttribute('aria-label', name);
+    $('#' + id + ' option').textContent = name;
+  }
+}
+function button(id, name, title) {
+  const node = $('#' + id);
+  node.querySelector('span').textContent = name;
+  node.title = title;
+  node.setAttribute('aria-label', title);
+}
+if (zh) {
+  button('macro', '特写', '查看特写');
+  button('inspect', '零件', '查看零件');
+  button('names', '标注', '展开时显示分层标注');
+  button('reset', '复位', '复位视图');
+}
+if (interfaces.size) {
+  button('inspect', tr('Ports & parts', '接口与零件'), tr('Inspect interfaces and parts', '查看接口与零件'));
+  document.body.classList.add('directory');
+  port.hidden = false;
+  for (const face of ['front', 'rear']) {
+    const group = document.createElement('optgroup');
+    group.label = face === 'front' ? tr('Front', '前面板') : tr('Rear', '后面板');
+    for (const row of interfaces.values()) {
+      if (row.face === face) group.append(new Option(row.ref + ' · ' + row.role, row.part));
+    }
+    if (group.childElementCount) port.append(group);
+  }
+}
+
+// Only display the selected terminal's own data. Neither connector shape nor
+// a shared housing implies a protocol, peer or wiring assignment.
+function showInterface(row) {
+  info.replaceChildren();
+  info.hidden = !row;
+  port.value = row?.part ?? '';
+  if (!row) return;
+  const add = (parent, tag, value) => {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    parent.append(node);
+    return node;
+  };
+  const summary = add(info, 'div', '');
+  summary.className = 'summary wide';
+  add(summary, 'strong', row.ref);
+  add(summary, 'b', row.role);
+  add(summary, 'small', {
+    proposal:tr('Proposed', '建议方案'), requirement:tr('Requirement', '需求'),
+    confirmed:tr('Confirmed', '已确认'),
+  }[row.status]);
+  function field(key, value, wide = false) {
+    if (!value) return;
+    const item = add(info, 'div', '');
+    if (wide) item.className = 'wide';
+    add(item, 'span', key);
+    item.append(value);
+  }
+  field(tr('Connector', '连接器'), row.form);
+  field(tr('Panel', '安装面'), row.face === 'front' ? tr('Front', '前面板') : tr('Rear', '后面板'));
+  field(tr('Mark', '丝印'), row.mark);
+  field(tr('Protocol', '协议'), row.protocol);
+  field(tr('Peer', '对端'), row.peer, true);
+  field(tr('Path', '路径'), row.path?.join(' — '), true);
+  info.scrollTop = 0;
+}
 
 function fallback(error) {
   console.error(error);
@@ -19,7 +99,8 @@ function fallback(error) {
   canvas.hidden = true;
   labels.hidden = true;
   if (!data.posters) {
-    status.textContent = 'Unable to load the 3D assembly. Use a WebGL 2 browser or open the supplied stills or video.';
+    status.textContent = tr('Unable to load the 3D assembly. Use a WebGL 2 browser or open the supplied stills or video.',
+      '无法显示三维模型。请使用支持 WebGL 2 的浏览器，或查看配套图片和视频。');
     return;
   }
   const img = $('#poster');
@@ -27,12 +108,13 @@ function fallback(error) {
   document.body.classList.add('static');
   img.hidden = footer.hidden = false;
   status.hidden = true;
-  hint.textContent = data.concept ? 'Concept model · Static previews' : '3D unavailable · Static previews';
+  hint.textContent = (data.concept ? conceptLabel : tr('3D unavailable', '三维视图不可用')) +
+    tr(' · Static previews', ' · 静态预览');
   function show() {
     img.src = 'data:image/png;base64,' + data.posters[Number(open)];
-    img.alt = [data.title, data.concept ? 'Concept model' : '', open ? 'Exploded' : 'Assembled']
+    img.alt = [data.title, data.concept ? conceptLabel : '', open ? tr('Exploded', '爆炸图') : tr('Assembled', '整机图')]
       .filter(Boolean).join(' · ');
-    toggle.textContent = open ? 'Assemble' : 'Explode';
+    toggle.textContent = open ? assemble : explode;
     open = !open;
   }
   toggle.onclick = img.onclick = show;
@@ -49,6 +131,7 @@ function svg(tag, attributes, text) {
 
 const fontSize = () => Math.max(12, Math.min(canvas.clientWidth, canvas.clientHeight) * .026);
 const measure = document.createElement('canvas').getContext('2d');
+const labelFont = zh ? getComputedStyle(document.body).fontFamily : 'Arial';
 function annotate(groups, alpha) {
   labels.replaceChildren();
   if (!alpha) return;
@@ -62,7 +145,7 @@ function annotate(groups, alpha) {
   const available = bottom - (key ? Math.ceil(ordered.length / 2) * row : 0);
   if (available - top < row * (ordered.length - 1)) return;
   labels.style.opacity = alpha;
-  labels.style.font = measure.font = '600 ' + unit + 'px Arial';
+  labels.style.font = measure.font = '600 ' + unit + 'px ' + labelFont;
   const ink = '#102e40', accent = '#007f90';
   const textStyle = {fill:ink, stroke:'#f3f6f8', 'stroke-width':unit * .25, 'paint-order':'stroke',
     'dominant-baseline':'central'};
@@ -110,7 +193,7 @@ async function main() {
   macro.hidden = !model.macro;
   if (data.studio?.guides?.length) {
     const names = $('#names');
-    names.title = 'Show group labels and alignment guides';
+    names.title = tr('Show group labels and alignment guides', '展开时显示分层标注和装配对位线');
     names.setAttribute('aria-label', names.title);
   }
   channel.hidden = !data.contacts.length;
@@ -138,6 +221,7 @@ async function main() {
     }
     channel.value = data.contacts.some(c => c.part === id) ? id : '';
     part.value = id || '';
+    showInterface(inspect && interfaces.get(id));
     view.zoom = 1;
     const start = performance.now();
     const duration = instant || reduced.matches ? 0 : Math.abs(to - from) * 460;
@@ -151,6 +235,7 @@ async function main() {
     frame(start);
   }
   channel.onchange = () => focus(channel.value || null);
+  port.onchange = () => focus(port.value || null);
   part.onchange = () => focus(part.value || null);
   function render(record = false) {
     const fade = clamp((view.progress - .79) / .16, 0, 1);
@@ -158,11 +243,13 @@ async function main() {
     const alpha = fade * guides;
     slider.value = view.progress;
     $('output').value = Math.round(view.progress * 100) + '%';
-    toggle.textContent = target === 1 ? 'Explode' : 'Assemble';
-    hint.textContent = selected ? selected.label + ' · ' + selected.id :
-      inspect ? 'Tap a part or choose one above' :
-      (innerWidth <= 640 ? 'Tap to toggle · Drag to orbit · Pinch to zoom' :
-        'Click to toggle  ·  Drag to orbit  ·  Scroll or pinch to zoom');
+    toggle.textContent = target === 1 ? explode : assemble;
+    const count = data.detailParts?.length;
+    hint.textContent = selected && !inspect && count ? tr('Detail · ' + count + ' ports', count + ' 个接口特写') :
+      selected ? selected.label + ' · ' + selected.id :
+      inspect ? tr('Tap a part or choose one above', '点击零件或从上方列表中选择') :
+      (innerWidth <= 640 ? tr('Tap to toggle · Drag to orbit · Pinch to zoom', '轻触开合 · 拖动旋转 · 双指缩放') :
+        tr('Click to toggle  ·  Drag to orbit  ·  Scroll or pinch to zoom', '点击模型开合　·　拖动旋转　·　滚轮或双指缩放'));
     document.body.style.setProperty('--backplate', clamp((view.zoom - 1 + view.detail) / .3, 0, 1));
     const pose = {...view, guides};
     if (!capture) {

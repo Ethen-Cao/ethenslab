@@ -60,6 +60,24 @@ class PanelParts(unittest.TestCase):
             self.assertEqual(len(blades), power)
             self.assertTrue(all(t[3][0][0] > 0.56 for t in blades))
 
+    def test_diagnostic_socket_is_one_mating_face_with_two_rows(self):
+        key = "obd16_socket"
+        self.assertEqual(catalog.describe(shape(key))["ports"], [[0, 0]])
+        self.assertEqual(catalog.describe(shape(key, rear=True, roll=90))["cutout"], [18.4, 40.4])
+        for lod in (0, 1, 2):
+            entries = ops(key, lod)
+            insert = next(op for op in entries if op[0] == "resin" and op[1][1] < 0)
+            outline, guide, *cavities = insert[3][0]
+            self.assertGreater(max(x for x, z in outline if z > 0), max(x for x, z in outline if z < 0))
+            self.assertGreater(max(x for x, _ in guide), 14)
+            self.assertEqual(len(cavities), 16)
+            sleeves = [op for op in entries if op[0] == "nickel"]
+            self.assertEqual(len(sleeves), 16 if lod else 0)
+            if lod:
+                sites = {(x, z) for _, (x, _, z), *_ in sleeves}
+                self.assertEqual(sites, {(4 * i - 14, z) for z in (-4.3, 4.3) for i in range(8)})
+                self.assertTrue(all(len(op[3][0]) == 2 for op in sleeves))
+
     def test_terminal_spacing_and_locks(self):
         for n in (2, 4, 6, 8):
             key = f"terminal_{n}"
@@ -97,6 +115,7 @@ class PanelParts(unittest.TestCase):
     def test_parameters_rejected_at_all_detail_levels(self):
         for key, wrong in (
             ("de9_male", {"gender": "unknown"}),
+            ("obd16_socket", {"gender": "male"}),
             ("ecu_32", {"powerBlades": True}),
             ("ecu_64", {"signalPins": 61}),
             ("terminal_4", {"pins": 0}),
@@ -118,7 +137,15 @@ class PanelParts(unittest.TestCase):
     def test_vent_and_mixed_bank_are_clear_of_internal_overlap(self):
         from interference import inspect_component
 
-        for key in ("breather", "ecu_32", "de9_female", "terminal_4", "power_button_16", "ground_m4"):
+        for key in (
+            "breather",
+            "ecu_32",
+            "de9_female",
+            "obd16_socket",
+            "terminal_4",
+            "power_button_16",
+            "ground_m4",
+        ):
             with self.subTest(key=key):
                 result = inspect_component(kit.component(shape(key), 2))
                 self.assertEqual(result["overlaps"], [])

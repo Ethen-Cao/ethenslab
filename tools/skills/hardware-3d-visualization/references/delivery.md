@@ -1,6 +1,6 @@
 # 成果复核与脱敏交付
 
-v1.4 沿用版本 1 图源。一次构建对应一个新目录，复核和打包针对该目录中的同一组字节。只有接收人已获授权时才提供文件。命令从本工具目录运行。
+v1.5 沿用版本 1 图源。一次构建对应一个新目录，复核和打包针对该目录中的同一组字节。只有接收人已获授权时才提供文件。命令从本工具目录运行。
 
 ## 构建前
 
@@ -44,18 +44,24 @@ Blender 顶点浮点数的连续字节偶尔会拼出短盘符路径。仅对已
 ```bash
 .local/cad/bin/python -B scripts/hardware.py audit .local/review --project assets/examples/studio --strict
 .local/cad/bin/python -B scripts/hardware.py package .local/review --project assets/examples/studio --strict \
+  --offline --out .local/offline.zip
+.local/cad/bin/python -B scripts/hardware.py package .local/review --project assets/examples/studio --strict \
   --out .local/presentation.zip
 .local/cad/bin/python -B scripts/hardware.py package .local/review --project assets/examples/studio --strict \
   --editable --out .local/editable.zip
 ```
 
-- 展示包只取实际生成的整机、爆炸和特写 PNG、离线 HTML、MP4 与 GLB。最小构建只含 GLB。GLB 和离线网页都包含可提取的三维几何。仅授权图片和视频时，单独提供已通过检查的图片及 `demo.zip`。
+- `--offline` 用于转发独立网页。构建目录必须有 `viewer.html`。若有 `demo.mp4` 或指定了同版 `--video-from`，一并收入视频。压缩包只含这一个或两个文件，不额外携带独立模型、源图、审查记录或嵌套 ZIP。解压后可分别打开网页和视频。网页自身含可提取的三维几何，确认分发授权后也可单独发送 HTML。仅获准提供视频时使用 `build --video --zip` 生成的 `demo.zip`。
+- 离线包按固定顺序写入，使用 ZIP 基准时间、统一文件权限及级别 9 的 Deflate 压缩。同一组输入字节在相同 Python 和 zlib 环境中重复打包可得到相同的文件摘要。此保证只适用于打包，不涵盖重新渲染。
+- 默认展示包只取实际生成的整机、爆炸和特写 PNG、离线 HTML、MP4 与 GLB。最小构建只含 GLB。`--offline` 与 `--editable` 互斥。
 - `--editable` 在展示包之外加入 `product.blend` 和 `product.step`，两者必须齐备。额外核准源模型及字体的分发许可。STEP 保留实体交换数据，原始 CAD 特征树须另行维护。
 - ZIP 目标必须在构建目录之外且不存在。打包时逐项校验原始摘要，再打开临时压缩包核对清单和每项摘要。请勿把整个工作目录直接压缩发送。
 
 ## 分阶段构建与媒体检查
 
-静帧和视频分别构建时，使用 `package --video-from 视频目录` 组成一份展示包，见[网关示例](gateway.md#复现与审查)。两次构建可选择不同画幅。打包时重新扫描两个目录，校验项目输入、工具版本、变体、概念标识、审核状态和静态生成脚本摘要，再逐项比较模型、场景和原生图。主目录已有 MP4 时不允许覆盖。只从第二个目录读取 `demo.mp4`，保留主目录的离线网页和内嵌回退图。输出文件须在两个目录之外。
+静帧和视频分别构建时，使用 `package --video-from 视频目录` 组成一份展示包，见[网关示例](gateway.md#复现与审查)。同时指定 `--offline` 可只分发网页和视频。两次构建可选择不同画幅。打包时重新扫描两个目录，校验项目输入、工具版本、变体、概念标识、审核状态和静态生成脚本摘要，再逐项比较模型、场景和原生图。主目录已有 MP4 时不允许覆盖。只从第二个目录读取 `demo.mp4`，保留主目录的离线网页和内嵌回退图。输出文件须在两个目录之外。
+
+主目录含网页时，v1.5 还会对比两份清单的 `viewerRecipe`。该字段记录网页模板、打包、交互、渲染、镜头与视频脚本的摘要。同一台设备的网页和视频必须使用相同的查看器代码。v1.4 及更早版本的同版历史成果可以沿用原核验范围。构建脚本摘要不代表浏览器版本、设备或光照结果相同。
 
 完整命令见[运行](../SKILL.md#运行)。渲染与视频耗时较长时可分两步运行。两次保持输入、词表和画质参数一致。初次生成时可选择字体，再次构建保留工程中已嵌入的字体。
 

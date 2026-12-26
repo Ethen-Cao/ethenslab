@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 import board_parts
+import interfaces
 import kit
 import mini_coax
 import mounting
@@ -314,6 +315,7 @@ def load(root, *, strict=False):
     ids = {p["id"]: p for p in parts}
     check_references(assembly, parts, ids)
     studio(pres, assembly["materials"], ids)
+    interfaces.presentation(pres, ids)
     base = root / "baseline.json"
     if base.exists():
         files["baseline"] = read(base)
@@ -364,6 +366,9 @@ def load(root, *, strict=False):
             node in nodes and isinstance(targets, list) and targets and set(targets) <= ids.keys(),
             f"{node}: invalid component mapping",
         )
+    directory = interfaces.resolve(files, ids, sources)
+    if directory is not None:
+        pres["_interfaces"] = directory
     diagram = root / "system.drawio"
     if diagram.exists():
         topology.check_drawio(system, diagram)
@@ -580,6 +585,7 @@ def studio_output(files, parts, groups):
 
 def scene(files, parts, warnings, bounds, groups):
     system = files["system"]
+    options = files["presentation"]
     camera = files["presentation"]["camera"]
     mount = {
         uid: r["part"]
@@ -604,6 +610,8 @@ def scene(files, parts, warnings, bounds, groups):
     return dict(
         version=1,
         title=system["title"],
+        **{k: options[k] for k in ("language", "detailParts") if k in options},
+        **({"interfaces": options["_interfaces"]} if "_interfaces" in options else {}),
         **({"studio": studio_output(files, parts, groups)} if "studio" in files["presentation"] else {}),
         variant=system["variant"],
         concept=bool(warnings),

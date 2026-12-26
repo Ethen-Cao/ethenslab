@@ -237,6 +237,44 @@ def pose(scene, model, groups, opened):
     return corners
 
 
+def group_closeup(scene, targets, rear):
+    """Fit the projected union, then require visible surface samples on every instance."""
+    camera = scene.camera
+    boxes = {k: [obj.matrix_world @ Vector(v) for v in obj.bound_box] for k, obj in targets.items()}
+    vertices = [v for corners in boxes.values() for v in corners]
+    lo, hi = bounds(vertices)
+    center = (lo + hi) / 2
+    aspect = scene.render.resolution_x / scene.render.resolution_y
+    tangent = camera.data.sensor_height / (2 * camera.data.lens)
+    deps = bpy.context.evaluated_depsgraph_get()
+    for x, z in ((0.16, 0.12), (0, 0), (-0.16, 0.12)):
+        outward = Vector((-x, 1, z) if rear else (x, -1, z)).normalized()
+        axes = outward.to_track_quat("Z", "Y")
+        right, up = (axes @ Vector(v) for v in ((1, 0, 0), (0, 1, 0)))
+        distance = max(
+            v.dot(outward) + max(abs(v.dot(right)) / aspect, abs(v.dot(up))) / (0.74 * tangent)
+            for v in (p - center for p in vertices)
+        )
+        camera.location = center + distance * outward
+        aim(camera, center)
+        bpy.context.view_layer.update()
+        hits = {}
+        depths = []
+        for name, corners in boxes.items():
+            origin = sum(corners, Vector()) / len(corners)
+            rx, ry = [max((p - origin).dot(axis) for p in corners) for axis in (right, up)]
+            hits[name] = 0
+            for u, v in product(range(-4, 5), repeat=2):
+                ray = origin + (u * rx * right + v * ry * up) / 5 - camera.location
+                hit = scene.ray_cast(deps, camera.location, ray.normalized())
+                if hit[4] == targets[name]:
+                    hits[name] += 1
+                    depths.append((camera.location - hit[1]).dot(outward))
+        if min(hits.values()) >= 4:
+            return center, distance, hits, sorted(depths)[len(depths) // 2]
+    return None
+
+
 def closeup(scene, obj, extents, opened, surround=None, rear=False, precision=False):
     """Try the panel, sides, rear and top. Keep the first well-exposed angle."""
     camera = scene.camera
@@ -712,14 +750,19 @@ def render(args):
                 break
             pid = config["macro"]
             info = next(row for row in model["parts"] if row["id"] == pid)
-            focus = closeup(
-                scene,
-                parts[pid],
-                extents,
-                opened,
-                parts.get(info.get("housing")),
-                info.get("face") == "rear",
-                photography == "precision",
+            detail = model.get("detailParts")
+            focus = (
+                group_closeup(scene, {k: parts[k] for k in detail}, info.get("face") == "rear")
+                if detail
+                else closeup(
+                    scene,
+                    parts[pid],
+                    extents,
+                    opened,
+                    parts.get(info.get("housing")),
+                    info.get("face") == "rear",
+                    photography == "precision",
+                )
             )
             if focus:
                 target, distance, hits, focus_depth = focus
@@ -730,11 +773,12 @@ def render(args):
                     "target_mm": list(target * 1000),
                     "distance_mm": distance * 1000,
                     "target_px": project(scene, target),
-                    "visibleSamples": hits,
+                    "visibleSamples": hits[pid] if detail else hits,
+                    **({"visibleByPart": hits} if detail else {}),
                 }
                 break
         else:
-            raise ValueError(f"Macro target {pid} is occluded. Choose an exposed part.")
+            raise ValueError(f"Macro target {detail or pid} is occluded. Choose an exposed part.")
         if depth_of_field:
             dof = scene.camera.data.dof
             dof.use_dof = key == "macro"

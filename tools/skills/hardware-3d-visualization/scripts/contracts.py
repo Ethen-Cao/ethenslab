@@ -75,7 +75,15 @@ class Contract:
             self.fields(
                 link, path, "id source target channel label basis", "signal direction sourceRef lineRole"
             )
-        self.fields(mapping, prefix + "mapping", "version variant channels", "components")
+        self.fields(mapping, prefix + "mapping", "version variant channels", "components interfaces")
+        for entry, path in rows(mapping, prefix + "mapping", "interfaces"):
+            self.fields(
+                entry,
+                path,
+                "ref part spec role sourceRef",
+                "protocol peer mark markPanel route aggregate",
+                closed=True,
+            )
         if not isinstance(mapping.get("components", {}), dict):
             raise ValueError(f"{prefix}mapping.components: expected object")
         for row, path in rows(mapping, prefix + "mapping", "channels"):
@@ -139,12 +147,13 @@ class Contract:
             req,
             "requirements",
             "version variant scope target capacity enabled sources reviews openItems",
+            "interfaceCounts",
         )
         self.fields(req["reviews"], "requirements.reviews", "architecture assembly")
         for source, path in rows(req, "requirements", "sources"):
             self.fields(source, path, "id basis reference review", "value unit page")
         self.topology(files)
-        self.fields(pres, "presentation", "version variant camera groups", "studio")
+        self.fields(pres, "presentation", "version variant camera groups", "studio language detailParts")
         self.fields(pres["camera"], "presentation.camera", "yaw pitch openYaw openPitch fov")
         for group, path in rows(pres, "presentation", "groups"):
             self.fields(group, path, "id label interval offset")

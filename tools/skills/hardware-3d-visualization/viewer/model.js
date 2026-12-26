@@ -72,6 +72,7 @@ export async function loadAssembly(canvas, data) {
   if (parts.has(undefined) || parts.size !== data.parts.length) throw Error('Unresolved GLB instances');
   const byId = new Map([...parts].map(([obj, p]) => [p.id, obj]));
   const macro = data.studio?.macro ?? data.contacts[0]?.part;
+  const detailObjects = data.detailParts?.map(id => byId.get(id));
   const groups = data.groups.map(g => {
     const root = nodes.get(g.node);
     return {...g, root, home: root.position.clone(), delta: vector(g.offset), vertices: corners(g.bounds)};
@@ -145,18 +146,20 @@ export async function loadAssembly(canvas, data) {
 
     const target = selected ?? byId.get(macro);
     const contact = parts.get(target);
-    // Detail/video show the whole keyed housing. Inspect one contact at a time.
+    // Detail/video can frame several separate sockets, or one shared housing.
+    // Inspect always targets only the chosen instance, including during travel.
+    const grouped = !materials.size && detailObjects;
     const single = materials.size > 0 && !!contact?.housing;
-    const subject = contact?.housing && !single ? byId.get(contact.housing) : target;
+    const subject = contact?.housing && !single && !grouped ? byId.get(contact.housing) : target;
     const face = parts.get(subject)?.face;
     let az = lerp(preset.yaw, preset.openYaw, progress) + yaw;
     let el = lerp(preset.pitch, preset.openPitch, progress) + pitch;
     if (face && detail) {
       // Approach from the specified mating side by the shorter arc. Manual
       // orbit in the detail view remains independent of the assembly view.
-      const delta = (face === 'rear' ? Math.PI : 0) + (single ? .05 : .15) - az;
+      const delta = (face === 'rear' ? Math.PI : 0) + (single ? .05 : grouped ? .08 : .15) - az;
       az += detail * (Math.atan2(Math.sin(delta), Math.cos(delta)) + faceYaw);
-      el = lerp(el, (single ? .03 : .10) + facePitch, detail);
+      el = lerp(el, (single ? .03 : grouped ? .055 : .10) + facePitch, detail);
     }
     el = MathUtils.clamp(el, -1.55, 1.55);
     const out = new Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
@@ -177,8 +180,11 @@ export async function loadAssembly(canvas, data) {
       // pins. Use current world transforms, including an in-flight explosion.
       // Box3 updates descendants but not the moving parent. Read the new
       // transform before framing, including a single jump to either end.
-      subject.updateWorldMatrix(true, false);
-      const focus = new Box3().setFromObject(subject);
+      const focus = new Box3();
+      for (const object of grouped || [subject]) {
+        object.updateWorldMatrix(true, false);
+        focus.expandByObject(object);
+      }
       center.lerp(focus.getCenter(new Vector3()), detail);
       const size = focus.getSize(new Vector3());
       const span = Math.max(...size);
@@ -228,7 +234,9 @@ export async function loadAssembly(canvas, data) {
       // projected centre (which may lie behind a shroud or an adjacent part).
       const pins = [];
       if (detail === 1 && !single && face) {
-        for (const [obj, p] of parts) if (p.housing === parts.get(subject).id) {
+        const objects = grouped || [...parts.keys()].filter(obj => parts.get(obj).housing === parts.get(subject).id);
+        for (const obj of objects) {
+          const p = parts.get(obj);
           const {x, y} = project(new Box3().setFromObject(obj).getCenter(new Vector3()));
           if (x > 0 && x < width && y > 0 && y < height) pins.push({part:p.id, ...hit(x, y)});
         }

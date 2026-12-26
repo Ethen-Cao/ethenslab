@@ -16,7 +16,7 @@
 
 ### 兼容与严格检查
 
-v1.4 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五份主文件、基准文件和装配片段内记录中多出的字段给出定位警告，例如 `system.links[0].source_ref`。拼写错误的字段不会代替 `sourceRef`。定稿前运行 `python3 -B scripts/hardware.py check assets/examples/studio --strict`，将示例路径替换为项目目录。严格模式遇到未知字段即停止。原有的形状、开孔、布光、微纹理和装配片段顶层仍使用封闭字段集。两种模式都拒绝缺失必填项、未知实例引用和以布尔值代替尺寸。
+v1.5 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五份主文件、基准文件和装配片段内记录中多出的字段给出定位警告，例如 `system.links[0].source_ref`。拼写错误的字段不会代替 `sourceRef`。定稿前运行 `python3 -B scripts/hardware.py check assets/examples/studio --strict`，将示例路径替换为项目目录。严格模式遇到未知字段即停止。原有的形状、开孔、布光、微纹理和装配片段顶层仍使用封闭字段集。两种模式都拒绝缺失必填项、未知实例引用和以布尔值代替尺寸。
 
 自定义信息写在对应记录的 `extensions` 对象中，例如 `"extensions":{"displayOrder":2}`。解析器只在内存中移除这些信息，保留磁盘中的图源。扩展字段不参与建模、标注或验收。以实体 ID 为键的 `materials` 与 `components` 映射中，每个键都表示实体。扩展应放在材料记录或 `mapping` 顶层。图源另行交付时仍须检查扩展内容。
 

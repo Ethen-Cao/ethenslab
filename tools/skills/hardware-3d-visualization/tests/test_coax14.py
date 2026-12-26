@@ -59,7 +59,16 @@ class PortProfileTests(unittest.TestCase):
                         self.assertAlmostEqual(meta["depth"][0] - lip, 1.65)
 
     def test_single_ports_are_not_contact_counts(self):
-        for key, count in [("hsd_a", 4), ("diff_pair_b", 2), ("m12_d", 4), ("m12_x", 8), ("m8_a", 3)]:
+        for key, count in [
+            ("fakra_c", 1),
+            ("fakra_z", 1),
+            ("hsd_a", 4),
+            ("diff_pair_a", 2),
+            ("diff_pair_b", 2),
+            ("m12_d", 4),
+            ("m12_x", 8),
+            ("m8_a", 3),
+        ]:
             s = shape(key)
             self.assertEqual(catalog.describe(s)["ports"], [[0, 0]])
             b = kit.component(s, 2)
@@ -106,6 +115,7 @@ class PortProfileTests(unittest.TestCase):
         for key in NAMES:
             with self.subTest(key=key):
                 result = catalog.check_one(key, cad=True)
+                self.assertEqual(result["checkedPoses"], 24)
                 self.assertFalse(result["cad"]["overlaps"])
 
 
