@@ -1,7 +1,7 @@
 ---
 title: ONNX Runtime 调用 QNN HTP 的推理流程
 type: platform-realization
-status: unreviewed
+status: reviewed
 publish: true
 description: 以量化 Sigmoid 为例，追踪 8 个浮点数从 C++ 应用进入计算图、经 CPU 和 HTP 处理后返回应用的过程。
 date: '2025-08-27'
@@ -37,16 +37,73 @@ ONNX Runtime（ORT）是执行 ONNX 模型的推理引擎。例如，车载语�
 
 [开放神经网络交换格式（Open Neural Network Exchange，ONNX）](https://onnx.ai/onnx/intro/concepts.html)用计算图（computational graph）描述模型中的运算。图中包含输入输出的名称、类型和形状，节点之间的数据依赖，以及计算所需的常量。权重通常作为常量随模型交付。
 
-- **张量（tensor）** 是带有元素类型和形状（shape）的多维数组。例如，8 个连续的 `float` 可以按 `[1, 2, 2, 2]` 排列。最外层只有一组，组内有两个矩阵，每个矩阵有 2 行、2 列。
-- **算子（operator）** 定义一种运算，例如矩阵乘法或逐元素求值。图中的一个节点（node）表示对某个算子的一次使用，节点的输出可以作为下一个节点的输入。
+算子（operator）定义一种运算，例如矩阵乘法或逐元素求值。图中的一个节点（node）表示对某个算子的一次使用。一个节点输出的张量（tensor）可以作为下一个节点的输入。
 
-### 1.2 一个 Sigmoid 节点
+### 1.2 张量的形状、数据类型与内存布局
+
+张量是具有统一元素类型的多维数组。示例模型的输入 `X` 写作 **`FP32 [1, 2, 2, 2]`**。`FP32` 表示元素的数据类型（data type）为 32 位浮点数，每个元素占 4 字节。方括号中的数字依次给出各维度（dimension）的长度，合在一起构成张量的形状（shape）。
+
+用 C++ 四维数组表示这组输入，声明中的 `float` 对应 FP32，变量名后的四组方括号对应张量的四个维度。
+
+```cpp
+float X[1][2][2][2] = {
+    {
+        {
+            {-2.0f, -1.0f},
+            { 0.0f,  1.02f}
+        },
+        {
+            { 2.0f, -0.5f},
+            { 0.5f,  1.5f}
+        }
+    }
+};
+```
+
+张量的维数（rank）是形状中数字的个数，这里是 **4**。第一维的长度为 1，访问元素时仍需写出这一维的下标。元素总数是各维长度的乘积，即 `1 × 2 × 2 × 2 = 8`。
+
+各维度的含义由模型约定。借用[二维卷积常用的 NCHW 布局](https://onnx.ai/onnx/operators/onnx__Conv.html)，可以把 `X[n][c][h][w]` 的四个下标依次理解为样本、通道、行和列。此时，`[1, 2, 2, 2]` 表示 1 个样本、2 个通道，每个通道是一个 2 行 2 列的矩阵。示例模型只对各元素分别运算，输入无需具有图像含义。
+
+C++ 多维数组按行优先顺序（row-major order）连续存储，最右侧的下标变化最快。步长（stride）表示沿某一维移动一个位置时，在内存中跨过的元素数。
+
+| 维度 | 长度 | 步长（元素） |
+| --- | ---: | ---: |
+| N，批大小（batch size） | 1 | 8 |
+| C，通道数（channels） | 2 | 4 |
+| H，高度（height） | 2 | 2 |
+| W，宽度（width） | 2 | 1 |
+
+按地址从低到高，内存中先存放第一个矩阵的两行，再存放第二个矩阵的两行。
+
+```text
+X[0][0]
+一维下标      0      1      2      3
+元素数值   -2.0   -1.0    0.0   1.02
+字节偏移      0      4      8     12
+
+X[0][1]
+一维下标      4      5      6      7
+元素数值    2.0   -0.5    0.5    1.5
+字节偏移     16     20     24     28
+```
+
+下标从 0 开始。将四个下标分别乘以对应的步长再相加，就得到一维下标 `n × 8 + c × 4 + h × 2 + w`。第一个矩阵右下角的 `X[0][0][1][1]` 对应一维数组的 `x[3]`，值为 `1.02`，相对数组起始地址的字节偏移（byte offset）为 `3 × 4 = 12`。
+
+同样的形状可以搭配不同的元素类型。按连续存储计算，8 个元素所占的数据空间如下。
+
+| 数据类型 | 每个元素 | 8 个元素 |
+| --- | ---: | ---: |
+| FP32，32 位浮点数 | 4 字节 | 32 字节 |
+| FP16，16 位浮点数 | 2 字节 | 16 字节 |
+| `uint8`，8 位无符号整数 | 1 字节 | 8 字节 |
+
+### 1.3 一个 Sigmoid 节点 {#12-一个-sigmoid-节点}
 
 [Sigmoid](https://onnx.ai/onnx/operators/onnx__Sigmoid.html) 是一种激活函数（activation function）。对于输入张量中的每个元素 `x`，它分别计算 `1 / (1 + exp(−x))`，将结果写到输出张量的相同位置。输入和输出的形状一致。
 
 ![Sigmoid 逐元素计算的浮点参考结果，蓝色标出第 4 个元素](images/onnx-runtime-sigmoid.svg)
 
-图 1 中的输入 `X` 包含 8 个 32 位浮点数（FP32），共 32 字节。按存储顺序，第 4 个元素为 `1.02`，对应的输出约为 `0.7350`。整个张量只需一个 Sigmoid 节点。
+图 1 中，一个 Sigmoid 节点处理全部 8 个元素。第一个矩阵右下角的输入为 `1.02`，输出矩阵相同位置的值约为 `0.7350`。
 
 配套模型在 Sigmoid 两侧增加了量化（quantization）和反量化（dequantization）节点，明确哪些数据用 8 位无符号整数（`uint8`）表示。每个量化值只占 1 字节，HTP 可以使用支持这种数据类型的运算实现。应用仍然传入和接收 8 个浮点数，取整则会影响输出精度。
 
@@ -136,7 +193,9 @@ int main(int argc, char** argv) {
 }
 ```
 
-`Ort::Session` 构造期间，ORT 解析模型，确定各节点由谁执行，生成执行计划（execution plan）。`CreateTensor` 在已有的数组 `x` 上创建张量，`x.size()` 表示元素个数，`shape.size()` 表示维数。
+`Ort::Session` 构造期间，ORT 解析模型，确定各节点由谁执行，生成执行计划（execution plan）。
+
+程序将第 1.2 节的四维数组按存储顺序写成一维数组 `x`，用 `shape` 单独保存各维长度。`CreateTensor<float>` 直接使用 `x.data()` 指向的缓冲区（buffer）。传入的 `x.size()` 是元素个数 8，`shape.size()` 是维数 4，ORT 据此将这 32 字节解释为形状 `[1, 2, 2, 2]` 的 FP32 张量。
 
 同步调用 `Run()` 时，两个 `1` 分别表示一个输入张量、一个输出张量。程序从 `result[0]` 取得指针 `y`，在输出张量释放前读完数据。连续推理时可以保留 `env`、`session` 和输入张量，在上一次同步调用返回后更新 `x`，再次调用 `Run()`。
 
@@ -248,7 +307,7 @@ ORT 根据执行计划调度 `QuantizeLinear`。CPU EP 读取应用提供的 `X`
 
 ### 6.2 HTP 执行 QNN 分区
 
-融合节点的回调进入 [QnnModel::ExecuteGraph](https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/builder/qnn_model.cc#L268-L389)。QNN EP 按参数索引取得 `Xq`，向 ORT 申请或复用 `Yq` 的输出缓冲区（buffer），核对字节数，再将两端的内存绑定到 QNN 张量描述符（tensor descriptor）。
+融合节点的回调进入 [QnnModel::ExecuteGraph](https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/builder/qnn_model.cc#L268-L389)。QNN EP 按参数索引取得 `Xq`，向 ORT 申请或复用 `Yq` 的输出缓冲区，核对字节数，再将两端的内存绑定到 QNN 张量描述符（tensor descriptor）。
 
 QNN EP 通过函数表调用同步接口 `graphExecute`，对应 QNN API 的 `QnnGraph_execute`。HTP 后端接收图句柄和输入输出张量数组，经 FastRPC 调用 DSP 侧的运行时。一次图执行涉及多少次远程调用由后端决定。
 

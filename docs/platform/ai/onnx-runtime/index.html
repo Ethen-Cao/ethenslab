@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="0b2695e8cf312b3c">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="4e836f990d24fb99">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -423,7 +423,10 @@
   <a href="#11-模型文件描述的计算">1.1 模型文件描述的计算</a>
 </li>
 <li>
-  <a href="#12-一个-sigmoid-节点">1.2 一个 Sigmoid 节点</a>
+  <a href="#12-张量的形状数据类型与内存布局">1.2 张量的形状、数据类型与内存布局</a>
+</li>
+<li>
+  <a href="#12-一个-sigmoid-节点">1.3 一个 Sigmoid 节点</a>
 </li>
 </ul>
 </li>
@@ -541,9 +544,9 @@
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台实现</span>
-          <span class="meta-pill status-unreviewed">
+          <span class="meta-pill status-reviewed">
             <span class="dot" aria-hidden="true"></span>
-            <span>未审阅</span>
+            <span>已审阅</span>
           </span>
           <span class="meta-pill mono" title="适用软件基线">Android · ONNX Runtime 1.24.0（517e06c680）· QNN EP</span>
           <span class="meta-pill" title="适用硬件范围">Qualcomm Hexagon HTP · SA8397 V81 部署示例</span>
@@ -559,14 +562,100 @@
 <h3 id="11-模型文件描述的计算">1.1 模型文件描述的计算</h3>
 <p>推理（inference）是用已有模型处理新输入的过程。以声学模型为例，每次输入的语音特征都可能变化，计算步骤和训练得到的权重（weights）保持不变。</p>
 <p><a href="https://onnx.ai/onnx/intro/concepts.html">开放神经网络交换格式（Open Neural Network Exchange，ONNX）</a>用计算图（computational graph）描述模型中的运算。图中包含输入输出的名称、类型和形状，节点之间的数据依赖，以及计算所需的常量。权重通常作为常量随模型交付。</p>
-<ul>
-<li><strong>张量（tensor）</strong> 是带有元素类型和形状（shape）的多维数组。例如，8 个连续的 <code>float</code> 可以按 <code>[1, 2, 2, 2]</code> 排列。最外层只有一组，组内有两个矩阵，每个矩阵有 2 行、2 列。</li>
-<li><strong>算子（operator）</strong> 定义一种运算，例如矩阵乘法或逐元素求值。图中的一个节点（node）表示对某个算子的一次使用，节点的输出可以作为下一个节点的输入。</li>
-</ul>
-<h3 id="12-一个-sigmoid-节点">1.2 一个 Sigmoid 节点</h3>
+<p>算子（operator）定义一种运算，例如矩阵乘法或逐元素求值。图中的一个节点（node）表示对某个算子的一次使用。一个节点输出的张量（tensor）可以作为下一个节点的输入。</p>
+<h3 id="12-张量的形状数据类型与内存布局">1.2 张量的形状、数据类型与内存布局</h3>
+<p>张量是具有统一元素类型的多维数组。示例模型的输入 <code>X</code> 写作 <strong><code>FP32 [1, 2, 2, 2]</code></strong>。<code>FP32</code> 表示元素的数据类型（data type）为 32 位浮点数，每个元素占 4 字节。方括号中的数字依次给出各维度（dimension）的长度，合在一起构成张量的形状（shape）。</p>
+<p>用 C++ 四维数组表示这组输入，声明中的 <code>float</code> 对应 FP32，变量名后的四组方括号对应张量的四个维度。</p>
+<pre><code class="language-cpp">float X[1][2][2][2] = {
+    {
+        {
+            {-2.0f, -1.0f},
+            { 0.0f,  1.02f}
+        },
+        {
+            { 2.0f, -0.5f},
+            { 0.5f,  1.5f}
+        }
+    }
+};
+</code></pre>
+<p>张量的维数（rank）是形状中数字的个数，这里是 <strong>4</strong>。第一维的长度为 1，访问元素时仍需写出这一维的下标。元素总数是各维长度的乘积，即 <code>1 × 2 × 2 × 2 = 8</code>。</p>
+<p>各维度的含义由模型约定。借用<a href="https://onnx.ai/onnx/operators/onnx__Conv.html">二维卷积常用的 NCHW 布局</a>，可以把 <code>X[n][c][h][w]</code> 的四个下标依次理解为样本、通道、行和列。此时，<code>[1, 2, 2, 2]</code> 表示 1 个样本、2 个通道，每个通道是一个 2 行 2 列的矩阵。示例模型只对各元素分别运算，输入无需具有图像含义。</p>
+<p>C++ 多维数组按行优先顺序（row-major order）连续存储，最右侧的下标变化最快。步长（stride）表示沿某一维移动一个位置时，在内存中跨过的元素数。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th style="text-align:right">长度</th>
+<th style="text-align:right">步长（元素）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>N，批大小（batch size）</td>
+<td style="text-align:right">1</td>
+<td style="text-align:right">8</td>
+</tr>
+<tr>
+<td>C，通道数（channels）</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">4</td>
+</tr>
+<tr>
+<td>H，高度（height）</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">2</td>
+</tr>
+<tr>
+<td>W，宽度（width）</td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">1</td>
+</tr>
+</tbody>
+</table></div>
+<p>按地址从低到高，内存中先存放第一个矩阵的两行，再存放第二个矩阵的两行。</p>
+<pre><code class="language-text">X[0][0]
+一维下标      0      1      2      3
+元素数值   -2.0   -1.0    0.0   1.02
+字节偏移      0      4      8     12
+
+X[0][1]
+一维下标      4      5      6      7
+元素数值    2.0   -0.5    0.5    1.5
+字节偏移     16     20     24     28
+</code></pre>
+<p>下标从 0 开始。将四个下标分别乘以对应的步长再相加，就得到一维下标 <code>n × 8 + c × 4 + h × 2 + w</code>。第一个矩阵右下角的 <code>X[0][0][1][1]</code> 对应一维数组的 <code>x[3]</code>，值为 <code>1.02</code>，相对数组起始地址的字节偏移（byte offset）为 <code>3 × 4 = 12</code>。</p>
+<p>同样的形状可以搭配不同的元素类型。按连续存储计算，8 个元素所占的数据空间如下。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>数据类型</th>
+<th style="text-align:right">每个元素</th>
+<th style="text-align:right">8 个元素</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FP32，32 位浮点数</td>
+<td style="text-align:right">4 字节</td>
+<td style="text-align:right">32 字节</td>
+</tr>
+<tr>
+<td>FP16，16 位浮点数</td>
+<td style="text-align:right">2 字节</td>
+<td style="text-align:right">16 字节</td>
+</tr>
+<tr>
+<td><code>uint8</code>，8 位无符号整数</td>
+<td style="text-align:right">1 字节</td>
+<td style="text-align:right">8 字节</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="12-一个-sigmoid-节点">1.3 一个 Sigmoid 节点</h3>
 <p><a href="https://onnx.ai/onnx/operators/onnx__Sigmoid.html">Sigmoid</a> 是一种激活函数（activation function）。对于输入张量中的每个元素 <code>x</code>，它分别计算 <code>1 / (1 + exp(−x))</code>，将结果写到输出张量的相同位置。输入和输出的形状一致。</p>
 <figure><img src="/ethenslab/platform/ai/images/onnx-runtime-sigmoid.svg" alt="Sigmoid 逐元素计算的浮点参考结果，蓝色标出第 4 个元素" /><figcaption>图 1　Sigmoid 逐元素计算的浮点参考结果，蓝色标出第 4 个元素</figcaption></figure>
-<p>图 1 中的输入 <code>X</code> 包含 8 个 32 位浮点数（FP32），共 32 字节。按存储顺序，第 4 个元素为 <code>1.02</code>，对应的输出约为 <code>0.7350</code>。整个张量只需一个 Sigmoid 节点。</p>
+<p>图 1 中，一个 Sigmoid 节点处理全部 8 个元素。第一个矩阵右下角的输入为 <code>1.02</code>，输出矩阵相同位置的值约为 <code>0.7350</code>。</p>
 <p>配套模型在 Sigmoid 两侧增加了量化（quantization）和反量化（dequantization）节点，明确哪些数据用 8 位无符号整数（<code>uint8</code>）表示。每个量化值只占 1 字节，HTP 可以使用支持这种数据类型的运算实现。应用仍然传入和接收 8 个浮点数，取整则会影响输出精度。</p>
 <h2 id="1-推理架构">2. 推理系统架构</h2>
 <h3 id="21-cpu-与-htp-的分工">2.1 CPU 与 HTP 的分工</h3>
@@ -684,7 +773,8 @@ int main(int argc, char** argv) {
     }
 }
 </code></pre>
-<p><code>Ort::Session</code> 构造期间，ORT 解析模型，确定各节点由谁执行，生成执行计划（execution plan）。<code>CreateTensor</code> 在已有的数组 <code>x</code> 上创建张量，<code>x.size()</code> 表示元素个数，<code>shape.size()</code> 表示维数。</p>
+<p><code>Ort::Session</code> 构造期间，ORT 解析模型，确定各节点由谁执行，生成执行计划（execution plan）。</p>
+<p>程序将第 1.2 节的四维数组按存储顺序写成一维数组 <code>x</code>，用 <code>shape</code> 单独保存各维长度。<code>CreateTensor&lt;float&gt;</code> 直接使用 <code>x.data()</code> 指向的缓冲区（buffer）。传入的 <code>x.size()</code> 是元素个数 8，<code>shape.size()</code> 是维数 4，ORT 据此将这 32 字节解释为形状 <code>[1, 2, 2, 2]</code> 的 FP32 张量。</p>
 <p>同步调用 <code>Run()</code> 时，两个 <code>1</code> 分别表示一个输入张量、一个输出张量。程序从 <code>result[0]</code> 取得指针 <code>y</code>，在输出张量释放前读完数据。连续推理时可以保留 <code>env</code>、<code>session</code> 和输入张量，在上一次同步调用返回后更新 <code>x</code>，再次调用 <code>Run()</code>。</p>
 <h3 id="32-同一模型的两种运行方式">3.2 同一模型的两种运行方式</h3>
 <p>在有 ONNX Runtime C++ 开发包的 Linux 主机上，按示例包中的说明编译后，可直接使用 CPU 运行。</p>
@@ -797,7 +887,7 @@ int main(int argc, char** argv) {
 <h3 id="61-cpu-生成分区输入">6.1 CPU 生成分区输入</h3>
 <p>ORT 根据执行计划调度 <code>QuantizeLinear</code>。CPU EP 读取应用提供的 <code>X</code>，生成量化张量 <code>Xq</code>。前四个浮点数 <code>[-2, -1, 0, 1.02]</code> 编码为 <code>[96, 112, 128, 144]</code>。整个 <code>Xq</code> 包含 8 个编码值。</p>
 <h3 id="62-htp-执行-qnn-分区">6.2 HTP 执行 QNN 分区</h3>
-<p>融合节点的回调进入 <a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/builder/qnn_model.cc#L268-L389">QnnModel::ExecuteGraph</a>。QNN EP 按参数索引取得 <code>Xq</code>，向 ORT 申请或复用 <code>Yq</code> 的输出缓冲区（buffer），核对字节数，再将两端的内存绑定到 QNN 张量描述符（tensor descriptor）。</p>
+<p>融合节点的回调进入 <a href="https://github.com/microsoft/onnxruntime/blob/517e06c6807f946d6a8589f876db94bde2a49f21/onnxruntime/core/providers/qnn/builder/qnn_model.cc#L268-L389">QnnModel::ExecuteGraph</a>。QNN EP 按参数索引取得 <code>Xq</code>，向 ORT 申请或复用 <code>Yq</code> 的输出缓冲区，核对字节数，再将两端的内存绑定到 QNN 张量描述符（tensor descriptor）。</p>
 <p>QNN EP 通过函数表调用同步接口 <code>graphExecute</code>，对应 QNN API 的 <code>QnnGraph_execute</code>。HTP 后端接收图句柄和输入输出张量数组，经 FastRPC 调用 DSP 侧的运行时。一次图执行涉及多少次远程调用由后端决定。</p>
 <p><strong>执行状态和计算结果通过不同的方式交付。</strong> <code>graphExecute</code> 的返回值表示执行是否成功。成功返回时，分区输出缓冲区中已有 8 个 <code>uint8</code> 结果。按 ONNX 参考计算，<code>Yq</code> 的第 4 个编码为 <code>187</code>。HTP 的实际输出需要在目标设备上读取。</p>
 <h3 id="63-cpu-生成模型输出">6.3 CPU 生成模型输出</h3>
