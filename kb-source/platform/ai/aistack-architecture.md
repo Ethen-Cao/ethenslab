@@ -8,7 +8,7 @@ date: '2026-08-18'
 updated: '2026-12-26'
 scope:
   hardware: SA8397 · Hexagon HTP V81
-  software: Android GVM · Linux 6.6 PVM · Gunyah · Hybrid FastRPC · QAIRT 2.41
+  software: Android GVM · Linux 6.6 PVM · Gunyah · Hybrid FastRPC · QNN HTP
 tags:
 - 端侧推理
 - 跨虚拟机
@@ -39,31 +39,34 @@ SA8397 的 Android 客户虚拟机（Guest Virtual Machine，GVM）和 Linux 主
 
 图 1 以 Linux 应用直接调用 Qualcomm AI Engine Direct（QNN）、Android 语音应用通过 ONNX Runtime（ORT）接入 QNN 为例。两侧都使用 HTP 后端（backend）和 FastRPC 客户端。图中的 `«OSProcess»` 表示进程边界，高通平台进程按可执行文件名标注。
 
-![SA8397 的 Linux 本地推理、Android 推理与跨虚拟机资源管理](images/aistack-architecture-inline-1.svg)
+![SA8397 双虚拟机推理架构与 DSP 侧的 GLink 透传配置、FastRPC 会话控制和 HTP 调用分派](images/aistack-architecture-inline-1.svg)
 
 | 图中组件名称 | 运行位置 | 职责与交互 |
 | --- | --- | --- |
 | QNN API | PVM · Linux 推理应用 | Linux 应用通过这组接口创建或加载计算图（computation graph），指定 HTP 后端并提交执行请求。 |
 | QNN HTP Backend | PVM · Linux 推理应用 | 为应用指定的计算图准备 HTP 执行资源，通过代理库（Stub）把远端操作和参数交给 FastRPC 客户端。 |
 | FastRPC Client | PVM · Linux 推理应用 | `libcdsprpc.so` 通过本地进程间通信（Inter-Process Communication，IPC）向 `fastrpc-rm` 申请通道和内存映射。 |
-| FastRPC RM | PVM · `fastrpc-rm` | 资源管理器（Resource Manager，RM）为本地客户端和 `vhost-user-frpc` 打开或关闭 DSP 通道，建立或撤销设备地址映射。 |
-| GLink Service | PVM · `glink_service_lrm` | 为 PVM 进程提供与 DSP 收发消息的通道，承载本地 FastRPC 通信和发往 DSP 的 GLink 配置消息。 |
+| FastRPC RM | PVM · `fastrpc-rm` | 资源管理器（Resource Manager，RM）为本地客户端和 `vhost-user-frpc` 打开或关闭 DSP 通道，建立或撤销设备地址映射。需要 DSP 参与的会话（session）控制消息经 GLink 发送。 |
+| GLink Service | PVM · `glink_service_lrm` | 为 PVM 进程提供 GLink 通信接口，使用不同的逻辑通道传输 FastRPC 消息和 GLink 透传配置。 |
 | VMM | PVM · `qcrosvm` | 虚拟机管理器（Virtual Machine Monitor，VMM）为 GVM 配置虚拟设备，通过 vhost-user 与两个设备后端协商队列和共享内存（shared memory）。 |
 | FastRPC Backend | PVM · `vhost-user-frpc` | 从虚拟队列（virtqueue）接收 GVM 的通道和映射请求，交给 `fastrpc-rm` 处理，再将应答写回队列。 |
 | GLink Backend | PVM · `vhost-user-glinkpassthrough` | 向 GVM 桥接驱动提供通信区的地址和长度，并将同一份配置交给 GLink 透传服务。 |
-| GLink Passthrough | PVM · `glink-passthrough-service` | 通过 `glink_service_lrm` 把通信区配置发给 DSP，使 DSP 能定位与 GVM 共享的收发队列。 |
+| GLink Passthrough | PVM · `glink-passthrough-service` | 通过 `glink_service_lrm` 打开透传控制通道，向 DSP 发送通信区配置消息 `CMA_INFO`。 |
 | ORT / QNN EP | GVM · Android 语音应用 | ORT 负责划分和调度计算图。QNN 执行提供程序（QNN Execution Provider，QNN EP）把支持的子图（subgraph）提交给 QNN，执行完成后将结果交回 ORT。 |
 | QNN HTP Backend | GVM · Android 语音应用 | 为 QNN EP 提交的子图准备 HTP 执行资源，通过 Stub 调用本进程的 FastRPC 客户端。 |
 | FastRPC Client | GVM · Android 语音应用 | `libcdsprpc.so` 打开目标 DSP 对应的设备节点（device node），通过 `ioctl` 向 GVM 内核提交资源请求和远程过程调用（Remote Procedure Call，RPC）。 |
-| FastRPC Driver | GVM · Android 内核 | 通过 virtio 向 PVM 申请资源，通过 RPMsg 和 GLink 向 DSP 发送常规 RPC。收到应答后，按调用标识匹配请求并唤醒等待线程。 |
+| FastRPC Driver | GVM · Android 内核 | 通过 virtio 向 PVM 申请资源，通过远程处理器消息传递（Remote Processor Messaging，RPMsg）接口和 GLink 向 DSP 发送常规 RPC。收到应答后，按调用标识匹配请求并唤醒等待线程。 |
 | Virtio GLink Bridge | GVM · Android 内核 | 向 GLink 后端请求通信区配置，映射通信区并注册 GLink 通道，将初始化结果返回后端。 |
-| RPMsg / GLink | GVM · Android 内核 | 远程处理器消息传递（Remote Processor Messaging，RPMsg）接口将 FastRPC 驱动接入 GLink。GLink 通过共享队列传递调用消息和应答。 |
+| RPMsg / GLink | GVM · Android 内核 | RPMsg 将 FastRPC 驱动接入 GLink。GLink 通过共享队列传递调用消息和应答。 |
 | Gunyah Hypervisor | SA8397 虚拟化层 | 隔离两台虚拟机的运行环境，控制它们对共享内存的访问。 |
-| `pvm : HTP Skel` | Hexagon DSP · PVM 请求 | 服务端库（Skeleton，Skel）解析来自 Linux 应用的远端调用，将操作分派给 HTP 运行时，并向 PVM 返回执行状态。 |
-| `gvm : HTP Skel` | Hexagon DSP · GVM 请求 | 解析来自 Android 应用的远端调用，将操作分派给 HTP 运行时。常规 RPC 的完成状态经 GLink 返回 GVM。 |
+| GLink Transport | Hexagon DSP · PVM 通信端 | 按 GLink 逻辑通道将透传配置交给 GLink 控制端，将 FastRPC 消息交给 FastRPC 服务。 |
+| GLink Control | Hexagon DSP · 透传控制端 | 处理 `CMA_INFO`，根据通信区地址和长度配置与 GVM 共享的收发队列。 |
+| FastRPC Service | Hexagon DSP · FastRPC 服务端 | 处理来自 PVM 的会话控制消息。收到 HTP 调用时，根据目标对象将请求交给相应的服务端库（Skeleton，Skel），并经原通道返回应答。 |
+| `pvm : HTP Skel` | Hexagon DSP · PVM 请求 | 解析 Linux 应用发起的 HTP 调用，将方法和参数分派给 HTP 运行时。 |
+| `gvm : HTP Skel` | Hexagon DSP · GVM 请求 | 解析 Android 应用发起的 HTP 调用，将方法和参数分派给 HTP 运行时。 |
 | HTP Runtime | Hexagon DSP · 目标域 | 根据调用参数定位输入和输出缓冲区（buffer），调度 HTP 执行计算，将结果写入输出缓冲区并返回执行状态。 |
 
-`pvm : HTP Skel` 和 `gvm : HTP Skel` 按请求来源区分角色。两侧会话（session）实际使用的 DSP 域和计算资源取决于设备选择与会话配置。
+图 1 中的 DSP 侧组件表示消息处理职责，不对应特定的固件进程名。`pvm : HTP Skel` 和 `gvm : HTP Skel` 按调用来源区分角色。两侧实际使用的 DSP 域和计算资源取决于设备选择与会话配置。
 
 ### 1.1 PVM 本地推理
 
@@ -92,7 +95,7 @@ Android 进程通过 FastRPC 设备节点申请资源和发起调用。GVM 驱�
 - **FastRPC 设备。** 启用设备发现（device discovery）后，GVM 的 FastRPC 前端读取 PVM 提供的域表，按设备类型和实例号识别可用的 DSP 域。
 - **GLink 设备。** GVM 内核的桥接驱动（Virtio GLink Bridge）发送初始化请求 `MSG_SETUP`。`vhost-user-glinkpassthrough` 返回通信区的地址和长度。桥接驱动映射通信区、注册 GLink 通道，再向后端返回处理状态。FastRPC 驱动绑定相应的 [RPMsg 端点](https://docs.kernel.org/staging/rpmsg.html)。
 
-DSP 端也需要取得同一通信区的配置。`vhost-user-glinkpassthrough` 通过命名管道（named pipe，也称 FIFO）将通信区信息交给独立的透传配置服务 `glink-passthrough-service`。该服务通过 `glink_service_lrm` 把配置发往 DSP。透传配置服务不转发 GVM 的常规推理请求。
+DSP 端需要定位同一块通信区。`vhost-user-glinkpassthrough` 通过命名管道（named pipe，也称 FIFO）将通信区信息交给 `glink-passthrough-service`。后者通过 `glink_service_lrm` 打开专用透传控制通道，发送包含通信区地址和长度的 `CMA_INFO`。DSP 侧的 GLink 控制端接收配置，HTP Skel 不参与这一过程。
 
 通道建立后，GVM 和 DSP 通过共享队列交换消息。GVM 的 GLink 驱动写入消息并更新发送队列的写指针，随后通过处理器间通信控制器（Inter-Processor Communication Controller，IPCC）的邮箱（mailbox）通知对端。反向接收时，GVM 的中断处理程序触发接收队列处理，RPMsg 再将消息交给 FastRPC。邮箱负责通知，消息内容保存在共享队列中。
 
@@ -100,7 +103,7 @@ DSP 端也需要取得同一通信区的配置。`vhost-user-glinkpassthrough` �
 
 语音服务加载声学模型并创建 ORT 会话。ORT 根据 QNN EP 支持的算子（operator）划分计算图。QNN EP 为分配到 HTP 的子图准备执行资源。
 
-HTP 后端选定计算设备后，FastRPC 客户端打开对应的设备节点。初始化远端会话时，GVM 驱动通过 virtio 向 PVM 请求打开该域的通道。DSP 加载器将 Skel 装入保护域（Protection Domain，PD）。
+HTP 后端选定计算设备后，FastRPC 客户端打开对应的设备节点。初始化远端会话时，GVM 驱动通过 virtio 向 PVM 请求打开该域的通道。`vhost-user-frpc` 将请求交给 `fastrpc-rm`。涉及 DSP 的会话控制消息经 `glink_service_lrm` 的 FastRPC 通道送达 DSP 侧的 FastRPC 服务。DSP 加载器将 Skel 装入保护域（Protection Domain，PD）。
 
 当 Skel 随 Android 应用交付且会话启用了反向文件服务时，DSP 加载器可发起反向调用（upcall），由 GVM 推理进程内的 FastRPC 客户端读取库文件。具体会话采用的库来源和读取路径需结合两端的加载记录确认。
 
@@ -114,7 +117,7 @@ HTP 后端选定计算设备后，FastRPC 客户端打开对应的设备节点�
 
 1. **准备参数。** 客户端通过 `ioctl` 提交调用。驱动创建调用上下文（invocation context），检查参数引用的缓冲区。需要新映射时，驱动通过 virtio 发送映射请求，按 `msgid` 匹配应答，检查 `result` 并取得设备地址 `da`。已有映射仍有效时可跳过这一步。
 2. **提交调用。** 驱动构造 FastRPC 消息。`ctx` 标识本次调用，`handle` 标识远端对象，`sc` 编码方法和参数数量。`addr` 和 `size` 给出调用缓冲区的设备地址和按页取整的长度。输入数据对设备可见后，驱动通过 RPMsg 和 GLink 发送请求。
-3. **执行计算。** Skel 分派远端方法，HTP 运行时根据参数描述访问输入，调度计算并写入输出缓冲区。普通应答通过 GLink 返回调用标识 `ctx` 和执行状态 `retval`。
+3. **执行计算。** DSP 侧的 FastRPC 服务根据 `handle` 定位远端对象，Skel 分派 HTP 方法。HTP 运行时根据参数描述访问输入，调度计算并写入输出缓冲区。普通应答通过 GLink 返回调用标识 `ctx` 和执行状态 `retval`。
 4. **交付结果。** 驱动按 `ctx` 找到对应的在途调用，保存状态并唤醒等待线程。后端确认执行成功且输出对 CPU 可见后，QNN EP 将子图结果交回 ORT。整张图执行完成后，语音服务取得当前语音块的模型输出并继续解码。
 
 `msgid` 关联一次资源操作，`ctx` 关联一次远程调用。后续语音块复用映射时，可以持续观察到 RPC 请求和应答，而没有新的映射请求。一次 `Run()` 也可能包含多个 HTP 子图和 CPU 算子，后端还可能使用专用队列。图执行次数、RPC 次数与语音块数之间没有固定比例。
@@ -167,7 +170,9 @@ FastRPC 以神经信号处理器（Neural Signal Processor，NSP）实例标识�
 
 本配置的 NSP 类型为 `type=1`，节点后缀由 `type × 1000 + instance_id` 生成。实例 0 和 1 还可分别注册 `/dev/fastrpc-cdsp` 和 `/dev/fastrpc-cdsp1`，对应的安全入口以 `-secure` 结尾。这些兼容入口不会增加可用实例数。
 
-PVM 和 GVM 的原生 QNN 应用都可以通过 `QnnDevice_getPlatformInfo` 枚举设备。在 QAIRT 2.41 的 HTP 选域示例中，应用按 `deviceId` 选择硬件设备信息，通过 `QnnDevice_Config_t` 的平台信息配置项传给 `QnnDevice_create`。使用 ORT 时还需核对 QNN EP 的实际设备配置。QNN 的 `deviceId`、GVM 节点后缀和 FastRPC 的 `domain_id` 属于不同编号体系，不能直接按数字配对。
+PVM 和 GVM 的原生 QNN 应用都可以通过 `QnnDevice_getPlatformInfo` 枚举设备。Qualcomm AI Runtime（QAIRT）2.41 SDK 随附的 HTP 选域示例按 `deviceId` 选取设备信息，在 `QnnDevice_Config_t` 中设置 `QNN_DEVICE_CONFIG_OPTION_PLATFORM_INFO`，再将配置传给 `QnnDevice_create`。
+
+使用 ORT 时还需核对 QNN EP 的实际设备配置。QNN 的 `deviceId`、GVM 节点后缀和 FastRPC 的 `domain_id` 属于不同编号体系，不能直接按数字配对。
 
 ### 4.2 两侧会话与计算资源
 
@@ -179,7 +184,9 @@ Android 语音服务和 Linux 本地应用分别持有 QNN 上下文（QNN conte
 
 ### 4.3 组件部署与运行位置 {#43-组件物理隔离}
 
-以面向 V81 架构的 HTP 库为例，Stub 和 Skel 可以随同一系统镜像交付，分别在 CPU 和 DSP 上执行。两台虚拟机中名称相同的 FastRPC 客户端库对接各自的操作系统接口。
+GVM 源码树的预编译目录和 PVM 构建产物的根文件系统（root filesystem）中，`libQnnHtp.so`、`libQnnHtpV81Stub.so`、`libQnnHtpV81Skel.so` 和 `libQnnHtpV81.so` 的内嵌版本标识均为 `AISW_VERSION: 2.46.300`。第 4.1 节的 2.41 仅指选域示例所属的 SDK 版本。
+
+Stub 和 Skel 可以随同一系统镜像交付，分别在 CPU 和 DSP 上执行。两台虚拟机中名称相同的 FastRPC 客户端库对接各自的操作系统接口。
 
 | 执行位置 | 组件 | 职责 |
 | --- | --- | --- |
@@ -208,7 +215,7 @@ for d in /sys/kernel/fastrpc/*; do
 done
 ```
 
-启用设备发现时，`status=1` 表示通道在线，`status=0` 表示离线。通道移除时，驱动还会删除域目录和设备节点，故障期间可能已无法读取 `status`。目标进程的 `/proc/<pid>/maps` 可确认加载的 HTP 库，`/proc/<pid>/fd` 可确认打开的 FastRPC 设备。模型空闲时，进程也可以持有这些资源。实际执行过的子图需要从 ORT 分配记录和 QNN 后端执行事件中确认。
+启用设备发现时，`status=1` 表示通道在线，`status=0` 表示离线。通道移除时，驱动还会删除域目录和设备节点，故障期间可能已无法读取 `status`。目标进程的 `/proc/<pid>/fd` 可确认打开的 FastRPC 设备。核对实机库版本时，CPU 侧以 `/proc/<pid>/maps` 中映射的库文件为准，DSP 侧需结合保护域的加载记录确认实际使用的 Skel 及其来源。模型空闲时，进程也可以持有这些资源。实际执行过的子图需要从 ORT 分配记录和 QNN 后端执行事件中确认。
 
 #### Linux PVM
 
