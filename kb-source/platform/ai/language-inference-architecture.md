@@ -7,7 +7,7 @@ attachments:
 - images/language-inference-architecture-m03.diagram.json
 description: 从 PCM 音频提取声学特征，追踪算法封装库和运行时如何调用硬件完成语音识别或关键词检测。
 date: '2026-08-19'
-updated: '2026-12-22'
+updated: '2026-12-26'
 tags:
 - 特征提取
 - 车载语音
@@ -212,7 +212,7 @@ ONNX Runtime 是图执行框架，不是某一种硬件。若没有配置加速 
 
 ![Android 语音进程与 DSP 侧的动态库依赖及 FastRPC 调用](images/language-inference-architecture-m03.svg)
 
-图中省略了 FastRPC 的驱动和传输细节。双虚拟机平台上的设备节点、跨域转发和返回路径见 [SA8397 双虚拟机 AI 推理架构](aistack-architecture.md#2-数据流总览)。
+在 SA8397 双虚拟机配置中，GVM 通过 virtio 申请资源，通过 GLink 与 DSP 交换调用消息。相关机制见[推理请求与返回路径](aistack-architecture.md#2-数据流总览)和[NSP 实例与 FastRPC 设备节点](aistack-architecture.md#41-nsp-实例与-fastrpc-设备节点)。
 
 ### 7.1 `.so` 责任表
 
