@@ -11,6 +11,8 @@ tags:
 - 平台选型
 - 人机交互
 url: /explore-ai/车载系统演进方向探索/
+aliases:
+- /architecture/cockpit-platform-evolution/
 ---
 
 # 车载系统的功能演进与平台趋势
