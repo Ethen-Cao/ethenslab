@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="bd631b42116f34c9">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="c32f6f2c4cd18383">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -242,12 +242,31 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#调试java进程">调试Java进程</a>
-  <ul><li>
   <a href="#前置条件">前置条件</a>
 </li>
 <li>
   <a href="#调试原理">调试原理</a>
+  <ul><li>
+  <a href="#从主机端口到目标进程">从主机端口到目标进程</a>
+</li>
+<li>
+  <a href="#adb-逻辑流与双向数据传输">ADB 逻辑流与双向数据传输</a>
+</li>
+<li>
+  <a href="#从设置断点到查看变量">从设置断点到查看变量</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#调试java进程">调试 Java 进程</a>
+  <ul><li>
+  <a href="#确认目标进程">确认目标进程</a>
+</li>
+<li>
+  <a href="#附加调试器">附加调试器</a>
+</li>
+<li>
+  <a href="#设置断点并查看现场">设置断点并查看现场</a>
 </li>
 </ul>
 </li>
@@ -269,93 +288,120 @@
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">工具指南</span>
-          <span class="meta-pill status-unreviewed">
+          <span class="meta-pill status-reviewed">
             <span class="dot" aria-hidden="true"></span>
-            <span>未审阅</span>
+            <span>已审阅</span>
           </span>
-          <span class="meta-pill" data-updated>更新于 2025-08-08</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-27</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<h2 id="调试java进程">调试Java进程</h2>
-<p>本文介绍如何在 Android Studio 中调试 AOSP (Android Open Source Project) 进程，尤其是像 system_server 这样的系统进程。调试 AOSP 与普通应用调试有所不同，需要借助 JDWP 协议和 adb 端口转发。</p>
-<h3 id="前置条件">前置条件</h3>
-<p>环境准备：</p>
+<p>在 Android 开源项目（Android Open Source Project，AOSP）中，<code>system_server</code> 承载多项系统服务。将 Android Studio 调试器（debugger）附加到该进程后，可在服务源码中设置断点（breakpoint），查看线程（thread）的调用栈（call stack）和变量。</p>
+<h2 id="前置条件">前置条件</h2>
 <ul>
-<li>一台可以刷入 AOSP 的设备或模拟器</li>
-<li>已编译好的 AOSP（推荐 userdebug 或 eng 构建）</li>
-<li>PC 上安装 Android Studio（最新版）</li>
+<li>在<strong>开发主机</strong>上安装 Android Studio 和 Android 调试桥（Android Debug Bridge，ADB），打开与设备镜像匹配的 AOSP 源码。</li>
+<li>通过 ADB 连接<strong>测试机或模拟器</strong>，推荐使用 <code>userdebug</code> 或 <code>eng</code> 构建。</li>
+<li>用 <code>adb jdwp</code> <a href="#%E7%A1%AE%E8%AE%A4%E7%9B%AE%E6%A0%87%E8%BF%9B%E7%A8%8B">确认目标进程</a>已启用 Java 调试通信协议（Java Debug Wire Protocol，JDWP）。</li>
 </ul>
-<p>权限要求：</p>
+<h2 id="调试原理">调试原理</h2>
+<p>手动附加时，Android Studio 连接主机的 <code>localhost:8700</code>，ADB 将连接转发到设备上 <code>system_server</code> 的 JDWP 通道。图中的 <strong><code>8700</code> 是主机监听端口</strong>，<strong><code>1234</code> 是设备上的进程标识符（Process ID，PID）</strong>，两者均为示例值。</p>
+<figure><img src="/ethenslab/assets/diagrams/android-jdwp.svg" alt="Android Studio 调试 system_server 时的连接路径、ADB 报文封装与 JDWP 会话" /><figcaption>图 1　Android Studio 调试 system_server 时的连接路径、ADB 报文封装与 JDWP 会话</figcaption></figure>
+<h3 id="从主机端口到目标进程">从主机端口到目标进程</h3>
+<ol>
+<li><strong>登记进程。</strong> 启用 JDWP 的 <code>system_server</code> 启动时，进程内的 Android 运行时（Android Runtime，ART）向设备端 ADB 守护进程（<code>adbd</code>）登记 PID。<code>adb jdwp</code> 通过这份登记信息列出可调试进程。</li>
+<li><strong>配置转发。</strong> <code>adb forward tcp:8700 jdwp:1234</code> 让主机上的 ADB 服务端（<code>adb server</code>）监听本地端口 <code>8700</code>，并将转发目标设为 <code>jdwp:1234</code>。此时调试器尚未接入。</li>
+<li><strong>打开逻辑流。</strong> Android Studio 通过本机 TCP 回环连接端口 <code>8700</code> 后，<code>adb server</code> 在已有的 ADB 连接上发送 <code>OPEN</code>，目标为 <code>jdwp:1234</code>。<code>adbd</code> <a href="https://android.googlesource.com/platform/packages/modules/adb/+/HEAD/daemon/jdwp_service.cpp#88">创建一对 Unix 域套接字</a>，一端接入 ADB，另一端的文件描述符（File Descriptor，FD）经控制连接交给 ART。<code>adbd</code> 返回的 <code>OKAY</code> 表示该逻辑流已就绪。</li>
+</ol>
+<h3 id="adb-逻辑流与双向数据传输">ADB 逻辑流与双向数据传输</h3>
+<p><code>adb server</code> 和 <code>adbd</code> 使用 <a href="https://android.googlesource.com/platform/packages/modules/adb/+/HEAD/docs/dev/protocol.md#28">ADB 定义的二进制传输协议</a>，在同一条连接上<a href="https://android.googlesource.com/platform/packages/modules/adb/+/HEAD/docs/dev/internals.md#34">复用多条逻辑流</a>。调试请求和返回数据共用其中一条。发送端把 JDWP 字节封装进 <code>WRTE</code> 报文，接收端根据流 ID 将载荷交给对应的本地套接字。每个 ADB 报文有 24 字节的头部，一条 JDWP 消息可以跨多个 <code>WRTE</code> 报文。</p>
+<p><strong>两个方向共用同一种底层连接。</strong> 真机可以通过 USB 连接，也可以通过 <a href="https://android.googlesource.com/platform/packages/modules/adb/+/HEAD/docs/dev/adb_wifi.md#42">Wi-Fi 无线调试</a>在 TCP 上使用 TLS 加密。模拟器通常通过本机 TCP 回环连接。图中蓝色和绿色箭头只表示 JDWP 消息的发送方向。</p>
+<h3 id="从设置断点到查看变量">从设置断点到查看变量</h3>
+<p>调试器发送 <code>JDWP-Handshake</code>，ART <a href="https://docs.oracle.com/en/java/javase/21/docs/specs/jdwp/jdwp-spec.html">回送相同的 14 个字节</a>后，双方开始交换 JDWP 命令和应答。图中采用 <strong>Thread</strong> 挂起策略，仅暂停命中断点的线程，省略了类、方法和变量表查询等辅助消息。</p>
 <ul>
-<li>设备必须支持 adb root</li>
-<li>设备需要打开调试属性，例如：<pre><code class="language-shell">adb root
+<li><strong>注册断点。</strong> 调试器通过 <code>EventRequest.Set</code> 指定断点位置。ART 返回请求编号 <code>requestID</code>，确认断点已注册，目标线程继续运行。</li>
+<li><strong>命中断点。</strong> 线程到达指定位置时，ART 在执行该处指令前挂起线程，通过 <a href="https://docs.oracle.com/en/java/javase/21/docs/specs/jdwp/jdwp-protocol.html#JDWP_Event_Composite"><code>Event.Composite</code></a> 报告请求编号、线程和代码位置。调试器无需回复该事件。</li>
+<li><strong>查看现场。</strong> 调试器先用 <code>ThreadReference.Frames</code> 查询栈帧（stack frame），再向 <a href="https://docs.oracle.com/en/java/javase/21/docs/specs/jdwp/jdwp-protocol.html#JDWP_StackFrame_GetValues"><code>StackFrame.GetValues</code></a> 提供线程 ID、栈帧 ID、变量槽位和类型标记。对于对象引用，调试器拿到对象 ID 后，还需另行查询才能展开字段。</li>
+<li><strong>恢复线程。</strong> 调试器发送 <a href="https://docs.oracle.com/en/java/javase/21/docs/specs/jdwp/jdwp-protocol.html#JDWP_ThreadReference_Resume"><code>ThreadReference.Resume</code></a>。成功时 ART 仍返回 <a href="https://docs.oracle.com/en/java/javase/21/docs/specs/jdwp/jdwp-spec.html">11 字节的 JDWP 应答头</a>，包 ID 与命令相同，错误码为零，数据体为空。恢复线程后调试连接仍可继续使用。</li>
+</ul>
+<p>在 <a href="https://android.googlesource.com/platform/art/+/refs/tags/android-15.0.0_r1/adbconnection/adbconnection.cc#819">AOSP Android 15 的 ART 实现</a>中，<code>libadbconnection</code> 插件负责登记进程和接收 FD。当调试代理尚未加载时，插件可以先完成握手，再按需加载 <code>libjdwp.so</code>，通过 <code>dt_fd_forward</code> 移交连接。图中将这些组件合称为 <strong>ART 调试端</strong>。</p>
+<h2 id="调试java进程">调试 Java 进程</h2>
+<h3 id="确认目标进程">确认目标进程</h3>
+<p>查询 <code>system_server</code> 的当前 PID，再核对该 PID 是否出现在可调试进程列表中。</p>
+<pre><code class="language-shell">adb shell ps -A | grep system_server
+adb jdwp
+</code></pre>
+<p>如果列表中已有目标 PID，直接<a href="#%E9%99%84%E5%8A%A0%E8%B0%83%E8%AF%95%E5%99%A8">附加调试器</a>。如果未列出，先核对目标版本的调试策略。端口转发本身无法为进程开启 JDWP。</p>
+<p>以 AOSP Android 15 为例，<a href="https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/core/java/com/android/internal/os/ZygoteInit.java#685"><code>ZygoteInit</code> 创建 <code>system_server</code></a> 时会调用 <code>Zygote.applyDebuggerSystemProperty()</code>。该版本的 <a href="https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/core/java/com/android/internal/os/Zygote.java#1036"><code>userdebug</code> 全局 JDWP 开关</a>为 <code>persist.debug.dalvik.vm.jdwp.enabled</code>，作用范围超出 <code>system_server</code>。</p>
+<blockquote>
+<p><strong>仅限定制测试镜像。</strong> AOSP Android 15 的上述逻辑不读取 <code>persist.system_server.debuggable</code>。仅当目标镜像明确支持此属性及 <code>adb root</code> 时，才执行以下命令。<code>stop</code> 和 <code>start</code> 会重启 Android 框架并中断当前会话。重启后需重新查询 PID 和 JDWP 列表。</p>
+</blockquote>
+<pre><code class="language-shell">adb root
 adb shell setprop persist.system_server.debuggable 1
 adb shell stop
 adb shell start
 </code></pre>
-上述命令让 system_server 在启动时支持调试。</li>
-</ul>
-<h3 id="调试原理">调试原理</h3>
-<p>Android 使用 JDWP (Java Debug Wire Protocol) 进行 Java 进程调试：</p>
-<ul>
-<li>system_server 内部：包含一个 JDWP Listener 线程，负责接收调试命令并执行（挂起线程、返回堆栈、单步执行等）。</li>
-<li>adb：提供 adb forward 功能，将 PC 本地端口与设备进程的 JDWP 通道连接起来。</li>
-<li>Android Studio：作为调试器，通过 JDWP 协议与 system_server 通信。</li>
-</ul>
-<p>数据流示意：</p>
-<pre><code class="language-txt">[Android Studio Debugger]
-        |
-        | JDWP 命令 (localhost:8700)
-        v
-[adb forward tcp:8700 jdwp:&lt;PID&gt;]
-        |
-        v
-[system_server JDWP Listener 线程]
-        |
-        | 执行调试操作
-        v
-[调试响应返回到 IDE]
-</code></pre>
-<p>原理图：</p>
-<figure><img src="/ethenslab/assets/diagrams/android-jdwp.svg" alt="Android Studio 经 adb 和 JDWP 连接目标进程" /><figcaption>图 1　Android Studio 经 adb 和 JDWP 连接目标进程</figcaption></figure>
-<p>操作步骤</p>
-<ol>
-<li>
-<p>确认 system_server 进程</p>
-<pre><code class="language-shell">adb shell ps -A | grep system_server
-</code></pre>
-<p>记下 system_server 的 PID，例如 1234。</p>
-</li>
-<li>
-<p>查看可调试进程</p>
-<pre><code class="language-shell">adb jdwp
-</code></pre>
-<p>输出的列表包含所有支持 JDWP 的进程 PID，确认其中有 system_server 的 PID。</p>
-</li>
-<li>
-<p>建立端口转发</p>
+<h3 id="附加调试器">附加调试器</h3>
+<p>以下两种方式任选其一。</p>
+<p><strong>方式一 · 从进程列表附加</strong></p>
+<p>在 Android Studio 中选择 <strong>Run → Attach debugger to Android process</strong>，在<a href="https://developer.android.com/studio/debug#attach-debugger">进程列表</a>中选中目标设备上的 <code>system_server</code>，确认附加。</p>
+<p><strong>方式二 · 手动配置端口转发</strong></p>
+<p>如果 <code>adb jdwp</code> 已列出目标 PID，但 Android Studio 列表中未显示该进程，可手动建立转发。将命令中的 <code>1234</code> 替换为当前 PID。</p>
 <pre><code class="language-shell">adb forward tcp:8700 jdwp:1234
 </code></pre>
-<p>此命令会将 PC 本地的 localhost:8700 绑定到 system_server 的 JDWP 通道。</p>
-</li>
-<li>
-<p>在 Android Studio Attach</p>
-<p>打开 Run → Attach debugger to Android process。
-如果列表中显示了 system_server，直接选择。</p>
-<p>如果未显示，可以手动配置：
-Run → Edit Configurations → Remote JVM Debug</p>
-<p>地址填写 localhost，端口填写 8700</p>
-<p>点击 OK 并启动调试。</p>
-</li>
-<li>
-<p>进行调试</p>
-<p>可以在 framework 层源码中打断点，例如 ActivityManagerService.java。
-IDE 会在对应断点暂停，允许查看堆栈、变量、线程等信息。</p>
-</li>
+<p>选择 <strong>Run → Edit Configurations → + → Remote JVM Debug</strong>，按下表填写连接参数，保存后启动调试。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>配置项</th>
+<th>示例值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Debugger mode</td>
+<td>Attach to remote JVM</td>
+</tr>
+<tr>
+<td>Host</td>
+<td><code>localhost</code></td>
+</tr>
+<tr>
+<td>Port</td>
+<td><code>8700</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="设置断点并查看现场">设置断点并查看现场</h3>
+<ol>
+<li>在 <code>ActivityManagerService.java</code> 的可执行代码行上设置断点。右键点击断点，在 <a href="https://www.jetbrains.com/help/idea/using-breakpoints.html">Suspend 设置</a>中选 <strong>Thread</strong>，与图中示例一致。</li>
+<li>触发对应的系统服务调用。命中后，在 <strong>Debug</strong> 窗口选择暂停的线程和栈帧，查看调用栈与变量。</li>
+<li>检查结束后，点击 <strong>Resume Program</strong> 恢复执行。</li>
 </ol>
+<p>Java 行断点的<a href="https://github.com/JetBrains/intellij-community/blob/master/platform/xdebugger-api/src/com/intellij/xdebugger/breakpoints/XBreakpointType.java">初始挂起策略</a>通常为 <strong>All</strong>。用户可以修改默认值，<a href="https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jdi/com/sun/jdi/event/EventSet.html#resume()">恢复操作</a>取决于本次事件实际使用的挂起策略。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>Suspend 策略</th>
+<th>挂起范围</th>
+<th>对应的 JDWP 恢复命令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Thread</td>
+<td>命中断点的线程</td>
+<td><code>ThreadReference.Resume</code></td>
+</tr>
+<tr>
+<td>All</td>
+<td>目标进程的全部受调试线程</td>
+<td><code>VirtualMachine.Resume</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>调试 <code>system_server</code> 时应缩短暂停时间。即使只挂起一个线程，若它持有关键锁，其他系统服务也可能阻塞。<a href="https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r1/services/core/java/com/android/server/Watchdog.java#941">AOSP Android 15 的看门狗（Watchdog）</a>检测到调试器仍在线或刚断开连接时，会跳过本次终止进程的操作。定制系统的处理策略可能不同。</p>
 
     </article>
 
