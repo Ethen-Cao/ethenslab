@@ -5,7 +5,7 @@ weight: 18
 type: topic-guide
 status: unreviewed
 publish: true
-updated: '2026-12-19'
+updated: '2026-12-27'
 local_index: true
 ---
 
@@ -16,6 +16,7 @@ local_index: true
 ## 目录索引
 
 - [使用 Android Studio 调试 AOSP Java 进程](android-studio-aosp-debugging.md)
+- [基于 KVM 和 QEMU 搭建 Linux 桌面虚拟机](kvm-virtual-machine-deployment.md)
 - [Android Perfetto 循环追踪与异常现场保存](perfetto.md)
 - [Android dumpsys procstats 统计原理与解读](procstats.md)
 - [使用 Repo 管理多仓库代码树](repo-basics.md)
