@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="c32f6f2c4cd18383">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="a0703cf839ad89a5">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Android Perfetto 循环追踪与异常现场保存 · 智能座舱工程知识库</title>
-<meta name="description" content="给出开机自动启动、内存循环记录和异常触发保存的配置与验证步骤，用于保留故障前的系统活动。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/tools/perfetto/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="在 Android 上用 Perfetto 保留异常前后的调度与功耗事件，对照停录和克隆快照的采集窗口，配置自动重启与文件轮转，并用 SQL 验证轨迹覆盖范围。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/tools/perfetto/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -242,46 +242,84 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#1-需求概述">1. 需求概述</a>
+  <a href="#适用范围与前置条件">适用范围与前置条件</a>
 </li>
 <li>
-  <a href="#2-核心架构与流程">2. 核心架构与流程</a>
+  <a href="#软件架构与组件职责">软件架构与组件职责</a>
   <ul><li>
-  <a href="#工作流程图">工作流程图</a>
+  <a href="#aosp-原生启动入口与-oem-常驻录制">AOSP 原生启动入口与 OEM 常驻录制</a>
+</li>
+<li>
+  <a href="#生产者与消费者的通信通道">生产者与消费者的通信通道</a>
+</li>
+<li>
+  <a href="#录制服务启动与数据流">录制服务启动与数据流</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#3-详细实施步骤">3. 详细实施步骤</a>
+  <a href="#录制触发落盘与复位流程">录制、触发落盘与复位流程</a>
   <ul><li>
-  <a href="#步骤-1perfetto-配置文件-pbtxt">步骤 1：Perfetto 配置文件 (.pbtxt)</a>
+  <a href="#录制进程与触发进程的生命周期">录制进程与触发进程的生命周期</a>
 </li>
 <li>
-  <a href="#步骤-2启动脚本-sh">步骤 2：启动脚本 (.sh)</a>
+  <a href="#trigger_perfetto-的实现与调用链">trigger_perfetto 的实现与调用链</a>
 </li>
 <li>
-  <a href="#步骤-3init-服务配置-rc">步骤 3：Init 服务配置 (.rc)</a>
+  <a href="#stop_tracing-与-init-自动复位流程">STOP_TRACING 与 init 自动复位流程</a>
+</li>
+<li>
+  <a href="#clone_snapshot-快照流程">CLONE_SNAPSHOT 快照流程</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#4-验证与测试">4. 验证与测试</a>
-</li>
-<li>
-  <a href="#5-关键注意事项-caveats">5. 关键注意事项 (Caveats)</a>
+  <a href="#手动录制与触发验证">手动录制与触发验证</a>
   <ul><li>
-  <a href="#1-缓冲区大小-size-vs-time">1. 缓冲区大小 (Size vs Time)</a>
+  <a href="#1-确认服务和输出目录">1. 确认服务和输出目录</a>
 </li>
 <li>
-  <a href="#2-selinux-权限">2. SELinux 权限</a>
+  <a href="#2-最小-stop-配置">2. 最小 STOP 配置</a>
 </li>
 <li>
-  <a href="#3-文件写入策略">3. 文件写入策略</a>
+  <a href="#3-启动触发与导出">3. 启动、触发与导出</a>
 </li>
 <li>
-  <a href="#4-触发时的系统负载">4. 触发时的系统负载</a>
+  <a href="#4-在支持克隆的系统上连续取样">4. 在支持克隆的系统上连续取样</a>
 </li>
 </ul>
+</li>
+<li>
+  <a href="#常驻录制与产品集成">常驻录制与产品集成</a>
+  <ul><li>
+  <a href="#录制服务与文件保留">录制服务与文件保留</a>
+</li>
+<li>
+  <a href="#调试镜像部署">调试镜像部署</a>
+</li>
+<li>
+  <a href="#触发入口与权限边界">触发入口与权限边界</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#环形缓冲区容量与可回溯时长估算">环形缓冲区容量与可回溯时长估算</a>
+</li>
+<li>
+  <a href="#轨迹验收与故障定位">轨迹验收与故障定位</a>
+  <ul><li>
+  <a href="#触发时刻与调度覆盖">触发时刻与调度覆盖</a>
+</li>
+<li>
+  <a href="#覆盖旧数据与事件丢失">覆盖旧数据与事件丢失</a>
+</li>
+<li>
+  <a href="#常驻方案验收">常驻方案验收</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#参考资料">参考资料</a>
 </li>
     </ul>
   </details>
@@ -297,210 +335,574 @@
       </nav>
 
       <h1 id="android-perfetto-循环追踪与异常现场保存" class="doc-title">Android Perfetto 循环追踪与异常现场保存</h1>
-        <p class="doc-lead">给出开机自动启动、内存循环记录和异常触发保存的配置与验证步骤，用于保留故障前的系统活动。</p>
+        <p class="doc-lead">在 Android 上用 Perfetto 保留异常前后的调度与功耗事件，对照停录和克隆快照的采集窗口，配置自动重启与文件轮转，并用 SQL 验证轨迹覆盖范围。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">工具指南</span>
-          <span class="meta-pill status-unreviewed">
+          <span class="meta-pill status-reviewed">
             <span class="dot" aria-hidden="true"></span>
-            <span>未审阅</span>
+            <span>已审阅</span>
           </span>
-          <span class="meta-pill" data-updated>更新于 2025-09-29</span>
+          <span class="meta-pill mono" title="适用软件基线">AOSP Android 10–16 分版本说明，常驻脚本以 Android 15、16 调试镜像为例</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-27</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<h2 id="1-需求概述">1. 需求概述</h2>
-<p>本方案旨在实现一套基于 Android Perfetto 的系统级自动追踪机制，模拟飞机的“黑匣子”功能：</p>
+<p>Android 上的 Perfetto 可以持续采集线程调度、处理器频率和空闲状态，把最近一段时间的事件保存在内存环形缓冲区（ring buffer）中。监控进程检测到卡顿后发送命名触发器（named trigger），Perfetto 再将窗口内的数据写入轨迹文件（trace file）。这样，即使检测发生在卡顿之后，也有机会还原故障前的线程运行状态。</p>
+<p><strong>选择触发模式的关键是保存期间能否接受采集空窗。</strong> 单次复现可用 <code>STOP_TRACING</code>。手动录制结束后需要再次启动，常驻方案可由 <code>init</code> 重启录制脚本。连续卡顿需要保留两次异常之间的调度事件时，支持克隆快照（clone snapshot）的系统可用 <code>CLONE_SNAPSHOT</code>。</p>
+<figure><img src="/ethenslab/tools/images/perfetto-window.svg" alt="同一触发时刻下停录与克隆快照的采集窗口" /><figcaption>图 1　同一触发时刻下停录与克隆快照的采集窗口</figcaption></figure>
+<p>图中第 4 秒触发，两个会话都继续采集 2 秒。第 6 秒开始保存时，停录模式留下空窗，克隆模式的主会话仍在写入。第 7 秒的异常<strong>不会出现在第 6 秒取得的快照里</strong>。要保存它，仍需在数据被覆盖前再次触发并取得下一份快照。图中的保存耗时和恢复时刻均为假设。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>选择依据</th>
+<th><code>STOP_TRACING</code></th>
+<th><code>CLONE_SNAPSHOT</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>延时结束后的采集</td>
+<td>当前会话停采，等待下一轮</td>
+<td>主会话持续写入</td>
+</tr>
+<tr>
+<td>回读对象</td>
+<td>已停止会话的中央缓冲区</td>
+<td>独立的只读副本</td>
+</tr>
+<tr>
+<td><a href="#%E5%BD%95%E5%88%B6%E8%BF%9B%E7%A8%8B%E4%B8%8E%E8%A7%A6%E5%8F%91%E8%BF%9B%E7%A8%8B%E7%9A%84%E7%94%9F%E5%91%BD%E5%91%A8%E6%9C%9F">文件写入方</a></td>
+<td>原 <code>perfetto</code> 进程的主线程</td>
+<td>原 <code>perfetto</code> 进程的快照线程</td>
+</tr>
+<tr>
+<td>输出与成本</td>
+<td>每轮一个文件，保存和重启期间可能漏采</td>
+<td>每次快照一个编号文件，需额外内存和写盘带宽</td>
+</tr>
+<tr>
+<td>验证重点</td>
+<td><a href="#%E5%B8%B8%E9%A9%BB%E6%96%B9%E6%A1%88%E9%AA%8C%E6%94%B6">触发后能重新录制</a></td>
+<td><a href="#4-%E5%9C%A8%E6%94%AF%E6%8C%81%E5%85%8B%E9%9A%86%E7%9A%84%E7%B3%BB%E7%BB%9F%E4%B8%8A%E8%BF%9E%E7%BB%AD%E5%8F%96%E6%A0%B7">连续取样时主会话保持不变</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>首次部署可先完成<a href="#%E6%89%8B%E5%8A%A8%E5%BD%95%E5%88%B6%E4%B8%8E%E8%A7%A6%E5%8F%91%E9%AA%8C%E8%AF%81">手动录制与触发验证</a>，再配置<a href="#%E5%B8%B8%E9%A9%BB%E5%BD%95%E5%88%B6%E4%B8%8E%E4%BA%A7%E5%93%81%E9%9B%86%E6%88%90">常驻录制与产品集成</a>。</p>
+<h2 id="适用范围与前置条件">适用范围与前置条件</h2>
+<p>下表按 Android 开源项目（Android Open Source Project，AOSP）各版本首发标签归纳。产品可能单独升级 Perfetto 或回移补丁，部署时需同时核对命令行客户端 <code>perfetto</code> 和追踪服务 <code>traced</code>。示例基于源码和协议定义，实际回溯时长、权限及并发行为需在目标镜像上验证。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>Android 版本</th>
+<th>文本配置与模式选择</th>
+<th>触发会话超时上限</th>
+<th>会话核查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10、11</td>
+<td>使用下文的最小 STOP 配置，省略限流和克隆字段</td>
+<td>24 小时</td>
+<td>10 无 <code>--query</code>，11 可查会话计数</td>
+</tr>
+<tr>
+<td>12、13</td>
+<td>STOP 可增加 <code>max_per_24_h</code> 限流</td>
+<td>24 小时</td>
+<td>12 可查计数，13 起可查逐会话状态</td>
+</tr>
+<tr>
+<td>14</td>
+<td>优先使用 STOP，早期克隆实现有已知缺陷</td>
+<td>默认 7 天，开启额外保护后 24 小时</td>
+<td>可按会话检查</td>
+</tr>
+<tr>
+<td>15、16</td>
+<td>支持时优先用 CLONE 采集连续异常</td>
+<td>默认 7 天，开启额外保护后 24 小时</td>
+<td>可比较主会话标识和快照序号</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>文本配置兼容性</strong>　<code>--txt</code> 由设备上的客户端解析。旧版遇到未知字段会在请求到达服务前报错。Android 10、11 也不能假定系统已建好 <code>/data/misc/perfetto-configs/</code>。首次验证从标准输入传配置，避开配置目录差异。参见 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-11.0.0_r1/src/perfetto_cmd/pbtxt_to_pb.cc#416">Android 11 文本解析器</a> 和 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-12.0.0_r1/protos/perfetto/config/trace_config.proto#294">Android 12 触发器定义</a>。</li>
+<li><strong>克隆基线</strong>　Android 15 / Perfetto v38+ 是上游建议的部署基线。早期 Android 14 使用过不同的枚举值和字段号。跨版本分发可分别提供文本配置，或用修复后的协议定义生成二进制配置，设置 <code>trigger_mode: STOP_TRACING</code> 和 <code>use_clone_snapshot_if_available: true</code>，去掉 <code>--txt</code>。使用后一方案仍需确认客户端能处理克隆通知及输出文件，旧系统能按 STOP 工作。参见 <a href="https://github.com/google/perfetto/blob/main/protos/perfetto/config/trace_config.proto#L388-L423">TriggerConfig 的兼容说明</a>。</li>
+<li><strong>超时边界</strong>　<code>trigger_timeout_ms</code> 须为正数。<code>86400000</code> 表示 24 小时。Android 14 起根据 <code>enable_extra_guardrails</code> 选择上限。比较 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-13.0.0_r1/src/tracing/core/tracing_service_impl.cc#605">Android 13 的校验</a> 和 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-14.0.0_r1/src/tracing/core/tracing_service_impl.cc#594">Android 14 的校验</a>。</li>
+</ul>
+<h2 id="软件架构与组件职责">软件架构与组件职责</h2>
+<figure><img src="/ethenslab/tools/images/perfetto-architecture.svg" alt="AOSP 手动录制与 OEM 常驻录制的启动入口、触发通道和轨迹数据流" /><figcaption>图 2　AOSP 手动录制与 OEM 常驻录制的启动入口、触发通道和轨迹数据流</figcaption></figure>
+<p><strong><code>perfetto</code> 是按需启动的命令行客户端。</strong> 用 Android 调试桥（Android Debug Bridge，ADB）手动录制时，设备端 Shell 执行 <code>perfetto</code>。本文的常驻方案中，<code>init</code> 启动录制脚本，脚本再执行同一个 <code>perfetto</code>。按照 <a href="https://perfetto.dev/docs/concepts/service-model">Perfetto 服务模型</a>，这个客户端是消费者（consumer），<code>traced</code> 管理会话，<code>traced_probes</code> 是采集内核事件的生产者（producer）。</p>
+<p>AOSP 同时提供 <code>perfetto</code> 和 <code>trigger_perfetto</code>。整车厂（Original Equipment Manufacturer，OEM）在示例中提供服务定义、录制脚本、采集配置及可选的异常检测逻辑。手动验证可直接使用两条原生命令，无需部署常驻服务。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件与来源</th>
+<th>职责</th>
+<th>运行原理</th>
+<th>实现机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>init</code>（AOSP）</td>
+<td>管理系统服务</td>
+<td>根据属性和服务定义启动进程，按服务策略处理退出</td>
+<td>原生 <code>perfetto.rc</code> 管理追踪守护进程（daemon）。额外安装的 <code>ring_trace.rc</code> 声明 <code>ring_trace_recorder</code> 服务</td>
+</tr>
+<tr>
+<td><code>adbd</code>（AOSP）</td>
+<td>接收调试命令</td>
+<td>在设备上为主机的 Shell 请求创建子进程</td>
+<td>对 <code>adb shell &lt;命令&gt;</code>，子进程执行 <code>/system/bin/sh -c &lt;命令&gt;</code></td>
+</tr>
+<tr>
+<td><code>sh</code>（AOSP）</td>
+<td>运行程序或脚本</td>
+<td>手动路径执行调试命令，常驻路径解释 OEM 脚本</td>
+<td>手动录制从标准输入传入配置，脚本录制通过文件路径传入配置</td>
+</tr>
+<tr>
+<td>录制脚本（OEM）</td>
+<td>启动录制，清理轨迹</td>
+<td>每轮分配唯一文件名，等待子进程退出，期间清理已关闭的文件</td>
+<td><code>ring_trace_runner.sh</code> 通过 <code>-c</code> 指定 <code>ring_trace.pbtxt</code>，通过 <code>-o</code> 指定输出路径</td>
+</tr>
+<tr>
+<td><code>perfetto</code>（AOSP）</td>
+<td>发起会话，回读并保存</td>
+<td>STOP 由主线程写入基础文件，CLONE 由同进程的快照线程写入编号文件</td>
+<td><code>PerfettoCmd</code> 解析配置，通过 <code>EnableTracing</code> 启用会话，通过 <code>ReadBuffers</code> 分批取回轨迹包</td>
+</tr>
+<tr>
+<td><code>traced</code>（AOSP）</td>
+<td>管理缓冲和触发策略</td>
+<td>将生产者提交的数据复制到会话缓冲区，按配置匹配触发器</td>
+<td><code>TracingServiceImpl</code> 维护 <code>RING_BUFFER</code>，命中后按 <code>stop_delay_ms</code> 安排停录或通知消费者请求克隆</td>
+</tr>
+<tr>
+<td><code>traced_probes</code>（AOSP）</td>
+<td>采集内核事件</td>
+<td>读取各 CPU 的事件，将轨迹包写入共享内存缓冲区（Shared Memory Buffer，SMB）</td>
+<td><code>FtraceDataSource</code> 配合采集控制器读取 <code>tracefs</code>，通过 <code>CommitData</code> 通知服务接收数据块</td>
+</tr>
+<tr>
+<td><code>ftrace</code>（Linux 内核）</td>
+<td>记录调度和电源事件</td>
+<td>跟踪点（tracepoint）启用后，在事件发生时记录时间和上下文</td>
+<td>每个 CPU 独立维护内核环形缓冲区，供用户态探针通过 <code>tracefs</code> 读取</td>
+</tr>
+<tr>
+<td>异常检测模块（OEM，可选）</td>
+<td>判断何时保存</td>
+<td>根据业务阈值识别异常，选择预先约定的触发器名称</td>
+<td>调用 <code>trigger_perfetto</code> 或使用进程内接口。手动调试由操作人员判断时机</td>
+</tr>
+<tr>
+<td><code>trigger_perfetto</code>（AOSP）</td>
+<td>提交触发器名称</td>
+<td>作为短连接生产者发送请求后退出，无需注册采集源</td>
+<td><code>TriggerProducer</code> 连接生产者端口，调用 <code>ActivateTriggers</code> 提交 <code>anomaly_dump</code></td>
+</tr>
+<tr>
+<td>轨迹文件（输出）</td>
+<td>保存可离线分析的现场</td>
+<td>文件内容来自已停录的会话或只读快照</td>
+<td><code>perfetto</code> 写入轨迹包。STOP 使用基础文件，CLONE 在基础路径后追加 <code>.0</code>、<code>.1</code> 等序号</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="aosp-原生启动入口与-oem-常驻录制">AOSP 原生启动入口与 OEM 常驻录制</h3>
+<p>在 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/perfetto.rc#50">Android 15 的 <code>perfetto.rc</code></a> 中，<code>persist.traced.enable=1</code> 对应的常规动作是启动 <code>traced</code> 和 <code>traced_probes</code>。<strong>仅启用追踪服务不会自动创建本文的环形录制会话。</strong> 没有录制请求或其他启动条件时，系统中可以只有这两个守护进程。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>录制入口</th>
+<th>启动方式</th>
+<th>退出后</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AOSP 手动录制</td>
+<td><code>adbd</code> 启动设备端 Shell 执行 <a href="https://perfetto.dev/docs/learning-more/android"><code>/system/bin/perfetto</code></a></td>
+<td>前台录制结束，下次手动启动</td>
+</tr>
+<tr>
+<td>AOSP 系统跟踪</td>
+<td>Android 15 的 Traceur 应用通过 <a href="https://android.googlesource.com/platform/packages/apps/Traceur/+/refs/tags/android-15.0.0_r1/src_common/com/android/traceur/TraceUtils.java#200"><code>TraceUtils.exec</code></a> 执行 <a href="https://android.googlesource.com/platform/packages/apps/Traceur/+/refs/tags/android-15.0.0_r1/src_common/com/android/traceur/PerfettoUtils.java#315"><code>perfetto --detach=traceur</code></a></td>
+<td>客户端分离，<code>traced</code> 继续管理会话</td>
+</tr>
+<tr>
+<td>AOSP 开机追踪</td>
+<td>开机条件满足时，<code>init</code> 通过 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/perfetto.rc#111"><code>perfetto_trace_on_boot</code></a> 直接执行客户端</td>
+<td><code>oneshot</code> 服务退出后不自动重启</td>
+</tr>
+<tr>
+<td>OEM 常驻录制</td>
+<td><code>init</code> 按 <code>ring_trace.rc</code> 启动脚本，脚本执行 <code>perfetto</code></td>
+<td>脚本清理并退出，<code>init</code> 重启脚本</td>
+</tr>
+</tbody>
+</table></div>
+<p>原生开机追踪需要提前准备 <code>boottrace.pbtxt</code> 并设置 <code>persist.debug.perfetto.boottrace=1</code>，在下次开机时生效。Android 15 的可调试构建还可显式开启 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/perfetto.rc#165">SystemUI 问题报告追踪</a>，由 <code>init</code> 托管专用客户端。</p>
+<p><strong>进程与会话的生命周期可以分离。</strong> Traceur 启动录制的客户端退出后，会话仍可继续采集。停止录制时，应用另起客户端执行 <a href="https://android.googlesource.com/platform/packages/apps/Traceur/+/refs/tags/android-15.0.0_r1/src_common/com/android/traceur/PerfettoUtils.java#199"><code>perfetto --stop --attach=traceur</code></a>。排查时，<code>ps</code> 只能显示当前进程，支持查询的版本可用 <code>perfetto --query</code> 核对服务端会话。</p>
+<h3 id="生产者与消费者的通信通道">生产者与消费者的通信通道</h3>
+<p>在标准 Android 部署中，<code>init</code> 为 <code>traced</code> 提供两个 UNIX 域套接字（Unix domain socket）。<code>traced</code> 监听两端，通过进程间通信（Inter-Process Communication，IPC）分别处理生产者提交和消费者请求。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>通道</th>
+<th>客户端与方向</th>
+<th>主要职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/dev/socket/traced_producer</code></td>
+<td><code>traced_probes</code> 与 <code>traced</code> 双向通信</td>
+<td>服务下发数据源启动、刷出和停止命令。探针通过 <code>CommitData</code> 提交共享内存中的数据块</td>
+</tr>
+<tr>
+<td>同一生产者端口</td>
+<td><code>trigger_perfetto</code> 与 <code>traced</code> 双向初始化</td>
+<td>初始化成功后，触发工具向服务发送 <code>ActivateTriggers</code>，无需注册采集源</td>
+</tr>
+<tr>
+<td><code>/dev/socket/traced_consumer</code></td>
+<td><code>perfetto</code> 与 <code>traced</code> 双向通信</td>
+<td>提交配置、订阅事件、请求克隆和回读轨迹包</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="录制服务启动与数据流">录制服务启动与数据流</h3>
+<p>图中先启动追踪服务，再注册 <code>linux.ftrace</code> 数据源（data source）。手动录制和 OEM 常驻录制分别由不同的 Shell 实例执行，两条路径从 <code>EnableTracing</code> 开始共用采集流程。</p>
+<figure><img src="/ethenslab/tools/images/perfetto-m01.svg" alt="原生追踪服务启动、两种录制入口与首批事件提交" /><figcaption>图 3　原生追踪服务启动、两种录制入口与首批事件提交</figcaption></figure>
 <ol>
-<li><strong>开机自启</strong>：系统启动后，自动启动 Perfetto 追踪服务。</li>
-<li><strong>内存循环录制</strong>：采用 Ring Buffer（环形缓冲区）模式在内存中循环录制，始终保留<strong>最近 15 秒</strong>的数据，不占用磁盘 I/O。</li>
-<li><strong>事件触发落盘</strong>：当特定事件发生时（通过 Property 信号触发），立即停止录制并将内存中的数据写入磁盘文件。</li>
-<li><strong>自动复位</strong>：数据落盘完成后，自动重新开始新一轮的内存循环录制，等待下一次触发。</li>
+<li><strong>内核事件</strong>　<code>traced</code> 接受 <code>EnableTracing</code> 后，通知已连接的 <code>traced_probes</code> 启动 <code>linux.ftrace</code> 数据源。内核为每个 CPU 维护独立的 <code>ftrace</code> 环形缓冲区，探针通过 <code>tracefs</code> 读取事件。</li>
+<li><strong>跨进程提交</strong>　探针将事件编码为轨迹包，写入 SMB，再通知服务读取已提交的数据块。</li>
+<li><strong>历史窗口</strong>　<code>traced</code> 将数据复制到该会话的中央环形缓冲区。写满后覆盖最旧数据。<code>perfetto</code> 启动时会先打开 <code>-o</code> 指定的文件，等待触发期间该文件可以为空。</li>
 </ol>
-<h2 id="2-核心架构与流程">2. 核心架构与流程</h2>
-<p>本方案利用 Android <code>init</code> 进程的服务管理机制来实现“自动复位”，利用 Perfetto 的 <code>trigger</code> 机制来实现“按需落盘”。</p>
-<h3 id="工作流程图">工作流程图</h3>
-<figure><img src="/ethenslab/tools/images/perfetto-p01.svg" alt="Perfetto 飞行记录仪的录制与重启时序" /><figcaption>图 1　Perfetto 飞行记录仪的录制与重启时序</figcaption></figure>
-<h2 id="3-详细实施步骤">3. 详细实施步骤</h2>
-<h3 id="步骤-1perfetto-配置文件-pbtxt">步骤 1：Perfetto 配置文件 (<code>.pbtxt</code>)</h3>
-<p>此配置定义了“怎么录”。核心是使用 <code>RING_BUFFER</code> 模式和 <code>trigger_config</code>。</p>
+<p>三处缓冲的作用和丢失条件不同。增大中央环形缓冲区能延长回溯窗口，但无法找回尚未被探针读取就已被内核覆盖的事件。参见 <a href="https://perfetto.dev/docs/concepts/buffers">Perfetto 缓冲区与数据流</a> 和 <a href="https://github.com/google/perfetto/blob/main/perfetto.rc">AOSP 服务定义</a>。</p>
+<h2 id="录制触发落盘与复位流程">录制、触发落盘与复位流程</h2>
+<h3 id="录制进程与触发进程的生命周期">录制进程与触发进程的生命周期</h3>
+<p><strong>执行 <code>adb shell trigger_perfetto anomaly_dump</code> 不会再启动一个 <code>perfetto</code> 进程来写文件。</strong> 在本文的前台录制方案中，终端 A 已启动 <code>perfetto</code>，指定了 <code>-o</code> 输出路径，并保持与 <code>traced</code> 的消费者连接。终端 B 启动的 <code>trigger_perfetto</code> 只提交触发器名称，发送后自行退出。若没有匹配的会话，这条命令不会创建录制会话或生成轨迹。</p>
+<p>下图以 Android 15 命令行客户端、<code>write_into_file</code> 未启用、首次成功触发为例。<code>trace</code> 代表 <code>-o</code> 指定的基础文件名。</p>
+<figure><img src="/ethenslab/tools/images/perfetto-lifecycle.svg" alt="STOP 与 CLONE 模式下的进程生命周期和文件写入线程" /><figcaption>图 4　STOP 与 CLONE 模式下的进程生命周期和文件写入线程</figcaption></figure>
 <ul>
-<li><strong>文件路径示例</strong>：<code>/data/local/tmp/polaris_ring.pbtxt</code><pre><code class="language-protobuf"># 1. 缓冲区设置 (核心)
-# size_kb 决定了能回溯多久的时间。
-# 估算公式：Size = 数据吞吐率(MB/s) * 目标时长(s) * 1024
-# 假设吞吐率为 2MB/s，要保留 15s，则需要 30MB。建议预留 40-60MB。
-buffers: {
-    size_kb: 40960              # 40MB
-    fill_policy: RING_BUFFER    # 环形缓冲，满后覆盖旧数据
+<li><strong>停录保存（STOP）</strong>　<code>traced</code> 停止当前会话的采集后，原 <code>perfetto</code> 进程的主线程回读轨迹，写入并关闭 <code>trace</code>，随后进程退出。手动录制到此结束。OEM 常驻方案由 <code>init</code> 重启脚本，脚本再启动新的 <code>perfetto</code> 进程录制下一轮。</li>
+<li><strong>克隆快照（CLONE）</strong>　原 <code>perfetto</code> 进程首次收到克隆通知时创建 <code>snapshot</code> 线程。该线程另建消费者连接，回读只读副本并写入 <code>trace.0</code>。写入期间主会话持续采集。下次触发可复用该线程写入 <code>trace.1</code>。</li>
+</ul>
+<h3 id="trigger_perfetto-的实现与调用链">trigger_perfetto 的实现与调用链</h3>
+<p><code>trigger_perfetto</code> 是 AOSP 的 C++ 命令行工具。<a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/Android.bp#17088">Android 15 构建定义</a> 将它编译成独立的 <code>cc_binary</code>，并列入 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/Android.bp#17481"><code>perfetto-extras</code></a>。</p>
+<p><code>anomaly_dump</code> 是示例约定的名称。录制客户端在创建会话时已用 <code>trigger_config</code> 声明触发条件和动作。触发命令无需提供会话编号、输出路径或保存策略。同名触发器可以匹配多个会话。</p>
+<figure><img src="/ethenslab/tools/images/perfetto-m04.svg" alt="STOP 与 CLONE 的共同触发路径，从 trigger_perfetto 初始化连接到 traced 匹配会话" /><figcaption>图 5　STOP 与 CLONE 的共同触发路径，从 trigger_perfetto 初始化连接到 traced 匹配会话</figcaption></figure>
+<ol>
+<li><strong>解析命令</strong>　<a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/trigger_perfetto_main.cc#21"><code>main()</code></a> 调用 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/trigger_perfetto.cc#41"><code>TriggerPerfettoMain()</code></a>，收集一个或多个名称，创建 <code>TriggerProducer</code> 并运行事件循环。</li>
+<li><strong>初始化连接</strong>　<a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/trigger_producer.cc#28"><code>TriggerProducer</code></a> 调用 <code>ProducerIPCClient::Connect</code>，连接 <code>/dev/socket/traced_producer</code>。<a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/tracing/ipc/producer/producer_ipc_client_impl.cc#170">客户端</a> 通过 <code>InitializeConnection</code> 上报生产者名 <code>perfetto_cmd_producer</code>，初始化成功后回调 <code>TriggerProducer::OnConnect()</code>。配置 <code>producer_name_regex</code> 时，应匹配这个生产者名。</li>
+<li><strong>提交名称</strong>　<code>OnConnect()</code> 调用 <code>ActivateTriggers</code>。<a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/tracing/ipc/producer/producer_ipc_client_impl.cc#548"><code>ProducerIPCClientImpl</code></a> 将名称填入 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/protos/perfetto/ipc/producer_port.proto#273"><code>ActivateTriggersRequest.trigger_names</code></a>，通过 Perfetto IPC 发送协议缓冲区（Protocol Buffers，Protobuf）消息。请求只携带名称列表，不经过轨迹数据的 SMB。</li>
+<li><strong>服务端匹配</strong>　<a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/tracing/ipc/service/producer_ipc_service.cc#346"><code>ProducerIPCService::ActivateTriggers</code></a> 从连接取得发送方，经 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/tracing/service/tracing_service_impl.cc#4671"><code>ProducerEndpointImpl</code></a> 将生产者标识和名称列表传给 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/tracing/service/tracing_service_impl.cc#1605"><code>TracingServiceImpl::ActivateTriggers</code></a>。服务逐一匹配各会话配置中的触发器名称，排除只读副本，再检查生产者约束、跳过概率与限流条件。</li>
+<li><strong>执行触发动作</strong>　通过检查后，<code>traced</code> 记录触发时刻，按会话配置执行对应的动作。本文的 STOP 和 CLONE 路径最终都由录制客户端调用 <code>ReadBuffers</code> 回读，随后在 <code>OnTraceData</code> 中写入轨迹包。</li>
+</ol>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th><a href="https://perfetto.dev/docs/reference/trace-config-proto">触发模式</a></th>
+<th>命中前</th>
+<th>命中后的动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>START_TRACING</code></td>
+<td>会话已配置，尚未采集</td>
+<td><code>traced</code> 启动已配置的会话，采集 <code>stop_delay_ms</code> 后结束。无法补录触发前的历史</td>
+</tr>
+<tr>
+<td><code>STOP_TRACING</code></td>
+<td>持续采集</td>
+<td>首次命中后延迟停录，后续命中不会重置倒计时。消费者回读原会话</td>
+</tr>
+<tr>
+<td><code>CLONE_SNAPSHOT</code></td>
+<td>持续采集</td>
+<td>延时后通知消费者请求快照，消费者另建连接回读副本，主会话继续采集</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>退出码 0 只表示触发工具完成本地发送流程。</strong> Android 15 的 <code>TriggerProducer</code> 为连接和发送设置 10 秒本地超时。调用 <code>ActivateTriggers</code> 后，工具就投递本地成功回调，不等待服务端的匹配结果。协议中的 <code>ActivateTriggersResponse</code> 没有命中数或文件名字段。没有匹配会话、触发被限流或后续写盘失败时，工具仍可能正常退出。</p>
+<h3 id="stop_tracing-与-init-自动复位流程">STOP_TRACING 与 init 自动复位流程</h3>
+<figure><img src="/ethenslab/tools/images/perfetto-m03.svg" alt="STOP 模式下触发进程退出、录制主线程写入基础文件与下一轮启动条件" /><figcaption>图 6　STOP 模式下触发进程退出、录制主线程写入基础文件与下一轮启动条件</figcaption></figure>
+<p><code>traced</code> 匹配到 <code>anomaly_dump</code> 后等待 <code>stop_delay_ms</code>，期间继续采集。延时任务调用 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/tracing/service/tracing_service_impl.cc#1708"><code>FlushAndDisableTracing</code></a> 发起刷出（flush），等待生产者提交剩余数据并确认，或等到刷出超时，再停止数据源。刷出超时可能导致尾部事件缺失。</p>
+<ul>
+<li><strong>命中触发器</strong>　<code>EnableTracingResponse</code> 携带停录状态，录制主线程在 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/perfetto_cmd.cc#1188"><code>OnTracingDisabled</code></a> 中调用 <code>ReadbackTraceDataAndQuit</code>，发出 <code>ReadBuffers</code>。每批数据由 <code>OnTraceData</code> 调用 <code>packet_writer_-&gt;WritePackets</code> 写入文件。收到最后一批后，<a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/perfetto_cmd.cc#1237"><code>FinalizeTraceAndExit</code></a> 关闭文件流并退出事件循环。</li>
+<li><strong>到期仍未命中</strong>　服务停止会话，回读不返回轨迹载荷，基础文件通常为 0 字节。部分服务错误也可能返回退出码 0，并删除预建文件。应分别记录空文件、输出缺失和命令失败，结合日志判断原因。</li>
+</ul>
+<p>OEM 常驻方案的录制空窗从旧会话停止采集算到新会话实际开始采集，包括回读、保存、脚本清理、可能的等待和重新启用数据源。正常退出时，<code>restart_period 5</code> 的起点是服务<strong>上次启动时刻</strong>。若服务已运行 60 秒，退出后即可重启，无需再固定等待 5 秒。参见 <a href="https://android.googlesource.com/platform/system/core/+/refs/heads/main/init/README.md#190">init 重启调度</a> 和 <a href="https://github.com/google/perfetto/blob/main/protos/perfetto/ipc/consumer_port.proto">消费者协议</a>。</p>
+<h3 id="clone_snapshot-快照流程">CLONE_SNAPSHOT 快照流程</h3>
+<figure><img src="/ethenslab/tools/images/perfetto-m02.svg" alt="CLONE 模式下触发进程退出、同一录制进程的快照线程回读副本并写入编号文件" /><figcaption>图 7　CLONE 模式下触发进程退出、同一录制进程的快照线程回读副本并写入编号文件</figcaption></figure>
+<p>主消费者通过 <code>ObserveEvents</code> 订阅克隆触发事件。延时到期后，<code>traced</code> 通过 <code>NotifyCloneSnapshotTrigger</code> 组装事件。<code>ObserveEventsResponse</code> 中的 <code>CloneTriggerHit</code> 携带原会话标识（tracing session ID，TSID）。客户端在 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/perfetto_cmd.cc#1518"><code>OnObservableEvents</code></a> 中接收事件，经 <code>OnCloneSnapshotTriggerReceived</code> 将任务排入同一进程的快照线程。</p>
+<p><a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/perfetto_cmd.cc#1551"><code>CloneSessionOnThread</code></a> 按需创建并复用 <code>snapshot</code> 线程。源码中构造的 <code>perfetto --clone</code> 参数供线程内新建的 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/perfetto_cmd.cc#1591"><code>PerfettoCmd</code> 实例</a> 解析。<strong>每次快照新增的是消费者实例和连接，进程标识符（Process ID，PID）保持不变。</strong></p>
+<p>快照消费者发出 <code>CloneSession</code>。图中展示刷出成功的路径。默认配置下，服务通过 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/tracing/service/tracing_service_impl.cc#3781"><code>FlushAndCloneSession</code></a> 发起刷出，再由 <code>DoCloneBuffers</code> 创建只读副本。快照线程在 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/perfetto_cmd.cc#1374"><code>OnSessionCloned</code></a> 中进入与 STOP 相同的回读流程。<code>FinalizeTraceAndExit</code> 结束本次快照任务，主线程仍在运行，快照线程继续等待任务。</p>
+<p><strong>一次快照不会延长主会话寿命。</strong> 接近 <code>trigger_timeout_ms</code> 时，延迟触发任务可能来不及执行。会话到期重建仍可能产生空窗。连续触发还需考虑限流、快照排队、刷出、内存复制和磁盘写入开销。参见 <a href="https://github.com/google/perfetto/blob/main/src/perfetto_cmd/perfetto_cmd.cc#L1637-L1727">客户端快照线程</a> 和 <a href="https://github.com/google/perfetto/blob/main/src/tracing/service/tracing_service_impl.cc#L4720-L4750">服务端克隆实现</a>。</p>
+<h2 id="手动录制与触发验证">手动录制与触发验证</h2>
+<p>先在可调试镜像上验证一次完整的录制与回读，两个终端通过 ADB 连接同一台设备。要求系统包含 <code>perfetto</code> 和 <code>trigger_perfetto</code>，且当前用户可使用系统追踪服务。</p>
+<h3 id="1-确认服务和输出目录">1. 确认服务和输出目录</h3>
+<pre><code class="language-shell">adb shell 'id -Z; getprop persist.traced.enable'
+adb shell 'getprop init.svc.traced; getprop init.svc.traced_probes'
+adb shell 'command -v perfetto; command -v trigger_perfetto'
+adb shell ls -ldZ /data/misc/perfetto-traces
+</code></pre>
+<p>标准部署中，<code>persist.traced.enable</code> 应为 <code>1</code>，两个守护进程均应为 <code>running</code>。若追踪被禁用且调试策略允许启用，执行 <code>adb shell setprop persist.traced.enable 1</code> 后复查。目录创建、所有者及标签由系统初始化规则管理。</p>
+<h3 id="2-最小-stop-配置">2. 最小 STOP 配置</h3>
+<p>将下列内容保存为主机上的 <code>ring_trace.pbtxt</code>。示例给出 120 秒的触发等待上限，命中后继续采集 2 秒，便于同时观察故障和恢复过程。</p>
+<pre><code class="language-protobuf">buffers {
+  size_kb: 61440
+  fill_policy: RING_BUFFER
 }
-
-# 2. 数据源 (根据实际调试需求修改)
-data_sources: {
-    config {
-        name: &quot;linux.ftrace&quot;
-        ftrace_config {
-            ftrace_events: &quot;sched/sched_switch&quot;
-            ftrace_events: &quot;power/cpu_frequency&quot;
-            ftrace_events: &quot;power/cpu_idle&quot;
-            buffer_size_kb: 2048
-            drain_period_ms: 1000
-        }
+data_sources {
+  config {
+    name: &quot;linux.ftrace&quot;
+    ftrace_config {
+      ftrace_events: &quot;sched/sched_switch&quot;
+      ftrace_events: &quot;sched/sched_waking&quot;
+      ftrace_events: &quot;power/cpu_frequency&quot;
+      ftrace_events: &quot;power/cpu_idle&quot;
+      buffer_size_kb: 2048
+      drain_period_ms: 250
     }
+  }
 }
-
-# 3. 触发器配置 (核心)
 trigger_config {
-    trigger_mode: STOP_TRACING  # 触发后停止
-    triggers {
-        name: &quot;polaris_event&quot;   # 触发器暗号
-        stop_delay_ms: 0        # 收到信号后立即停止（0延迟）
-                                # 若设为 1000，则会多录 1秒 &quot;事后&quot; 数据
-    }
+  trigger_mode: STOP_TRACING
+  trigger_timeout_ms: 120000
+  triggers {
+    name: &quot;anomaly_dump&quot;
+    stop_delay_ms: 2000
+  }
 }
-
-# 4. 录制控制
-duration_ms: 0                  # 0 = 无限时长，直到被触发
-write_into_file: true           # 允许写文件
-file_write_period_ms: 604800000 # 设置极大值(7天)，禁止中途自动刷盘
-                                # 确保数据只在内存中，直到 Trigger 发生
-
 </code></pre>
-</li>
-</ul>
-<h3 id="步骤-2启动脚本-sh">步骤 2：启动脚本 (<code>.sh</code>)</h3>
-<p>此脚本负责为每次 Trace 生成独立的文件名，并阻塞执行。</p>
-<ul>
-<li><strong>文件路径示例</strong>：<code>/system/bin/polaris_runner.sh</code> (需 <code>chmod +x</code>)<pre><code class="language-bash">#!/system/bin/sh
-
-OUT_DIR=&quot;/data/misc/perfetto-traces&quot;
-# 定义一个临时文件路径（内存缓冲的暂存目标）
-TEMP_FILE=&quot;${OUT_DIR}/trace_buffer_running.tmp&quot;
-
-# 确保目录存在
-if [ ! -d &quot;$OUT_DIR&quot; ]; then
-    mkdir -p &quot;$OUT_DIR&quot;
-fi
-
-# 启动 Perfetto (阻塞模式)
-# 【修正点】：加上了 --txt 参数
-/system/bin/perfetto \
--c /data/local/tmp/polaris_ring.pbtxt \
---txt \
--o &quot;$TEMP_FILE&quot;
-
-# =======================================================
-# 代码执行到这里，说明 Trigger 已经被触发，且文件写入完毕
-# =======================================================
-
-# 获取 Trigger 发生时的时间戳
-TRIGGER_TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-FINAL_FILE=&quot;${OUT_DIR}/crash_dump_${TRIGGER_TIMESTAMP}.perfetto-trace&quot;
-
-# 重命名文件，固化证据
-if [ -f &quot;$TEMP_FILE&quot; ]; then
-    mv &quot;$TEMP_FILE&quot; &quot;$FINAL_FILE&quot;
-    # 可选：打印日志到 logcat
-    echo &quot;Polaris: Trace saved and renamed to $FINAL_FILE&quot;
-else
-    echo &quot;Polaris: Error - Trace file not found.&quot;
-fi
-
+<p>本文两种模式均省略 <code>duration_ms</code>、<code>write_into_file</code> 和 <code>file_write_period_ms</code>，使用内存缓冲和客户端回读。较新服务会拒绝将这两种触发模式与 <code>write_into_file: true</code> 组合。若设 <code>stop_delay_ms: 0</code>，服务收到触发后立即安排停录或克隆，不额外预留事后观察时间。</p>
+<h3 id="3-启动触发与导出">3. 启动、触发与导出</h3>
+<p><strong>终端 A</strong> 启动前台会话，记下第一行打印的设备端路径。每次生成新的文件名，避免重新打开已有文件时截断数据。</p>
+<pre><code class="language-shell">adb shell 'id=$(cat /proc/sys/kernel/random/uuid) || exit 1
+out=/data/misc/perfetto-traces/manual_$id.perfetto-trace
+echo &quot;$out&quot;
+perfetto -c - --txt -o &quot;$out&quot;' &lt; ring_trace.pbtxt
 </code></pre>
-</li>
-</ul>
-<h3 id="步骤-3init-服务配置-rc">步骤 3：Init 服务配置 (<code>.rc</code>)</h3>
-<p>此配置负责服务的生命周期管理和信号监听。</p>
-<ul>
-<li><strong>文件路径示例</strong>：<code>/system/etc/init/polaris_monitor.rc</code><pre><code class="language-rc"># 定义主服务
-service polaris_logger /system/bin/sh /system/bin/polaris_runner.sh
-    class core
+<p><strong>终端 B</strong> 在支持查询的系统上执行 <code>adb shell perfetto --query</code>，核对新增会话。支持逐会话查询时，可在配置顶层加入 <code>unique_session_name: &quot;ring_debug&quot;</code>，按名称匹配 <code>STARTED</code> 状态。全局列表中的 <code>linux.ftrace</code> 仅说明该数据源已注册。待预期的历史窗口积累完成，在超时前触发。</p>
+<pre><code class="language-shell">adb shell 'trigger_perfetto anomaly_dump; rc=$?; echo &quot;trigger_perfetto exit=$rc&quot;; exit &quot;$rc&quot;'
+adb shell logcat -d -s perfetto traced traced_probes ring_trace
+</code></pre>
+<p>STOP 模式下等待终端 A 返回，确认输出路径和字节数。在主机终端执行以下命令，粘贴已生成的完整文件路径。手动会话退出后需要重新启动。</p>
+<pre><code class="language-shell">printf '设备端轨迹文件路径 &gt; '
+IFS= read -r trace_path
+adb shell ls -l &quot;$trace_path&quot;
+adb pull &quot;$trace_path&quot; ./
+</code></pre>
+<p>触发前和写完文件后，可分别执行 <code>adb shell pidof perfetto</code> 比较录制进程的 PID。手动 STOP 完成后，原 PID 应消失。CLONE 每次写完快照后，原 PID 应保留到主会话结束。若有多个客户端，用 <code>adb shell ps -A -o PID,PPID,ARGS</code> 按输出路径识别目标进程。<code>perfetto --query</code> 本身也会短暂启动一个查询客户端，核对时应排除它。</p>
+<p>验证时分开记录三个结果。终端 B 的退出码反映本地发送流程，终端 A 的停录或快照日志反映会话动作，最后用<a href="#%E8%A7%A6%E5%8F%91%E6%97%B6%E5%88%BB%E4%B8%8E%E8%B0%83%E5%BA%A6%E8%A6%86%E7%9B%96">轨迹验收查询</a>确认文件可解析且覆盖目标时段。若命令成功但未保存，先核对会话是否已启动、触发器名称、生产者约束与限流条件，再查回读和写盘错误。</p>
+<h3 id="4-在支持克隆的系统上连续取样">4. 在支持克隆的系统上连续取样</h3>
+<p>在 Android 15、16 上，保留前面的 <code>buffers</code> 和 <code>data_sources</code>，用下列内容<strong>替换整个</strong> <code>trigger_config</code>，另存为 <code>ring_clone.pbtxt</code>。</p>
+<pre><code class="language-protobuf">trigger_config {
+  trigger_mode: CLONE_SNAPSHOT
+  trigger_timeout_ms: 120000
+  triggers {
+    name: &quot;anomaly_dump&quot;
+    stop_delay_ms: 2000
+    max_per_24_h: 20
+  }
+}
+</code></pre>
+<p>将终端 A 的输入文件换为 <code>ring_clone.pbtxt</code>。终端 B 触发一次，待日志报告第一份快照写入完成后再触发一次。主会话应仍在运行，输出路径依次为终端 A 所打印路径后追加 <code>.0</code>、<code>.1</code>。导出这两个文件分别检查，基础文件可以一直为空。重新启动会话后序号从零开始，前缀必须改变。</p>
+<p><code>max_per_24_h</code> 限制滚动 24 小时内的触发次数。多次调试时，要把此前同名触发器的使用情况计入排查。</p>
+<p>若调试会话和常驻会话可能同时运行，应为两者指定不同的触发器名称，并同步修改触发命令和验收查询。仅区分会话名无法隔离同名触发器。参见 <a href="https://github.com/google/perfetto/blob/main/protos/perfetto/ipc/producer_port.proto#L75-L80">ProducerPort 的 ActivateTriggers 定义</a>。</p>
+<h2 id="常驻录制与产品集成">常驻录制与产品集成</h2>
+<h3 id="录制服务与文件保留">录制服务与文件保留</h3>
+<p>下列示例面向 Android 15、16 的 <code>userdebug</code> 或 <code>eng</code> 调试镜像。选用已通过手动验证的配置，将 <code>trigger_timeout_ms</code> 改为 <code>86400000</code>，以 <code>ring_trace.pbtxt</code> 为统一部署文件名。STOP 配置也可在 <code>triggers</code> 中加入 <code>max_per_24_h: 20</code>。为常驻会话单独设置顶层 <code>unique_session_name: &quot;ring_recorder&quot;</code>，避免与临时调试会话混淆。</p>
+<p>将<a href="/ethenslab/tools/attachments/perfetto-ring-runner.txt">录制与轮转脚本</a>保存为 <code>ring_trace_runner.sh</code>。脚本约定单个服务独占 <code>pf_ring_</code> 文件前缀。每次启动都会生成新的通用唯一标识符（Universally Unique Identifier，UUID），并把最终路径直接传给 <code>perfetto -o</code>。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>文件或条件</th>
+<th>处理方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>STOP 命中</td>
+<td>直接写入 <code>pf_ring_&lt;UUID&gt;.perfetto-trace</code>，进程退出后记录文件大小和返回码</td>
+</tr>
+<tr>
+<td>CLONE 命中</td>
+<td>逐次写入同一基础路径加 <code>.0</code>、<code>.1</code> 等后缀的文件，无需等主会话退出即可导出已完成的快照</td>
+</tr>
+<tr>
+<td>未命中或错误</td>
+<td>区分空文件、基础文件缺失和命令失败。清理已关闭的空文件，非空输出仍须验证</td>
+</tr>
+<tr>
+<td>已关闭的历史轨迹</td>
+<td>每 60 秒及会话结束时按修改时间从新到旧清理，目标为最多 10 份、合计不超过 640 MiB</td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/perfetto_cmd/perfetto_cmd.cc#1547">Android 15</a> 和 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-16.0.0_r1/src/perfetto_cmd/perfetto_cmd.cc#1513">Android 16</a> 的命令行客户端用单个快照线程顺序处理普通克隆请求。脚本先读取本轮最高数字序号，清理时跳过基础文件、该序号及扫描期间出现的更高序号。退出后再检查全部文件。若产品改为并行写入，应以明确的文件关闭通知管理生命周期。</p>
+<p>这是<strong>软上限</strong>。清理周期内的新文件、保护中的文件和单份就超过预算的最新轨迹均可能使占用超标。生产部署还需预留可用空间并限制并发转储。仅在确认该前缀专用时启用清理。</p>
+<p>服务定义保存为 <code>ring_trace.rc</code>。</p>
+<pre><code class="language-rc">service ring_trace_recorder /system/bin/sh /system/bin/ring_trace_runner.sh
+    class late_start
     user shell
     group shell
-    # 关键：如果有 SELinux 限制，需确保 shell 域有权写目标文件
     seclabel u:r:shell:s0
-    
-    # 【核心逻辑】
-    # 不要加 'oneshot'！
-    # 当 perfetto 因 trigger 退出导致脚本结束时，init 会自动重启此服务，
-    # 从而开始下一次录制。
-    
-    # 限制重启频率，防止出错时死循环 (5秒内重启不超1次)
     restart_period 5
-    
-    # 默认不启动，等待 boot_completed
     disabled
 
-# 开机且 Traced 服务就绪后，启动服务
-on property:sys.boot_completed=1 &amp;&amp; property:persist.traced.enable=1
-    # 确保输出目录存在且可写
-    mkdir /data/misc/perfetto-traces 0777 shell shell
-    start polaris_logger
+on property:sys.boot_completed=1 &amp;&amp; property:persist.traced.enable=1 &amp;&amp; property:sys.trace.traced_started=1
+    start ring_trace_recorder
 
-# 【触发逻辑】
-# 外部设置属性 sys.polaris.dump=1 时触发
-on property:sys.polaris.dump=1
-    # 发送 trigger 信号给正在运行的 perfetto 实例
-    # 这里的暗号 &quot;polaris_event&quot; 必须与 pbtxt 中的 triggers.name 一致
-    exec_background - shell shell -- /system/bin/perfetto --trigger polaris_event
-    
-    # 立即重置属性，以便下次还能触发
-    setprop sys.polaris.dump 0
-
+on property:persist.traced.enable=0
+    stop ring_trace_recorder
 </code></pre>
-</li>
-</ul>
-<h2 id="4-验证与测试">4. 验证与测试</h2>
-<ol>
-<li>
-<p><strong>部署文件</strong>：将上述三个文件推送到设备对应目录，并赋予执行权限。</p>
-</li>
-<li>
-<p><strong>重启设备</strong>：<code>adb reboot</code>。</p>
-</li>
-<li>
-<p><strong>确认运行</strong>：</p>
-<pre><code class="language-bash">adb shell ps -A | grep perfetto
-# 应该能看到一个 perfetto 进程正在运行
-
+<p><code>disabled</code> 使服务等待显式启动。省略 <code>oneshot</code> 后，服务自行退出会进入重启流程，显式 <code>stop</code> 则停止托管。支持该属性的构建由 <code>traced</code> 在套接字开始监听后设置 <code>sys.trace.traced_started=1</code>。该信号只说明服务已开始监听。未提供该属性的镜像需要调整启动条件，另行检查数据源和会话状态。参见 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/src/traced/service/service.cc#222">traced 初始化</a>。</p>
+<h3 id="调试镜像部署">调试镜像部署</h3>
+<p>优先将脚本和服务定义集成到调试镜像。以下临时部署要求设备允许 <code>adb root</code> 和 <code>adb remount</code>。若重挂载提示需要重启，按提示完成重启后重新确认挂载状态。确认 <code>persist.traced.enable=1</code> 且配置和输出目录已经由平台创建，再推送文件。</p>
+<pre><code class="language-shell">adb root
+adb wait-for-device
+adb remount
+adb shell getprop sys.trace.traced_started
+adb shell ls -ldZ /data/misc/perfetto-configs /data/misc/perfetto-traces
 </code></pre>
-</li>
-<li>
-<p><strong>手动触发</strong>：</p>
-<pre><code class="language-bash">adb shell setprop sys.polaris.dump 1
-
+<pre><code class="language-shell">adb push ring_trace.pbtxt /data/misc/perfetto-configs/ring_trace.pbtxt
+adb push ring_trace_runner.sh /system/bin/ring_trace_runner.sh
+adb push ring_trace.rc /system/etc/init/ring_trace.rc
+adb shell chmod 0644 /data/misc/perfetto-configs/ring_trace.pbtxt /system/etc/init/ring_trace.rc
+adb shell chmod 0755 /system/bin/ring_trace_runner.sh
+adb shell restorecon /data/misc/perfetto-configs/ring_trace.pbtxt /system/bin/ring_trace_runner.sh /system/etc/init/ring_trace.rc
+adb reboot
+adb wait-for-device
 </code></pre>
-</li>
-<li>
-<p><strong>验证结果</strong>：</p>
+<p>等待 <code>adb shell getprop sys.boot_completed</code> 返回 <code>1</code>，复查部署结果。触发前后分别保存会话信息和文件清单，以免把旧文件当作本次输出。</p>
+<pre><code class="language-shell">adb shell ls -lZ /system/bin/ring_trace_runner.sh /system/etc/init/ring_trace.rc /data/misc/perfetto-configs/ring_trace.pbtxt
+adb shell getprop init.svc.ring_trace_recorder
+adb shell perfetto --query
+adb shell ls -lt /data/misc/perfetto-traces/
+adb shell logcat -d -s init ring_trace perfetto traced traced_probes
+</code></pre>
+<h3 id="触发入口与权限边界">触发入口与权限边界</h3>
 <ul>
-<li>查看 <code>/data/misc/perfetto-traces/</code>，应该生成了一个新文件。</li>
-<li>再次执行 <code>ps -A | grep perfetto</code>，进程号（PID）应该变了（说明旧的退出了，新的自动启动了）。</li>
+<li><strong>调试命令</strong>　<code>adb shell trigger_perfetto anomaly_dump</code> 直接走生产者通道。工具缺失且客户端支持配置触发时，可用 <code>printf 'activate_triggers: &quot;anomaly_dump&quot;\n' | adb shell perfetto -c - --txt</code>。此配置只负责发送触发器。</li>
+<li><strong>OEM 监控进程</strong>　初始化 Perfetto 软件开发工具包（Software Development Kit，SDK）的系统后端后，可直接调用 <code>perfetto::Tracing::ActivateTriggers({&quot;anomaly_dump&quot;}, 1000)</code>，无需启动 <code>trigger_perfetto</code>。调用立即返回。已连接的后端以及随后 1000 毫秒内建立连接的后端均可收到请求。这个时间与 <code>stop_delay_ms</code> 独立。若限制了生产者名称，须核对该进程实际注册的名称。参见 <a href="https://android.googlesource.com/platform/external/perfetto/+/refs/tags/android-15.0.0_r1/include/perfetto/tracing/tracing.h#310">SDK 接口声明</a>。</li>
+<li><strong>自定义属性</strong>　产品需要由 <code>init</code> 分发时，须定义属性类型、授权写入方和对应的可执行文件域转换。可参考 <a href="https://github.com/google/perfetto/blob/main/perfetto.rc">AOSP 开机追踪的停止动作</a>，调用 <code>perfetto -c</code> 读取仅含 <code>activate_triggers</code> 的配置。普通 <code>shell</code> 默认无权写 <code>sys.trace.*</code>。<code>exec_background - shell shell</code> 只指定用户和组，属性复位也不能证明触发成功。</li>
 </ul>
-</li>
-</ol>
-<h2 id="5-关键注意事项-caveats">5. 关键注意事项 (Caveats)</h2>
-<h3 id="1-缓冲区大小-size-vs-time">1. 缓冲区大小 (Size vs Time)</h3>
+<p>安全增强型 Linux（Security-Enhanced Linux，SELinux）对脚本和子进程分别授权。<a href="https://android.googlesource.com/platform/system/sepolicy/+/refs/tags/android-15.0.0_r1/private/shell.te#48">AOSP 的 shell 策略</a> 允许其执行 <code>perfetto</code> 并转入专用域，脚本对轨迹文件有读取和删除权限，不能据此假设可以重命名。直接写唯一文件名可以避免依赖 <code>mv</code>。量产服务应使用独立的最小权限域，按实际读写路径配置文件标签、域转换及套接字访问权限。</p>
+<p>量产集成还应将配置按目标协议定义编译为二进制，启动参数改用 <code>perfetto -c ring_trace.pb -o ...</code>，同步修改脚本路径。文本解析接口和枚举兼容性见 <a href="https://perfetto.dev/docs/concepts/config">Perfetto 配置格式说明</a>。</p>
+<h2 id="环形缓冲区容量与可回溯时长估算">环形缓冲区容量与可回溯时长估算</h2>
+<p><code>trigger_timeout_ms</code> 决定这一轮最多等待多久。故障发生前能保留多少历史，取决于触发、保存时机和中央缓冲区在负载下的写入速度。若希望保存故障前 20 秒，从故障发生到检测器发出触发又用了 1 秒，还要在触发后采集 2 秒，则至少要为这 23 秒的数据留出空间。</p>
+<p><strong>中央容量（MiB）≈ 高负载写入速率（MiB/s）×（故障前窗口 + 检测与传递延迟 + 触发后窗口）× 余量系数</strong>。各时间量用秒表示。余量还需考虑写入突发、调度和刷出延迟。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>估算条件</th>
+<th style="text-align:right">所需容量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>假设持续写入 2 MiB/s，保留 20 秒</td>
+<td style="text-align:right">40 MiB</td>
+</tr>
+<tr>
+<td>只计 20 秒历史并加 30% 余量</td>
+<td style="text-align:right">52 MiB</td>
+</tr>
+<tr>
+<td>再计 1 秒检测延迟和 2 秒触发后窗口</td>
+<td style="text-align:right">59.8 MiB，示例取 60 MiB，即 61440 KiB</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>buffers.size_kb</code> 为中央缓冲区容量。<code>ftrace_config.buffer_size_kb</code> 为每 CPU 请求的内核容量。8 核各 2048 KiB 合计约 16 MiB，另有共享内存及克隆副本开销。多会话共享内核追踪时，实际容量和拉取周期可能不同，参见 <a href="https://github.com/google/perfetto/blob/main/protos/perfetto/config/ftrace/ftrace_config.proto">FtraceConfig</a>。</p>
+<p><strong>标定时避免用已回卷的文件体积除以会话总时长。</strong> 40 MiB 缓冲按 2 MiB/s 写入，约 20 秒即回卷。第 30 秒保存时，用约 40 MiB 除以 30 秒只得到 1.33 MiB/s。可另开确保不回卷的短会话，或读取该缓冲区的累计写入字节数，除以同一统计周期的实际采集秒数及 1048576。应在目标负载下重复测量，并核对最终可用窗口。参见 <a href="https://github.com/google/perfetto/blob/main/protos/perfetto/common/trace_stats.proto">TraceStats 字段定义</a>。</p>
+<h2 id="轨迹验收与故障定位">轨迹验收与故障定位</h2>
+<p>将轨迹导入 <a href="https://ui.perfetto.dev/">Perfetto UI</a> 或使用本机 Trace Processor。以下查询适用于能解析触发事件的版本，分别检查触发时间、调度记录范围和丢失统计。</p>
+<h3 id="触发时刻与调度覆盖">触发时刻与调度覆盖</h3>
+<pre><code class="language-sql">WITH hits AS (
+  SELECT DISTINCT s.ts
+  FROM slice AS s JOIN track AS t ON s.track_id = t.id
+  WHERE t.name = 'Trace Triggers' AND s.name = 'anomaly_dump'
+), bounds AS (
+  SELECT MIN(ts) AS first_ts, MAX(ts) AS last_ts FROM sched
+)
+SELECT hits.ts AS trigger_ns,
+       ROUND((hits.ts - first_ts) / 1e9, 3) AS before_s,
+       ROUND((last_ts - hits.ts) / 1e9, 3) AS after_s
+FROM hits CROSS JOIN bounds
+ORDER BY trigger_ns;
+</code></pre>
+<p><code>before_s</code> 和 <code>after_s</code> 以触发标记为基准，度量到最早、最晚调度切片起点的距离。示例希望覆盖故障前 20 秒，检测用时 1 秒，因此触发前至少要看到约 21 秒的调度历史。首尾范围只能粗估，必须结合目标线程的 <code>thread_state</code>、各 CPU 的调度事件密度和缺失计数检查中间是否有断档。查询无行时检查触发器名、文件和解析器版本。时间列为空时检查是否采到了调度事件。</p>
+<h3 id="覆盖旧数据与事件丢失">覆盖旧数据与事件丢失</h3>
+<pre><code class="language-sql">SELECT name, idx, value
+FROM stats
+WHERE name IN (
+  'traced_buf_bytes_written', 'traced_buf_chunks_overwritten',
+  'traced_buf_chunks_discarded', 'ftrace_cpu_overrun_begin',
+  'ftrace_cpu_overrun_end', 'ftrace_cpu_overrun_delta'
+)
+ORDER BY name, idx;
+</code></pre>
 <ul>
-<li><strong>误区</strong>：Perfetto 没有直接配置 &quot;只录 15秒&quot; 的参数。</li>
-<li><strong>正解</strong>：<code>duration_ms</code> 控制的是<strong>总运行时长</strong>（设为 0 表示无限）。&quot;15秒&quot; 是由 <code>buffers.size_kb</code> 决定的物理容量限制。</li>
-<li><strong>计算</strong>：你需要实测你的 Trace 配置产生数据的速度。如果每秒产生 2MB 数据，要保留 15 秒，Buffer 至少设为 30MB (30720kb)。如果 Buffer 设小了，可能只能回溯 5 秒；设太大了浪费内存。</li>
+<li><strong>中央环形缓冲区</strong>　<code>idx</code> 表示缓冲区编号。<code>traced_buf_chunks_overwritten</code> 在长时间循环录制时可以增长。若目标窗口不足，应减少事件量或扩大容量。使用丢弃策略时另看 <code>traced_buf_chunks_discarded</code>。</li>
+<li><strong>内核缓冲区</strong>　<code>idx</code> 表示 CPU 编号。<code>ftrace_cpu_overrun_delta</code> 大于零说明该核采集期间发生了覆盖。若缺少增量，检查同一 CPU 的起止值是否齐全。缺失统计不能当作零。优先核对热点 CPU 的事件量、拉取间隔及内核缓冲容量。</li>
 </ul>
-<h3 id="2-selinux-权限">2. SELinux 权限</h3>
+<p><code>perfetto --query</code> 用于检查服务和会话状态。以上计数来自轨迹内的 <code>stats</code> 表，两者用途不同。参见 <a href="https://perfetto.dev/docs/concepts/buffers">Perfetto 数据丢失诊断</a>。</p>
+<h3 id="常驻方案验收">常驻方案验收</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>验收条件</th>
+<th>异常时优先核对</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>STOP 命中</td>
+<td>新文件可解析，目标事件在窗口内，重建的会话能再次触发</td>
+<td>新旧会话标识、停采至下次采集的间隔、脚本返回码</td>
+</tr>
+<tr>
+<td>无触发超时</td>
+<td>短超时下空文件得到清理，服务重建，无虚假保存成功记录</td>
+<td>区分正常到期、配置解析失败、服务拒绝与目录权限错误</td>
+</tr>
+<tr>
+<td>CLONE 连续触发</td>
+<td>主会话标识保持不变，两份不同后缀的快照均能解析</td>
+<td>限流、剩余会话时间、快照队列、可用内存和磁盘空间</td>
+</tr>
+<tr>
+<td>跨会话重启</td>
+<td>新前缀从 <code>.0</code> 开始，保留范围内的旧快照内容不变</td>
+<td>前缀冲突、重复录制实例、清理时机</td>
+</tr>
+<tr>
+<td>触发风暴或高负载</td>
+<td>回溯窗口满足目标，超量文件可回收，内核丢失有记录</td>
+<td>限流与磁盘配额分开核查，同时观察保存操作对业务的影响</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="参考资料">参考资料</h2>
 <ul>
-<li>在 <code>userdebug</code> 版本中，使用 <code>u:r:shell:s0</code> 通常可行。</li>
-<li>在 <code>user</code> 版本（正式版）中，<code>shell</code> 域的权限被严格限制，可能无法写入 <code>/data/misc</code> 或执行 <code>perfetto</code>。</li>
-<li><strong>生产环境建议</strong>：如果你是 ROM 开发者，建议定义专门的 <code>sepolicy</code> 域（例如 <code>perfetto_logger</code>），并授予其 <code>file_type</code> 的读写权限。</li>
-</ul>
-<h3 id="3-文件写入策略">3. 文件写入策略</h3>
-<ul>
-<li>配置中必须设置 <code>file_write_period_ms</code> 为极大值（如 7天）。</li>
-<li>如果不设置或设置很短，Perfetto 会定期把 Buffer 里的数据搬运到磁盘文件中。这样不仅失去了“黑匣子”只在出事时记录的意义，还会迅速填满存储空间并损耗 Flash 寿命。</li>
-</ul>
-<h3 id="4-触发时的系统负载">4. 触发时的系统负载</h3>
-<ul>
-<li>当 <code>Trigger</code> 发生时，Perfetto 会进行一次密集的磁盘写入操作（例如瞬间写入 50MB）。这可能会对系统性能产生短暂影响。建议在 <code>stop_delay_ms</code> 中根据业务场景权衡，或者确保写入路径所在的分区 I/O 性能足够。</li>
+<li><a href="https://perfetto.dev/docs/quickstart/android-tracing">Perfetto 在 Android 上录制轨迹</a></li>
+<li><a href="https://github.com/google/perfetto/blob/main/src/tracing/service/tracing_service_impl.cc">追踪服务与触发器匹配实现</a></li>
+<li><a href="https://github.com/google/perfetto/blob/main/src/perfetto_cmd/perfetto_cmd.cc">消费端命令行与轨迹输出</a></li>
+<li><a href="https://github.com/google/perfetto/blob/main/src/perfetto_cmd/trigger_perfetto.cc">触发命令入口</a>和<a href="https://github.com/google/perfetto/blob/main/src/perfetto_cmd/trigger_producer.cc">触发生产者</a></li>
 </ul>
 
     </article>

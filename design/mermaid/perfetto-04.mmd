@@ -1,0 +1,38 @@
+%%{init: {
+  "theme": "base",
+  "themeVariables": {
+    "actorBkg": "#E8F0FE", "actorBorder": "#A6BEED", "actorTextColor": "#163B72",
+    "actorLineColor": "#DEE6EF", "signalColor": "#335477", "signalTextColor": "#203853",
+    "labelBoxBkgColor": "#E8F0FE", "labelBoxBorderColor": "#A6BEED",
+    "labelTextColor": "#174EA6", "loopTextColor": "#174EA6",
+    "noteBkgColor": "#EEFAF4", "noteBorderColor": "#B9DFC9", "noteTextColor": "#13583B"
+  },
+  "sequence": {
+    "width": 111, "height": 48, "actorMargin": 25, "mirrorActors": false,
+    "diagramMarginX": 20, "diagramMarginY": 12, "messageMargin": 26, "noteMargin": 12
+  }
+}}%%
+sequenceDiagram
+    participant X as trigger_perfetto<br/>TriggerProducer
+    participant C as trigger_perfetto<br/>ProducerIPCClientImpl
+    participant S as traced<br/>ProducerIPCService
+    participant T as traced<br/>TracingServiceImpl
+    Note over X,C: AOSP · TriggerPerfettoMain<br/>解析名称并创建短连接生产者
+    X->>C: ProducerIPCClient::Connect
+    Note over C,S: /dev/socket/traced_producer
+    C->>S: InitializeConnection<br/>(perfetto_cmd_producer)
+    S-->>C: InitializeConnectionResponse
+    C->>X: OnConnect()
+    X->>C: ActivateTriggers(names)
+    C-)S: ActivateTriggersRequest<br/>trigger_names = ["anomaly_dump"]
+    par Local completion
+        Note over X,C: 投递本地完成回调并退出<br/>不等待会话命中或落盘
+    and Session lookup
+        S->>T: ActivateTriggers<br/>(producer_id, names)
+        Note over S,T: 逐会话匹配名称与来源<br/>检查抽样和频率限制
+        alt Accepted
+            Note over S,T: 按配置安排停录<br/>或通知消费者克隆
+        else Skipped
+            Note over S,T: 本次不触发保存
+        end
+    end

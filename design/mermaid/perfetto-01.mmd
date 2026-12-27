@@ -1,0 +1,43 @@
+%%{init: {
+  "theme": "base",
+  "themeVariables": {
+    "actorBkg": "#E8F0FE", "actorBorder": "#A6BEED", "actorTextColor": "#163B72",
+    "actorLineColor": "#DEE6EF", "signalColor": "#335477", "signalTextColor": "#203853",
+    "labelBoxBkgColor": "#E8F0FE", "labelBoxBorderColor": "#A6BEED",
+    "labelTextColor": "#174EA6", "loopTextColor": "#174EA6",
+    "noteBkgColor": "#EEFAF4", "noteBorderColor": "#B9DFC9", "noteTextColor": "#13583B"
+  },
+  "sequence": {
+    "width": 111, "height": 48, "actorMargin": 25, "mirrorActors": false,
+    "diagramMarginX": 20, "diagramMarginY": 12, "messageMargin": 26, "noteMargin": 12
+  }
+}}%%
+sequenceDiagram
+    participant A as adbd
+    participant I as init
+    participant R as sh
+    participant C as perfetto
+    participant T as traced
+    participant P as traced_probes
+
+    Note over I,T: AOSP · perfetto.rc · persist.traced.enable = 1
+    I->>T: Start traced
+    I->>P: Start traced_probes
+    P->>T: RegisterDataSource<br/>(linux.ftrace)
+    alt ADB shell
+        A->>R: sh -c
+        R->>C: Run perfetto<br/>(-c - --txt)
+        Note over R,C: 手动录制<br/>标准输入传配置
+    else OEM recorder
+        I->>R: Start runner
+        Note over I,R: ring_trace.rc<br/>指定运行录制脚本
+        R->>C: Run perfetto<br/>(-c file --txt)
+        Note over R,C: 脚本指定路径<br/>等待本轮录制结束
+    end
+    C->>T: EnableTracing<br/>(RING_BUFFER)
+    T->>P: StartDataSource<br/>(linux.ftrace)
+    loop Recording
+        Note over T,P: 读取各 CPU 的事件<br/>并写入共享内存
+        P->>T: CommitData
+        Note over T,P: 复制到中央缓冲区<br/>写满后覆盖最旧数据
+    end

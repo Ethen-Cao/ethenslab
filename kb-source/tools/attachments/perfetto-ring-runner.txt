@@ -1,0 +1,96 @@
+#!/system/bin/sh
+# Android 调试示例。仅允许一个实例使用 pf_ring_ 前缀。
+# 以 /system/bin/sh ring_trace_runner.sh 启动，由 init 托管进程组。
+set -u
+cfg=/data/misc/perfetto-configs/ring_trace.pbtxt
+out=/data/misc/perfetto-traces
+keep=10
+limit=$((640 * 1024 * 1024))
+
+fail() {
+    log -p e -t ring_trace "$*"
+    exit 1
+}
+
+cd "$out" || fail "Cannot enter $out"
+[ -s "$cfg" ] || fail "Missing or empty config: $cfg"
+id=$(cat /proc/sys/kernel/random/uuid) || fail "Cannot get a session UUID"
+[ -n "$id" ] || fail "Empty session UUID"
+base="pf_ring_$id.perfetto-trace"
+for file in "$base" "$base".*; do
+    [ ! -e "$file" ] && [ ! -L "$file" ] || fail "Name collision: $file"
+done
+
+# 仅适用于按数字后缀串行写快照的 perfetto 客户端。
+# 先取本轮最高序号，再扫描清单。扫描过程中出现的更新文件同样受保护。
+prune() (
+    phase=$1
+    high=-1
+    if [ "$phase" = live ]; then
+        for f in "$base".[0-9]*; do
+            [ -f "$f" ] || continue
+            n=${f##*.}
+            case "$n" in *[!0-9]*) continue ;; esac
+            [ "$n" -le "$high" ] || high=$n
+        done
+    fi
+
+    # 按修改时间从新到旧，仅处理本脚本保留的文件名空间。
+    ls -1t pf_ring_*.perfetto-trace* 2>/dev/null |
+        grep -E '^pf_ring_[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.perfetto-trace(\.[0-9]+)?$' |
+        (
+            count=0
+            remaining=$limit
+            while IFS= read -r f; do
+                [ -f "$f" ] && [ ! -L "$f" ] || continue
+                if [ "$phase" = live ]; then
+                    case "$f" in
+                        "$base") continue ;;
+                        "$base".*) [ "${f##*.}" -lt "$high" ] || continue ;;
+                    esac
+                fi
+                size=$(stat -c %s "$f") || continue
+                if [ "$size" -gt 0 ]; then
+                    count=$((count + 1))
+                    # 始终保留最新一份，单文件超限时由操作者处理。
+                    if [ "$count" -eq 1 ] && [ "$size" -gt "$limit" ]; then
+                        remaining=0
+                        log -p w -t ring_trace "Oversize trace: $f ($size bytes)"
+                        continue
+                    fi
+                    if [ "$count" -le "$keep" ] && [ "$size" -le "$remaining" ]; then
+                        remaining=$((remaining - size))
+                        continue
+                    fi
+                    remaining=0
+                fi
+                rm -f "$f" || log -p e -t ring_trace "Cannot remove $f"
+            done
+        )
+)
+
+log -p i -t ring_trace "Starting session prefix=$base"
+(while sleep 60; do prune live; done) &
+collector=$!
+/system/bin/perfetto -c "$cfg" --txt -o "$out/$base"
+rc=$?
+kill "$collector" 2>/dev/null
+wait "$collector" 2>/dev/null
+
+# 文件非空只表示有输出，触发、可解析性和覆盖窗口需另行验收。
+found=0
+for f in "$base" "$base".[0-9]*; do
+    [ -s "$f" ] || continue
+    found=1
+    log -p i -t ring_trace "Output $f ($(stat -c %s "$f") bytes), exit=$rc"
+done
+if [ "$rc" -ne 0 ]; then
+    log -p e -t ring_trace "perfetto failed, exit=$rc prefix=$base"
+elif [ ! -f "$base" ]; then
+    log -p e -t ring_trace "Base output missing, check service errors: $base"
+    rc=1
+elif [ "$found" -eq 0 ]; then
+    log -p w -t ring_trace "No trace data, check timeout and logs: $base"
+fi
+prune closed
+exit "$rc"

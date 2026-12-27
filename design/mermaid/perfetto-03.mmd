@@ -1,0 +1,54 @@
+%%{init: {
+  "theme": "base",
+  "themeVariables": {
+    "actorBkg": "#E8F0FE", "actorBorder": "#A6BEED", "actorTextColor": "#163B72",
+    "activationBorderColor": "#6084BB", "activationBkgColor": "#D9E7FF",
+    "actorLineColor": "#DEE6EF", "signalColor": "#335477", "signalTextColor": "#203853",
+    "labelBoxBkgColor": "#E8F0FE", "labelBoxBorderColor": "#A6BEED",
+    "labelTextColor": "#174EA6", "loopTextColor": "#174EA6",
+    "noteBkgColor": "#EEFAF4", "noteBorderColor": "#B9DFC9", "noteTextColor": "#13583B"
+  },
+  "sequence": {
+    "width": 111, "height": 48, "actorMargin": 25, "mirrorActors": false,
+    "diagramMarginX": 20, "diagramMarginY": 12, "messageMargin": 26, "noteMargin": 12
+  }
+}}%%
+sequenceDiagram
+    participant I as init
+    participant R as sh<br/>(OEM runner)
+    participant C as perfetto<br/>Main thread
+    participant T as traced
+    participant P as traced_probes
+    participant X as trigger_perfetto
+
+    Note over C,T: STOP_TRACING<br/>会话正在循环录制
+    alt Trigger matched
+        Note over X: 临时启动<br/>发出后退出
+        activate X
+        destroy X
+        X-)T: ActivateTriggers("anomaly_dump")
+        deactivate X
+        Note over T,P: 等待 stop_delay_ms
+    else No trigger
+        Note over T,P: trigger_timeout_ms<br/>到期
+    end
+    T->>P: Flush
+    opt Flush ACK
+        P->>T: CommitData<br/>(flush ID)
+    end
+    Note over T,P: 确认或超时后停采
+    T->>P: StopDataSource
+    T-->>C: EnableTracingResponse<br/>(disabled = true)
+    C->>T: ReadBuffers
+    T-->>C: ReadBuffersResponse
+    Note over C,T: 命中时主线程写基础文件<br/>未命中则无轨迹数据
+    alt Manual recording
+        Note over C,T: 原进程退出<br/>下次需手动启动
+    else OEM recorder
+        C-->>R: Process exit
+        Note over R,C: 脚本清理并退出
+        R-->>I: exit
+        Note over I,R: 重启间隔<br/>从上次启动算起
+        I->>R: restart
+        Note over I,R: 脚本另起 perfetto<br/>录制下一轮
+    end

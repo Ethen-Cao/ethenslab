@@ -1,0 +1,48 @@
+%%{init: {
+  "theme": "base",
+  "themeVariables": {
+    "actorBkg": "#E8F0FE", "actorBorder": "#A6BEED", "actorTextColor": "#163B72",
+    "activationBorderColor": "#6084BB", "activationBkgColor": "#D9E7FF",
+    "actorLineColor": "#DEE6EF", "signalColor": "#335477", "signalTextColor": "#203853",
+    "labelBoxBkgColor": "#E8F0FE", "labelBoxBorderColor": "#A6BEED",
+    "labelTextColor": "#174EA6", "loopTextColor": "#174EA6",
+    "noteBkgColor": "#EEFAF4", "noteBorderColor": "#B9DFC9", "noteTextColor": "#13583B"
+  },
+  "sequence": {
+    "width": 111, "height": 48, "actorMargin": 25, "mirrorActors": false,
+    "diagramMarginX": 20, "diagramMarginY": 12, "messageMargin": 26, "noteMargin": 12
+  }
+}}%%
+sequenceDiagram
+    participant S as perfetto<br/>Snapshot thread
+    participant M as perfetto<br/>Main thread
+    participant T as traced
+    participant P as traced_probes
+    participant X as trigger_perfetto
+
+    M->>T: ObserveEvents
+    M->>T: EnableTracing<br/>(CLONE_SNAPSHOT)
+    T->>P: StartDataSource
+    Note over X: 临时启动<br/>发出后退出
+    activate X
+    destroy X
+    X-)T: ActivateTriggers("anomaly_dump")
+    deactivate X
+    Note over T,P: 命中触发器后<br/>等待 stop_delay_ms
+    T-->>M: ObserveEventsResponse<br/>(CloneTriggerHit)
+    Note over S,M: 首次在原进程内<br/>创建快照线程
+    M-)S: Queue snapshot
+    Note over S,M: 快照线程另建连接
+    S->>T: CloneSession(tsid)
+    T->>P: Flush
+    P->>T: CommitData<br/>(flush ID)
+    T-->>S: CloneSessionResponse
+    par Main session
+        P->>T: CommitData
+        Note over T,P: 主会话持续录制
+    and Read-only clone
+        S->>T: ReadBuffers
+        T-->>S: ReadBuffersResponse
+        Note over S,M: 快照线程写编号文件<br/>写完关闭该文件
+    end
+    Note over S,M: 原进程继续运行<br/>下次复用快照线程
