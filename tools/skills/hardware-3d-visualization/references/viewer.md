@@ -44,7 +44,7 @@ node viewer/build.mjs --input .local/model --out .local/view/viewer.html
 
 ### 表面细节
 
-`presentation.json` 的 `studio.photography` 可选 `engineering`、`product`、`macro` 或 `precision`。省略时保持原有图源的表面参数。`engineering` 也沿用材料自身的 `finish`。`product` 与 `macro` 在浏览器共用[摄影材质表](../assets/photography.json)中对应的表面参数。两种模式都保持原有相机投影，特写实例由 `studio.macro` 指定。程序只打包已使用材质对应的显示字段。轻微的涂层反射、颗粒起伏与低频粗糙度变化随零件移动，纹理缩至像素以下时平滑减弱。
+省略 `presentation.json` 的 `studio` 或 `studio.photography` 时，查看器使用 `product` 棚拍模式。浅色背景、柔和补光和局部接触阴影保留壳体轮廓与插口深度。`engineering` 沿用材料自身的 `finish`。`product` 与 `macro` 共用[摄影材质表](../assets/photography.json)，保留原有相机投影。特写实例由 `studio.macro` 指定。程序只打包已使用材质对应的显示字段。细微纹理随零件移动，缩至像素以下时平滑减弱。
 
 `precision` 依次合并产品材质表和[定向纹理参数](../assets/finishes-gateway.json)。金属拉丝方向按零件坐标从 (X, Y, Z) 转到 GLB 的 (X, Z, −Y)，在表面切平面重建。端面与纹理轴接近平行时减弱各向异性。实时光照与离线渲染共享几何和取景，反射和阴影仍需分别检查。
 

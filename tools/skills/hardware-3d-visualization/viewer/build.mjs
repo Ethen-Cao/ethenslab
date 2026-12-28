@@ -114,28 +114,31 @@ if (detailParts !== undefined) {
   }
   data.detailParts = detailParts;
 }
-if (studio) {
-  const {closed, open, macro, photography, finishes = {}, guides = []} = studio;
+// Match the still renderer on older assemblies with no studio block.
+{
+  const {closed, open, macro, photography = 'product', finishes = {}, guides = []} = studio ?? {};
   for (const preset of [closed, open]) {
     if (preset !== undefined && !['studio', 'engineering', 'exploded'].includes(preset)) {
       throw Error('Unknown studio lighting preset: ' + preset);
     }
   }
   if (macro != null && !physical.has(macro)) throw Error('Unknown macro target: ' + macro);
-  if (photography !== undefined && !['product', 'macro', 'engineering', 'precision'].includes(photography)) {
+  if (!['product', 'macro', 'engineering', 'precision'].includes(photography)) {
     throw Error('Invalid photography preset');
   }
-  const table = ['product', 'macro', 'precision'].includes(photography)
+  const table = photography !== 'engineering'
     ? JSON.parse(readFileSync(join(here, '../assets/photography.json'), 'utf8')) : {};
   if (photography === 'precision') {
     const extra = JSON.parse(readFileSync(join(here, '../assets/finishes-gateway.json'), 'utf8'));
     for (const [name, overrides] of Object.entries(extra)) table[name] = {...table[name], ...overrides};
+  }
+  if (photography !== 'engineering') {
     const vehicle = JSON.parse(readFileSync(join(here, '../assets/finishes-vehicle.json'), 'utf8'));
     for (const [name, overrides] of Object.entries(vehicle)) {
       if (Object.hasOwn(finishes, name)) table[name] = {...table[name], ...overrides};
     }
   }
-  const surfaces = gltf.materials.flatMap(({name}) => {
+  const surfaces = (gltf.materials ?? []).flatMap(({name}) => {
     const base = Object.hasOwn(finishes, name) ? finishes[name] : null;
     const profile = Object.hasOwn(table, name) ? table[name] : null;
     if (!base && !profile) return [];

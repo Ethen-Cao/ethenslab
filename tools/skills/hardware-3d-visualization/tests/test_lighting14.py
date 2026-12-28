@@ -68,7 +68,11 @@ class PrecisionTests(unittest.TestCase):
     def test_brushed_finish_end_face_falloff_and_unchanged_albedo(self):
         import bpy
 
-        for name, recipe in studio.finishes({"photography": "precision"}).items():
+        config = {
+            "photography": "precision",
+            "finishes": {k: {} for k in ("castAlloy", "railAlloy", "ampAluminum")},
+        }
+        for name, recipe in studio.finishes(config).items():
             with self.subTest(name=name):
                 mat = bpy.data.materials.new("Finish test")
                 try:
@@ -76,6 +80,7 @@ class PrecisionTests(unittest.TestCase):
                     color = tuple(shader.inputs["Base Color"].default_value)
                     studio.finish(mat, recipe)
                     self.assertEqual(tuple(shader.inputs["Base Color"].default_value), color)
+                    self.assertFalse(shader.inputs["Base Color"].is_linked)
                     if "brushAxis" not in recipe:
                         continue
                     tangent = shader.inputs["Tangent"].links[0].from_node

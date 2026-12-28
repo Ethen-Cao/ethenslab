@@ -34,12 +34,14 @@ def inputs(root, files, parts):
         summary[name] = project.digest(root / name)
     if "palette" in files["assembly"]:
         summary["palette/industrial"] = project.digest(project.PALETTE)
-    if "photography" in files["presentation"].get("studio", {}):
-        summary["palette/photography"] = project.digest(ROOT / "assets/photography.json")
-        if files["presentation"]["studio"]["photography"] == "precision":
+    config = files["presentation"].get("studio", {})
+    mode = config.get("photography", studio.DEFAULT_PHOTOGRAPHY)
+    if mode != "engineering":
+        summary["palette/photography"] = project.digest(studio.PHOTOGRAPHY)
+        if mode == "precision":
             summary["palette/precision"] = project.digest(studio.PRECISION)
-            if studio.vehicle_presets(files["presentation"]["studio"]):
-                summary["palette/vehicle"] = project.digest(studio.VEHICLE)
+        if studio.vehicle_presets(config):
+            summary["palette/vehicle"] = project.digest(studio.VEHICLE)
     if (root / "system.drawio").is_file():
         summary["system.drawio"] = project.digest(root / "system.drawio")
     for p in parts:

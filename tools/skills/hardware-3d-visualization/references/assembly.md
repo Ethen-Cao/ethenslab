@@ -63,7 +63,7 @@ v1.8 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五�
 | `assembly.json` | `installation` | [底板与盖板基准](gateway.md#新项目选项)指定 `base`、`cover`。启用 `boardLinks:true` 后逐件核对板端目录总成的连接 |
 | `assembly.json` | `"verticalTravel":true` | 检查仅沿 Z 方向的跨组分解运动。三轴混合运动省略该项，另作人工检查 |
 | `presentation.json` | `"studio":{"closed":"studio","open":"exploded","lod":2,"macro":"jack1"}` | 合拢、展开分别选择灯光。细节可选 0、1、2，默认 2。特写按实例 ID 指定，省略时不生成第三张静态图 |
-| `presentation.json` | `studio.photography`、`studio.guides` | 可选 `engineering`、`product`、`macro` 或 `precision`。开启 `guides:true` 后，在沿 Z 分解的跨组板孔与支承件间绘制对位线，见[摄影模式与分镜](blender.md#摄影模式与分镜) |
+| `presentation.json` | `studio.photography`、`studio.guides` | 默认为工业产品棚拍 `product`，也可选 `engineering`、`macro` 或 `precision`。开启 `guides:true` 后，在沿 Z 分解的跨组板孔与支承件间绘制对位线，见[摄影模式与分镜](blender.md#摄影模式与分镜) |
 
 每个 `component` 必须标为 `proxy`。零件主材用于 STEP 的部件级颜色，GLB 按内部材料分区。优先使用材料表提供的名字。配色调整应覆盖对应材料，包括组件中使用的金属、树脂和绝缘体。同一实例的材质分区一起移动和拾取。
 

@@ -42,7 +42,7 @@ blender --background --factory-startup --python-exit-code 1 --python scripts/ble
 
 ## 布光和材质
 
-[基础示例](../assets/examples/recorder/)省略 `presentation.json` 的 `studio` 字段，保留原有两帧、四盏固定灯及 GLB 材质。需要分镜布光时，在项目的 `presentation.json` 加入以下字段，再重新构建。省略 `macro` 只生成整机图和爆炸图。
+[基础示例](../assets/examples/recorder/)省略 `presentation.json` 的 `studio` 字段时，使用全新工业产品棚拍风格。整机和爆炸图分别采用 `studio` 与 `exploded` 布光。需要更换布光或增加特写时，可在项目的 `presentation.json` 加入下列配置并重新构建。省略 `macro` 只生成整机图和爆炸图。
 
 ```json
 {
@@ -60,12 +60,12 @@ blender --background --factory-startup --python-exit-code 1 --python scripts/ble
 | 设置 | 用途 |
 | --- | --- |
 | `closed`、`open` | 分别指定合拢和展开布光。启用配置时默认使用 `studio`、`exploded`。两者也可选 `engineering` |
-| `studio` | 六盏矩形面光源通过主光、条形反光与轮廓光表现机壳转折、倒角和散热鳍片 |
+| `studio` | 宽幅柔光表现机壳轮廓，条形反光勾勒金属边缘与散热鳍片，正面补光照亮插孔 |
 | `exploded` | 重新布置光源并提高环境亮度，减轻上盖、导热片上的集中高光，保留板间暗部 |
 | `engineering` | 四盏大面积光源，便于检查轮廓、开孔和层次 |
 | `lod` | 装配生成时采用的组件细节等级，取 0、1 或 2，见[装配规则](assembly.md) |
 | `macro` | 填写项目中的零件实例 ID，启用独立的近距离相机位置和面向目标的灯光 |
-| `photography` | 可选的摄影视图。省略时保留原图源布光、外观与全景深效果。可选 `engineering`、`product`、`macro` 或 `precision` |
+| `photography` | 摄影风格，默认 `product`。可选 `engineering`、`macro` 或 `precision` |
 | `guides` | 默认关闭。启用后，在爆炸图的板间安装孔轴线上绘制分段引导线 |
 
 各组灯具按当前装配包围盒的最长边缩放。距离和灯面边长按相同比例变化，功率按该比例的平方变化。外壳与板件始终使用相同的基础材质。切换布光时可检查同一零件受光面和暗部的变化。
@@ -77,15 +77,15 @@ blender --background --factory-startup --python-exit-code 1 --python scripts/ble
 | 模式 | 布光和表面 | 景深 |
 | --- | --- | --- |
 | `engineering` | 默认两幅主图使用工程照明，保留项目基础材质和原来的细节纹理。显式配置的 `closed`、`open` 优先 | 所有零件清晰，适合核查端口和装配 |
-| `product` | 按镜头调整条形灯的宽高与通量。整机突出轮廓，展开后加强正面补光，近景收窄接口反光 | 所有零件清晰，适合主图及技术特写 |
+| `product`（默认） | 近白无缝背景，保留接触阴影。整机突出轮廓，展开后加强正面补光，近景收窄接口反光 | 所有零件清晰，适合主图及技术特写 |
 | `precision` | 在产品材质上叠加[定向金属与工程塑料](../assets/finishes-gateway.json)。合拢用长条灯勾勒鳍片，分解补亮板件，特写用低位灯分离端子与内壁 | 全景深。带独立接点的插座按护套外廓紧凑构图 |
 | `macro` | 沿用产品布光和工艺，只在指定了目标零件时启用特写镜头 | 整机和爆炸图清晰，仅特写使用 f/11 的光圈模拟 |
 
 `studio.macro` 决定特写目标，`studio.photography` 决定拍摄风格。对照图应尽量使用同一版模型、机位、画幅和采样数。保持各镜头独立的环境光值，在最终画幅下同时复核散热槽暗部、金属边高光、丝印笔画和接点间隔。无需为增加反差统一压暗环境。
 
-`product` 和 `macro` 按材质名叠加[表面工艺预设](../assets/photography.json)，同名字段以预设为准。项目自定义外观需要独立命名时可使用未被预设占用的材质名。工艺节点只参与着色。导出 GLB 保留可独立使用的基础 PBR 材质。网页使用实时近似，不能要求两种渲染器逐像素相同。
+`product`、`macro` 和 `precision` 按材质名叠加[表面工艺预设](../assets/photography.json)，同名字段以预设为准。带 `castAlloy`、`railAlloy` 或 `ampAluminum` 表面参数的项目还会使用[车载金属预设](../assets/finishes-vehicle.json)。独立外观可使用未被预设占用的材质名。工艺节点只参与着色。导出 GLB 保留基础 PBR 材质。网页使用实时近似，反射与阴影需分别复核。
 
-- `graphite`、`alloy` 和 `face` 以细噪声控制表面法线，再将尺度更大的 `mottle` 按 24% 权重混入粗糙度变化。纹理尺度均以毫米计。喷砂、涂层和阻焊的效果是示意，不能用来确定磨料粒径、实物材质或涂层厚度。
+- 金属和塑料保留原有底色。表面细纹只调节法线与粗糙度，默认关闭大尺度斑纹。大面亮暗过渡由灯具的反射形成。无缝背景只对相机提亮，底座附近按遮挡程度保留真实阴影。纹理尺度以毫米计，喷砂、涂层和阻焊的效果仅作示意，不能用来确定磨料粒径或涂层厚度。
 - `turned` 用于局部 Y 轴上的同轴接口外圈。以 XZ 平面上的半径生成端面环纹，以圆周切向驱动各向异性。预设中的 `pitch` 为环纹周期，单位为毫米。板级屏蔽罩使用 `satin`，螺钉使用 `blackSteel`，导光件使用 `optic`，局部板面标记使用 `maskDetail`。导热垫 `thermal` 使用较高粗糙度，不假定表面露出纤维。
 - `waterBlue`、`resin`、`satin` 和 `blackSteel` 叠加 4 采样的 Cycles Bevel 着色节点。半径随材料设置，毫米值转为米后传入节点。其法线继续进入 Bump 节点。此效果不会改变轮廓、实际倒角、装配间隙或 STEP。已有实体轮廓的主箱体、散热鳍片和同轴接口不启用该节点。
 - 特写景深以目标附近首个命中可见面的采样点为依据。取距采样网格中心最近的最多九个命中点，计算沿最终相机光轴的深度中位数。记录中的 `focus_mm` 表示对焦面深度，`distance_mm` 表示相机到构图基准点的直线距离，两者可以不同。带概念标记时，使用独立无景深场景渲染可编辑文字与短线，再通过 Blender 5 合成器叠加，避免近处标识模糊。工程核验应同时查看全清晰视图。

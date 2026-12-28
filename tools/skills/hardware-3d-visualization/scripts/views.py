@@ -19,13 +19,11 @@ def shot(src, out, key, model, args, config):
         config[k] for k in ("center", "width", "aspect", "yaw", "pitch", "distance")
     )
     args.height = round(args.width / aspect)
-    scene = render.configure(args)
-    render.seamless_horizon(scene)
+    style = model.get("studio", {}).get("photography", studio.DEFAULT_PHOTOGRAPHY)
+    scene = render.configure(args, style)
     scene.frame_end = 1
-    scene.view_settings.exposure = config.get("exposure", -0.68)
-    scene.cycles.max_bounces = 7
-    scene.cycles.glossy_bounces = 4
-    scene.cycles.diffuse_bounces = 3
+    scene.view_settings.exposure = config.get("exposure", studio.VIEW_EXPOSURE)
+    render.seamless_horizon(scene, style)
     groups, _ = render.load_product(scene, src, model)
     scene.camera = render.link(scene, "Review camera", render.bpy.data.cameras.new("Review camera"))
     corners = render.pose(scene, model, groups, False)
@@ -44,23 +42,27 @@ def shot(src, out, key, model, args, config):
     if "lightBounds" in config:
         # Keep light sizes and reflections independent of the tails outside the frame.
         extents = tuple(render.Vector(v) * 0.001 for v in config["lightBounds"])
-    floor = render.backdrop(scene, extents)
+    floor = render.backdrop(scene, extents, style)
     finishes = studio.finishes(model.get("studio", {}))
     for material in render.bpy.data.materials:
         if material.name in finishes:
             studio.finish(material, finishes[material.name])
-    if config.get("lighting", "studio") == "studio":
-        render.light_frame(scene, floor, extents, "studio", False, photography="precision")
-    else:
-        render.light_frame(scene, floor, extents, "macro", False, target=target, photography="precision")
-    # Control glare on the flat panel, keeping the narrow edge strips bright.
-    for obj in scene.objects:
-        if obj.type == "LIGHT" and obj.name.endswith(("Cavity fill", "Panel fill", "Pin strip")):
-            obj.data.energy *= 0.52
+    preset = config.get("lighting", "engineering" if style == "engineering" else "studio")
+    render.light_frame(
+        scene,
+        floor,
+        extents,
+        preset,
+        False,
+        target=target if preset == "macro" else None,
+        photography=style,
+    )
     if "fill" in config:
         # Lower fill preserves the opaque shell, metal edge and cavity depth.
         for obj in scene.objects:
-            if obj.type == "LIGHT" and obj.name.endswith(("Panel fill", "Cavity fill")):
+            if obj.type == "LIGHT" and obj.name.endswith(
+                ("Panel fill", "Cavity fill", "Front", "Pin strip")
+            ):
                 obj.data.energy *= config["fill"]
     if "paper" in config:
         floor.active_material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (

@@ -8,11 +8,14 @@ from pathlib import Path
 PHOTOGRAPHY = Path(__file__).resolve().parents[1] / "assets/photography.json"
 PRECISION = PHOTOGRAPHY.with_name("finishes-gateway.json")
 VEHICLE = PHOTOGRAPHY.with_name("finishes-vehicle.json")
+DEFAULT_PHOTOGRAPHY = "product"
+PAPER_WHITE = (5.5, 5.65, 5.9)
+VIEW_EXPOSURE = -0.58
 
 
 def vehicle_presets(config):
     """Only augment finishes already provided by the vehicle library."""
-    if config.get("photography") != "precision":
+    if config.get("photography", DEFAULT_PHOTOGRAPHY) not in ("product", "precision", "macro"):
         return {}
     current = config.get("finishes", {})
     layers = json.loads(VEHICLE.read_text(encoding="utf-8"))
@@ -20,8 +23,8 @@ def vehicle_presets(config):
 
 
 def finishes(config):
-    """The opt-in appearance library augments the v1 material names, not its format."""
-    style = config.get("photography")
+    """New-product finishes change the reflection and normals, never the base colour."""
+    style = config.get("photography", DEFAULT_PHOTOGRAPHY)
     if style not in (None, "engineering", "product", "macro", "precision"):
         raise ValueError("Invalid photography mode")
     result = config.get("finishes", {}).copy()
@@ -40,11 +43,13 @@ def finishes(config):
 RIGS = {
     "studio": {
         "span": 160,
-        "world": (0.17, 0.182, 0.21),
+        "world": (0.218, 0.231, 0.254),
         "paper": (0.78, 0.80, 0.87),
         "lights": [
             ("Softbox", (-204, -242, 314), (258, 227), 3.4, (1, 0.94, 0.88)),
-            ("Front", (30, -295, 35), (265, 47), 0.34, (0.99, 0.965, 0.93)),
+            ("Front", (-24, -295, 30), (293, 116), 0.39, (0.99, 0.965, 0.93)),
+            ("Cavity fill", (20, -180, 31), (146, 92), 0.09, (1, 0.99, 0.969)),
+            ("Satin strip", (-64, -175, 19), (49, 167), 0.145, (0.962, 0.982, 1)),
             ("Strip", (225, 168, 144), (75, 325), 0.69, (0.81, 0.9, 1)),
             ("Rim", (-235, 279, 227), (282, 152), 1.55, (1, 0.986, 0.96)),
             ("Top", (-130, 109, 329), (125, 275), 0.84, (0.85, 0.93, 1)),
@@ -97,16 +102,19 @@ RIGS = {
 PRECISION_RIGS = {
     "studio": {
         "span": 160,
-        "world": (0.143, 0.152, 0.171),
+        "world": (0.218, 0.231, 0.254),
         "paper": (1.12, 1.16, 1.24),
         "lights": [
             ("Key", (-197, -227, 305), (244, 262), 3.28, (1, 0.973, 0.949)),
-            ("Panel fill", (-25, -302, 21), (254, 68), 0.47, (1, 0.988, 0.963)),
+            ("Panel fill", (-79, -292, 24), (260, 113), 0.36, (1, 0.988, 0.963)),
             ("Rear edge", (220, 195, 130), (44, 312), 0.61, (0.805, 0.905, 1)),
             ("Rib strip", (-196, 262, 156), (227, 48), 0.70, (0.91, 0.957, 1)),
             ("Top fill", (-89, 139, 328), (198, 267), 1.09, (0.924, 0.963, 1)),
             ("Right edge", (221, -193, 96), (55, 273), 0.43, (0.95, 0.98, 1)),
-            ("Cavity fill", (29, -182, 68), (106, 72), 0.14, (1, 0.984, 0.953)),
+            ("Satin strip", (-60, -168, 18), (44, 141), 0.205, (0.961, 0.984, 1)),
+            ("Side strip", (74, -185, 25), (37, 143), 0.108, (0.942, 0.973, 1)),
+            ("Upper strip", (54, 188, 66), (155, 74), 0.155, (0.975, 0.991, 1)),
+            ("Cavity fill", (30, -195, 37), (180, 91), 0.115, (1, 0.984, 0.953)),
         ],
     },
     "exploded": {
@@ -124,7 +132,7 @@ PRECISION_RIGS = {
     },
     "macro": {
         "span": 160,
-        "world": (0.179, 0.19, 0.21),
+        "world": (0.218, 0.231, 0.254),
         "paper": (1.09, 1.13, 1.2),
         "lights": [
             ("Key", (-188, -230, 244), (235, 219), 2.26, (1, 0.982, 0.953)),

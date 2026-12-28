@@ -46,7 +46,7 @@ def link(scene, name, data):
     return obj
 
 
-def configure(args):
+def configure(args, photography=studio.DEFAULT_PHOTOGRAPHY):
     if not bpy.app.background:
         raise RuntimeError("Use a fresh background process for this command")
     # File browser defaults are serialized even in background renders. Set a
@@ -69,9 +69,10 @@ def configure(args):
     scene.cycles.device = "CPU"
     scene.cycles.samples = args.samples
     scene.cycles.use_denoising = True
-    scene.cycles.max_bounces = 5
-    scene.cycles.diffuse_bounces = 2
-    scene.cycles.glossy_bounces = 3
+    scene.cycles.max_bounces = 7
+    scene.cycles.diffuse_bounces = 3
+    scene.cycles.glossy_bounces = 4
+    scene.cycles.adaptive_threshold = 0.008
     scene.cycles.seed = 1
     scene.cycles.pixel_filter_type = "BOX"
     scene.render.resolution_x, scene.render.resolution_y = args.width, args.height
@@ -80,6 +81,12 @@ def configure(args):
     scene.render.image_settings.color_mode = "RGB"
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
+    if photography != "engineering":
+        scene.cycles.pixel_filter_type = "BLACKMAN_HARRIS"
+        scene.cycles.filter_width = 1.44
+        scene.cycles.sample_clamp_indirect = 6.0
+        scene.cycles.adaptive_threshold = 0.006
+        scene.cycles.adaptive_min_samples = min(args.samples, 12)
     scene.world = bpy.data.worlds.new("Studio")
     scene.world.node_tree.nodes["Background"].inputs[0].default_value = (0.48, 0.53, 0.61, 1)
     return scene
@@ -110,12 +117,18 @@ def aim(obj, target):
     obj.rotation_euler = (target - obj.location).to_track_quat("-Z", "Y").to_euler()
 
 
-def seamless_horizon(scene):
+def paper_white(scene):
+    # Keep the camera-facing paper consistent across differently exposed views.
+    return tuple(v * 2 ** (-scene.view_settings.exposure) for v in studio.PAPER_WHITE)
+
+
+def seamless_horizon(scene, photography=studio.DEFAULT_PHOTOGRAPHY):
     # Low, face-on views may include the edge of the floor. Continue the
     # distant paper for camera rays only. Preserve the keyed studio lighting.
     tree = scene.world.node_tree
     sky = tree.nodes.new("ShaderNodeBackground")
-    sky.inputs[0].default_value = (2.3, 2.43, 2.63, 1)
+    color = (2.3, 2.43, 2.63) if photography == "engineering" else paper_white(scene)
+    sky.inputs[0].default_value = (*color, 1)
     mix = tree.nodes.new("ShaderNodeMixShader")
     tree.links.new(tree.nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"], mix.inputs[0])
     tree.links.new(tree.nodes["Background"].outputs[0], mix.inputs[1])
@@ -123,7 +136,7 @@ def seamless_horizon(scene):
     tree.links.new(mix.outputs[0], tree.nodes["World Output"].inputs["Surface"])
 
 
-def backdrop(scene, bounds):
+def backdrop(scene, bounds, photography=studio.DEFAULT_PHOTOGRAPHY):
     lo, hi = bounds
     span = max(hi - lo)
     center = (lo + hi) * 0.5
@@ -148,7 +161,24 @@ def backdrop(scene, bounds):
     tree.links.new(distance.outputs["Value"], fade.inputs[0])
     camera_ray = tree.nodes.new("ShaderNodeMath")
     camera_ray.operation = "MULTIPLY"
-    tree.links.new(fade.outputs[0], camera_ray.inputs[0])
+    if photography == "engineering":
+        tree.links.new(fade.outputs[0], camera_ray.inputs[0])
+    else:
+        # White cyclorama only for primary rays. Preserve actual diffuse shadows
+        # and fade the brightening out under the base and mounting feet.
+        occlusion = tree.nodes.new("ShaderNodeAmbientOcclusion")
+        occlusion.samples = 8
+        occlusion.inputs["Distance"].default_value = 0.13 * span
+        falloff = tree.nodes.new("ShaderNodeMath")
+        falloff.operation = "POWER"
+        falloff.inputs[1].default_value = 3
+        tree.links.new(occlusion.outputs["AO"], falloff.inputs[0])
+        fade.inputs["To Min"].default_value = 0.58
+        lift = tree.nodes.new("ShaderNodeMath")
+        lift.operation = "MULTIPLY"
+        tree.links.new(falloff.outputs[0], lift.inputs[0])
+        tree.links.new(fade.outputs[0], lift.inputs[1])
+        tree.links.new(lift.outputs[0], camera_ray.inputs[0])
     tree.links.new(tree.nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"], camera_ray.inputs[1])
     surface.inputs["Emission Color"].default_value = (2.2, 2.32, 2.50, 1)
     tree.links.new(camera_ray.outputs[0], surface.inputs["Emission Strength"])
@@ -175,7 +205,10 @@ def light_frame(scene, floor, extents, preset, legacy, target=None, photography=
         paper = floor.active_material.node_tree.nodes["Principled BSDF"]
         paper.inputs["Base Color"].default_value = (0.624, 0.64, 0.657, 1)
         for socket, color in (
-            (paper.inputs["Emission Color"], rig["paper"]),
+            (
+                paper.inputs["Emission Color"],
+                rig["paper"] if photography == "engineering" else paper_white(scene),
+            ),
             (scene.world.node_tree.nodes["Background"].inputs[0], rig["world"]),
         ):
             socket.default_value = (*color, 1)
@@ -704,9 +737,11 @@ def render(args):
     if not args.font and any(not g["label"].isascii() for g in model["groups"]):
         raise ValueError("For non-ASCII group labels supply an authorized --font or use English names")
     out.mkdir(parents=True, exist_ok=True)
-    scene = configure(args)
-    if any("spec" in p for p in model["parts"]):
-        seamless_horizon(scene)
+    config = model.get("studio", {})
+    photography = config.get("photography", studio.DEFAULT_PHOTOGRAPHY)
+    scene = configure(args, photography)
+    if photography != "engineering" or any("spec" in p for p in model["parts"]):
+        seamless_horizon(scene, photography)
     groups, parts = load_product(scene, src, model)
     scene.camera = link(scene, "Studio camera", bpy.data.cameras.new("Studio camera"))
     report = {
@@ -717,27 +752,17 @@ def render(args):
         "width": args.width,
         "height": args.height,
         "samples": args.samples,
+        "photography": photography,
     }
-    config = model.get("studio")
-    shots = {"hero": "engineering", "exploded": "engineering"}
-    photography = (config or {}).get("photography")
-    if photography:
-        report["photography"] = photography
+    shots = {"hero": config.get("closed", "studio"), "exploded": config.get("open", "exploded")}
     depth_of_field = photography == "macro" and bool(config.get("macro"))
-    if config is not None:
-        shots = {"hero": config["closed"], "exploded": config["open"]}
-        if config.get("macro"):
-            shots["macro"] = "macro"
-        scene.frame_end = len(shots)
-        scene.cycles.adaptive_threshold = 0.008
-        scene.cycles.max_bounces = 7
-        scene.cycles.glossy_bounces = 4
-        scene.cycles.diffuse_bounces = 3
-        recipe = studio.finishes(config)
-        for material in bpy.data.materials:
-            if material.name in recipe:
-                studio.finish(material, recipe[material.name])
-
+    if config.get("macro"):
+        shots["macro"] = "macro"
+    scene.frame_end = len(shots)
+    recipe = studio.finishes(config)
+    for material in bpy.data.materials:
+        if material.name in recipe:
+            studio.finish(material, recipe[material.name])
     for frame, (key, preset) in enumerate(shots.items(), start=1):
         scene.frame_set(frame)
         scene.timeline_markers.new(key, frame=frame)
@@ -793,14 +818,13 @@ def render(args):
         scene.camera.keyframe_insert(data_path="location")
         scene.camera.keyframe_insert(data_path="rotation_euler")
         if frame == 1:
-            floor = backdrop(scene, extents)
+            floor = backdrop(scene, extents, photography)
         else:
             floor.location.z = extents[0].z - 0.00001
         floor.keyframe_insert(data_path="location")
-        if config is not None or frame == 1:
-            light_frame(scene, floor, extents, preset, config is None, target, photography)
+        light_frame(scene, floor, extents, preset, False, target, photography)
         if frame == 1:
-            overlay = Overlay(scene, args.font, config is not None)
+            overlay = Overlay(scene, args.font, "studio" in model)
             if model["concept"]:
                 overlay.mark(
                     not depth_of_field

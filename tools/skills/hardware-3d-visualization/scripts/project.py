@@ -12,6 +12,7 @@ import kit
 import mini_coax
 import mounting
 import step_mount
+from studio import DEFAULT_PHOTOGRAPHY
 import topology
 from contracts import Contract, check_references, number, require_fields, vec
 
@@ -231,7 +232,7 @@ def studio(pres, materials, ids):
         "unknown studio setting",
     )
     require(type(config.get("guides", False)) is bool, "studio.guides expects boolean")
-    mode = config.get("photography", "product")
+    mode = config.get("photography", DEFAULT_PHOTOGRAPHY)
     require(mode in ("engineering", "product", "macro", "precision"), "invalid photography mode")
     lod = config.get("lod", 2)
     require(type(lod) is int and lod in (0, 1, 2), "invalid studio detail")
@@ -265,6 +266,7 @@ def studio(pres, materials, ids):
             finishes[key] = f
     pres["studio"] = dict(
         {
+            "photography": mode,
             "closed": "engineering" if mode == "engineering" else "studio",
             "open": "engineering" if mode == "engineering" else "exploded",
             "lod": lod,

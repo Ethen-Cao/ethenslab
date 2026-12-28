@@ -36,7 +36,45 @@ class StudioTests(unittest.TestCase):
             scene = hardware.generate(root, *project.load(root), Path(tmp), {})
             self.assertNotIn("studio", scene)
 
-    def test_photography_is_opt_in(self):
+    def test_product_is_the_default_and_tracks_the_right_assets(self):
+        root = ROOT / "assets/examples/recorder"
+        files, parts, _ = project.load(root)
+        self.assertNotIn("studio", files["presentation"])
+        inputs = hardware.inputs(root, files, parts)
+        self.assertEqual(inputs["palette/photography"], project.digest(studio.PHOTOGRAPHY))
+        self.assertNotIn("palette/vehicle", inputs)
+        presentation = files["presentation"]
+        presentation["studio"] = {}
+        finish = dict(grain=0.48, spread=0.13, depth=0.016, stretch=[1, 1, 1])
+        project.studio(presentation, {"castAlloy": {"finish": finish}}, {})
+        config = presentation["studio"]
+        self.assertEqual(
+            (config["photography"], config["closed"], config["open"]), ("product", "studio", "exploded")
+        )
+        self.assertEqual(
+            hardware.inputs(root, files, parts)["palette/vehicle"], project.digest(studio.VEHICLE)
+        )
+        config["photography"] = "engineering"
+        inputs = hardware.inputs(root, files, parts)
+        self.assertNotIn("palette/photography", inputs)
+        self.assertNotIn("palette/vehicle", inputs)
+        self.assertEqual(studio.finishes(config)["castAlloy"], finish)
+
+    def test_new_metal_finish_preserves_colour_and_has_no_blotches(self):
+        keys = ("castAlloy", "railAlloy", "ampAluminum")
+        base = {"finishes": {k: {"grain": 0.48, "spread": 0.13, "depth": 0.016} for k in keys}}
+        self.assertEqual(studio.finishes(base), studio.finishes(dict(base, photography="product")))
+        for mode in ("product", "precision", "macro"):
+            recipe = studio.finishes(dict(base, photography=mode))
+            for key in (*keys, "graphite", "face", "alloy"):
+                with self.subTest(mode=mode, material=key):
+                    self.assertNotIn("mottle", recipe[key])
+                    self.assertNotIn("color", recipe[key])
+                    self.assertLess(recipe[key]["depth"], 0.002)
+                    self.assertLess(recipe[key]["spread"], 0.08)
+        self.assertEqual(base["finishes"]["castAlloy"]["depth"], 0.016)
+
+    def test_engineering_and_product_are_independent(self):
         finish = {"graphite": {"grain": 0.32, "depth": 0.012, "spread": 0.13}}
         config = {"finishes": finish}
         original = list(studio.lights("studio", 0.16))

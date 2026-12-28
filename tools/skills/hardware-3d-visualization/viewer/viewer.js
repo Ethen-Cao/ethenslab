@@ -8,6 +8,7 @@ const tr = (english, chinese) => zh ? chinese : english;
 document.documentElement.lang = data.language ?? 'en';
 const capture = new URLSearchParams(location.search).has('capture');
 document.body.classList.toggle('capture', capture);
+document.body.classList.toggle('engineering', data.studio?.photography === 'engineering');
 document.title = $('h1').textContent = data.title;
 $('#variant').textContent = data.variant ?? '';
 $('#concept').hidden = !data.concept;

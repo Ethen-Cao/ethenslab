@@ -2,11 +2,12 @@ import * as THREE from 'three';
 
 const {Vector3, Color} = THREE;
 
-// Linear HDR panels in a dark tent. The floor card returns light to the front
+// Linear HDR panels in a studio. The floor card returns light to the front
 // of metal parts. The cards only enter the specular/diffuse environment map.
 export function studio(renderer, {closed = 'studio', open = 'exploded', photography} = {}) {
   const scene = new THREE.Scene(), tent = new THREE.Scene();
-  tent.background = new Color(.11, .123, .14);
+  const product = photography !== 'engineering';
+  tent.background = product ? new Color(.165, .18, .205) : new Color(.11, .123, .14);
   const plane = new THREE.PlaneGeometry();
   function panel([x, y, z], width, height, rgb) {
     const card = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({color:new Color(...rgb)}));
@@ -17,18 +18,21 @@ export function studio(renderer, {closed = 'studio', open = 'exploded', photogra
   }
   panel([-2, 3.4, 2.5], 3.1, 2.7, [12, 11.6, 11.1]); // left softbox
   panel([.3, .65, 3], 2.8, .49, [5.2, 5.1, 5]);     // front strip
-  panel([-.9, -.5, 3], 2.3, 1.15, [1.85, 1.86, 1.9]);
+  // A broad bounce, below the strip, gives a soft highlight to recessed metal.
+  if (product) panel([-.65, -.56, 3], 3.56, 1.48, [2.34, 2.38, 2.44]);
+  else panel([-.9, -.5, 3], 2.3, 1.15, [1.85, 1.86, 1.9]);
   panel([2.3, 1.6, -1.6], .89, 3.4, [4.5, 5, 5.6]);
   panel([-2.35, 3.5, -2.6], 3.5, 1.25, [9.4, 9.6, 9.75]);
-  panel([-1.7, .9, -3.1], 4.5, 2.2, [.025, .026, .03]); // flag over reflective boards
+  panel([-1.7, .9, -3.1], 4.5, 2.2, product ? [.062, .07, .082] : [.025, .026, .03]); // board flag
+  // Keep the grazing edge of the lid bright without lifting every dark part.
+  if (product) panel([-1.7, 1.56, -2.4], 2.1, 1.38, [2.7, 2.8, 2.95]);
   panel([-1.3, 3.5, -1], 1.4, 2.6, [4.4, 4.55, 4.7]);
   panel([2.3, 1.9, 2.6], .93, 3, [5, 5.2, 5.5]);
   panel([0, -2, 0], 10, 9, [.86, .87, .89]);
   if (photography === 'precision') {
     // Slim specular edges at the rib crowns and a dark reflection in the channels.
-    tent.background.setRGB(.055, .065, .087);
     panel([1.85, 3.2, .25], .38, 4.6, [10.8, 11.8, 13.4]);
-    panel([3.7, .3, .3], 1.35, 2.6, [.013, .019, .025]);
+    panel([3.7, .3, .3], 1.35, 2.6, [.068, .075, .085]);
     panel([.45, .38, 3.4], 4.2, .24, [3.7, 3.9, 4.25]);
   }
   const generator = new THREE.PMREMGenerator(renderer);
@@ -180,7 +184,7 @@ const neighbourShader = `
   }
 `;
 
-function surface(original, {field, unit, origin, dims, peers}, noise, finish = {}) {
+function surface(original, {field, unit, origin, dims, peers}, noise, finish = {}, product) {
   const {grain = 1, spread = 0, depth = 0, stretch = [1,1,1], mottle = 0,
     pitch = 0, anisotropy = 0, coat = 0, coatRoughness = .3} = finish;
   const material = coat || anisotropy ? new THREE.MeshPhysicalMaterial({
@@ -196,6 +200,8 @@ function surface(original, {field, unit, origin, dims, peers}, noise, finish = {
       noiseMap:{value:noise}, frequency:{value:frequency}, spread:{value:spread}, bump:{value:.28 * depth / grain},
       brushAxis:{value:new Vector3(...(finish.brushAxis ?? [0,0,0])).normalize()},
       turnPitch:{value:pitch * .001}, largeScale:{value:mottle ? 1000 / (64 * mottle) : 0},
+      aoDensity:{value:product ? new THREE.Vector4(2.7, 2.9, 1.1, .73) : new THREE.Vector4(2.2, 3.8, 5, 1)},
+      bounce:{value:product ? .035 : 0},
     });
     // Statically named slots also work on WebGL 2 drivers that do not support
     // indexing sampler arrays with a loop variable.
@@ -224,6 +230,8 @@ function surface(original, {field, unit, origin, dims, peers}, noise, finish = {
     shader.fragmentShader = varyings + declarations + neighbourShader + `
       uniform highp sampler3D occluders, noiseMap;
       uniform vec3 gridMin, gridSize, frequency, brushAxis;
+      uniform vec4 aoDensity;
+      uniform float bounce;
       uniform float voxel, spread, bump, turnPitch, largeScale;
     ` + shader.fragmentShader.replace('#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
@@ -236,7 +244,9 @@ function surface(original, {field, unit, origin, dims, peers}, noise, finish = {
       float broad = textureLod(occluders, st + 6. * ray, 3.).r;
       float sharedAO = 0.;
       ${samples}
-      float occlusion = exp2(-2.2 * contact - 3.8 * cavity - 5. * broad - sharedAO);
+      // Emphasise the seating edge rather than painting dark halos across
+      // the face. Simulate the indirect fill that a white sweep returns.
+      float occlusion = mix(bounce, 1., exp2(-dot(aoDensity, vec4(contact, cavity, broad, sharedAO))));
       if (spread + bump > 0.) {
         // Object coordinates and derivatives keep grain locked to the part.
         // Blend to mean roughness before individual texels begin to alias.
@@ -289,7 +299,7 @@ function surface(original, {field, unit, origin, dims, peers}, noise, finish = {
   return material;
 }
 
-export function shade(scene, groups, {finishes = {}} = {}, compact = false) {
+export function shade(scene, groups, {finishes = {}, photography} = {}, compact = false) {
   const noise = grainTexture();
   // Limit total R8 grid storage including border voxels. An unusually large
   // assembly keeps the largest layers shaded and leaves the others on GLB PBR.
@@ -316,7 +326,7 @@ export function shade(scene, groups, {finishes = {}} = {}, compact = false) {
       if (!mesh.isMesh) return;
       const original = mesh.material;
       if (!materials.has(original)) {
-        materials.set(original, surface(original, grid, noise, finishes[original.name]));
+        materials.set(original, surface(original, grid, noise, finishes[original.name], photography !== 'engineering'));
       }
       mesh.material = materials.get(original);
     });
