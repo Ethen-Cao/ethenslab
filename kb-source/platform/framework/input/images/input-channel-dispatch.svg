@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="1676" viewBox="0 0 1140 1676" data-mode="standard" data-conformance="engineering" role="img" aria-labelledby="title desc" font-family="Arial, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+<title id="title">InputChannel 正常事件分发与 FINISHED 确认时序（Android 17）</title><desc id="desc">正常路径下 InputDispatcher 写入套接字后将事件移入 waitQueue 并登记 mAnrTracker；客户端经 epoll 读取事件、记录 consumeTime 并分发至视图树；完成后经 mOutboundQueue 回传 FINISHED，服务端按 seq 回收 waitQueue、按 (timeoutTime, token) 移出 mAnrTracker 并触发下一轮分发。</desc>
+<metadata id="astah-uml-model">{"diagram":{"type":"sequence","mode":"standard","conformance":"engineering","title":"InputChannel 正常事件分发与 FINISHED 确认时序（Android 17）","frame":"InputChannelDispatchAndAck","description":"正常路径下 InputDispatcher 写入套接字后将事件移入 waitQueue 并登记 mAnrTracker；客户端经 epoll 读取事件、记录 consumeTime 并分发至视图树；完成后经 mOutboundQueue 回传 FINISHED，服务端按 seq 回收 waitQueue、按 (timeoutTime, token) 移出 mAnrTracker 并触发下一轮分发。","width":1140,"layout":["dispatcher","socket","consumer","rec","vri"],"fragments":[{"type":"alt","start":9,"end":13,"covered":["rec","vri"],"guard":"KEY / MOTION","operands":[{"start":12,"guard":"FOCUS / DRAG / CAPTURE / TOUCH_MODE"}]},{"type":"opt","start":16,"end":16,"covered":["consumer","rec"],"guard":"client ::send() == WOULD_BLOCK"}],"links":[{"src":"dispatcher","dst":"socket","messageType":"async","label":"publish*(seq, id) -&gt; ::send(DONTWAIT | NOSIGNAL)"},{"kind":"注记","lane":"dispatcher","label":"OK：入 waitQueue 并登记 ANR 超时"},{"src":"socket","dst":"rec","messageType":"async","label":"epoll wakeup (ALOOPER_EVENT_INPUT)"},{"src":"rec","dst":"consumer","messageType":"sync","label":"consume()"},{"src":"consumer","dst":"socket","messageType":"sync","label":"::recv(MSG_DONTWAIT)"},{"src":"socket","dst":"consumer","messageType":"reply","label":"InputMessage(seq, eventId)"},{"kind":"注记","lane":"consumer","label":"::recv() 记 consumeTime；可批处理"},{"src":"consumer","dst":"rec","messageType":"reply","label":"InputEvent, seq"},{"src":"rec","dst":"vri","messageType":"sync","label":"dispatchInputEvent(seq, event)"},{"kind":"注记","lane":"vri","label":"默认同步处理，特定阶段可延后"},{"src":"vri","dst":"rec","messageType":"sync","label":"finishInputEvent(event, handled)"},{"src":"rec","dst":"vri","messageType":"sync","label":"onFocusEvent() / onDragEvent()"},{"src":"rec","dst":"rec","messageType":"sync","label":"finishInputEvent(seq, true)"},{"src":"rec","dst":"consumer","messageType":"sync","label":"sendFinishedSignal(seq, handled)"},{"src":"consumer","dst":"socket","messageType":"async","label":"::send FINISHED(seq, handled, consumeTime)"},{"kind":"注记","lane":"rec","label":"放回队列并监听 OUTPUT 待补发"},{"src":"socket","dst":"dispatcher","messageType":"async","label":"mLooper -&gt; handleReceiveCallback()"},{"src":"dispatcher","dst":"socket","messageType":"sync","label":"receiveConsumerResponse()"},{"src":"socket","dst":"dispatcher","messageType":"reply","label":"Finished(seq, handled, consumeTime)"},{"src":"dispatcher","dst":"dispatcher","messageType":"sync","label":"doDispatchCycleFinishedCommand()"},{"kind":"注记","lane":"dispatcher","label":"按 seq 清 waitQueue，按超时清 ANR"}]},"components":{"dispatcher":["InputDispatcher","分发与 ACK 回收","原生"],"socket":["Kernel Socket","双向定界套接字","原生"],"consumer":["InputConsumer","读包与批处理","原生"],"rec":["InputEventReceiver","epoll 与出站队列","原生"],"vri":["ViewRootImpl","视图树事件处理","原生"]},"version":2}</metadata>
+<rect width="1140" height="1676" fill="white"/>
+<rect x="10" y="10" width="1120" height="1656" fill="none" stroke="#506176" stroke-width="1.6"/>
+<path d="M10 10H388V39l-14 13H10Z" fill="#F1F5F9" stroke="#506176" stroke-width="1.6"/>
+<text x="24" y="38" text-anchor="start" fill="#0F172A" font-size="19" font-weight="700">sd</text>
+<text x="80" y="38" text-anchor="start" fill="#0F172A" font-size="19" font-weight="700">InputChannelDispatchAndAck</text>
+<text x="1044" y="39" text-anchor="start" fill="#334155" font-size="17" font-weight="400">平台原生</text>
+<rect x="1014" y="24" width="21" height="16" fill="#D5F2DE" stroke="#39805A" stroke-width="1.4"/>
+<path d="M132 140V1654" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M351 140V1654" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M570 140V1654" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M789 140V1654" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M1008 140V1654" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<rect data-node="dispatcher" x="30.5" y="72" width="203" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="132" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">InputDispatcher</text>
+<text x="132" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">分发与 ACK 回收</text>
+<rect data-node="socket" x="249.5" y="72" width="203" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="351" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">Kernel Socket</text>
+<text x="351" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">双向定界套接字</text>
+<rect data-node="consumer" x="468.5" y="72" width="203" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="570" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">InputConsumer</text>
+<text x="570" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">读包与批处理</text>
+<rect data-node="rec" x="687.5" y="72" width="203" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="789" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">InputEventReceiver</text>
+<text x="789" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">epoll 与出站队列</text>
+<rect data-node="vri" x="906.5" y="72" width="203" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="1008" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">ViewRootImpl</text>
+<text x="1008" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">视图树事件处理</text>
+<rect x="29.99999999999997" y="154" width="459.56" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M132 197H351"/><path d="M340 191L351 197l-11 6" fill="none"/></g>
+<text x="259.78" y="179" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">publish*(seq, id) -&gt; ::send(DONTWAIT | NOSIGNAL)</text>
+<circle cx="132" cy="237.0" r="6" fill="#1D4E89"/>
+<path d="M150 219H471.03l10 10V255H150Z M471.03 219v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="160" y="244" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">OK：入 waitQueue 并登记 ANR 超时</text>
+<rect x="383.46500000000003" y="271" width="373.07" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M351 314H789"/><path d="M778 308L789 314l-11 6" fill="none"/></g>
+<text x="570" y="296" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">epoll wakeup (ALOOPER_EVENT_INPUT)</text>
+<rect x="623.996" y="336" width="111.008" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M789 379H570"/><path d="M581 373L570 379l11 6" fill="#334155"/></g>
+<text x="679.5" y="361" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">consume()</text>
+<rect x="346.001" y="401" width="228.998" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M570 444H351"/><path d="M362 438L351 444l11 6" fill="#334155"/></g>
+<text x="460.5" y="426" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">::recv(MSG_DONTWAIT)</text>
+<rect x="332.474" y="466" width="256.052" height="36" fill="#FFFFFF"/>
+<g data-message="reply" stroke="#334155" fill="none" stroke-width="1.9"><path d="M351 509H570" stroke-dasharray="8 5"/><path d="M559 503L570 509l-11 6" fill="none"/></g>
+<text x="460.5" y="491" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">InputMessage(seq, eventId)</text>
+<circle cx="570" cy="549.0" r="6" fill="#1D4E89"/>
+<path d="M588 531H906.0419999999999l10 10V567H588Z M906.0419999999999 531v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="598" y="556" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">::recv() 记 consumeTime；可批处理</text>
+<rect x="602.486" y="583" width="154.028" height="36" fill="#FFFFFF"/>
+<g data-message="reply" stroke="#334155" fill="none" stroke-width="1.9"><path d="M570 626H789" stroke-dasharray="8 5"/><path d="M778 620L789 626l-11 6" fill="none"/></g>
+<text x="679.5" y="608" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">InputEvent, seq</text>
+<path data-fragment="alt" d="M680 648h81v20l-12 10h-69Z" fill="#F1F5F9" stroke="#506176" stroke-width="1.5"/>
+<text x="714.5" y="669" text-anchor="middle" fill="#0F172A" font-size="17" font-weight="700">alt</text>
+<rect x="774" y="650" width="138.452" height="28" fill="white"/>
+<text x="779" y="670" text-anchor="start" fill="#334155" font-size="17" font-weight="400">[KEY / MOTION]</text>
+<rect x="754.976" y="687" width="287.048" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M789 730H1008"/><path d="M997 724L1008 730l-11 6" fill="#334155"/></g>
+<text x="898.5" y="712" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">dispatchInputEvent(seq, event)</text>
+<circle cx="1008" cy="770.0" r="6" fill="#1D4E89"/>
+<path d="M710.0 752H980l10 10V788H710.0Z M980 752v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="974" y="777" text-anchor="end" fill="#1D4E89" font-size="18" font-weight="400">默认同步处理，特定阶段可延后</text>
+<rect x="748.982" y="804" width="299.036" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M1008 847H789"/><path d="M800 841L789 847l11 6" fill="#334155"/></g>
+<text x="898.5" y="829" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">finishInputEvent(event, handled)</text>
+<path d="M680 869H1118" stroke="#64748B" stroke-dasharray="8 5"/>
+<rect x="693" y="871" width="376.452" height="28" fill="white"/>
+<text x="698" y="891" text-anchor="start" fill="#334155" font-size="17" font-weight="400">[FOCUS / DRAG / CAPTURE / TOUCH_MODE]</text>
+<rect x="750.989" y="903" width="295.022" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M789 946H1008"/><path d="M997 940L1008 946l-11 6" fill="#334155"/></g>
+<text x="898.5" y="928" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">onFocusEvent() / onDragEvent()</text>
+<rect x="807.0" y="968" width="248.024" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M789 1011h40v30H789"/><path d="M800 1035L789 1041l11 6" fill="#334155"/></g>
+<text x="931.012" y="993" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">finishInputEvent(seq, true)</text>
+<rect data-scope="alt" x="680" y="648" width="438" height="415" fill="none" stroke="#506176" stroke-width="1.6"/>
+<rect x="523.466" y="1077" width="312.068" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M789 1120H570"/><path d="M581 1114L570 1120l11 6" fill="#334155"/></g>
+<text x="679.5" y="1102" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">sendFinishedSignal(seq, handled)</text>
+<rect x="252.464" y="1142" width="416.072" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M570 1185H351"/><path d="M362 1179L351 1185l11 6" fill="none"/></g>
+<text x="460.5" y="1167" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">::send FINISHED(seq, handled, consumeTime)</text>
+<path data-fragment="opt" d="M460 1207h81v20l-12 10h-69Z" fill="#F1F5F9" stroke="#506176" stroke-width="1.5"/>
+<text x="494.5" y="1228" text-anchor="middle" fill="#0F172A" font-size="17" font-weight="700">opt</text>
+<rect x="554" y="1209" width="296.178" height="28" fill="white"/>
+<text x="559" y="1229" text-anchor="start" fill="#334155" font-size="17" font-weight="400">[client ::send() == WOULD_BLOCK]</text>
+<circle cx="789" cy="1264.0" r="6" fill="#1D4E89"/>
+<path d="M478.994 1246H761l10 10V1282H478.994Z M761 1246v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="755" y="1271" text-anchor="end" fill="#1D4E89" font-size="18" font-weight="400">放回队列并监听 OUTPUT 待补发</text>
+<rect data-scope="opt" x="460" y="1207" width="439" height="91" fill="none" stroke="#506176" stroke-width="1.6"/>
+<rect x="73.703" y="1312" width="335.594" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M351 1355H132"/><path d="M143 1349L132 1355l11 6" fill="none"/></g>
+<text x="241.5" y="1337" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">mLooper -&gt; handleReceiveCallback()</text>
+<rect x="106.96699999999998" y="1377" width="269.06600000000003" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M132 1420H351"/><path d="M340 1414L351 1420l-11 6" fill="#334155"/></g>
+<text x="241.5" y="1402" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">receiveConsumerResponse()</text>
+<rect x="67.96100000000001" y="1442" width="347.078" height="36" fill="#FFFFFF"/>
+<g data-message="reply" stroke="#334155" fill="none" stroke-width="1.9"><path d="M351 1485H132" stroke-dasharray="8 5"/><path d="M143 1479L132 1485l11 6" fill="none"/></g>
+<text x="241.5" y="1467" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">Finished(seq, handled, consumeTime)</text>
+<rect x="149.99999999999997" y="1507" width="340.04" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M132 1550h40v30H132"/><path d="M143 1574L132 1580l11 6" fill="#334155"/></g>
+<text x="320.02" y="1532" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">doDispatchCycleFinishedCommand()</text>
+<circle cx="132" cy="1620.0" r="6" fill="#1D4E89"/>
+<path d="M150 1602H475.044l10 10V1638H150Z M475.044 1602v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="160" y="1627" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">按 seq 清 waitQueue，按超时清 ANR</text>
+</svg>

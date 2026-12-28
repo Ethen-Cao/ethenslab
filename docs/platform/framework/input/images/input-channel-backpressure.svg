@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="1420" viewBox="0 0 1140 1420" data-mode="standard" data-conformance="engineering" role="img" aria-labelledby="title desc" font-family="Arial, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+<title id="title">双事件序号（seq A / B）队列背压、恢复与空队列中止时序（Android 17）</title><desc id="desc">以两个独立分发序号 seq A 与 seq B 区分背压恢复的两个独立机制：A 成功写入后移入 waitQueue，B 遇 WOULD_BLOCK 时滞留 outboundQueue；客户端 ::recv() 读出 A 仅释放内核套接字缓冲，收到 FINISHED(A) 才触发服务端回收 A 并重新分发 B。若 waitQueue 为空却遇 WOULD_BLOCK，服务端直接按异常断连中止。</desc>
+<metadata id="astah-uml-model">{"diagram":{"type":"sequence","mode":"standard","conformance":"engineering","title":"双事件序号（seq A / B）队列背压、恢复与空队列中止时序（Android 17）","frame":"InputChannelBackpressure","description":"以两个独立分发序号 seq A 与 seq B 区分背压恢复的两个独立机制：A 成功写入后移入 waitQueue，B 遇 WOULD_BLOCK 时滞留 outboundQueue；客户端 ::recv() 读出 A 仅释放内核套接字缓冲，收到 FINISHED(A) 才触发服务端回收 A 并重新分发 B。若 waitQueue 为空却遇 WOULD_BLOCK，服务端直接按异常断连中止。","width":1140,"layout":["dispatcher","socket","consumer","vri"],"fragments":[{"type":"alt","start":5,"end":19,"guard":"waitQueue non-empty (Normal Backpressure)","operands":[{"start":19,"guard":"waitQueue.empty() (Abnormal Pipe Full)"}]}],"links":[{"src":"dispatcher","dst":"socket","messageType":"sync","label":"publish(seq=A) -&gt; OK"},{"kind":"注记","lane":"dispatcher","label":"A：outboundQueue -&gt; waitQueue，登记 mAnrTracker"},{"src":"dispatcher","dst":"socket","messageType":"sync","label":"publish(seq=B)"},{"src":"socket","dst":"dispatcher","messageType":"reply","label":"WOULD_BLOCK (buffer full)"},{"kind":"注记","lane":"dispatcher","label":"B 留在 outboundQueue，startDispatchCycleLocked() 返回暂停"},{"src":"consumer","dst":"socket","messageType":"sync","label":"::recv(MSG_DONTWAIT)"},{"src":"socket","dst":"consumer","messageType":"reply","label":"InputMessage(seq=A)"},{"kind":"注记","lane":"socket","label":"内核释放套接字缓冲空间（此时尚未唤醒服务端重发 B）"},{"src":"consumer","dst":"vri","messageType":"sync","label":"dispatchInputEvent(seq=A)"},{"src":"vri","dst":"consumer","messageType":"sync","label":"finishInputEvent(A, handled)"},{"src":"consumer","dst":"socket","messageType":"async","label":"::send FINISHED(seq=A)"},{"src":"socket","dst":"dispatcher","messageType":"async","label":"epoll -&gt; receiveConsumerResponse() -&gt; Finished(A)"},{"kind":"注记","lane":"dispatcher","label":"按 seq=A 移出 waitQueue 并清超时，调 startDispatchCycleLocked()"},{"src":"dispatcher","dst":"socket","messageType":"sync","label":"retry publish(seq=B) -&gt; OK"},{"kind":"注记","lane":"dispatcher","label":"B：outboundQueue -&gt; waitQueue，登记 mAnrTracker"},{"src":"socket","dst":"consumer","messageType":"async","label":"epoll -&gt; ::recv(seq=B)"},{"src":"consumer","dst":"socket","messageType":"async","label":"consume B -&gt; ::send FINISHED(seq=B)"},{"src":"socket","dst":"dispatcher","messageType":"async","label":"epoll -&gt; Finished(B) -&gt; recycle B"},{"kind":"注记","lane":"dispatcher","label":"无在途事件却阻塞 -&gt; abortBrokenDispatchCycleLocked(true) 置 BROKEN 并通知策略层"}]},"components":{"dispatcher":["InputDispatcher","outbound / waitQueue","原生"],"socket":["Kernel Socket","32 KiB 缓冲请求","原生"],"consumer":["InputConsumer","::recv() 与 ACK 回写","原生"],"vri":["ViewRootImpl","视图树消费处理","原生"]},"version":2}</metadata>
+<rect width="1140" height="1420" fill="white"/>
+<rect x="10" y="10" width="1120" height="1400" fill="none" stroke="#506176" stroke-width="1.6"/>
+<path d="M10 10H360V39l-14 13H10Z" fill="#F1F5F9" stroke="#506176" stroke-width="1.6"/>
+<text x="24" y="38" text-anchor="start" fill="#0F172A" font-size="19" font-weight="700">sd</text>
+<text x="80" y="38" text-anchor="start" fill="#0F172A" font-size="19" font-weight="700">InputChannelBackpressure</text>
+<text x="1044" y="39" text-anchor="start" fill="#334155" font-size="17" font-weight="400">平台原生</text>
+<rect x="1014" y="24" width="21" height="16" fill="#D5F2DE" stroke="#39805A" stroke-width="1.4"/>
+<path d="M159 140V1398" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M433 140V1398" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M707 140V1398" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M981 140V1398" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<rect data-node="dispatcher" x="30.0" y="72" width="258" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="159" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">InputDispatcher</text>
+<text x="159" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">outbound / waitQueue</text>
+<rect data-node="socket" x="304.0" y="72" width="258" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="433" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">Kernel Socket</text>
+<text x="433" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">32 KiB 缓冲请求</text>
+<rect data-node="consumer" x="578.0" y="72" width="258" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="707" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">InputConsumer</text>
+<text x="707" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">::recv() 与 ACK 回写</text>
+<rect data-node="vri" x="852.0" y="72" width="258" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="981" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">ViewRootImpl</text>
+<text x="981" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">视图树消费处理</text>
+<rect x="193.98399999999998" y="154" width="204.032" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M159 197H433"/><path d="M422 191L433 197l-11 6" fill="#334155"/></g>
+<text x="296" y="179" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">publish(seq=A) -&gt; OK</text>
+<circle cx="159" cy="237.0" r="6" fill="#1D4E89"/>
+<path d="M177 219H653.568l10 10V255H177Z M653.568 219v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="187" y="244" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">A：outboundQueue -&gt; waitQueue，登记 mAnrTracker</text>
+<rect x="220.74099999999999" y="271" width="150.518" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M159 314H433"/><path d="M422 308L433 314l-11 6" fill="#334155"/></g>
+<text x="296" y="296" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">publish(seq=B)</text>
+<rect x="165.013" y="336" width="261.974" height="36" fill="#FFFFFF"/>
+<g data-message="reply" stroke="#334155" fill="none" stroke-width="1.9"><path d="M433 379H159" stroke-dasharray="8 5"/><path d="M170 373L159 379l11 6" fill="none"/></g>
+<text x="296" y="361" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">WOULD_BLOCK (buffer full)</text>
+<path data-fragment="alt" d="M22 401h81v20l-12 10h-69Z" fill="#F1F5F9" stroke="#506176" stroke-width="1.5"/>
+<text x="56.5" y="422" text-anchor="middle" fill="#0F172A" font-size="17" font-weight="700">alt</text>
+<rect x="116" y="403" width="390.681" height="28" fill="white"/>
+<text x="121" y="423" text-anchor="start" fill="#334155" font-size="17" font-weight="400">[waitQueue non-empty (Normal Backpressure)]</text>
+<circle cx="159" cy="458.0" r="6" fill="#1D4E89"/>
+<path d="M177 440H726.054l10 10V476H177Z M726.054 440v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="187" y="465" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">B 留在 outboundQueue，startDispatchCycleLocked() 返回暂停</text>
+<rect x="455.501" y="492" width="228.998" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M707 535H433"/><path d="M444 529L433 535l11 6" fill="#334155"/></g>
+<text x="570" y="517" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">::recv(MSG_DONTWAIT)</text>
+<rect x="466.733" y="557" width="206.534" height="36" fill="#FFFFFF"/>
+<g data-message="reply" stroke="#334155" fill="none" stroke-width="1.9"><path d="M433 600H707" stroke-dasharray="8 5"/><path d="M696 594L707 600l-11 6" fill="none"/></g>
+<text x="570" y="582" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">InputMessage(seq=A)</text>
+<circle cx="433" cy="640.0" r="6" fill="#1D4E89"/>
+<path d="M451 622H919.0l10 10V658H451Z M919.0 622v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="461" y="647" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">内核释放套接字缓冲空间（此时尚未唤醒服务端重发 B）</text>
+<rect x="717.234" y="674" width="253.532" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M707 717H981"/><path d="M970 711L981 717l-11 6" fill="#334155"/></g>
+<text x="844" y="699" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">dispatchInputEvent(seq=A)</text>
+<rect x="711.492" y="739" width="265.01599999999996" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M981 782H707"/><path d="M718 776L707 782l11 6" fill="#334155"/></g>
+<text x="844" y="764" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">finishInputEvent(A, handled)</text>
+<rect x="455.24" y="804" width="229.52" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M707 847H433"/><path d="M444 841L433 847l11 6" fill="none"/></g>
+<text x="570" y="829" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">::send FINISHED(seq=A)</text>
+<rect x="64.447" y="869" width="463.106" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M433 912H159"/><path d="M170 906L159 912l11 6" fill="none"/></g>
+<text x="296" y="894" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">epoll -&gt; receiveConsumerResponse() -&gt; Finished(A)</text>
+<circle cx="159" cy="952.0" r="6" fill="#1D4E89"/>
+<path d="M177 934H765.618l10 10V970H177Z M765.618 934v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="187" y="959" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">按 seq=A 移出 waitQueue 并清超时，调 startDispatchCycleLocked()</text>
+<rect x="171.475" y="986" width="249.05" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M159 1029H433"/><path d="M422 1023L433 1029l-11 6" fill="#334155"/></g>
+<text x="296" y="1011" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">retry publish(seq=B) -&gt; OK</text>
+<circle cx="159" cy="1069.0" r="6" fill="#1D4E89"/>
+<path d="M177 1051H653.568l10 10V1087H177Z M653.568 1051v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="187" y="1076" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">B：outboundQueue -&gt; waitQueue，登记 mAnrTracker</text>
+<rect x="467.975" y="1103" width="204.05" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M433 1146H707"/><path d="M696 1140L707 1146l-11 6" fill="none"/></g>
+<text x="570" y="1128" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">epoll -&gt; ::recv(seq=B)</text>
+<rect x="393.473" y="1168" width="353.054" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M707 1211H433"/><path d="M444 1205L433 1211l11 6" fill="none"/></g>
+<text x="570" y="1193" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">consume B -&gt; ::send FINISHED(seq=B)</text>
+<rect x="148.957" y="1233" width="294.086" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M433 1276H159"/><path d="M170 1270L159 1276l11 6" fill="none"/></g>
+<text x="296" y="1258" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">epoll -&gt; Finished(B) -&gt; recycle B</text>
+<path d="M22 1298H1118" stroke="#64748B" stroke-dasharray="8 5"/>
+<rect x="35" y="1300" width="344.373" height="28" fill="white"/>
+<text x="40" y="1320" text-anchor="start" fill="#334155" font-size="17" font-weight="400">[waitQueue.empty() (Abnormal Pipe Full)]</text>
+<circle cx="159" cy="1350.0" r="6" fill="#1D4E89"/>
+<path d="M177 1332H924.576l10 10V1368H177Z M924.576 1332v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="187" y="1357" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">无在途事件却阻塞 -&gt; abortBrokenDispatchCycleLocked(true) 置 BROKEN 并通知策略层</text>
+<rect data-scope="alt" x="22" y="401" width="1096" height="983" fill="none" stroke="#506176" stroke-width="1.6"/>
+</svg>

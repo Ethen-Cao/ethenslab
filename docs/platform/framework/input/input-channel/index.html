@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="2f24dfcc43edfec6">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="1f2ef26dd87091a1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Android InputChannel 原理与生命周期详解 · 智能座舱工程知识库</title>
-<meta name="description" content="梳理系统与应用窗口之间输入通道的创建、事件传递、完成确认与释放，明确各端的职责。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/framework/input/input-channel/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="基于 AOSP android17-release 源码梳理 Android InputChannel 的双端分层架构、传输协议、FD 单所有权移交、正常事件分发与双事件背压恢复、三类事件标识符与 FINISHED/TIMELINE 独立性、输入 ANR 机制以及主动注销与三类异常断连入口。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/platform/framework/input/input-channel/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -487,50 +487,58 @@
     <summary>本文目录</summary>
     <ul class="outline-list">
 <li>
-  <a href="#概述">概述</a>
+  <a href="#软件架构与跨进程通信模型">软件架构与跨进程通信模型</a>
+</li>
+<li>
+  <a href="#核心数据结构与传输协议">核心数据结构与传输协议</a>
   <ul><li>
-  <a href="#核心特性">核心特性</a>
+  <a href="#inputchannel-与单所有权移交语义">InputChannel 与单所有权移交语义</a>
+</li>
+<li>
+  <a href="#inputmessage-协议格式与安全边界">InputMessage 协议格式与安全边界</a>
+</li>
+<li>
+  <a href="#connectionconnectionmanager-与出站队列">Connection、ConnectionManager 与出站队列</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#核心数据结构">核心数据结构</a>
+  <a href="#完整生命周期">完整生命周期</a>
   <ul><li>
-  <a href="#inputchannel">InputChannel</a>
+  <a href="#创建与-fd-单所有权移交">创建与 FD 单所有权移交</a>
 </li>
 <li>
-  <a href="#connection">Connection</a>
+  <a href="#正常事件分发与-finished-确认">正常事件分发与 FINISHED 确认</a>
+</li>
+<li>
+  <a href="#队列背压与恢复机制">队列背压与恢复机制</a>
+</li>
+<li>
+  <a href="#三类事件标识符与-finished--timeline-的独立性">三类事件标识符与 FINISHED / TIMELINE 的独立性</a>
+</li>
+<li>
+  <a href="#连接状态迁移主动注销与三类异常断连">连接状态迁移、主动注销与三类异常断连</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#生命周期">生命周期</a>
+  <a href="#inputchannel-与输入-anr-机制">InputChannel 与输入 ANR 机制</a>
+</li>
+<li>
+  <a href="#特殊通道与工程设计考量">特殊通道与工程设计考量</a>
   <ul><li>
-  <a href="#创建">创建</a>
+  <a href="#监控通道与嵌入式窗口通道">监控通道与嵌入式窗口通道</a>
 </li>
 <li>
-  <a href="#事件分发">事件分发</a>
+  <a href="#inputdispatchermlock-的锁竞争边界">InputDispatcher::mLock 的锁竞争边界</a>
 </li>
 <li>
-  <a href="#销毁">销毁</a>
+  <a href="#观测与排障手段">观测与排障手段</a>
 </li>
 </ul>
 </li>
 <li>
-  <a href="#关键设计考量">关键设计考量</a>
-  <ul><li>
-  <a href="#为什么不用-binder-传输事件">为什么不用 Binder 传输事件</a>
-</li>
-<li>
-  <a href="#connection-作为控制块的必要性">Connection 作为控制块的必要性</a>
-</li>
-<li>
-  <a href="#mlock-的竞争风险">mLock 的竞争风险</a>
-</li>
-<li>
-  <a href="#monitor-channel">Monitor Channel</a>
-</li>
-</ul>
+  <a href="#参考资料">参考资料</a>
 </li>
     </ul>
   </details>
@@ -550,7 +558,7 @@
       </nav>
 
       <h1 id="android-inputchannel-原理与生命周期详解" class="doc-title">Android InputChannel 原理与生命周期详解</h1>
-        <p class="doc-lead">梳理系统与应用窗口之间输入通道的创建、事件传递、完成确认与释放，明确各端的职责。</p>
+        <p class="doc-lead">基于 AOSP android17-release 源码梳理 Android InputChannel 的双端分层架构、传输协议、FD 单所有权移交、正常事件分发与双事件背压恢复、三类事件标识符与 FINISHED/TIMELINE 独立性、输入 ANR 机制以及主动注销与三类异常断连入口。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">平台机制</span>
@@ -558,259 +566,571 @@
             <span class="dot" aria-hidden="true"></span>
             <span>未审阅</span>
           </span>
-          <span class="meta-pill" data-updated>更新于 2025-09-29</span>
+          <span class="meta-pill mono" title="适用软件基线">AOSP Android 17（android17-release）；核心 socketpair 与 InputPublisher/InputConsumer 传输机制适用于 Android 11+，文中类成员、异常入口与延迟统计条件以 android17-release 静态源码核对为准</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-28</span>
         </div>
     </header>
 
     <article class="md-body">
       
-<h2 id="概述">概述</h2>
-<p><code>InputChannel</code> 是 Android 输入系统中用于跨进程传输输入事件的核心通信机制。它连接 <code>InputDispatcher</code>（运行在 <code>system_server</code>）和应用窗口（运行在 App 进程），承载所有类型的输入事件，包括触摸、按键、拖拽等。</p>
-<h3 id="核心特性">核心特性</h3>
+<p><code>InputChannel</code> 是 Android 输入子系统连接 <code>system_server</code> 与应用进程窗口的跨进程输入传输通道。它在底层封装一对 UNIX 域套接字（UNIX Domain Socket），由 <code>InputDispatcher</code> 向应用进程单向或批量投递按键、触摸、焦点、拖拽等输入事件，并反向回传事件消费确认（Acknowledgement，ACK）与图形渲染送显时间戳（Timeline），同时支撑输入背压（backpressure）流控与应用程序无响应（Application Not Responding，ANR）检测。</p>
+<p>本文依据 AOSP <code>android17-release</code> 源码进行静态代码核对（不代表实机实测数据），主要涉及 <code>frameworks/native/include/input/</code>、<code>frameworks/native/libs/input/</code>、<code>frameworks/native/services/inputflinger/dispatcher/</code>、<code>frameworks/base/core/java/android/view/</code>、<code>frameworks/base/core/jni/</code> 与 <code>frameworks/base/services/core/</code>。协议结构、所有权语义、异常入口及延迟上报条件均以该版本为准，与早期 Android 版本的显著差异在对应章节注明。</p>
+<h2 id="软件架构与跨进程通信模型">软件架构与跨进程通信模型</h2>
+<p><code>InputChannel</code> 采用“控制面走 Binder、数据面走内核 <code>socketpair</code>、异步读写靠 <code>Looper</code>（底层 <code>epoll</code>）驱动”的三机制分层架构。窗口添加与移除时，应用进程通过 Binder 调用窗口管理服务（Window Manager Service，WMS）建立或注销通道，并将客户端文件描述符（File Descriptor，FD）连同共享令牌（token）移交至应用进程；通道建立后，所有高频输入事件、消费确认与图形延迟报文均直接经由内核套接字和双端 <code>epoll</code> 循环双向收发，不再经过 Binder 线程池。</p>
+<figure><img src="/ethenslab/platform/framework/input/images/input-channel-architecture.svg" alt="Android InputChannel 双端分层软件架构与三类通信机制" /><figcaption>图 1　Android InputChannel 双端分层软件架构与三类通信机制</figcaption></figure>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>组件 / 层级</th>
+<th>所在进程</th>
+<th>路径与核心职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>WindowManagerService</code> / <code>WindowState</code></td>
+<td><code>system_server</code>（Java）</td>
+<td><code>frameworks/base/services/core/java/com/android/server/wm/</code>。在 <code>addWindow()</code> 阶段打开输入通道，记录 <code>mInputChannelToken</code> 与 <code>mInputToWindowMap</code> 映射，将 <code>clientFd</code> 传回应用后立即释放本端副本；窗口销毁时调用 <code>disposeInputChannel()</code> 注销服务端连接</td>
+</tr>
+<tr>
+<td><code>InputManagerService</code> / <code>NativeInputManager</code></td>
+<td><code>system_server</code>（Java / JNI）</td>
+<td><code>frameworks/base/services/core/java/com/android/server/input/</code> 与对应 JNI。桥接 Java 层与 Native 层通道创建（<code>createInputChannel</code>）及移除（<code>removeInputChannel</code>）请求</td>
+</tr>
+<tr>
+<td><code>InputDispatcher</code> / <code>ConnectionManager</code></td>
+<td><code>system_server</code>（Native C++）</td>
+<td><code>frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp</code>。管理全局连接表 <code>mConnectionsByToken</code>、焦点监控表 <code>mFocusInputMonitorsByDisplay</code>、<code>Connection</code> 双队列流控、<code>mAnrTracker</code> 超时监控、端到端延迟统计 <code>mLatencyTracker</code> 以及服务端 <code>mLooper</code> 的 <code>epoll</code> 监听</td>
+</tr>
+<tr>
+<td><code>InputPublisher</code></td>
+<td><code>system_server</code>（Native C++）</td>
+<td><code>frameworks/native/libs/input/InputTransport.cpp</code>。由 <code>Connection</code> 持有，成员 <code>mChannel</code> 为 <code>std::unique_ptr&lt;InputChannel&gt;</code>（编译期严格独占服务端通道），负责将分发事件打包为 <code>InputMessage</code> 写入套接字并回读客户端响应</td>
+</tr>
+<tr>
+<td><code>ViewRootImpl</code> / <code>WindowInputEventReceiver</code></td>
+<td>应用进程（Java，示例）</td>
+<td><code>frameworks/base/core/java/android/view/ViewRootImpl.java</code>。在 <code>setView()</code> 中接收跨进程传回的 <code>InputChannel</code>，构造 <code>WindowInputEventReceiver</code> 驱动视图树输入阶段（<code>InputStage</code>）处理，并向 <code>HardwareRenderer</code> 注册帧耗时观察器</td>
+</tr>
+<tr>
+<td><code>InputEventReceiver</code> / <code>NativeInputEventReceiver</code></td>
+<td>应用进程（Java / Native C++，示例）</td>
+<td><code>frameworks/base/core/java/android/view/InputEventReceiver.java</code> 与 <code>frameworks/base/core/jni/android_view_InputEventReceiver.cpp</code>。维护 Java 事件序号映射 <code>mSeqMap</code>，将 <code>clientFd</code> 注册至主线程 <code>MessageQueue</code> 关联的 <code>Looper</code>，通过基于互斥锁和条件变量的线程安全队列 <code>BlockingQueue&lt;OutboundEvent&gt; mOutboundQueue</code> 调度 <code>FINISHED</code> 与 <code>TIMELINE</code> 出站回写</td>
+</tr>
+<tr>
+<td><code>InputConsumer</code></td>
+<td>应用进程（Native C++，示例）</td>
+<td><code>frameworks/native/include/input/InputConsumer.h</code> 与 <code>InputConsumer.cpp</code>。成员 <code>mChannel</code> 类型为 <code>std::shared_ptr&lt;InputChannel&gt;</code>；在 <code>NativeInputEventReceiver</code> 运行时场景下作为唯一持有者读取 <code>InputMessage</code>，完成高频触摸事件批处理（batching）、重采样（resampling），记录读取时刻 <code>mConsumeTimes</code> 并沿 <code>mSeqChains</code> 回传完成信号</td>
+</tr>
+<tr>
+<td><code>server / client : InputChannel</code></td>
+<td>双端各自持有</td>
+<td><code>frameworks/native/libs/input/InputTransport.cpp</code>。同一类在双端的对等实例，分别持有 <code>serverFd</code> 或 <code>clientFd</code> 以及共享的 <code>BBinder</code> token，封装非阻塞 <code>::send()</code> / <code>::recv()</code> 与报文边界校验</td>
+</tr>
+<tr>
+<td><code>AF_UNIX SOCK_SEQPACKET</code></td>
+<td>Linux 内核</td>
+<td><code>socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets)</code> 创建的双向定界数据包通道，保留单条 <code>InputMessage</code> 报文边界，避免流式拆包与粘包；用户态通过 <code>setsockopt()</code> 向内核请求 32 KiB 的 <code>SO_SNDBUF</code> 与 <code>SO_RCVBUF</code> 缓冲配置</td>
+</tr>
+</tbody>
+</table></div>
+<p>输入数据面不复用 Binder 的根本原因在于触摸采样与显示刷新的高频并发特征：触摸控制器常以 120–480 Hz 甚至更高频率上报原始采样点，而显示屏按 60–120+ Hz 的垂直同步（Vertical Synchronization，VSync）刷新率驱动应用消费批处理事件与渲染帧，单帧周期内常出现多条待投递的 <code>MotionEvent</code>。Binder 同步事务涉及线程池调度竞争与多轮 <code>Parcel</code> 编解码，尾延迟波动较大；非阻塞 <code>SOCK_SEQPACKET</code> 配合双端 <code>epoll</code> 循环可直接收发定界二进制结构体，并在对端滞后时自然触发套接字级背压。</p>
+<h2 id="核心数据结构与传输协议">核心数据结构与传输协议</h2>
+<h3 id="inputchannel-与单所有权移交语义"><code>InputChannel</code> 与单所有权移交语义</h3>
+<p>Native 层 <code>InputChannel</code> 定义在 <code>frameworks/native/include/input/InputTransport.h</code>，私有继承自 AIDL 生成结构 <code>android::os::InputChannelCore</code>（<code>frameworks/native/libs/input/android/os/InputChannelCore.aidl</code>），包含三个核心字段：</p>
 <ul>
-<li><strong>基于 Socket Pair</strong>：底层通过 <code>socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets)</code> 创建，两端共享同一个 <code>BBinder</code> token 用于标识关联关系。</li>
-<li><strong>双向通信</strong>：Server 端写入事件、读取完成确认；Client 端读取事件、写回完成确认。不是单向投递，而是带有 ACK 机制的请求-响应模型。</li>
-<li><strong>高性能</strong>：通过 <code>::send()</code> 系统调用直接写入 Socket 缓冲区，结合 <code>epoll</code> 监听，绕过 Binder 调用开销，适合高频 <code>MotionEvent</code> 场景。</li>
-<li><strong>跨进程传输</strong>：Client 端 <code>InputChannel</code> 通过 Binder 的 <code>writeUniqueFileDescriptor</code> / <code>readUniqueFileDescriptor</code> 将文件描述符传递给应用进程。</li>
+<li><code>name</code>：调试用通道名称（通常为窗口名）。在 <code>android17-release</code> 的 <code>InputChannel::openInputChannelPair()</code> 中，服务端与客户端通道使用相同 <code>name</code>，不再拼接历史版本的 <code>&quot; (server)&quot;</code> / <code>&quot; (client)&quot;</code> 后缀。</li>
+<li><code>fd</code>：<code>ParcelFileDescriptor</code> / <code>android::base::unique_fd</code>，析构时自动关闭底层套接字句柄。</li>
+<li><code>token</code>：<code>sp&lt;IBinder&gt;</code>，由 <code>openInputChannelPair()</code> 创建的同一个 <code>BBinder</code> 对象，服务端与客户端共享该 token，<code>WMS</code> 与 <code>InputDispatcher</code> 均以其为键关联窗口与 <code>Connection</code>。</li>
 </ul>
-<h2 id="核心数据结构">核心数据结构</h2>
-<h3 id="inputchannel">InputChannel</h3>
-<p>定义在 <code>frameworks/native/libs/input/InputTransport.cpp</code>。</p>
-<p>每个 <code>InputChannel</code> 实例持有三个关键成员：</p>
-<ul>
-<li><code>mFd</code>：底层 Socket 文件描述符</li>
-<li><code>mToken</code>：<code>sp&lt;IBinder&gt;</code> 类型，Server 和 Client 两端共享同一个 token，系统通过它将窗口映射到对应的连接</li>
-<li><code>mName</code>：通道名称，用于调试，格式为 <code>&quot;窗口名 (server)&quot;</code> / <code>&quot;窗口名 (client)&quot;</code></li>
-</ul>
-<p><code>openInputChannelPair</code> 创建一对通道时，会为两端的 Socket 设置 <code>SO_SNDBUF</code> / <code>SO_RCVBUF</code> 缓冲区大小（<code>SOCKET_BUFFER_SIZE</code>）：</p>
-<pre><code class="language-cpp">// InputTransport.cpp
-sp&lt;IBinder&gt; token = new BBinder();
+<p><code>InputChannel::openInputChannelPair()</code> 创建套接字对后，会以 <code>SOCKET_BUFFER_SIZE = 32 * 1024</code>（32 KiB）调用 <code>setsockopt()</code> 请求设置两端的 <code>SO_SNDBUF</code> 和 <code>SO_RCVBUF</code>，并在 <code>InputChannel::create()</code> 中通过 <code>fcntl(fd, F_SETFL, O_NONBLOCK)</code> 将两端设为非阻塞模式：</p>
+<pre><code class="language-cpp">// frameworks/native/libs/input/InputTransport.cpp
+constexpr size_t SOCKET_BUFFER_SIZE = 32 * 1024;
 
-std::string serverChannelName = name + &quot; (server)&quot;;
-android::base::unique_fd serverFd(sockets[0]);
-outServerChannel = InputChannel::create(serverChannelName, std::move(serverFd), token);
+status_t InputChannel::openInputChannelPair(const std::string&amp; name,
+                                            std::unique_ptr&lt;InputChannel&gt;&amp; outServerChannel,
+                                            std::unique_ptr&lt;InputChannel&gt;&amp; outClientChannel) {
+    int sockets[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sockets)) {
+        // ...
+    }
+    int bufferSize = SOCKET_BUFFER_SIZE;
+    setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &amp;bufferSize, sizeof(bufferSize));
+    setsockopt(sockets[0], SOL_SOCKET, SO_RCVBUF, &amp;bufferSize, sizeof(bufferSize));
+    setsockopt(sockets[1], SOL_SOCKET, SO_SNDBUF, &amp;bufferSize, sizeof(bufferSize));
+    setsockopt(sockets[1], SOL_SOCKET, SO_RCVBUF, &amp;bufferSize, sizeof(bufferSize));
 
-std::string clientChannelName = name + &quot; (client)&quot;;
-android::base::unique_fd clientFd(sockets[1]);
-outClientChannel = InputChannel::create(clientChannelName, std::move(clientFd), token);
+    sp&lt;IBinder&gt; token = sp&lt;BBinder&gt;::make();
+    outServerChannel = InputChannel::create(name, android::base::unique_fd(sockets[0]), token);
+    outClientChannel = InputChannel::create(name, android::base::unique_fd(sockets[1]), token);
+    return OK;
+}
 </code></pre>
-<h3 id="connection">Connection</h3>
-<p>定义在 <code>frameworks/native/services/inputflinger/dispatcher/Connection.h</code>。</p>
-<p><code>Connection</code> 是 <code>InputDispatcher</code> 管理每条通道的控制块，包装 Server 端 <code>InputChannel</code> 并跟踪分发状态：</p>
-<pre><code class="language-cpp">class Connection : public RefBase {
+<p>依据 Linux <code>socket(7)</code> 与 <code>unix(7)</code> 规范，<code>setsockopt(SO_SNDBUF / SO_RCVBUF)</code> 传入的 32 KiB 仅为<strong>用户态请求值</strong>而非精确可用字节容量：Linux 内核会在内部将该数值翻倍以计入 <code>sk_buff</code> 等内核元数据开销，同时受 <code>net.core.rmem_max</code> / <code>net.core.wmem_max</code> 上限约束，且每个 <code>SOCK_SEQPACKET</code> 数据报本身携带额外内核记账开销。因此不能按 32 KiB 除以结构体字节数直接反推固定报文容量；AOSP 将请求值从默认量级收紧至 32 KiB，设计意图是在应用处理滞后时提供有限缓冲并及早通过 <code>WOULD_BLOCK</code> 触发背压，避免过度积压。</p>
+<p>在 FD 生命周期管理上，AOSP 对常规窗口通道推行**单所有权移交（move semantics）**约束，同时在双端 C++ 类型约束上存在差异：</p>
+<ol>
+<li><strong>服务端编译期独占</strong>：<code>InputPublisher::mChannel</code> 类型为 <code>std::unique_ptr&lt;InputChannel&gt;</code>，在类型层面强制独占 <code>serverFd</code>。</li>
+<li><strong>跨 Binder 写入即移交</strong>：<code>android_view_InputChannel_nativeWriteToParcel()</code> 调用 <code>InputChannel::moveChannel(nativeInputChannel-&gt;releaseNativeChannel(), parcelableChannel)</code>，将原生对象所有权移入 <code>Parcel</code> 并使发送侧 <code>InputChannel</code> 失效；当 <code>PARCELABLE_WRITE_RETURN_VALUE</code> 置位时，<code>InputChannel.writeToParcel()</code> 进一步调用 <code>dispose()</code>。</li>
+<li><strong>客户端运行时唯一持有与类型区分</strong>：<code>NativeInputEventReceiver</code> 的 <code>nativeInit()</code> 通过 <code>android_view_InputChannel_extractInputChannel()</code> 抽走 Java <code>InputChannel</code> 内部的 <code>std::unique_ptr&lt;InputChannel&gt;</code> 并交给 <code>InputConsumer</code>。需区分<strong>类型约束与实际持有关系</strong>：<code>InputConsumer::mChannel</code> 的成员类型为 <code>std::shared_ptr&lt;InputChannel&gt;</code>（<code>InputConsumer.h:125</code>）且通过 <code>getChannel()</code> 允许共享访问，类型本身并不禁止共享；但在标准 <code>WindowInputEventReceiver</code> 运行路径中，外部不额外保留拷贝，因而运行时仍由该 <code>InputConsumer</code> 唯一持有 <code>clientFd</code>。</li>
+<li><strong>避免长期保留 <code>dup()</code> / <code>copyTo()</code> 副本</strong>：<code>InputChannel.java</code> 明确提示应尽量避免 <code>copyTo()</code> 与 <code>dup()</code>。若某个进程额外持有未关闭的 <code>clientFd</code> 副本，即便应用关闭了自身接收器或退出，内核仍判定客户端侧存在打开的 FD，从而不会向服务端 <code>serverFd</code> 递送 <code>EPOLLHUP</code>，延误服务端对断连的感知。</li>
+</ol>
+<h3 id="inputmessage-协议格式与安全边界"><code>InputMessage</code> 协议格式与安全边界</h3>
+<p>套接字上传输的基本报文单元为 <code>InputMessage</code>（<code>frameworks/native/include/input/InputTransport.h</code>），由固定 8 字节头部 <code>Header { Type type; uint32_t seq; }</code> 与 8 字节对齐的联合体 <code>Body</code> 组成，确保 32 位与 64 位进程之间内存布局一致。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>消息类型（<code>InputMessage::Type</code>）</th>
+<th>传输方向</th>
+<th><code>seq</code> 用途</th>
+<th>核心载荷与用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>KEY</code></td>
+<td>Server → Client</td>
+<td>非零分发序号</td>
+<td>按键事件（<code>eventId</code>、<code>keyCode</code>、<code>scanCode</code>、<code>action</code>、<code>downTime</code>、<code>eventTime</code> 与 32 字节 HMAC 签名）</td>
+</tr>
+<tr>
+<td><code>MOTION</code></td>
+<td>Server → Client</td>
+<td>非零分发序号</td>
+<td>触摸与指针事件（<code>eventId</code>、窗口变换矩阵、原始变换矩阵、按 <code>pointerCount</code> 变长截断的 <code>pointers[]</code> 与 <code>DOWN</code>/<code>UP</code> HMAC 签名）</td>
+</tr>
+<tr>
+<td><code>FOCUS</code></td>
+<td>Server → Client</td>
+<td>非零分发序号</td>
+<td>窗口输入焦点变更（<code>eventId</code>、<code>hasFocus</code>）</td>
+</tr>
+<tr>
+<td><code>CAPTURE</code></td>
+<td>Server → Client</td>
+<td>非零分发序号</td>
+<td>指针捕获状态变更（<code>eventId</code>、<code>pointerCaptureEnabled</code>）</td>
+</tr>
+<tr>
+<td><code>DRAG</code></td>
+<td>Server → Client</td>
+<td>非零分发序号</td>
+<td>拖拽坐标与离开状态（<code>eventId</code>、<code>x</code>、<code>y</code>、<code>isExiting</code>）</td>
+</tr>
+<tr>
+<td><code>TOUCH_MODE</code></td>
+<td>Server → Client</td>
+<td>非零分发序号</td>
+<td>显示屏触摸模式状态变更（<code>eventId</code>、<code>isInTouchMode</code>）</td>
+</tr>
+<tr>
+<td><code>FINISHED</code></td>
+<td>Client → Server</td>
+<td>对应事件 <code>seq</code></td>
+<td>消费完成确认（<code>handled</code>、<code>consumeTime</code>）</td>
+</tr>
+<tr>
+<td><code>TIMELINE</code></td>
+<td>Client → Server</td>
+<td>固定为 <code>0</code></td>
+<td>图形渲染延迟统计（<code>eventId</code>、<code>GPU_COMPLETED_TIME</code>、<code>PRESENT_TIME</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>InputChannel::sendMessage()</code> 在调用 <code>::send(getFd(), &amp;cleanMsg, msgLength, MSG_DONTWAIT | MSG_NOSIGNAL)</code> 前，先执行 <code>msg-&gt;getSanitizedCopy(&amp;cleanMsg)</code> 将目标结构体 <code>memset</code> 清零后再逐字段拷贝有效数据，避免结构体对齐填充位中的未初始化栈内存跨进程泄露。对于 <code>MOTION</code> 报文，<code>InputMessage::size()</code> 仅按实际 <code>pointerCount</code> 计算发送长度，避免每次发送完整的 <code>MAX_POINTERS</code> 数组。</p>
+<h3 id="connectionconnectionmanager-与出站队列"><code>Connection</code>、<code>ConnectionManager</code> 与出站队列</h3>
+<p><code>InputChannel</code> 本身是无状态传输管道；服务端会话状态、双队列流控与 ANR 关联由 <code>Connection</code>（<code>frameworks/native/services/inputflinger/dispatcher/Connection.h</code>）承载，并由 <code>InputDispatcher::ConnectionManager</code> 统一维护：</p>
+<pre><code class="language-cpp">// frameworks/native/services/inputflinger/dispatcher/Connection.h
+class Connection {
 public:
     enum class Status {
-        NORMAL,   // 正常工作
-        BROKEN,   // 不可恢复的通信错误
-        ZOMBIE,   // 通道已注销，等待引用释放
+        NORMAL,  // 正常工作
+        BROKEN,  // 出现不可恢复的通信错误
+        ZOMBIE,  // 已从分发器注销，等待剩余 shared_ptr 引用释放
     };
 
     Status status;
-    std::shared_ptr&lt;InputChannel&gt; inputChannel; // Server 端通道，不为 null
-    bool monitor;                               // 是否为全局监控通道
-    InputPublisher inputPublisher;              // 负责序列化并写入事件
-    InputState inputState;                      // 追踪输入状态（按键/触摸的 down/up 配对等）
-    bool responsive = true;                    // 窗口是否仍在响应
+    bool isFocusMonitor;                                   // 是否为焦点输入监控通道
+    InputPublisher inputPublisher;                         // 独占服务端 unique_ptr&lt;InputChannel&gt;
+    InputState inputState;                                 // 跟踪按键/指针按下与抬起配对状态
+    bool responsive = true;                                // 通道当前是否正常响应
 
-    std::deque&lt;DispatchEntry*&gt; outboundQueue;  // 待发送给 App 的事件
-    std::deque&lt;DispatchEntry*&gt; waitQueue;      // 已发送但未收到 ACK 的事件
+    std::deque&lt;std::unique_ptr&lt;DispatchEntry&gt;&gt; outboundQueue; // 待写入套接字的事件队列
+    std::deque&lt;std::unique_ptr&lt;DispatchEntry&gt;&gt; waitQueue;     // 已写入但尚未收到 FINISHED 的事件队列
 };
 </code></pre>
-<p><code>outboundQueue</code> 和 <code>waitQueue</code> 的配合是 ANR 检测的基础：事件从 <code>outboundQueue</code> 取出、通过 <code>InputPublisher</code> 写入 Socket 后，转移到 <code>waitQueue</code>；收到 App 的完成确认后，从 <code>waitQueue</code> 移除。如果 <code>waitQueue</code> 中的事件超时未收到确认，系统判定 ANR。</p>
-<h2 id="生命周期">生命周期</h2>
-<h3 id="创建">创建</h3>
-<p>InputChannel 的创建伴随窗口添加过程。按当前实现，窗口侧的完整调用链是：</p>
+<p>与早期 Android 版本相比，<code>android17-release</code> 在服务端与客户端数据结构上有三处关键实现特征：</p>
+<ul>
+<li><code>Connection</code> 不再继承 <code>RefBase</code>，改为由 <code>std::shared_ptr&lt;Connection&gt;</code> 管理生命周期，也不再单独保留 <code>inputChannel</code> 成员，而是由 <code>inputPublisher</code> 独占服务端 <code>InputChannel</code>；</li>
+<li>连接映射表 <code>mConnectionsByToken</code>、焦点监控表 <code>mFocusInputMonitorsByDisplay</code> 与 <code>mLooper</code> 的 FD 注册/注销操作均内聚至 <code>InputDispatcher::ConnectionManager</code>（受 <code>InputDispatcher::mLock</code> 保护）；</li>
+<li>应用侧 <code>NativeInputEventReceiver::mOutboundQueue</code> 使用 <code>BlockingQueue&lt;OutboundEvent&gt;</code>（<code>frameworks/native/include/input/BlockingQueue.h</code>），底层为受 <code>std::mutex mLock</code> 与 <code>std::condition_variable mHasElements</code> 保护的线程安全链表 FIFO 队列，而非无锁队列；主线程与 <code>RenderThread</code> 均通过 <code>emplace()</code> 入队，主线程在 <code>processOutboundEvents()</code> 中通过 <code>popWithTimeout(0ms)</code> 非阻塞出队发送。</li>
+</ul>
+<h2 id="完整生命周期">完整生命周期</h2>
+<h3 id="创建与-fd-单所有权移交">创建与 FD 单所有权移交</h3>
+<p>应用窗口的 <code>InputChannel</code> 伴随 <code>ViewRootImpl.setView()</code> 向 <code>WMS</code> 添加窗口的过程创建，核心调用链为：</p>
 <pre><code class="language-text">ViewRootImpl.setView()
-  → IWindowSession.addToDisplayAsUser(..., outInputChannel, ...)
-    → Session.addToDisplayAsUser(...)
-      → WMS.addWindow(...)
-        → WindowState.openInputChannel(outInputChannel)
-          → InputManagerService.createInputChannel(name)
-            → [JNI] NativeInputManagerService.createInputChannel(name)
-              → InputDispatcher::createInputChannel(name)
+  -&gt; IWindowSession.addToDisplayAsUser(..., outInputChannel, ...)
+    -&gt; Session.addToDisplayAsUser(...)
+      -&gt; WindowManagerService.addWindow(...)
+        -&gt; WindowState.openInputChannel()
+          -&gt; InputManagerService.createInputChannel(name)
+            -&gt; [JNI] NativeInputManager::createInputChannel(name)
+              -&gt; InputDispatcher::createInputChannel(name)
 </code></pre>
-<p><code>WindowState.openInputChannel()</code> 是 Java 层的入口：</p>
-<pre><code class="language-java">// WindowState.java
-void openInputChannel(InputChannel outInputChannel) {
+<figure><img src="/ethenslab/platform/framework/input/images/input-channel-creation.svg" alt="应用窗口创建 InputChannel 与注册时序（Android 17）" /><figcaption>图 2　应用窗口创建 InputChannel 与注册时序（Android 17）</figcaption></figure>
+<p>在 <code>system_server</code> 的 Java 层，<code>WindowState.openInputChannel()</code> 创建通道并建立 <code>mInputChannelToken</code> 到 <code>WindowState</code> 的索引映射；<code>WindowManagerService.addWindow()</code> 将客户端通道复制到 Binder 出参 <code>outInputChannel</code> 后<strong>立即销毁临时对象 <code>channel</code></strong>，不在 <code>WindowState</code> 中长期保留 <code>InputChannel</code> 副本：</p>
+<pre><code class="language-java">// frameworks/base/services/core/java/com/android/server/wm/WindowState.java
+InputChannel openInputChannel() {
+    if (mInputChannelToken != null) {
+        throw new IllegalStateException(&quot;Window already has an input channel token.&quot;);
+    }
     String name = getName();
-    mInputChannel = mWmService.mInputManager.createInputChannel(name);
-    mInputChannelToken = mInputChannel.getToken();
+    final InputChannel channel = mWmService.mInputManager.createInputChannel(name);
+    mInputChannelToken = channel.getToken();
     mInputWindowHandle.setToken(mInputChannelToken);
     mWmService.mInputToWindowMap.put(mInputChannelToken, this);
-    if (outInputChannel != null) {
-        mInputChannel.copyTo(outInputChannel);
-    }
+    return channel;
+}
+
+// frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java
+final boolean openInputChannels = (outInputChannel != null
+        &amp;&amp; (attrs.inputFeatures &amp; INPUT_FEATURE_NO_INPUT_CHANNEL) == 0);
+if (openInputChannels) {
+    final InputChannel channel = win.openInputChannel();
+    channel.copyTo(outInputChannel);
+    channel.dispose();
 }
 </code></pre>
-<p>最终在 <code>InputDispatcher::createInputChannel</code> 中完成核心工作：</p>
-<pre><code class="language-cpp">// InputDispatcher.cpp
+<p>Native 层 <code>InputDispatcher::createInputChannel()</code> 在锁外调用 <code>openInputChannelPair()</code> 创建套接字对，随后在 <code>mLock</code> 保护下委托 <code>mConnectionManager.createConnection()</code> 接管 <code>serverChannel</code>、登记 <code>mConnectionsByToken</code> 并向 <code>mLooper</code> 注册 <code>ALOOPER_EVENT_INPUT</code> 监听，最后唤醒 <code>mLooper</code> 并返回 <code>clientChannel</code>：</p>
+<pre><code class="language-cpp">// frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp
 Result&lt;std::unique_ptr&lt;InputChannel&gt;&gt; InputDispatcher::createInputChannel(const std::string&amp; name) {
     std::unique_ptr&lt;InputChannel&gt; serverChannel;
     std::unique_ptr&lt;InputChannel&gt; clientChannel;
     status_t result = InputChannel::openInputChannelPair(name, serverChannel, clientChannel);
-    // ... error check ...
+    if (result) {
+        return base::Error(result) &lt;&lt; &quot;Failed to open input channel pair with name &quot; &lt;&lt; name;
+    }
 
-    { // acquire lock
+    {
         std::scoped_lock _l(mLock);
         const sp&lt;IBinder&gt;&amp; token = serverChannel-&gt;getConnectionToken();
-        int fd = serverChannel-&gt;getFd();
-        sp&lt;Connection&gt; connection =
-                new Connection(std::move(serverChannel), false /*monitor*/, mIdGenerator);
-
-        mConnectionsByToken.emplace(token, connection);
-
-        std::function&lt;int(int events)&gt; callback = std::bind(
-                &amp;InputDispatcher::handleReceiveCallback, this, std::placeholders::_1, token);
-        mLooper-&gt;addFd(fd, 0, ALOOPER_EVENT_INPUT, new LooperEventCallback(callback), nullptr);
-    } // release lock
+        std::function&lt;int(int events)&gt; callback = std::bind(&amp;InputDispatcher::handleReceiveCallback,
+                                                            this, std::placeholders::_1, token);
+        mConnectionManager.createConnection(std::move(serverChannel), mIdGenerator, callback);
+    }
 
     mLooper-&gt;wake();
     return clientChannel;
 }
 </code></pre>
-<p>关键步骤：</p>
+<p>整个创建过程中，<code>serverFd</code> 留驻服务端、<code>clientFd</code> 跨进程移交并逐级释放中间副本，两条 FD 生命周期清晰分流：</p>
+<figure><img src="/ethenslab/platform/framework/input/images/input-channel-fd-ownership.svg" alt="InputChannel 创建阶段双端 FD 所有权分裂与跨进程移交（Android 17）" /><figcaption>图 3　InputChannel 创建阶段双端 FD 所有权分裂与跨进程移交（Android 17）</figcaption></figure>
+<p><code>WMS.addWindow()</code> 中的 <code>channel.copyTo(outInputChannel)</code> 内部通过 <code>nativeDup()</code>（<code>::dup(fd)</code>）复制出参句柄，紧随其后的 <code>channel.dispose()</code> 立即关闭临时原副本；Binder 事务返回时，<code>outInputChannel.writeToParcel()</code>（置位 <code>PARCELABLE_WRITE_RETURN_VALUE</code>）执行 <code>InputChannel::moveChannel()</code> 与 <code>dispose()</code>，将 <code>clientFd</code> 移入内核 Binder 事务并清空服务端句柄，确保 <code>system_server</code> 不残留任何 <code>clientFd</code> 副本。应用进程在 <code>ViewRootImpl.setView()</code> 经 <code>readFromParcel()</code> 取得 <code>inputChannel</code> 后构造 <code>WindowInputEventReceiver</code>：<code>InputEventReceiver</code> 构造函数调用 <code>nativeInit()</code>，经 <code>android_view_InputChannel_extractInputChannel()</code> 抽走原生对象交由 <code>InputConsumer</code> 持有，随后将 <code>clientFd</code> 注册到主线程 <code>MessageQueue</code> 的 <code>Looper</code>（监听 <code>ALOOPER_EVENT_INPUT</code>），并向 <code>HardwareRenderer</code> 注册 <code>InputFrameMetricsObserver</code>。通道建连完毕后，<code>system_server</code> 仅由 <code>Connection::inputPublisher</code> 持有 <code>serverFd</code>，应用进程运行时仅由 <code>NativeInputEventReceiver::mInputConsumer</code> 持有 <code>clientFd</code>，<code>WindowState</code> 仅保留轻量级 <code>mInputChannelToken</code>。</p>
+<h3 id="正常事件分发与-finished-确认">正常事件分发与 <code>FINISHED</code> 确认</h3>
+<p>通道建立后，正常路径下的输入事件分发与完成确认在服务端 <code>InputDispatcher</code>、内核 <code>socketpair</code>、应用侧 <code>InputConsumer</code> / <code>NativeInputEventReceiver</code> 与 <code>ViewRootImpl</code> 之间形成闭环：</p>
+<figure><img src="/ethenslab/platform/framework/input/images/input-channel-dispatch.svg" alt="InputChannel 正常事件分发与 FINISHED 确认时序（Android 17）" /><figcaption>图 4　InputChannel 正常事件分发与 FINISHED 确认时序（Android 17）</figcaption></figure>
 <ol>
-<li><code>openInputChannelPair</code> 创建 Socket Pair，生成共享同一 token 的 server/client 两个 <code>InputChannel</code></li>
-<li>用 server 端创建 <code>Connection</code> 对象，存入 <code>mConnectionsByToken</code></li>
-<li>将 server 端 FD 注册到 Looper（epoll），监听 <code>ALOOPER_EVENT_INPUT</code>，回调函数为 <code>handleReceiveCallback</code></li>
-<li>唤醒 Looper，返回 client 端给调用方</li>
-</ol>
-<p>这里最容易混淆的一点是：<code>InputDispatcher::createInputChannel()</code> 返回给 Java 的是 <code>clientChannel</code>；<code>serverChannel</code> 已经在 native 层被 <code>Connection</code> 接管并加入 <code>mConnectionsByToken</code>。因此，<code>WindowState.mInputChannel</code> 持有的是 SystemServer 进程中的 client 端代理，而不是 <code>InputDispatcher</code> 中用于分发事件的 server 端连接。</p>
-<p>返回的 <code>clientChannel</code> 经 JNI 包装为 Java <code>InputChannel</code> 对象，再通过 <code>copyTo</code> 写入 <code>outInputChannel</code>（Parcelable），最终由 Binder 传输 FD 到 App 进程。</p>
-<p>App 进程收到后，在 <code>ViewRootImpl</code> 中创建 <code>WindowInputEventReceiver</code>（继承自 <code>InputEventReceiver</code>）。其底层 native <code>InputEventReceiver</code> 会把 client 端 FD 注册到 <code>MessageQueue</code> 绑定的 <code>Looper</code> 上，开始监听输入事件：</p>
-<pre><code class="language-java">// ViewRootImpl.java
-mInputEventReceiver = new WindowInputEventReceiver(inputChannel, Looper.myLooper());
-</code></pre>
-<h4 id="创建流程时序图">创建流程时序图</h4>
-<figure><img src="/ethenslab/platform/framework/input/images/input-channel-p01.svg" alt="应用窗口创建 InputChannel 的交互时序" /><figcaption>图 1　应用窗口创建 InputChannel 的交互时序</figcaption></figure>
-<h3 id="事件分发">事件分发</h3>
-<p>InputChannel 建立后，承担事件传输和状态同步两个职责。</p>
-<h4 id="system---app写入事件">System -&gt; App：写入事件</h4>
-<p><code>InputDispatcher</code> 决定将事件分发给某个窗口时，找到对应的 <code>Connection</code>，通过 <code>InputPublisher</code> 写入 Socket：</p>
-<pre><code class="language-cpp">// InputDispatcher.cpp — startDispatchCycleLocked
-while (connection-&gt;status == Connection::Status::NORMAL &amp;&amp; !connection-&gt;outboundQueue.empty()) {
-    DispatchEntry* dispatchEntry = connection-&gt;outboundQueue.front();
-    // ...
-    switch (eventEntry.type) {
-        case EventEntry::Type::KEY:
-            status = connection-&gt;inputPublisher.publishKeyEvent(/* ... */);
-            break;
-        case EventEntry::Type::MOTION:
-            status = connection-&gt;inputPublisher.publishMotionEvent(/* ... */);
-            break;
-        case EventEntry::Type::DRAG:
-            status = connection-&gt;inputPublisher.publishDragEvent(/* ... */);
-            break;
-        // ...
-    }
-
-    // 发送成功后，从 outboundQueue 移到 waitQueue
-    connection-&gt;outboundQueue.erase(/* dispatchEntry */);
-    connection-&gt;waitQueue.push_back(dispatchEntry);
-    if (connection-&gt;responsive) {
-        mAnrTracker.insert(dispatchEntry-&gt;timeoutTime,
-                           connection-&gt;inputChannel-&gt;getConnectionToken());
-    }
-}
-</code></pre>
-<p>如果 Socket 缓冲区满（<code>WOULD_BLOCK</code>），<code>InputDispatcher</code> 不会丢弃事件，而是停止当前分发循环，等待 App 消费已有事件后腾出缓冲区空间再继续。</p>
-<p>底层写入通过 <code>InputChannel::sendMessage</code> 完成，调用 <code>::send()</code> 系统调用，使用 <code>MSG_DONTWAIT | MSG_NOSIGNAL</code> 标志。</p>
-<h4 id="app---system完成确认">App -&gt; System：完成确认</h4>
-<p>App 处理完事件后，必须回复完成确认，否则 <code>waitQueue</code> 中事件超时将触发 ANR。</p>
-<p>流程如下：</p>
-<ol>
-<li>App 侧 <code>InputEventReceiver.finishInputEvent(event, handled)</code> 通过 JNI 调用 <code>nativeFinishInputEvent</code>，向 Client 端 FD 写入 <code>Finished</code> 响应</li>
-<li><code>InputDispatcher</code> 的 Looper 收到 Server 端 FD 上的 <code>ALOOPER_EVENT_INPUT</code> 事件</li>
-<li>触发 <code>handleReceiveCallback</code>，调用 <code>inputPublisher.receiveConsumerResponse()</code></li>
-<li>响应类型为 <code>std::variant&lt;Finished, Timeline&gt;</code>：
+<li><strong>服务端发布并登记等待状态</strong>：<code>InputDispatcher::startDispatchCycleLocked()</code> 从 <code>connection-&gt;outboundQueue</code> 队首取出 <code>DispatchEntry</code>，记录 <code>deliveryTime = currentTime</code> 与 <code>timeoutTime = currentTime + getDispatchingTimeoutLocked(connection)</code>，调用 <code>InputPublisher::publishKeyEvent()</code>、<code>publishMotionEvent()</code>、<code>publishFocusEvent()</code> 等写入 <code>serverFd</code>（<code>KEY</code> 与 <code>MOTION</code> 的 <code>DOWN</code>/<code>UP</code> 事件附加 32 字节 HMAC 签名；开启校验时 <code>InputPublisher</code> 通过 <code>mInputVerifier</code> 检查事件流一致性）。返回 <code>OK</code> 后，将条目从 <code>outboundQueue</code> 移入 <code>waitQueue</code>；若 <code>connection-&gt;responsive</code> 为真，则调用 <code>mAnrTracker.insert(timeoutTime, connection-&gt;getToken())</code>。</li>
+<li><strong>客户端读取、批处理与同步/延后处理</strong>：<code>clientFd</code> 可读时，应用主线程 <code>Looper</code> 触发 <code>NativeInputEventReceiver::handleEvent()</code>，循环调用 <code>InputConsumer::consume()</code> 经 <code>::recv(MSG_DONTWAIT)</code> 读取 <code>InputMessage</code>。读出消息的瞬间，<code>InputConsumer</code> 立即以 <code>systemTime(SYSTEM_TIME_MONOTONIC)</code> 记录 <code>mConsumeTimes[seq]</code>。连续高频 <code>MotionEvent</code>（如 <code>ACTION_MOVE</code>）可暂存在 <code>Batch</code> 中并记录批内序号链 <code>mSeqChains</code>；若 <code>consumeBatches</code> 为 <code>false</code>，回调 Java 层 <code>onBatchedInputEventPending()</code> 调度至下一次 VSync 的 <code>ConsumeBatchedInputCallback</code> 消费与重采样（开启无缓冲分发时立即消费）。
 <ul>
-<li><code>Finished</code>：携带 <code>seq</code>（序列号）、<code>handled</code>（是否消费）、<code>consumeTime</code>（消费时间），进入 <code>finishDispatchCycleLocked</code></li>
-<li><code>Timeline</code>：携带图形延迟数据，交给 <code>mLatencyTracker</code> 处理</li>
+<li><strong><code>KEY</code> / <code>MOTION</code> 事件</strong>：经 JNI 回调 <code>InputEventReceiver.dispatchInputEvent(seq, event)</code>，先在 <code>mSeqMap</code> 中建立 <code>event.getSequenceNumber() -&gt; seq</code> 映射，再调用 <code>ViewRootImpl.processRawInputEvent(event)</code>。<code>processRawInputEvent()</code> 默认以 <code>processImmediately = true</code> 调用 <code>enqueueInputEvent()</code>，在当前调用栈同步进入 <code>doProcessInputEvents()</code> 与 <code>InputStage</code> 责任链执行；仅当事件命中 <code>AsyncInputStage</code>（如 <code>ImeInputStage</code> 调用 <code>defer()</code>）或外部以 <code>processImmediately = false</code> 投递 <code>MSG_PROCESS_INPUT_EVENTS</code> 时，才会延后至后续消息循环再调用 <code>finishInputEvent(event, handled)</code>。</li>
+<li><strong><code>FOCUS</code> / <code>CAPTURE</code> / <code>DRAG</code> / <code>TOUCH_MODE</code> 事件</strong>：在 <code>NativeInputEventReceiver::consumeEvents()</code> 中回调 <code>onFocusEvent()</code> / <code>onDragEvent()</code> 等方法后，立即同步调用 <code>finishInputEvent(seq, /*handled=*/true)</code>。</li>
 </ul>
 </li>
-<li><code>finishDispatchCycleLocked</code> 投递命令到 <code>doDispatchCycleFinishedCommand</code>，在其中完成 <code>waitQueue</code> 清理和后续分发</li>
+<li><strong>客户端出站确认与写背压处理</strong>：<code>finishInputEvent()</code> 将 <code>Finish{seq, handled}</code> 经 <code>emplace()</code> 投入 <code>mOutboundQueue</code>，由 <code>processOutboundEvents()</code> 调用 <code>InputConsumer::sendFinishedSignal()</code> 回写 <code>FINISHED</code>（若为批处理合并事件，先沿 <code>mSeqChains</code> 逐条补发前置 <code>seq</code> 的 <code>FINISHED</code>）。若此时 <code>clientFd</code> 发送缓冲满返回 <code>WOULD_BLOCK</code>，<code>InputConsumer::sendFinishedSignal()</code> 会重建尚未发出的 <code>mSeqChains</code> 前缀并保留对应 <code>mConsumeTimes[seq]</code>（仅在 <code>sendMessage() == OK</code> 时才 <code>popConsumeTime(seq)</code>），随后 <code>NativeInputEventReceiver</code> 调用 <code>mOutboundQueue.emplace(*outbound)</code> 将该条目重新追加回队列尾部，并把主线程 <code>Looper</code> 的监听掩码切换为 <code>ALOOPER_EVENT_INPUT | ALOOPER_EVENT_OUTPUT</code>，待套接字可写时自动补发，队列清空后恢复为仅监听 <code>ALOOPER_EVENT_INPUT</code>。</li>
+<li><strong>服务端回收与触发下一轮分发</strong>：<code>serverFd</code> 收到客户端报文后，<code>InputDispatcher</code> 的 <code>mLooper</code> 唤醒 <code>handleReceiveCallback()</code>，在 <code>mLock</code> 内循环调用 <code>connection-&gt;inputPublisher.receiveConsumerResponse()</code> 读取 <code>std::variant&lt;Finished, Timeline&gt;</code> 直至返回 <code>WOULD_BLOCK</code>。收到 <code>Finished</code> 后，经 <code>finishDispatchCycleLocked()</code> 投递并在回调内执行 <code>doDispatchCycleFinishedCommand()</code>：先在 <code>waitQueue</code> 中按 <code>seq</code> 查找匹配条目，记录慢处理日志、在满足条件时调用 <code>mLatencyTracker.trackFinishedEvent()</code> 及按键 fallback 逻辑；再从 <code>waitQueue</code> 摘除该条目，并按 <code>(dispatchEntry-&gt;timeoutTime, connectionToken)</code> 调用 <code>mAnrTracker.erase()</code> 移除超时记录；若连接此前处于无响应状态则重新评估 <code>responsive</code> 标志；最后调用 <code>startDispatchCycleLocked(now(), connection)</code> 驱动下一轮分发。</li>
 </ol>
-<pre><code class="language-cpp">// InputDispatcher.cpp — handleReceiveCallback (核心循环)
-for (;;) {
-    Result&lt;InputPublisher::ConsumerResponse&gt; result =
-            connection-&gt;inputPublisher.receiveConsumerResponse();
-    if (!result.ok()) break;
-
-    if (std::holds_alternative&lt;InputPublisher::Finished&gt;(*result)) {
-        const InputPublisher::Finished&amp; finish = std::get&lt;InputPublisher::Finished&gt;(*result);
-        finishDispatchCycleLocked(currentTime, connection, finish.seq,
-                                  finish.handled, finish.consumeTime);
-    } else if (std::holds_alternative&lt;InputPublisher::Timeline&gt;(*result)) {
-        // 图形延迟追踪
-        mLatencyTracker.trackGraphicsLatency(/* ... */);
-    }
-}
-</code></pre>
-<h3 id="销毁">销毁</h3>
-<p>InputChannel 的销毁有两条路径：</p>
+<h3 id="队列背压与恢复机制">队列背压与恢复机制</h3>
+<p>当应用主线程消费滞后导致套接字内核缓冲区写满时，<code>InputPublisher::publish*()</code> 返回 <code>WOULD_BLOCK</code>。此时<strong>发送失败的报文并未进入内核套接字，也不会被应用接收</strong>。背压与恢复过程必须通过两个独立事件序号（记为 <code>seq A</code> 与 <code>seq B</code>）区分“内核缓冲释放”与“服务端重试触发”两个独立机制：</p>
+<figure><img src="/ethenslab/platform/framework/input/images/input-channel-backpressure.svg" alt="双事件序号（seq A / B）队列背压、恢复与空队列中止时序（Android 17）" /><figcaption>图 5　双事件序号（seq A / B）队列背压、恢复与空队列中止时序（Android 17）</figcaption></figure>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>顺序</th>
+<th>发生事件</th>
+<th>服务端队列与状态变化</th>
+<th>关键机制说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>服务端成功发布事件 <code>A</code></td>
+<td><code>A</code> 从 <code>outboundQueue</code> 移入 <code>waitQueue</code>，<code>mAnrTracker</code> 登记 <code>(timeoutTime_A, token)</code></td>
+<td><code>::send()</code> 返回 <code>OK</code>，<code>A</code> 进入内核套接字等待应用读取</td>
+</tr>
+<tr>
+<td>2</td>
+<td>服务端发布事件 <code>B</code> 返回 <code>WOULD_BLOCK</code></td>
+<td><code>waitQueue</code> 非空：<code>B</code> <strong>保留在 <code>outboundQueue</code></strong>，<code>startDispatchCycleLocked()</code> 直接返回暂停发送</td>
+<td><code>B</code> 未进入内核缓冲，不登记 <code>mAnrTracker</code>；服务端不注册 <code>EPOLLOUT</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td>应用调用 <code>::recv()</code> 读取事件 <code>A</code></td>
+<td>服务端队列不变</td>
+<td><strong>内核释放套接字缓冲空间</strong>，但仅凭缓冲腾空不会唤醒 <code>InputDispatcher</code> 重试发送 <code>B</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>应用消费完 <code>A</code> 并回传 <code>FINISHED(A)</code></td>
+<td><code>doDispatchCycleFinishedCommand()</code> 按 <code>seq A</code> 移出 <code>waitQueue</code>，按 <code>(timeoutTime_A, token)</code> 移出 <code>mAnrTracker</code></td>
+<td><code>serverFd</code> 触发 <code>ALOOPER_EVENT_INPUT</code> 唤醒服务端</td>
+</tr>
+<tr>
+<td>5</td>
+<td>服务端重新尝试发送事件 <code>B</code></td>
+<td><code>doDispatchCycleFinishedCommand()</code> 末尾调用 <code>startDispatchCycleLocked(now(), connection)</code>，<code>B</code> 发送成功并移入 <code>waitQueue</code></td>
+<td><strong>由收到 <code>FINISHED</code> 驱动重新分发</strong>，而非由套接字可写事件驱动</td>
+</tr>
+<tr>
+<td>6</td>
+<td>应用读取、消费并回传 <code>FINISHED(B)</code></td>
+<td>服务端回收 <code>B</code>，清空等待记录</td>
+<td>完成本轮背压恢复</td>
+</tr>
+</tbody>
+</table></div>
+<p>在 <code>startDispatchCycleLocked()</code> 中还存在一条独立的异常中止分支（<code>InputDispatcher.cpp:3996</code>）：当 <code>publish*()</code> 返回 <code>WOULD_BLOCK</code> 且 <code>connection-&gt;waitQueue.empty()</code> 为真时，说明当前没有任何在途事件等待确认、套接字理应为空，却依然无法写入，属于不可预期的管道异常，服务端直接记录错误日志并调用 <code>abortBrokenDispatchCycleLocked(connection, /*notify=*/true)</code> 中止分发、将连接置为 <code>BROKEN</code> 并通知策略层。</p>
+<h3 id="三类事件标识符与-finished--timeline-的独立性">三类事件标识符与 <code>FINISHED</code> / <code>TIMELINE</code> 的独立性</h3>
+<p>跨进程分发、触摸批处理与图形延迟统计涉及三类作用域不同的事件标识符，工程排障时不能混用：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>标识符</th>
+<th>作用域与生成方式</th>
+<th>核心用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>InputEvent.id</code>（<code>getId()</code>）</td>
+<td>事件级；由 <code>IdGenerator</code> 通过 CSPRNG 生成并随事件跨进程透传（修改副本时变更）</td>
+<td>关联日志、Perfetto 追踪及端到端图形延迟统计（<code>FINISHED</code> 与 <code>TIMELINE</code> 在 <code>mLatencyTracker</code> 中的公共键）</td>
+</tr>
+<tr>
+<td><code>InputMessage.header.seq</code></td>
+<td>单次分发传输级；由 <code>InputDispatcher</code> 为每条待发 <code>DispatchEntry</code> 分配的非零序号（<code>TIMELINE</code> 固定为 <code>0</code>）</td>
+<td>匹配 <code>waitQueue</code> 记录、<code>mConsumeTimes</code>、<code>mSeqChains</code> 与 <code>FINISHED</code> 确认报文</td>
+</tr>
+<tr>
+<td><code>InputEvent.getSequenceNumber()</code>（<code>mSeq</code>）</td>
+<td>进程内 Java 对象级；<code>InputEvent</code> 实例创建或回收复用时递增，不随 <code>Parcel</code> 跨进程保留</td>
+<td>作为 <code>InputEventReceiver.mSeqMap</code> 的键，在 <code>finishInputEvent(event, handled)</code> 时反查对应的底层传输 <code>seq</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>在高频触摸批处理场景下，<code>InputConsumer</code> 会将多个连续 <code>MOTION</code> 报文（例如 <code>seq 101</code>、<code>102</code>、<code>103</code>）合并为一个 Java <code>MotionEvent</code> 对象交付给视图树，同时在 <code>mSeqChains</code> 中串联 <code>103 -&gt; 102 -&gt; 101</code>。Java 层 <code>mSeqMap</code> 仅记录该对象 <code>mSeq</code> 与末位传输序号 <code>103</code> 的映射；视图树调用 <code>finishInputEvent()</code> 时，<code>InputConsumer::sendFinishedSignal(103, handled)</code> 会先逆向展开 <code>mSeqChains</code>，按原始顺序逐条发送 <code>FINISHED(101)</code>、<code>FINISHED(102)</code>，最后发送 <code>FINISHED(103)</code>，确保服务端 <code>waitQueue</code> 中的每条 <code>DispatchEntry</code> 均得到独立确认。与此同时，该事件触发的图形渲染送显延迟按 <code>InputEvent.id</code> 走独立路径上报：</p>
+<figure><img src="/ethenslab/platform/framework/input/images/input-channel-id-and-timeline.svg" alt="三类事件标识符、批处理序号链与图形送显延迟关联" /><figcaption>图 6　三类事件标识符、批处理序号链与图形送显延迟关联</figcaption></figure>
+<p><code>FINISHED</code> 与 <code>TIMELINE</code> 虽然共用同一个 <code>socketpair</code> 与客户端 <code>mOutboundQueue</code>，但两者在职责、触发条件与服务端语义上完全独立，不能将每次输入确认视为必然伴随图形送显：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>对比项</th>
+<th><code>FINISHED</code></th>
+<th><code>TIMELINE</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>核心目的</td>
+<td>确认输入事件处理完成，维持分发流控与 ANR 回收</td>
+<td>补齐硬件输入到屏幕呈现（Present）的图形渲染延迟</td>
+</tr>
+<tr>
+<td>关联标识</td>
+<td><code>InputMessage.header.seq</code>（非零）</td>
+<td><code>InputEvent.id</code>（报文头部 <code>seq = 0</code>）</td>
+</tr>
+<tr>
+<td>是否影响 <code>waitQueue</code></td>
+<td>是（按 <code>seq</code> 匹配并移除）</td>
+<td>否</td>
+</tr>
+<tr>
+<td>是否参与 <code>mAnrTracker</code> 超时回收</td>
+<td>是（按 <code>(timeoutTime, token)</code> 移除）</td>
+<td>否</td>
+</tr>
+<tr>
+<td>是否要求有效图形帧</td>
+<td>否</td>
+<td>是（需产生有效 <code>DisplayPresentTime</code> 且 <code>gpuCompletedTime &lt; presentTime</code>）</td>
+</tr>
+<tr>
+<td>是否每个输入事件都有</td>
+<td>正常分发的每个输入事件均需确认（批处理展开逐条确认）</td>
+<td>仅硬件输入（<code>IdGenerator::Source::INPUT_READER</code>）触发成帧且连接满足指标上报条件时上报</td>
+</tr>
+</tbody>
+</table></div>
+<p>其中两项时间语义在性能分析中尤为关键：</p>
 <ul>
-<li><strong>主动移除</strong>：窗口销毁时，<code>WindowState.disposeInputChannel()</code> 主动调用 <code>InputManagerService.removeInputChannel(token)</code></li>
-<li><strong>被动检测</strong>：<code>handleReceiveCallback</code> 检测到 Socket 挂断（<code>ALOOPER_EVENT_HANGUP</code>）或错误（<code>ALOOPER_EVENT_ERROR</code>），直接调用 <code>removeInputChannelLocked</code></li>
+<li><strong><code>consumeTime</code> 的采样时机</strong>：<code>InputConsumer::consume()</code> 在调用 <code>mChannel-&gt;receiveMessage()</code> 刚从套接字读出报文时，即写入 <code>mConsumeTimes.emplace(mMsg.header.seq, systemTime(SYSTEM_TIME_MONOTONIC))</code>（<code>InputConsumer.cpp:256</code>）。因此 <code>FINISHED</code> 携带的 <code>consumeTime</code> 记录的是<strong>客户端从套接字读取事件的时刻</strong>，而非视图树处理结束时刻；服务端在 <code>doDispatchCycleFinishedCommand()</code> 中收到的 <code>finishTime</code> 才对应应用完成处理并回传确认的末端时间。</li>
+<li><strong><code>TIMELINE</code> 的过滤条件</strong>：渲染线程（<code>RenderThread</code>）回调 <code>InputFrameMetricsObserver::notify()</code>（<code>android_view_InputEventReceiver.cpp:699</code>）时，仅当 <code>inputEventId != INVALID_INPUT_EVENT_ID</code>、事件源自硬件采集（<code>IdGenerator::getSource(inputEventId) == INPUT_READER</code>）、<code>presentTime &gt; 0</code> 且 <code>gpuCompletedTime &lt; presentTime</code> 时，才调用 <code>enqueueTimeline()</code> 推入 <code>mOutboundQueue</code> 并通知主线程 Looper 发送 <code>TIMELINE</code>；服务端仅在 <code>shouldReportMetricsForConnection(*connection)</code> 为真（非焦点监控通道且 <code>responsive == true</code>）时将其提交给 <code>mLatencyTracker.trackGraphicsLatency()</code>。</li>
 </ul>
-<p><code>WindowState.disposeInputChannel()</code> 的 Java 层实现：</p>
-<pre><code class="language-java">// WindowState.java
-void disposeInputChannel() {
-    if (mInputChannelToken != null) {
-        mWmService.mInputManager.removeInputChannel(mInputChannelToken);
-        mWmService.mKeyInterceptionInfoForToken.remove(mInputChannelToken);
-        mWmService.mInputToWindowMap.remove(mInputChannelToken);
-        mInputChannelToken = null;
-    }
-    if (mInputChannel != null) {
-        mInputChannel.dispose();
-        mInputChannel = null;
-    }
-}
-</code></pre>
-<p>Native 层 <code>removeInputChannelLocked</code> 的完整实现：</p>
-<pre><code class="language-cpp">// InputDispatcher.cpp
-status_t InputDispatcher::removeInputChannelLocked(const sp&lt;IBinder&gt;&amp; connectionToken,
-                                                   bool notify) {
-    sp&lt;Connection&gt; connection = getConnectionLocked(connectionToken);
-    if (connection == nullptr) {
-        return BAD_VALUE;
-    }
-
-    removeConnectionLocked(connection);          // 从 mConnectionsByToken 移除，清理 AnrTracker
-
-    if (connection-&gt;monitor) {
-        removeMonitorChannelLocked(connectionToken);  // 如果是监控通道，额外清理
-    }
-
-    mLooper-&gt;removeFd(connection-&gt;inputChannel-&gt;getFd());  // 取消 epoll 监听
-
-    nsecs_t currentTime = now();
-    abortBrokenDispatchCycleLocked(currentTime, connection, notify);  // 清空 outboundQueue/waitQueue
-
-    connection-&gt;status = Connection::Status::ZOMBIE;  // 标记为僵尸，等待引用释放后析构
-    return OK;
-}
-</code></pre>
-<p><code>abortBrokenDispatchCycleLocked</code> 负责清空两个队列并释放其中的 <code>DispatchEntry</code>。如果连接原本处于 <code>NORMAL</code> 状态，会将其标记为 <code>BROKEN</code> 并通知系统策略层。</p>
-<p>外层 <code>removeInputChannel</code> 在调用 <code>removeInputChannelLocked</code> 后，还会调用 <code>mLooper-&gt;wake()</code> 唤醒 Looper，因为连接变化可能影响当前的同步状态。</p>
-<p>这里也需要和创建流程对应起来理解：<code>removeInputChannelLocked()</code> 处理的是 <code>InputDispatcher</code> 内部 <code>Connection</code> 持有的 server 端连接；<code>WindowState.mInputChannel.dispose()</code> 释放的则是 SystemServer 进程中持有的 client 端 Java 代理。两者不是同一个对象。</p>
-<h4 id="销毁流程时序图">销毁流程时序图</h4>
-<figure><img src="/ethenslab/platform/framework/input/images/input-channel-p02.svg" alt="窗口移除时注销并销毁 InputChannel 的时序" /><figcaption>图 2　窗口移除时注销并销毁 InputChannel 的时序</figcaption></figure>
-<h2 id="关键设计考量">关键设计考量</h2>
-<h3 id="为什么不用-binder-传输事件">为什么不用 Binder 传输事件</h3>
-<p>Binder 调用涉及用户态-内核态切换和线程池调度，延迟在微秒到毫秒级。触摸事件的分发频率通常为 60-240Hz，使用 Socket + epoll 方案可以在纳秒级完成缓冲区读写，并且避免了 Binder 线程池的竞争。</p>
-<h3 id="connection-作为控制块的必要性">Connection 作为控制块的必要性</h3>
-<p><code>InputChannel</code> 只是传输管道。<code>Connection</code> 在其之上维护分发状态：</p>
+<h3 id="连接状态迁移主动注销与三类异常断连">连接状态迁移、主动注销与三类异常断连</h3>
+<p><code>Connection::Status</code> 包含 <code>NORMAL</code>、<code>BROKEN</code> 与 <code>ZOMBIE</code> 三种状态。服务端对连接状态的迁移与 <code>mConnectionsByToken</code> 映射表的删除顺序，直接决定了故障现场的可观测性：</p>
+<figure><img src="/ethenslab/platform/framework/input/images/input-channel-connection-state.svg" alt="InputDispatcher Connection 状态迁移与映射表可见性（Android 17）" /><figcaption>图 7　InputDispatcher Connection 状态迁移与映射表可见性（Android 17）</figcaption></figure>
+<p><code>InputChannel</code> 销毁包含“正常窗口移除”与“三类服务端异常断连入口”。不同入口的通知条件、状态停驻点与清理行为各不相同：</p>
+<figure><img src="/ethenslab/platform/framework/input/images/input-channel-teardown.svg" alt="InputChannel 主动注销与三类异常断连时序（Android 17）" /><figcaption>图 8　InputChannel 主动注销与三类异常断连时序（Android 17）</figcaption></figure>
+<h4 id="路径-a正常窗口移除先-server-后-client">路径 A：正常窗口移除（先 Server 后 Client）</h4>
+<p>在 <code>ViewRootImpl.doDie()</code> 中，应用先同步调用 <code>mWindowSession.remove(mWindow.asBinder())</code>，待返回后再执行 <code>mInputEventReceiver.dispose()</code>：</p>
+<ol>
+<li><strong>先注销服务端连接</strong>：<code>Session.remove()</code> 经 <code>WMS.removeClientToken()</code> → <code>WindowState.removeIfPossible()</code>（或 <code>removeImmediately()</code>）→ <code>WindowState.disposeInputChannel()</code>，调用 <code>InputManagerService.removeInputChannel(mInputChannelToken)</code>，并清理 <code>mKeyInterceptionInfoForToken</code>、<code>mInputToWindowMap</code> 与 <code>mInputWindowHandle</code> 的 token。</li>
+<li><strong>服务端在同一把 <code>mLock</code> 内完成清理与状态迁移</strong>：<code>InputDispatcher::removeInputChannel()</code> 获取 <code>mLock</code> 后调用 <code>removeInputChannelLocked(connection, /*notify=*/false)</code>：
 <ul>
-<li><code>outboundQueue</code> / <code>waitQueue</code> 实现了流控和超时检测</li>
-<li><code>responsive</code> 标记避免向无响应窗口继续发送事件</li>
-<li><code>InputPublisher</code> 封装了序列化和序列号管理</li>
-<li><code>InputState</code> 追踪按键/触摸的 down/up 配对，确保窗口切换时状态一致</li>
+<li>调用 <code>abortBrokenDispatchCycleLocked(connection, /*notify=*/false)</code> 清空 <code>outboundQueue</code> 与 <code>waitQueue</code>（将 <code>NORMAL</code> 暂置为 <code>BROKEN</code>，但因 <code>notify = false</code>，不输出断连告警也不投递策略回调）；</li>
+<li>调用 <code>mAnrTracker.eraseToken(token)</code> 清理该连接全部未超时记录；</li>
+<li>调用 <code>mConnectionManager.removeConnection(connection)</code>，<strong>先执行 <code>mConnectionsByToken.erase(token)</code>（及监控表移除）与 <code>mLooper-&gt;removeFd(serverFd)</code>，最后才将 <code>connection-&gt;status</code> 置为 <code>ZOMBIE</code></strong>；</li>
+<li>释放 <code>mLock</code> 后调用 <code>mLooper-&gt;wake()</code> 刷新同步状态。当队列命令与栈上局部变量不再持有 <code>std::shared_ptr&lt;Connection&gt;</code> 时，<code>Connection</code> 与 <code>InputPublisher</code> 析构，<code>unique_fd</code> 关闭 <code>serverFd</code>。</li>
 </ul>
-<h3 id="mlock-的竞争风险">mLock 的竞争风险</h3>
-<p><code>createInputChannel</code> 和 <code>removeInputChannelLocked</code> 都需要持有 <code>InputDispatcher</code> 的全局锁 <code>mLock</code>。这个锁同时保护 <code>mConnectionsByToken</code>、<code>mLooper</code> 注册状态和事件分发路径（<code>setInputWindows</code> 也需要它）。如果窗口高频创建/销毁，会导致 <code>mLock</code> 被频繁竞争，从而阻塞负责分发事件的线程。</p>
-<h3 id="monitor-channel">Monitor Channel</h3>
-<p>除了普通窗口通道，<code>InputDispatcher</code> 还支持 Monitor Channel（通过 <code>createInputMonitor</code>），用于系统级的全局事件监控。Monitor Channel 的创建流程与普通通道类似，但会额外注册到 <code>mGlobalMonitorsByDisplay</code>，并且在 Socket 挂断时不会产生告警（因为 Monitor 不会被显式注销）。</p>
+</li>
+<li><strong>后关闭客户端接收器</strong>：<code>remove()</code> 返回后，<code>ViewRootImpl</code> 调用 <code>mInputEventReceiver.dispose()</code>。<code>WindowInputEventReceiver</code> 注销 <code>HardwareRenderer</code> 观察器；<code>NativeInputEventReceiver::dispose()</code> 尝试刷出 <code>mOutboundQueue</code> 中的残余响应，移除主线程 <code>Looper</code> 监听，并执行 <code>mInputConsumer.reset()</code> 关闭唯一的 <code>clientFd</code>。</li>
+</ol>
+<p>采用“先注销服务端、再关闭客户端”的顺序旨在避免客户端关闭套接字时服务端仍在监听 <code>serverFd</code>。但客户端提前关闭 <code>clientFd</code> 并不会必然产生异常告警或断连回调，实际结果取决于触发的异常入口、窗口句柄是否仍存在于 <code>mWindowInfos</code>、连接是否为焦点监控通道、当前状态是否仍为 <code>NORMAL</code> 以及与 <code>WMS</code> 注销的竞态时序。</p>
+<h4 id="路径-b三类异常断连入口">路径 B：三类异常断连入口</h4>
+<p>在 <code>android17-release</code> 的 <code>InputDispatcher.cpp</code>（<code>#3996</code> 与 <code>#4137</code>）中，异常断连存在三条相互独立的入口，各自的告警判定条件与清理行为如下：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>异常入口</th>
+<th>代码位置</th>
+<th>告警与 <code>notifyInputChannelBroken</code> 触发条件</th>
+<th>清理与状态迁移行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>EPOLLHUP</code> / <code>EPOLLERR</code></td>
+<td><code>handleReceiveCallback()</code></td>
+<td><code>notify = !connection-&gt;isFocusMonitor &amp;&amp; (mWindowInfos.findWindowHandle(token) != nullptr)</code></td>
+<td>立即调用 <code>removeInputChannelLocked(connection, notify)</code>：清空双队列与 <code>mAnrTracker</code>，移出映射表与 <code>mLooper</code> 后置为 <code>ZOMBIE</code>，回调返回 <code>0</code>（<code>REMOVE_CALLBACK</code>）</td>
+</tr>
+<tr>
+<td><code>receiveConsumerResponse()</code> 读取失败（非 <code>WOULD_BLOCK</code> 错误，或可读唤醒却未读到任何报文即返回 <code>WOULD_BLOCK</code>）</td>
+<td><code>handleReceiveCallback()</code></td>
+<td>`notify = (status != DEAD_OBJECT)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>publish*()</code> 发送失败（非 <code>WOULD_BLOCK</code> 错误，或 <code>WOULD_BLOCK</code> 且 <code>waitQueue</code> 为空）</td>
+<td><code>startDispatchCycleLocked()</code></td>
+<td>传入 <code>notify = true</code>；仅当原状态为 <code>NORMAL</code> 时打印 <code>Channel is unrecoverably broken</code> 并投递 <code>mPolicy.notifyInputChannelBroken(token)</code></td>
+<td>调用 <code>abortBrokenDispatchCycleLocked(connection, true)</code> 清空双队列并置为 <code>BROKEN</code>，<strong>此时连接仍留在 <code>mConnectionsByToken</code></strong>；后续由 <code>WMS</code> 注销或 <code>handleReceiveCallback()</code> 捕获挂断后完成移除与 <code>ZOMBIE</code> 迁移</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="inputchannel-与输入-anr-机制"><code>InputChannel</code> 与输入 ANR 机制</h2>
+<p>输入通道流控与 ANR 检测通过 <code>outboundQueue</code>、<code>waitQueue</code> 和 <code>mAnrTracker</code> 三者协同工作：</p>
+<ol>
+<li><strong><code>outboundQueue</code> 与 <code>waitQueue</code> 的超时边界</strong>：刚路由到目标连接但尚未写入套接字的事件位于 <code>outboundQueue</code>，尚未开始计时；仅当 <code>startDispatchCycleLocked()</code> 成功写入套接字并将 <code>DispatchEntry</code> 移入 <code>waitQueue</code> 后，该事件才进入 ANR 监控范围。</li>
+<li><strong><code>deliveryTime</code> 与 <code>timeoutTime</code> 的计算</strong>：在 <code>startDispatchCycleLocked()</code> 取出 <code>DispatchEntry</code> 时，设定 <code>deliveryTime = currentTime</code> 与 <code>timeoutTime = currentTime + getDispatchingTimeoutLocked(connection)</code>。普通窗口的超时时长取自 <code>WindowInfoHandle::getDispatchingTimeout()</code>，默认基准为 <code>UNMULTIPLIED_DEFAULT_DISPATCHING_TIMEOUT_MILLIS * HwTimeoutMultiplier()</code>（5000 ms 乘以硬件超时倍率）；焦点监控通道使用 <code>mMonitorDispatchingTimeout</code>。</li>
+<li><strong><code>mAnrTracker</code> 的插入、检查与移除</strong>：<code>AnrTracker</code> 内部维护有序多重集合 <code>std::multiset&lt;std::pair&lt;nsecs_t, sp&lt;IBinder&gt;&gt;&gt; mAnrTimeouts</code>（不存储 <code>seq</code>，允许同一连接同时间戳并存多条记录）：
+<ul>
+<li><strong>插入</strong>：发送成功且 <code>connection-&gt;responsive == true</code> 时，调用 <code>mAnrTracker.insert(timeoutTime, token)</code>；</li>
+<li><strong>检查与触发</strong>：<code>InputDispatcher</code> 主循环在 <code>processAnrsLocked()</code> 中将唤醒时间与 <code>mAnrTracker.firstTimeout()</code> 取小；一旦 <code>currentTime &gt;= nextAnrCheck</code>，取出对应 <code>connection</code>，将 <code>connection-&gt;responsive</code> 置为 <code>false</code>，调用 <code>mAnrTracker.eraseToken(token)</code> 停止重复唤醒，再调用 <code>onAnrLocked(connection)</code> 以 <code>waitQueue.front()</code> 作为超时代表条目上报 ANR。连接处于 <code>responsive == false</code> 期间，<code>InputDispatcher</code> 不再向 <code>mAnrTracker</code> 插入新超时项，停止向该窗口派发新的触摸事件流、跳过无响应的焦点监控通道，并在 <code>shouldReportMetricsForConnection()</code> 中暂停其延迟指标上报；</li>
+<li><strong>移除与恢复</strong>：收到 <code>FINISHED</code> 时，<code>doDispatchCycleFinishedCommand()</code> 先按 <code>seq</code> 定位 <code>DispatchEntry</code>，再按 <code>(dispatchEntry-&gt;timeoutTime, connectionToken)</code> 调用 <code>mAnrTracker.erase()</code>；若此时 <code>connection-&gt;responsive</code> 为 <code>false</code>，则通过 <code>isConnectionResponsive(*connection)</code> 检查 <code>waitQueue</code> 中是否已无 <code>timeoutTime &lt; currentTime</code> 的滞留条目，恢复后置 <code>responsive = true</code> 并经 <code>processConnectionResponsiveLocked()</code> → <code>sendWindowResponsiveCommandLocked()</code> 通知策略层。</li>
+</ul>
+</li>
+</ol>
+<p>在工程排障中，应区分三类导致 <code>WaitQueue</code> 滞留的瓶颈以及两类本质不同的输入 ANR：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>故障 / ANR 类型</th>
+<th>核心表现与队列特征</th>
+<th>根因定位方向</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>应用主线程阻塞</td>
+<td><code>WaitQueue</code> 积压且队首停留时间持续增长；客户端未读取 <code>clientFd</code> 或视图树未调用 <code>finishInputEvent()</code></td>
+<td>抓取应用主线程堆栈（<code>Binder</code> 阻塞、锁竞争、长耗时布局/绘制、死循环）</td>
+</tr>
+<tr>
+<td>客户端回写阻塞</td>
+<td>应用已执行 <code>finishInputEvent()</code>，但 <code>NativeInputEventReceiver::mOutboundQueue</code> 非空且监听掩码切至 <code>INPUT | OUTPUT</code></td>
+<td>服务端未及时读出 <code>serverFd</code> 导致反向套接字缓冲满，或出站队列被海量延迟报文拥塞</td>
+</tr>
+<tr>
+<td>服务端回收延迟</td>
+<td>客户端已完成 <code>::send(FINISHED)</code>，但 <code>InputDispatcher</code> 未及时执行 <code>handleReceiveCallback()</code> / <code>doDispatchCycleFinishedCommand()</code></td>
+<td>检查 <code>InputDispatcher</code> 线程是否受 <code>mLock</code> 竞争、调度饥饿或策略回调阻塞</td>
+</tr>
+<tr>
+<td><strong>通道 ANR</strong>（<code>onAnrLocked(connection)</code>）</td>
+<td>依赖 <code>mAnrTracker</code>，发生在事件已写入具体 <code>InputChannel</code> 进入 <code>waitQueue</code> 后超过 <code>timeoutTime</code> 未收到 <code>FINISHED</code></td>
+<td>聚焦对应目标窗口的 <code>InputChannel</code> 与应用主线程消费链路</td>
+</tr>
+<tr>
+<td><strong>无焦点窗口 ANR</strong>（<code>processNoFocusedWindowAnrLocked()</code>）</td>
+<td>依赖 <code>mNoFocusedWindowAnrState</code>，发生在存在聚焦应用但显示屏长时间没有可接收焦点输入的窗口（事件尚未投递至任何 <code>InputChannel</code>）</td>
+<td>聚焦 <code>WMS</code> 窗口添加、焦点仲裁、<code>SurfaceFlinger</code> 焦点同步及应用首窗创建</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="特殊通道与工程设计考量">特殊通道与工程设计考量</h2>
+<h3 id="监控通道与嵌入式窗口通道">监控通道与嵌入式窗口通道</h3>
+<p>除常规应用窗口通过 <code>WMS.addWindow()</code> 建立的通道外，Android 在同一套 <code>InputChannel</code> 基础设施之上提供三类扩展形态：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>通道类型</th>
+<th>创建入口</th>
+<th>服务端归属与特性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>焦点输入监控通道（Focus Input Monitor）</td>
+<td><code>InputDispatcher::createFocusInputMonitor()</code></td>
+<td>注册在 <code>ConnectionManager::mFocusInputMonitorsByDisplay</code>，<code>Connection::isFocusMonitor = true</code>，接收对应显示屏焦点窗口的非指针事件副本；不依赖显式注销，对端关闭引发 <code>EPOLLHUP</code> 或读取返回 <code>DEAD_OBJECT</code> 时静默清理且不触发断连告警</td>
+</tr>
+<tr>
+<td>手势监控通道（Gesture Monitor）</td>
+<td><code>InputManagerService.monitorGestureInput()</code></td>
+<td>底层复用普通 <code>createInputChannel()</code> 并配合 <code>GestureMonitorSpyWindow</code>（<code>SPY</code> 窗口）接收指针事件；服务端通过 <code>monitorToken.linkToDeath()</code> 在监控客户端死亡时主动调用 <code>removeSpyWindowGestureMonitor()</code> 注销通道</td>
+</tr>
+<tr>
+<td>嵌入式窗口通道（Embedded Window）</td>
+<td><code>IWindowSession.grantInputChannel()</code>（参数封装为 <code>WindowInputChannelParams</code>）</td>
+<td>由 <code>EmbeddedWindowController.EmbeddedWindow.openInputChannel()</code> 创建并绑定宿主窗口的 <code>InputTransferToken</code>，供 <code>SurfaceControlViewHost</code> 等跨进程嵌入视图独立接收输入事件</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="inputdispatchermlock-的锁竞争边界"><code>InputDispatcher::mLock</code> 的锁竞争边界</h3>
+<p><code>createInputChannel()</code>、<code>removeInputChannel()</code>、<code>handleReceiveCallback()</code>、窗口拓扑同步以及主分发循环均需要获取 <code>InputDispatcher::mLock</code>。虽然 <code>socketpair</code> 创建在锁外执行，但将连接登记进 <code>ConnectionManager</code> / <code>mLooper</code> 与注销清理过程都在锁内完成。短时间内高频批量创建、销毁悬浮窗或子窗口会加剧 <code>mLock</code> 竞争，拉长 <code>InputDispatcher</code> 线程单次分发与 <code>FINISHED</code> 回收延迟。</p>
+<h3 id="观测与排障手段">观测与排障手段</h3>
+<p>定位输入无响应、事件积压或通道断连问题时，可结合系统转储与 <code>InputTransport</code> 调试日志核对双端状态：</p>
+<ul>
+<li>
+<p><strong>查看服务端连接、队列与 ANR 状态</strong>：</p>
+<pre><code class="language-shell">adb shell dumpsys input
+</code></pre>
+<p>在 <code>Input Dispatcher State</code> 中重点检查 <code>Connections</code> 列表的 <code>status</code>、<code>responsive</code>、<code>OutboundQueue</code> 与 <code>WaitQueue</code> 长度及队首等待时长，以及 <code>InputState</code>。由于 <code>ConnectionManager::dump()</code> 遍历 <code>mConnectionsByToken</code>，而 <code>ConnectionManager::removeConnection()</code> 会<strong>先从 <code>mConnectionsByToken</code> 擦除连接再将其状态置为 <code>ZOMBIE</code></strong>，常规 <code>dumpsys input</code> 输出中只能观察到 <code>NORMAL</code> 或因 <code>publish*()</code> 失败滞留在表中的 <code>BROKEN</code> 连接，通常看不到 <code>ZOMBIE</code>。若 <code>WaitQueue</code> 长期非空且 <code>responsive=false</code>，说明目标连接已触发或正面临通道 ANR。</p>
+</li>
+<li>
+<p><strong>开启传输层细粒度日志</strong>（<code>InputTransport.cpp</code> 定义的日志标签；<code>Messages</code> 与 <code>Lifecycle</code> 需重启对应进程生效，<code>Publisher</code> 在 <code>userdebug</code> 等可调试构建下即时生效）：</p>
+<pre><code class="language-shell">adb shell setprop log.tag.InputTransportLifecycle DEBUG
+adb shell setprop log.tag.InputTransportPublisher DEBUG
+adb shell setprop log.tag.InputTransportMessages DEBUG
+</code></pre>
+</li>
+<li>
+<p><strong>关联机制阅读</strong>：关于 <code>InputReader</code> 采集、命中测试（hit-testing）与 <code>SPY</code> 窗口分发，参见 <a href="/ethenslab/platform/framework/input/inputflinger/">Android InputFlinger 输入采集与事件分发</a>；关于悬浮窗焦点仲裁经 <code>SurfaceFlinger</code> 到 <code>InputDispatcher</code> 的跨进程下发及输入法连接断开，参见 <a href="/ethenslab/platform/framework/input/android-window-focus-and-ime-disconnect/">Android 悬浮窗抢占焦点与输入法连接断开</a>。</p>
+</li>
+</ul>
+<h2 id="参考资料">参考资料</h2>
+<ul>
+<li>AOSP <code>android17-release</code>：<code>frameworks/native/include/input/InputTransport.h</code>、<code>frameworks/native/include/input/BlockingQueue.h</code>、<code>frameworks/native/libs/input/InputTransport.cpp</code>、<code>frameworks/native/libs/input/android/os/InputChannelCore.aidl</code>、<code>frameworks/native/libs/input/android/os/IInputConstants.aidl</code></li>
+<li>AOSP <code>android17-release</code>：<code>frameworks/native/include/input/InputConsumer.h</code>、<code>frameworks/native/libs/input/InputConsumer.cpp</code></li>
+<li>AOSP <code>android17-release</code>：<code>frameworks/native/services/inputflinger/dispatcher/Connection.h</code>、<code>frameworks/native/services/inputflinger/dispatcher/AnrTracker.h</code>、<code>frameworks/native/services/inputflinger/dispatcher/InputDispatcher.h</code>、<code>frameworks/native/services/inputflinger/dispatcher/InputDispatcher.cpp</code></li>
+<li>AOSP <code>android17-release</code>：<code>frameworks/base/core/java/android/view/InputChannel.java</code>、<code>frameworks/base/core/java/android/view/InputEvent.java</code>、<code>frameworks/base/core/java/android/view/InputEventReceiver.java</code>、<code>frameworks/base/core/java/android/view/ViewRootImpl.java</code>、<code>frameworks/base/core/java/android/view/WindowInputChannelParams.aidl</code></li>
+<li>AOSP <code>android17-release</code>：<code>frameworks/base/core/jni/android_view_InputChannel.cpp</code>、<code>frameworks/base/core/jni/android_view_InputEventReceiver.cpp</code></li>
+<li>AOSP <code>android17-release</code>：<code>frameworks/base/services/core/java/com/android/server/wm/WindowState.java</code>、<code>frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java</code>、<code>frameworks/base/services/core/java/com/android/server/wm/Session.java</code>、<code>frameworks/base/services/core/java/com/android/server/input/InputManagerService.java</code></li>
+<li>Linux man-pages：<a href="https://man7.org/linux/man-pages/man7/unix.7.html">unix(7)</a>、<a href="https://man7.org/linux/man-pages/man7/socket.7.html">socket(7)</a></li>
+</ul>
 
     </article>
 

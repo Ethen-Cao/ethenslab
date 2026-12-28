@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="1189" viewBox="0 0 1140 1189" data-mode="standard" data-conformance="engineering" role="img" aria-labelledby="title desc" font-family="Arial, Noto Sans CJK SC, Microsoft YaHei, sans-serif">
+<title id="title">InputChannel 主动注销与三类异常断连时序（Android 17）</title><desc id="desc">对比正常窗口移除（先注销服务端连接、再关闭客户端接收器）与三类异常断连入口（EPOLLHUP/EPOLLERR、receiveConsumerResponse 异常、publish 发送失败）的通知条件与清理路径。</desc>
+<metadata id="astah-uml-model">{"diagram":{"type":"sequence","mode":"standard","conformance":"engineering","title":"InputChannel 主动注销与三类异常断连时序（Android 17）","frame":"InputChannelTeardown","description":"对比正常窗口移除（先注销服务端连接、再关闭客户端接收器）与三类异常断连入口（EPOLLHUP/EPOLLERR、receiveConsumerResponse 异常、publish 发送失败）的通知条件与清理路径。","width":1140,"layout":["vri","rec","wms","dispatcher"],"activations":[{"lane":"wms","start":1,"end":7},{"lane":"dispatcher","start":2,"end":6}],"fragments":[{"type":"alt","start":1,"end":14,"guard":"Normal Window Removal (Server-first, Client-second)","operands":[{"start":10,"guard":"Abnormal Disconnect (3 Server Entry Points)"}]},{"type":"opt","start":13,"end":14,"covered":["wms","dispatcher"],"guard":"notify == true &amp;&amp; oldStatus == NORMAL"}],"links":[{"src":"vri","dst":"wms","messageType":"sync","label":"mWindowSession.remove(mWindow)"},{"src":"wms","dst":"dispatcher","messageType":"sync","label":"disposeInputChannel() -&gt; removeInputChannel(token)"},{"kind":"注记","lane":"wms","label":"清理 mKeyInterceptionInfoForToken、mInputToWindowMap 与 token"},{"src":"dispatcher","dst":"dispatcher","messageType":"sync","label":"removeInputChannelLocked(conn, notify=false)"},{"kind":"注记","lane":"dispatcher","label":"清空双队列与 mAnrTracker；先移出 mConnectionsByToken 与 Looper 再置 ZOMBIE；wake()"},{"src":"dispatcher","dst":"wms","messageType":"reply","label":"OK"},{"src":"wms","dst":"vri","messageType":"reply","label":"remove() return"},{"src":"vri","dst":"rec","messageType":"sync","label":"mInputEventReceiver.dispose()"},{"kind":"注记","lane":"rec","label":"刷出 mOutboundQueue，注销 Looper FD 并关闭 clientFd"},{"kind":"注记","lane":"dispatcher","label":"入口 1（EPOLLHUP / ERR）：非监控且有窗口句柄时通知，移除连接"},{"kind":"注记","lane":"dispatcher","label":"入口 2（读取响应异常）：非监控或非 DEAD_OBJECT 时通知，移除连接"},{"kind":"注记","lane":"dispatcher","label":"入口 3（publish 失败或空 waitQueue 阻塞）：置 BROKEN 并通知，待后续注销"},{"src":"dispatcher","dst":"wms","messageType":"async","label":"mPolicy.notifyInputChannelBroken(token)"},{"kind":"注记","lane":"wms","label":"WMS 触发异常窗口清理并在入口 3 场景下完成服务端注销"}]},"components":{"vri":["ViewRootImpl","应用窗口销毁控制","原生"],"rec":["NativeInputEventReceiver","客户端接收器与 clientFd","原生"],"wms":["WMS / WindowState","窗口移除与断连回调","原生"],"dispatcher":["InputDispatcher","连接注销与异常检测","原生"]},"version":2}</metadata>
+<rect width="1140" height="1189" fill="white"/>
+<rect x="10" y="10" width="1120" height="1169" fill="none" stroke="#506176" stroke-width="1.6"/>
+<path d="M10 10H322V39l-14 13H10Z" fill="#F1F5F9" stroke="#506176" stroke-width="1.6"/>
+<text x="24" y="38" text-anchor="start" fill="#0F172A" font-size="19" font-weight="700">sd</text>
+<text x="80" y="38" text-anchor="start" fill="#0F172A" font-size="19" font-weight="700">InputChannelTeardown</text>
+<text x="1044" y="39" text-anchor="start" fill="#334155" font-size="17" font-weight="400">平台原生</text>
+<rect x="1014" y="24" width="21" height="16" fill="#D5F2DE" stroke="#39805A" stroke-width="1.4"/>
+<path d="M159 140V1167" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M433 140V1167" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<path d="M707 140V1167" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<rect data-activation="wms" x="700" y="236" width="14" height="406" stroke="#475569" fill="#E2E8F0" stroke-width="1.4"/>
+<path d="M981 140V1167" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="6 5"/>
+<rect data-activation="dispatcher" x="974" y="301" width="14" height="276" stroke="#475569" fill="#E2E8F0" stroke-width="1.4"/>
+<rect data-node="vri" x="30.0" y="72" width="258" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="159" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">ViewRootImpl</text>
+<text x="159" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">应用窗口销毁控制</text>
+<rect data-node="rec" x="304.0" y="72" width="258" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="433" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">NativeInputEventReceiver</text>
+<text x="433" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">客户端接收器与 clientFd</text>
+<rect data-node="wms" x="578.0" y="72" width="258" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="707" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">WMS / WindowState</text>
+<text x="707" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">窗口移除与断连回调</text>
+<rect data-node="dispatcher" x="852.0" y="72" width="258" height="68" fill="#D5F2DE" stroke="#39805A" stroke-width="1.5"/>
+<text x="981" y="100" text-anchor="middle" fill="#0F172A" font-size="19" font-weight="700">InputDispatcher</text>
+<text x="981" y="125" text-anchor="middle" fill="#334155" font-size="16" font-weight="400">连接注销与异常检测</text>
+<path data-fragment="alt" d="M22 154h81v20l-12 10h-69Z" fill="#F1F5F9" stroke="#506176" stroke-width="1.5"/>
+<text x="56.5" y="175" text-anchor="middle" fill="#0F172A" font-size="17" font-weight="700">alt</text>
+<rect x="116" y="156" width="453.955" height="28" fill="white"/>
+<text x="121" y="176" text-anchor="start" fill="#334155" font-size="17" font-weight="400">[Normal Window Removal (Server-first, Client-second)]</text>
+<rect x="259.48" y="193" width="340.04" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M159 236H700"/><path d="M689 230L700 236l-11 6" fill="#334155"/></g>
+<text x="429.5" y="218" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">mWindowSession.remove(mWindow)</text>
+<rect x="603.726" y="258" width="480.548" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M714 301H974"/><path d="M963 295L974 301l-11 6" fill="#334155"/></g>
+<text x="844" y="283" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">disposeInputChannel() -&gt; removeInputChannel(token)</text>
+<circle cx="707" cy="341.0" r="6" fill="#1D4E89"/>
+<path d="M71.96799999999996 323H679l10 10V359H71.96799999999996Z M679 323v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="673" y="348" text-anchor="end" fill="#1D4E89" font-size="18" font-weight="400">清理 mKeyInterceptionInfoForToken、mInputToWindowMap 与 token</text>
+<rect x="535.4259999999999" y="375" width="427.574" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M974 418h-40v30H974"/><path d="M963 442L974 448l-11 6" fill="#334155"/></g>
+<text x="749.213" y="400" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">removeInputChannelLocked(conn, notify=false)</text>
+<circle cx="981" cy="488.0" r="6" fill="#1D4E89"/>
+<path d="M152.89999999999998 470H953l10 10V506H152.89999999999998Z M953 470v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="947" y="495" text-anchor="end" fill="#1D4E89" font-size="18" font-weight="400">清空双队列与 mAnrTracker；先移出 mConnectionsByToken 与 Looper 再置 ZOMBIE；wake()</text>
+<rect x="820.5" y="522" width="47.0" height="36" fill="#FFFFFF"/>
+<g data-message="reply" stroke="#334155" fill="none" stroke-width="1.9"><path d="M974 565H714" stroke-dasharray="8 5"/><path d="M725 559L714 565l11 6" fill="none"/></g>
+<text x="844" y="547" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">OK</text>
+<rect x="352.99" y="587" width="153.02" height="36" fill="#FFFFFF"/>
+<g data-message="reply" stroke="#334155" fill="none" stroke-width="1.9"><path d="M700 630H159" stroke-dasharray="8 5"/><path d="M170 624L159 630l11 6" fill="none"/></g>
+<text x="429.5" y="612" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">remove() return</text>
+<rect x="151.468" y="652" width="289.064" height="36" fill="#FFFFFF"/>
+<g data-message="sync" stroke="#334155" fill="none" stroke-width="1.9"><path d="M159 695H433"/><path d="M422 689L433 695l-11 6" fill="#334155"/></g>
+<text x="296" y="677" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">mInputEventReceiver.dispose()</text>
+<circle cx="433" cy="735.0" r="6" fill="#1D4E89"/>
+<path d="M451 717H950.0319999999999l10 10V753H451Z M950.0319999999999 717v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="461" y="742" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">刷出 mOutboundQueue，注销 Looper FD 并关闭 clientFd</text>
+<path d="M22 769H1118" stroke="#64748B" stroke-dasharray="8 5"/>
+<rect x="35" y="771" width="385.02" height="28" fill="white"/>
+<text x="40" y="791" text-anchor="start" fill="#334155" font-size="17" font-weight="400">[Abnormal Disconnect (3 Server Entry Points)]</text>
+<circle cx="981" cy="821.0" r="6" fill="#1D4E89"/>
+<path d="M372.96799999999996 803H953l10 10V839H372.96799999999996Z M953 803v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="947" y="828" text-anchor="end" fill="#1D4E89" font-size="18" font-weight="400">入口 1（EPOLLHUP / ERR）：非监控且有窗口句柄时通知，移除连接</text>
+<circle cx="981" cy="873.0" r="6" fill="#1D4E89"/>
+<path d="M343.97 855H953l10 10V891H343.97Z M953 855v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="947" y="880" text-anchor="end" fill="#1D4E89" font-size="18" font-weight="400">入口 2（读取响应异常）：非监控或非 DEAD_OBJECT 时通知，移除连接</text>
+<circle cx="981" cy="925.0" r="6" fill="#1D4E89"/>
+<path d="M283.94000000000005 907H953l10 10V943H283.94000000000005Z M953 907v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="947" y="932" text-anchor="end" fill="#1D4E89" font-size="18" font-weight="400">入口 3（publish 失败或空 waitQueue 阻塞）：置 BROKEN 并通知，待后续注销</text>
+<path data-fragment="opt" d="M582 959h81v20l-12 10h-69Z" fill="#F1F5F9" stroke="#506176" stroke-width="1.5"/>
+<text x="616.5" y="980" text-anchor="middle" fill="#0F172A" font-size="17" font-weight="700">opt</text>
+<rect x="676" y="961" width="344.373" height="28" fill="white"/>
+<text x="681" y="981" text-anchor="start" fill="#334155" font-size="17" font-weight="400">[notify == true &amp;&amp; oldStatus == NORMAL]</text>
+<rect x="653.982" y="998" width="380.036" height="36" fill="#FFFFFF"/>
+<g data-message="async" stroke="#334155" fill="none" stroke-width="1.9"><path d="M981 1041H707"/><path d="M718 1035L707 1041l11 6" fill="none"/></g>
+<text x="844" y="1023" text-anchor="middle" fill="#0F172A" font-size="18" font-weight="400">mPolicy.notifyInputChannelBroken(token)</text>
+<circle cx="707" cy="1093.0" r="6" fill="#1D4E89"/>
+<path d="M725 1063H979.016l10 10V1123H725Z M979.016 1063v10h10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="735" y="1088" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">WMS 触发异常窗口清理并在</text>
+<text x="735" y="1112" text-anchor="start" fill="#1D4E89" font-size="18" font-weight="400">入口 3 场景下完成服务端注销</text>
+<rect data-scope="opt" x="582" y="959" width="524" height="180" fill="none" stroke="#506176" stroke-width="1.6"/>
+<rect data-scope="alt" x="22" y="154" width="1096" height="999" fill="none" stroke="#506176" stroke-width="1.6"/>
+</svg>
