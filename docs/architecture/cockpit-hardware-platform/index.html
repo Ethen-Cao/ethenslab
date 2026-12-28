@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="cdb13b81562e792a">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="4663c93e5eaf7d7e">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>智能座舱域控制器的硬件平台化设计与接口解耦 · 智能座舱工程知识库</title>
-<meta name="description" content="计算模块换代后，主板通过串行器、解串器和接口转换电路适配整车外设。连接器、线束、屏幕和板间供电各有不同的复用条件。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/architecture/cockpit-hardware-platform/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="平台 A 和平台 B 沿用部分外设插座。两代计算模块的焊球排列不同，平台 B 重新设计了计算主板和板间供电接口。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/architecture/cockpit-hardware-platform/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -318,7 +318,7 @@
       </nav>
 
       <h1 id="智能座舱域控制器的硬件平台化设计与接口解耦" class="doc-title">智能座舱域控制器的硬件平台化设计与接口解耦</h1>
-        <p class="doc-lead">计算模块换代后，主板通过串行器、解串器和接口转换电路适配整车外设。连接器、线束、屏幕和板间供电各有不同的复用条件。</p>
+        <p class="doc-lead">平台 A 和平台 B 沿用部分外设插座。两代计算模块的焊球排列不同，平台 B 重新设计了计算主板和板间供电接口。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">系统架构</span>
@@ -333,18 +333,18 @@
 
     <article class="md-body">
       
-<p>座舱域控制器（Cockpit Domain Controller）连接摄像头、显示屏、音频设备和整车网络。这些设备分布在仪表台、车门和车顶等位置，整车线束（wiring harness）的选型和布置受安装空间、线缆长度和装配工艺约束。平台换代时，整车侧可以沿用约定的接口和信号规格，域控制器通过板内电路适配新处理器。</p>
-<p>平台 A 和平台 B 都把仪表屏接在绿色四联同轴插座的第 2 通道。片上系统（System on Chip，SoC）的显示输出接口发生变化后，主板更换了串行器（serializer）。只要新串行器能按原屏幕的协议和时序发送视频，仪表屏就有条件沿用。<strong>即使插座外形和通道位置保持不变，线束的传输能力与屏幕的接收规格仍需分别核对。</strong></p>
+<p>平台 A 和平台 B 的座舱域控制器（Cockpit Domain Controller）采用不同的片上系统（System on Chip，SoC）。两代主板都通过绿色四联同轴插座的第 2 通道（<code>CH2</code>）连接仪表屏。</p>
+<p>板内的串行器（serializer）将 SoC 输出的视频转换为屏端接收的平板显示链路（Flat Panel Display Link，FPD-Link）信号。平台 A 使用 DS90UB981 接收 MIPI DSI 视频，平台 B 改用 DS90UB983 接收 DisplayPort 视频。</p>
 <h2 id="1-整车外设与接口面板">1. 整车外设与接口面板</h2>
 <p><img src="/ethenslab/architecture/images/platform-panel.png" alt="平台 B 接口面板的插接面视图，上排为供电、车辆信号、USB、调试和天线，下排为网络、视频与数据接口" /><br />
 <strong>图 1</strong>　平台 B 的域控制器接口面板</p>
-<p>图中的 P1～P6 和 M1～M8 是平台 B 的示意编号，从插接面观察，每排从左向右排列。上排位于电源与接口板，下排位于计算主板。侧面的两个接头属于冷却回路。面板反映连接器（connector）的相对位置和用途，不能用作线束针脚图。白色 M5 的位置为推定。</p>
+<p>从插接面看，电源与接口板的连接器（connector）位于上排（P1～P6），计算主板的连接器位于下排（M1～M8）。编号按图中位置从左至右排列。白色 M5 的位置按连接器色码推定。侧面两个接头连接冷却回路。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
 <th>接口组</th>
 <th>车辆或外设侧</th>
-<th>换代时需要保持的条件</th>
+<th>整车侧接口参数</th>
 </tr>
 </thead>
 <tbody>
@@ -354,9 +354,14 @@
 <td>端子定义、电流容量、唤醒电平和上电顺序</td>
 </tr>
 <tr>
-<td>P3、P4、P5、M8</td>
-<td>通用串行总线（Universal Serial Bus，USB）外设、调试与刷写</td>
-<td>数据速率、主机和设备角色、供电方向、调试信号定义</td>
+<td>P3、P4、M8</td>
+<td>通用串行总线（Universal Serial Bus，USB）外设与刷写</td>
+<td>数据速率、主机和设备角色、供电方向</td>
+</tr>
+<tr>
+<td>P5</td>
+<td>串口调试</td>
+<td>调试信号定义、电平</td>
 </tr>
 <tr>
 <td>P6</td>
@@ -380,72 +385,63 @@
 </tr>
 </tbody>
 </table></div>
-<p>四联高速微型同轴连接器（<a href="https://osi.rosenberger.com/product/hfm-high-speed-fakra-mini/">High-Speed FAKRA-Mini，HFM</a>）把四个独立的同轴接点装在一个外壳中。每个接点都有中心导体和外部屏蔽导体。四个接点可以接不同设备，也可以只装配部分线缆。<strong>外壳数量、同轴通道数、图像流数和摄像头数分别计数。</strong></p>
+<p>四联高速微型同轴连接器（<a href="https://osi.rosenberger.com/product/hfm-high-speed-fakra-mini/">High-Speed FAKRA-Mini，HFM</a>）在一个外壳内集成四个同轴接点，每个接点都有独立的中心导体和屏蔽导体。平台 B 的整车线束（wiring harness）用 M3 的两个接点传输四路环视图像。</p>
 <h2 id="2-主板功能分区与复用范围">2. 主板功能分区与复用范围</h2>
-<p>平台 B 的计算主板集中布置计算模块、高速接口和配套电源。电源与接口板连接整车线束，承担车辆通信和电源控制。两块板通过板间连接器传输电源、控制信号和部分外设数据。</p>
 <p><img src="/ethenslab/architecture/images/platform-board-zones.png" alt="平台 B 计算主板俯视示意。绿色为可复用的插座选型，橙色为接口适配电路，蓝色为需重新设计的计算区，灰色标注板间互连与装配约束" /><br />
 <strong>图 2</strong>　平台 B 的计算主板与换代范围</p>
-<p>图 2 只展示下层主板，M1～M8 的顺序与图 1 一致。其余器件的位置、数量和走线均为示意。绿色区域可以沿用符合条件的插座选型和开孔设计，橙色区域需要逐条核对输入与输出，蓝色区域随计算模块重新布板。三种处理方式可以同时出现在一块新版主板上。</p>
+<p>平台 B 的计算主板沿板边布置 M1～M8，接口适配电路位于插座与计算模块之间。图中器件位置和走线均为示意。</p>
 <h3 id="21-计算子系统">2.1 计算子系统</h3>
-<p>平台 B 将 SoC B 与动态随机存取存储器（Dynamic Random Access Memory，DRAM）集成在一个系统级封装（System in Package，SiP）内。主板在封装外连接通用闪存存储器（Universal Flash Storage，UFS）、电源管理芯片（Power Management Integrated Circuit，PMIC）、参考时钟和复位电路。</p>
-<p>模块的引脚定义约束着主板布局。供电焊点的位置影响电源平面（power plane）和去耦电容（decoupling capacitor）的分布，高速信号焊点的位置影响差分线对（differential pair）从封装下方引出的路径。更换模块后，即使印制电路板（Printed Circuit Board，PCB）的外形不变，也可能需要重新安排走线层、过孔和电源分区。</p>
+<p>SoC B 与动态随机存取存储器（Dynamic Random Access Memory，DRAM）集成在同一个系统级封装（System in Package，SiP）内。通用闪存存储器（Universal Flash Storage，UFS）、电源管理芯片（Power Management Integrated Circuit，PMIC）、参考时钟和复位电路位于封装外。</p>
+<p>在印制电路板（Printed Circuit Board，PCB）上，供电焊球的位置影响电源平面（power plane）与去耦电容（decoupling capacitor）的布局，高速信号焊球的位置影响差分线对（differential pair）从封装下方引出的路径。</p>
 <h3 id="22-外设接口子系统">2.2 外设接口子系统</h3>
-<p>摄像头和屏幕通过车用串行链路跨越车身。主板上的串行器把 SoC 输出的显示数据转换为线缆上的串行信号，解串器（deserializer）将摄像头输入还原成 SoC 能接收的图像数据。两类器件合称 SerDes。</p>
-<p>摄像头的发送端或屏幕的接收端限定线缆侧的协议和速率，SoC 限定板内端口的类型、数量和带宽。SerDes 选型必须同时满足这两组条件。USB 和以太网也有各自的适配电路，分别承担电平转换、物理层收发等功能。</p>
+<p>解串器（deserializer）从 M2～M4 接收同轴视频，经板内相机接口向 SoC 输出图像数据。串行器通过 M6、M7 向各屏幕输出视频。串行器与解串器合称 SerDes，线缆侧匹配外设的协议和速率，板内侧匹配 SoC 的端口类型和带宽。</p>
 <h3 id="23-车辆控制子系统">2.3 车辆控制子系统</h3>
-<p>平台 B 的微控制器（Microcontroller Unit，MCU）位于上层接口板，连接车辆总线收发器，管理唤醒、供电使能和复位。SoC 运行座舱应用，双方通过板间信号交换运行状态。更换 SoC 时，车身侧的报文定义可以保持稳定，MCU 仍需适配新平台的电源时序、就绪信号和异常复位条件。</p>
+<p>平台 B 的微控制器（Microcontroller Unit，MCU）位于上层电源与接口板，连接车辆总线收发器，控制计算主板的供电、唤醒和复位。MCU 与 SoC 通过板间信号交换运行状态。</p>
 <h3 id="24-上下板互连">2.4 上下板互连</h3>
-<p>板对板连接器（Board-to-Board Connector，B2B）承载两块 PCB 之间的电源和信号。平台 A 的两组连接器同时分配供电和信号端子。平台 B 将信号分配给两组连接器，另设一组并联端子传输电源和地。</p>
-<p>这项变化直接影响两块板的配对关系。平台 A 的接口板缺少平台 B 主板所需的独立供电连接器。<strong>两块板在机械上可以拆开，跨代互换还要求两侧的连接器、引脚分配和电气条件一致。</strong></p>
+<p>平台 A 的两组板对板连接器（Board-to-Board Connector，B2B）同时承载信号和供电。平台 B 将信号分配给两组连接器，电源和地改用第三组连接器上的并联端子。平台 A 的接口板缺少这组供电连接器，无法直接为平台 B 的主板供电。</p>
 <h2 id="3-计算平台的替换方式">3. 计算平台的替换方式</h2>
 <h3 id="31-socsip-与计算核心板">3.1 SoC、SiP 与计算核心板</h3>
-<p><a href="https://ase.aseglobal.com/system-in-package/">系统级封装</a>把多个器件集成在同一封装内。封装底部的球栅阵列（Ball Grid Array，BGA）在回流焊（reflow soldering）过程中与 PCB 的焊盘连接。焊点同时承担机械固定和电气连接。</p>
-<p>系统模块（System on Module，SoM）可以将处理器、内存、存储及电源电路集中在一块计算核心板上。采用<a href="https://docs.amd.com/r/en-US/ds987-k26-som/Module-Description">插接式核心板</a>时，核心板通过连接器与载板（carrier board）配合。SiP 也可以焊在核心板上，此时可拆卸的部件是整块核心板。</p>
+<p>两个平台的<a href="https://ase.aseglobal.com/system-in-package/">系统级封装</a>均采用球栅阵列（Ball Grid Array，BGA）。回流焊（reflow soldering）将封装底部的焊球与计算主板上的焊盘连接。</p>
+<p>系统模块（System on Module，SoM）把处理器、内存及配套电路集成在一块核心板上。<a href="https://docs.amd.com/r/en-US/ds987-k26-som/Module-Description">插接式核心板</a>通过连接器与载板（carrier board）配合。图 3 右侧的 SiP 焊在核心板上，拆装时随整块核心板一起更换。</p>
 <p><img src="/ethenslab/architecture/images/platform-package.png" alt="左侧为 SiP 通过 BGA 焊装到主板，右侧为搭载 SiP 的计算核心板通过板间连接器与载板配合" /><br />
 <strong>图 3</strong>　焊装式 SiP 与插接式 SoM 的装配关系</p>
 <h3 id="32-两代计算模块的硬件差异">3.2 两代计算模块的硬件差异</h3>
-<p>平台 A 和平台 B 都采用焊装式计算模块。SiP A 与 SiP B 的焊球数量和排列不同，SiP B 无法直接安装在 SiP A 的焊盘上。主板改版时，设计人员按 SiP B 的封装建立新焊盘，重新分配电源和高速信号，再将兼容的外围电路迁移到新板。生产时，SiP B 焊装在新版主板上。</p>
+<p>SiP B 的焊球数量和排列与 SiP A 不同，原主板的焊盘无法沿用。平台 B 按新封装重新设计计算主板，保留了部分外围电路和插座选型。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
 <th>设计对象</th>
-<th>换代时的工作</th>
+<th>主板改版涉及的参数</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>封装与内存</td>
-<td>依据新模块的内存配置、封装外形和焊球分布建立焊盘与布线约束</td>
+<td>封装外形、焊球分布、内存配置与布线约束</td>
 </tr>
 <tr>
 <td>电源、时钟与复位</td>
-<td>重新分配各路电压和峰值电流，核对上电顺序、时钟稳定时间与复位释放条件</td>
+<td>各路电压与峰值电流、上电顺序、时钟稳定时间、复位释放条件</td>
 </tr>
 <tr>
 <td>高速端口</td>
-<td>为摄像头、显示、存储及网络分配控制器和物理通道，核对复用冲突与总带宽</td>
+<td>摄像头、显示、存储与网络的控制器分配、引脚复用、通道带宽</td>
 </tr>
 <tr>
 <td>机械与散热</td>
-<td>按封装高度和发热位置核对导热垫压缩量、散热器接触面及上层板净空</td>
+<td>封装高度、发热位置、导热垫压缩量、散热器接触面、上层板净空</td>
 </tr>
 </tbody>
 </table></div>
 <h3 id="33-三种换代路径">3.3 三种换代路径</h3>
 <p><img src="/ethenslab/architecture/images/platform-change.svg" alt="兼容器件可沿用原板，平台 A 到 B 需要新版主板，插接式核心板可在板间接口兼容时保留载板" /><br />
 <strong>图 4</strong>　兼容换料、主板改版与核心板替换</p>
-<ul>
-<li><strong>兼容器件替换</strong>要求封装、引脚功能、电压和时序均满足原板设计。即使焊盘一致，启动配置、驱动和散热仍需验证。</li>
-<li><strong>焊装式 SiP 换代</strong>保留经过验证的接口定义和电路设计，制造新版主板。平台 A 到 B 属于这一路径，板间供电的变化还要求配套调整接口板。</li>
-<li><strong>插接式 SoM 换代</strong>将更换边界放在核心板与载板之间。两代核心板对外提供一致的信号、供电和结构接口时，已有载板才可以继续使用。</li>
-</ul>
-<p>串行器放在哪块板上，会直接影响第三种方案的复用范围。若串行器位于载板，核心板必须提供它能接收的显示接口。若串行器随核心板一起换代，板间接口就要承载车用串行信号，连接器和载板走线也要满足这段高速链路的损耗要求。</p>
+<p>在插接式 SoM 方案中，串行器位于载板时，板间连接器传输 SoC 原生的视频信号。串行器位于核心板时，板间连接器和载板走线传输车用串行信号，其插入损耗（insertion loss）计入车用链路的损耗预算。</p>
 <h2 id="4-外设接口的解耦机制">4. 外设接口的解耦机制</h2>
 <h3 id="41-摄像头输入与图像通道分配">4.1 摄像头输入与图像通道分配</h3>
-<p>平台 B 的环视系统通过两条第二代千兆多媒体串行链路（Gigabit Multimedia Serial Link 2，GMSL2）传输四路图像。每条同轴线承载两个视角。两条线经过黑色四联插座 M3 接入 <a href="https://www.analog.com/en/products/max96792a.html">MAX96792A</a>，解串器通过同一条相机串行接口（Camera Serial Interface 2，CSI-2）链路传输四路独立的图像流。SoC B 按虚拟通道（Virtual Channel，VC）区分视角。</p>
+<p>平台 B 的四路环视图像经两条第二代千兆多媒体串行链路（Gigabit Multimedia Serial Link 2，GMSL2）进入黑色四联插座 M3，每条链路承载两个视角。解串器 <a href="https://www.analog.com/en/products/max96792a.html">MAX96792A</a> 通过同一个相机串行接口（Camera Serial Interface 2，CSI-2）向 SoC B 输出四路图像流，每路分配一个虚拟通道（Virtual Channel，VC）。</p>
 <p><img src="/ethenslab/architecture/images/platform-io-camera.svg" alt="平台 B 的两条环视输入经 M3 和双路解串器汇入 SoC B 的 CSI-2 接收端口" /><br />
 <strong>图 5</strong>　两条同轴链路承载四路环视图像　<a href="/ethenslab/architecture/attachments/platform-io-camera.drawio">可编辑图源</a></p>
-<p>插座通道、解串器输入端口和 CSI-2 虚拟通道各自编号。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
@@ -476,15 +472,15 @@
 </tr>
 </tbody>
 </table></div>
-<p>按视角分组推算，若系统框图与驱动对应同一版主板，<code>CH1</code> 应接 Link B，<code>CH2</code> 应接 Link A。<strong>确认这两条走线需要同版主板的网表（netlist）或通断测量结果。</strong> 仅凭两条链路都已锁定，无法判断四幅画面的方位是否正确。</p>
-<p>平台 A 的同型号插座将四条同轴通道接入一颗 MAX96712。平台 B 将后两条通道分给另一颗解串器 MAX96756，接入独立的 CSI-2 端口。系统框图将 <code>CH3</code> 标为未连接，<code>CH4</code> 分配给外部视频。环视采集配置未启用这颗 MAX96756，四路环视图像只占 M3 的两条通道。</p>
-<p><a href="https://www.analog.com/en/resources/design-notes/how-to-use-gmsl-linefault-detection-for-power-over-coax.html">同轴供电</a>（Power over Coax，PoC）需要按通道确认。直连摄像头可由域控制器在同轴线上注入直流电，远端从同一根线取电并回传视频。对端若为独立供电的控制器，供电条件可能完全不同。复用线束时还需核对每一路的直流通路、限流和故障检测，不能按插座颜色决定是否供电。</p>
+<p>按视角分组推断，<code>CH1</code> 接 Link B，<code>CH2</code> 接 Link A。该接线关系尚无同版主板网表（netlist）或通断测量结果佐证。</p>
+<p>平台 A 的同型号插座将四条通道全部接入一颗 MAX96712。平台 B 将 <code>CH3</code>、<code>CH4</code> 接入另一颗解串器 MAX96756，使用独立的 CSI-2 端口。系统框图中，<code>CH3</code> 的外设端空置，<code>CH4</code> 分配给外部视频。环视采集配置未启用这颗 MAX96756。</p>
+<p>采用<a href="https://www.analog.com/en/resources/design-notes/how-to-use-gmsl-linefault-detection-for-power-over-coax.html">同轴供电</a>（Power over Coax，PoC）的直连摄像头从同轴线取电，沿同一条线回传视频。域控制器侧的供电电路负责注入直流电、限流和故障检测。</p>
 <h3 id="42-显示输出与串行器选型">4.2 显示输出与串行器选型</h3>
-<p>平台 A 的 <a href="https://www.ti.com/product/DS90UB981-Q1">DS90UB981-Q1</a> 接收 SoC A 输出的 MIPI 显示串行接口（Display Serial Interface，DSI）信号。SoC B 改用显示端口（DisplayPort，DP），主板相应选用 <a href="https://www.ti.com/product/DS90UB983-Q1">DS90UB983-Q1</a>。两种串行器都支持第三代和第四代平板显示链路（Flat Panel Display Link，FPD-Link III / IV），可分别为抬头显示器（Head-Up Display，HUD）和仪表屏配置输出。</p>
+<p><a href="https://www.ti.com/product/DS90UB981-Q1">DS90UB981-Q1</a> 的输入为 MIPI 显示串行接口（Display Serial Interface，DSI），<a href="https://www.ti.com/product/DS90UB983-Q1">DS90UB983-Q1</a> 的输入为显示端口（DisplayPort，DP）。两者均支持 FPD-Link III 和 IV。绿色插座的 <code>CH1</code> 连接抬头显示器（Head-Up Display，HUD），<code>CH2</code> 连接仪表屏。</p>
 <p><img src="/ethenslab/architecture/images/platform-io-display.svg" alt="平台 A 的主板原理图与平台 B 的系统框图分别标出 HUD 及仪表屏的串行链路，上游接口由 DSI 变为 DP" /><br />
 <strong>图 6</strong>　两份硬件设计图中的显示接口与串行器　<a href="/ethenslab/architecture/attachments/platform-io-display.drawio">可编辑图源</a></p>
-<p>图 6 选用平台 A 的 1920 × 720 仪表方案。原理图将绿色插座的 HUD（<code>CH1</code>）和仪表（<code>CH2</code>）都标为 FPD-Link III。平台 B 的系统框图在相同位置分别标注 IV 和 III。按这两份图纸，仪表侧有沿用原协议的条件，HUD 侧则需要核对接收端能否支持 IV。</p>
-<p>另两套采用 1920 × 480 仪表的方案都将仪表配置为 IV、HUD 配置为 III，但两颗串行器的端口分配不同。</p>
+<p>平台 A 的原理图采用 1920 × 720 仪表屏，HUD 和仪表两路输出均标为 FPD-Link III。平台 B 的系统框图将 HUD 标为 IV，仪表标为 III。</p>
+<p>两套 1920 × 480 仪表方案的驱动均将 HUD 配置为 III、仪表配置为 IV，串行器的发送端口分配相反。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
@@ -499,121 +495,133 @@
 <td>平台 A</td>
 <td><code>TX0</code></td>
 <td><code>TX1</code></td>
-<td>串行器的端口模式与两路视频的时序、映射配置</td>
+<td>串行器的端口模式、视频时序与映射配置</td>
 </tr>
 <tr>
 <td>平台 B</td>
 <td><code>TX1</code></td>
 <td><code>TX0</code></td>
-<td>串行器的端口模式与 HUD、仪表链路诊断选用的端口</td>
+<td>串行器的端口模式与各屏链路诊断选用的端口</td>
 </tr>
 </tbody>
 </table></div>
-<p>串行器的输出端口号与插座通道号需要通过同版原理图对应。判断能否复用屏幕，还需匹配屏端解串器、分辨率、刷新率、像素格式和上电时序。</p>
-<p>中控屏、副驾屏和扶手屏使用独立的 M6 插座。平台 B 的系统框图将两颗 MAX96855A 的四路同轴输出标为 GMSL2。每条同轴线的带宽取决于分配给它的视频流。两块屏幕若使用不同链路，就应分别核算带宽。确认各路实际采用 GMSL2 还是 GMSL3，还需核对对应屏型的串行器和解串器配置及链路状态。</p>
+<p>中控屏、副驾屏和扶手屏接在 M6。平台 B 系统框图将两颗 MAX96855A 的四路同轴输出标为 GMSL2，各路实际工作模式尚未确认。</p>
 <h3 id="43-usb-数据通道供电与端口模式">4.3 USB 数据通道、供电与端口模式</h3>
-<p>平台 B 的 P3 同时提供 USB 2.0 数据通信和外设供电。SoC B 的嵌入式 USB 2.0（embedded USB 2.0，eUSB2）信号经 <a href="https://www.nxp.com/products/PTN3222">PTN3222</a> 转换为常规 USB 2.0 的 D+、D− 差分信号。信号跨过板间连接器后，经接口板上 <a href="https://www.ti.com/product/TPS25846-Q1">TPS25846-Q1</a> 的数据开关到达 P3。该器件还为外设提供USB 总线电源（VBUS）。</p>
+<p>平台 B 的 <a href="https://www.nxp.com/products/PTN3222">PTN3222</a> 将 SoC B 的嵌入式 USB 2.0（embedded USB 2.0，eUSB2）信号转换为 USB 2.0 的 D+、D− 差分信号。差分线对经板间连接器和 <a href="https://www.ti.com/product/TPS25846-Q1">TPS25846-Q1</a> 的数据开关接至 P3。TPS25846-Q1 同时为外设提供 USB 总线电源（VBUS）。</p>
 <p><img src="/ethenslab/architecture/images/platform-io-usb.svg" alt="平台 B 的 P3 接口，USB 数据经过电平转换和数据开关，接口板单独提供 VBUS" /><br />
 <strong>图 7</strong>　P3 在主机模式下的数据和供电路径　<a href="/ethenslab/architecture/attachments/platform-io-usb.drawio">可编辑图源</a></p>
-<p>P3 的模式控制电路将 <code>CTRL1</code> 上拉至 3.3 V，MCU 通过晶体管控制 <code>CTRL2</code>。按 <a href="https://www.ti.com/lit/ds/symlink/tps25846-q1.pdf#page=35">TPS25846-Q1 数据手册表 10-7</a>，器件使能时，<code>CTRL2</code> 为低电平选择标准下行端口（Standard Downstream Port，SDP），为高电平选择充电下行端口（Charging Downstream Port，CDP）。<strong>两种模式都要求 SoC 作为 USB 主机工作。</strong></p>
-<p>器件还支持客户端模式（<a href="https://www.ti.com/lit/ds/symlink/tps25846-q1.pdf#page=36">Client Mode</a>）。该模式要求 <code>CTRL1</code> 为低电平，内部降压转换器（buck converter）停止供电，D+、D− 数据开关保持导通。在这版电路上，MCU 只切换 <code>CTRL2</code>，无法通过该信号进入客户端模式。USB 数据角色由 SoC 侧的控制器和软件配置决定。</p>
-<p>P4 的数据线绕过 P3 的充电控制器，供电也有独立开关。P5、M5 和 M8 的插口都采用 Type-C 外形，分别用于串口调试、DP 视频输入和 USB 数据传输。</p>
-<p>黑色 Type-C 数据口同时引出 USB 2.0 和超高速（SuperSpeed，SS）两组信号。平台 A 的 D+、D− 经 RTQ2117C 接到该插座，超高速收发线对从 SoC A 单独引出。平台 A 的系统框图另列一条 USB 2.0 通路，经 RTQ2117A 连接 Type-A 口。平台 B 的 M8 则用 PTN3222 转换 eUSB2 信号，超高速线对仍走独立路径。两组信号需要分别验证，USB 2.0 枚举成功只能确认其中一组。</p>
+<p>P3 电路将 TPS25846-Q1 的 <code>CTRL1</code> 上拉至 3.3 V，MCU 通过晶体管切换 <code>CTRL2</code>，可选择<a href="https://www.ti.com/lit/ds/symlink/tps25846-q1.pdf#page=35">两种下行端口模式</a>。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>器件使能时的端口模式</th>
+<th><code>CTRL1</code></th>
+<th><code>CTRL2</code></th>
+<th>器件行为与板级限制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标准下行端口（Standard Downstream Port，SDP）</td>
+<td>高</td>
+<td>低</td>
+<td>SoC 为主机，向外设供电</td>
+</tr>
+<tr>
+<td>充电下行端口（Charging Downstream Port，CDP）</td>
+<td>高</td>
+<td>高</td>
+<td>SoC 为主机，支持充电识别</td>
+</tr>
+<tr>
+<td><a href="https://www.ti.com/lit/ds/symlink/tps25846-q1.pdf#page=36">客户端模式（Client Mode）</a></td>
+<td>低</td>
+<td>任意</td>
+<td>内部降压转换器（buck converter）关闭，数据开关导通。P3 无法单独通过 <code>CTRL2</code> 进入此模式</td>
+</tr>
+</tbody>
+</table></div>
+<p>P4 使用独立的供电开关，数据线绕过 P3 的充电控制器。P5、M5 和 M8 均采用 Type-C 外形，分别用于串口调试、DP 视频输入和 USB 数据传输。</p>
+<p>两代主板的黑色 Type-C 数据口均独立布设 USB 2.0 和超高速（SuperSpeed，SS）线对。平台 A 的 USB 2.0 信号经 RTQ2117C 接到该口，平台 B 的 M8 则由 PTN3222 转换 eUSB2 信号。平台 A 系统框图中的 RTQ2117A 连接独立的 Type-A 口。</p>
 <h3 id="44-车载以太网与交换拓扑">4.4 车载以太网与交换拓扑</h3>
-<p>平台 A 的以太网媒体访问控制器（Media Access Controller，MAC）经精简千兆媒体独立接口（Reduced Gigabit Media Independent Interface，RGMII）接一颗 RTL9010ARG 物理层收发器（physical layer transceiver，PHY），PHY 向域控制器外引出一对差分信号线。</p>
-<p>平台 B 在 SoC 与 M1 之间增加了 RTL9071CP 交换芯片。以<a href="/ethenslab/architecture/camera-system-architecture/#43-%E5%90%8E%E8%A7%86%E9%95%9C%E7%9A%84%E7%BD%91%E7%BB%9C%E5%B8%A6%E5%AE%BD">电子后视镜的视频接入</a>为例，视频报文从 M1 的一条单对双绞线千兆以太网链路（1000BASE-T1）进入交换芯片，再经板内的 <code>5GBASE-R</code> 链路到达 SoC B 的以太网控制器 0。</p>
+<p>平台 A 的以太网媒体访问控制器（Media Access Controller，MAC）通过精简千兆媒体独立接口（Reduced Gigabit Media Independent Interface，RGMII）连接 RTL9010ARG。该物理层收发器（physical layer transceiver，PHY）通过一对差分线连接外部设备。</p>
+<p>平台 B 在 SoC 与 M1 之间增加了 RTL9071CP 交换芯片。<a href="/ethenslab/architecture/camera-system-architecture/#43-%E5%90%8E%E8%A7%86%E9%95%9C%E7%9A%84%E7%BD%91%E7%BB%9C%E5%B8%A6%E5%AE%BD">电子后视镜的视频报文</a>从 M1 的一条单对双绞线千兆以太网链路（1000BASE-T1）进入交换芯片，再经板内的 <code>5GBASE-R</code> 链路到达 SoC B 的以太网控制器 0。</p>
 <p><img src="/ethenslab/architecture/images/platform-io-ethernet.svg" alt="平台 B 的以太网控制器 0 经 5GBASE-R 连接交换芯片，M1 的一条 1000BASE-T1 链路接入整车网络" /><br />
 <strong>图 8</strong>　以太网控制器 0 的数据路径与交换芯片管理接口　<a href="/ethenslab/architecture/attachments/platform-io-ethernet.drawio">可编辑图源</a></p>
-<p>系统框图将两路板内接口标为 USXGMII（Universal Serial 10GE Media Independent Interface）。图 8 采用板级设备树（Device Tree）中的配置，控制器 0 的 <code>phy-mode</code> 为 <code>5gbase-r</code>，固定链路（fixed link）设为 5 Gbit/s、全双工。控制器 1 的启用状态随板级配置变化，启用时也以相同模式接入这颗交换芯片。</p>
-<p>M1 对外提供两条 1000BASE-T1 链路。交换芯片根据转发表和端口配置选择报文出口，外部端口与 SoC 侧的控制器没有固定的一一对应关系。SoC 另经串行外设接口（Serial Peripheral Interface，SPI）管理交换芯片。逻辑网络划分见<a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>。</p>
+<p>系统框图将两路板内接口标为 USXGMII（Universal Serial 10GE Media Independent Interface）。板级设备树（Device Tree）将控制器 0 的 <code>phy-mode</code> 设为 <code>5gbase-r</code>，固定链路（fixed link）为 5 Gbit/s 全双工。控制器 1 仅在部分配置中启用，链路模式与控制器 0 相同。</p>
+<p>M1 对外提供两条 1000BASE-T1 链路。交换芯片根据转发表和端口配置选择报文出口。SoC 另经串行外设接口（Serial Peripheral Interface，SPI）管理交换芯片。逻辑网络划分见<a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>。</p>
 <h3 id="45-车辆总线与-mcu">4.5 车辆总线与 MCU</h3>
 <p>平台 B 的控制器局域网（Controller Area Network，CAN）和本地互连网络（Local Interconnect Network，LIN）分别通过收发器接入 MCU。MCU 处理车辆侧的总线通信，通过 SPI 与 SoC B 交换数据。复位、唤醒等控制信号另有独立线路。</p>
 <p><img src="/ethenslab/architecture/images/platform-io-vehicle.svg" alt="平台 B 的 CAN 和 LIN 分别经收发器连接 MCU，MCU 再通过板间接口与 SoC B 通信" /><br />
 <strong>图 9</strong>　车辆总线与 MCU 的板间通信　<a href="/ethenslab/architecture/attachments/platform-io-vehicle.drawio">可编辑图源</a></p>
-<p>以车辆唤醒为例，MCU 侧负责识别有效唤醒条件，计算侧在供电和时钟稳定后启动。若新 SoC 的启动时间超过原有监控窗口，MCU 可能在系统就绪前触发复位。车辆总线和线束可以保持原设计，板间握手、超时与故障恢复仍然需要两端联合验证。</p>
+<p>MCU 检测到唤醒信号后为计算主板上电。电源和时钟稳定后，SoC 启动并向 MCU 发送就绪信号。若启动耗时超过 MCU 的监控窗口，MCU 可能提前复位 SoC。</p>
 <h2 id="5-平台-a-与平台-b-的硬件设计对比">5. 平台 A 与平台 B 的硬件设计对比</h2>
-<p>平台 A 与平台 B 沿用了绿色和蓝色两种四联插座。绿色插座仍连接 HUD 和仪表，输出模式随屏型变化。蓝色插座则改变了外设用途。</p>
 <p><img src="/ethenslab/architecture/images/platform-channels.svg" alt="平台 A 的绿色插座采用 1920 × 720 仪表方案。蓝色插座由投屏布线和收音预留改为摄像头预留" /><br />
 <strong>图 10</strong>　平台 A 主板原理图与平台 B 系统框图中的通道分配</p>
 <p>平台 A 蓝色插座的 <code>CH1</code>、<code>CH2</code> 分别布线到同一颗 MAX96756 的 A、B 输入端。该方案的采集配置只定义了一路投屏视频，驱动通过 Link A 检查投屏链路状态。</p>
-<p>同一版原理图将 <code>CH3</code>、<code>CH4</code> 分别标为调幅与调频广播（Amplitude Modulation / Frequency Modulation，AM/FM）和数字音频广播（Digital Audio Broadcasting，DAB）预留。另一份系统框图包含两路收音电路，无法据此确认这版主板的装配情况。平台 B 将蓝色插座 M4 的四个通道预留给摄像头，收音天线改接上排 P6。</p>
-<p>下表比较两代原理图与系统框图中的设计连接。预留位置不计作实装外设，器件和协议的兼容性仍需通过样机验证。</p>
+<p>原理图将 <code>CH3</code>、<code>CH4</code> 分别预留给调幅与调频广播（Amplitude Modulation / Frequency Modulation，AM/FM）和数字音频广播（Digital Audio Broadcasting，DAB）。平台 A 的系统框图包含两路收音电路，该版主板的实装情况尚未确认。</p>
+<p>平台 B 将蓝色插座 M4 的四个通道预留给摄像头，收音天线改接上排 P6。</p>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
 <tr>
 <th>对象</th>
 <th>平台 A</th>
 <th>平台 B</th>
-<th>复用判断</th>
+<th>设计变化</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>计算模块</td>
-<td>SiP A 焊装</td>
-<td>SiP B 焊装，焊盘布局变化</td>
-<td>重新设计计算主板</td>
+<td>焊装 SiP A</td>
+<td>焊装 SiP B</td>
+<td>重新设计焊盘、供电和高速布线</td>
 </tr>
 <tr>
 <td>存储</td>
-<td>UFS 主启动器件，第二组位置标注不装配</td>
-<td>主 UFS 连接至 SoC B，另设串行闪存</td>
-<td>可沿用 UFS 接口方案，重新核对启动介质与布线</td>
+<td>主 UFS 启动，第二组 UFS 不装配</td>
+<td>主 UFS 连接 SoC B，另设串行闪存</td>
+<td>保留 UFS 接口，增加串行闪存通路</td>
 </tr>
 <tr>
 <td>黑色四联输入</td>
 <td>四条通道接入一颗 MAX96712</td>
-<td>MAX96792A 与 MAX96756 分组接入</td>
-<td>保留插座选型，调整接收端口和图像通道</td>
+<td>MAX96792A 与 MAX96756 各接两条通道</td>
+<td>保留插座，分配两个 CSI-2 端口</td>
 </tr>
 <tr>
 <td>仪表输出</td>
 <td>DSI 接 DS90UB981</td>
 <td>DP 接 DS90UB983</td>
-<td>更换板内串行器，按屏型核对输出模式和时序</td>
+<td>保留仪表通道，更换串行器</td>
 </tr>
 <tr>
 <td>黑色 Type-C 数据口</td>
-<td>USB 2.0 经 RTQ2117C，SS 独立布线</td>
-<td>eUSB2 经 PTN3222 转换，SS 独立布线</td>
-<td>分别核对 USB 2.0 和 SS 通道</td>
+<td>USB 2.0 经 RTQ2117C</td>
+<td>eUSB2 经 PTN3222 转换</td>
+<td>USB 2.0 通路变化，SS 线对仍独立布线</td>
 </tr>
 <tr>
 <td>以太网</td>
 <td>单 PHY 直连</td>
 <td>交换芯片接两条整车链路</td>
-<td>重选物理端口，重新分配转发路径</td>
+<td>增加交换与管理接口</td>
 </tr>
 <tr>
-<td>板间互连与电源</td>
-<td>两组连接器承载信号和供电</td>
+<td>板间供电</td>
+<td>两组连接器均含电源端子和信号端子</td>
 <td>两组信号连接器，另设供电连接器</td>
 <td>上下板按代际配套</td>
-</tr>
-<tr>
-<td>车辆控制</td>
-<td>主板引出复位、唤醒和通信信号</td>
-<td>接口板 MCU 与计算主板分工</td>
-<td>可复用控制职责，重新验证信号定义和时序</td>
-</tr>
-<tr>
-<td>热设计</td>
-<td>受原封装和壳体约束</td>
-<td>需按新模块的高度与功耗校核</td>
-<td>缺少机械公差和热测试数据，无法确认散热件通用</td>
 </tr>
 </tbody>
 </table></div>
 <h2 id="6-硬件平台化的设计边界">6. 硬件平台化的设计边界</h2>
 <h3 id="61-外部接口标准化">6.1 外部接口标准化</h3>
-<p>整车侧以<strong>连接器和通道</strong>为最小记录单位。每个通道分别定义对端设备、配对插头、防错结构、信号方向、传输协议、速率、屏蔽与供电条件。对预留通道还需区分空腔、已布线但未装器件、器件已装但功能未启用等状态。</p>
-<p>例如，若新主板按图 6 为 HUD 输出 FPD-Link IV，原 HUD 仅支持 III，则必须为该通道配置兼容模式，或更换接收端。同一插座上仪表通道的兼容性取决于仪表自身的接收规格。</p>
+<p>整车接口按插座和通道定义对端、信号方向、协议、速率、屏蔽及供电方式。通道的装配状态包括空腔、已布线但器件未装配、器件已装配。软件启用状态单独记录。</p>
 <h3 id="62-内部接口标准化">6.2 内部接口标准化</h3>
-<p>若目标是跨代沿用接口板，板间连接器的安装位置、配合高度、针脚定义与供电能力都要纳入平台规范。高速信号还需规定通道数量、参考地、阻抗和允许的链路损耗。即使保留原连接器，新增供电端子占用了原有信号位置，也会破坏两块板之间的兼容性。</p>
-<p>沿用整块载板还要求核心板对外提供稳定的显示、摄像头、USB 和网络接口。以摄像头为例，板间规范除 CSI-2 接口数量外，还应规定每个端口的物理层类型、速率、可用虚拟通道和同步信号。</p>
+<p>板间接口的机械参数包括安装位置、配合高度和引脚排列。电源端子按电压和载流能力分组。高速线对的电气参数包括参考地、差分阻抗和损耗上限。跨板传输 CSI-2 时，接口定义还包括物理层类型、数据通道数、单通道速率、虚拟通道分配和同步信号。</p>
 <h3 id="63-平台换代的工程验证">6.3 平台换代的工程验证</h3>
-<p>高速链路的信号完整性（Signal Integrity，SI）取决于从发射端封装、PCB、连接器、线束到接收端的完整通道。电源完整性（Power Integrity，PI）还受负载跃变、回流路径和去耦网络影响。板层、走线或接地方式发生变化后，原有电磁兼容性（Electromagnetic Compatibility，EMC）测试结果也需要重新评估。</p>
-<p>硬件链路建立后，板级支持包（Board Support Package，BSP）还要匹配新端口。摄像头需要核对虚拟通道与视角，屏幕需要核对显示时序，USB 需要核对数据角色和实际协商速率。各项验证分别覆盖冷启动、休眠唤醒和异常恢复。</p>
+<p>信号完整性（Signal Integrity，SI）分析覆盖发射端封装、PCB、连接器、线束和接收端。电源完整性（Power Integrity，PI）分析覆盖负载跃变时的电压偏差、回流路径与去耦网络。板层、走线或接地方式变更后的电磁兼容性（Electromagnetic Compatibility，EMC）以新版整机测试结果为准。</p>
 <h3 id="64-硬件复用评估矩阵">6.4 硬件复用评估矩阵</h3>
 <div class="table-wrapper" tabindex="0"><table>
 <thead>
@@ -626,38 +634,43 @@
 <tbody>
 <tr>
 <td>插座与壳体开孔</td>
-<td>配对件、锁止方向和安装基准一致</td>
-<td>对照结构公差做装配检查，插头完全锁止，线束弯折不干涉相邻接口</td>
+<td>配对件、防错结构和安装基准一致</td>
+<td>插头完全锁止，线束弯折不干涉相邻接口</td>
 </tr>
 <tr>
 <td>同轴线束与摄像头</td>
-<td>对端、链路模式与供电条件一致</td>
-<td>核对各路电压、电流、锁定状态和误码，逐路遮挡镜头确认视角映射</td>
+<td>链路模式、屏蔽和供电条件匹配</td>
+<td>各路电压、电流与误码率符合规格。逐路遮挡镜头时，画面位置与虚拟通道映射一致</td>
 </tr>
 <tr>
 <td>仪表与 HUD</td>
-<td>每个接收端都支持对应的输出模式</td>
-<td>分别核验冷启动首帧、有效画面、休眠恢复和断链重连</td>
+<td>屏端解串器支持输出模式，分辨率、刷新率、像素格式与上电时序匹配</td>
+<td>冷启动首帧时间满足系统要求，休眠唤醒和断链重连后画面恢复</td>
 </tr>
 <tr>
 <td>USB 线束与外设</td>
-<td>角色、供电方向及布线支持目标速率</td>
-<td>分别验证 USB 2.0 和超高速枚举、带载压降与故障断电</td>
+<td>数据角色、供电方向和布线符合端口定义</td>
+<td>USB 2.0 与 SS 设备分别按目标速率枚举，带载压降和故障断电时间符合设计值</td>
 </tr>
 <tr>
-<td>网络与车辆接口</td>
-<td>物理层匹配，报文与唤醒定义一致</td>
-<td>逐端口验证协商速率和转发范围，核对唤醒源、握手时序及复位原因</td>
+<td>以太网</td>
+<td>物理层模式和对端配置一致</td>
+<td>逐端口记录链路速率，报文转发范围符合交换配置</td>
+</tr>
+<tr>
+<td>车辆控制</td>
+<td>唤醒电平、报文定义和板间握手时序匹配</td>
+<td>冷启动与唤醒后，SoC 就绪信号均在 MCU 监控窗口内到达</td>
 </tr>
 <tr>
 <td>计算主板或载板</td>
 <td>焊盘或板间定义兼容，供电余量满足新负载</td>
-<td>核对上电波形、峰值负载压降和高速链路裕量，按器件规格判断</td>
+<td>上电波形、峰值负载压降和高速链路裕量符合器件规格</td>
 </tr>
 <tr>
 <td>散热器与安装结构</td>
 <td>接触高度、受力及散热能力满足要求</td>
-<td>核对导热材料压缩量，在规定环境与持续负载下测量结温和降频情况</td>
+<td>导热材料压缩量符合装配公差，持续负载下的结温与降频幅度满足热设计要求</td>
 </tr>
 </tbody>
 </table></div>
