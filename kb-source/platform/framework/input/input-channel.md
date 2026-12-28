@@ -1,7 +1,7 @@
 ---
 title: Android InputChannel 原理与生命周期详解
 type: platform-mechanism
-status: unreviewed
+status: reviewed
 publish: true
 description: 基于 AOSP android17-release 源码梳理 Android InputChannel 的双端分层架构、传输协议、FD 单所有权移交、正常事件分发与双事件背压恢复、三类事件标识符与 FINISHED/TIMELINE 独立性、输入 ANR 机制以及主动注销与三类异常断连入口。
 date: '2025-09-29'
