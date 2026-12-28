@@ -9,7 +9,7 @@ from kit import need
 
 
 def _face(part):
-    return "rear" if part["shape"].get("rear") else "front"
+    return "rear" if mounting.settings(part).get("rear") else "front"
 
 
 def _label(value):
@@ -39,7 +39,7 @@ def presentation(options, parts):
     for name in names:
         item = parts[name]
         need(
-            (mounting.is_catalog(item) or item["shape"].get("profile") == "mini")
+            (mounting.is_mount(item) or item["shape"].get("profile") == "mini")
             and _face(item) == _face(first)
             and item["group"] == first["group"]
             and item.get("mount") not in names,
@@ -89,9 +89,9 @@ def _legend(entry, item, panels, cutouts, ranges, where):
     need(legends, f"{where}.mark: not printed on {panel}")
     # Captions may be shared across adjacent jacks or printed on the cover
     # above the cutout. Locate them in assembled X, before the rear ink flip.
-    x = item["at"][0] - plate["at"][0]
+    x = mounting.position(item)[0] - plate["at"][0]
     label_x = min(legends, key=lambda r: abs(r[0] - x))[0]
-    half = catalog.describe(mounting.full_shape(item))["cutout"][0] / 2
+    half = mounting.description(item)["cutout"][0] / 2
     ranges[panel, mark, label_x].append((x - half, x + half, where))
     # A service name alone can be mistaken for the shape of the vehicle-side socket.
     token = re.sub("[^A-Z0-9]", "", mark.upper())
@@ -126,6 +126,7 @@ def resolve(files, parts, sources):
             item.get("mount") or len(spec.get("ports", [])) <= 1,
             f"{name}: declare ports on the shared housing before counting its interfaces",
         )
+    sockets.update((k, p) for k, p in parts.items() if "mountSpec" in p and "ports" not in p)
     if "interfaceCounts" in requirements:
         counts = requirements["interfaceCounts"]
         need(
@@ -134,7 +135,7 @@ def resolve(files, parts, sources):
             and all(type(n) is int and n > 0 for n in counts.values()),
             "requirements.interfaceCounts: expected positive integer totals by spec",
         )
-        actual = Counter(p["shape"]["spec"] for p in sockets.values())
+        actual = Counter(mounting.settings(p)["spec"] for p in sockets.values())
         need(
             actual == counts,
             f"requirements.interfaceCounts: assembled selectable counts {dict(actual)} differ",
@@ -154,14 +155,15 @@ def resolve(files, parts, sources):
         name, ref, src = (entry[k] for k in ("part", "ref", "sourceRef"))
         need(
             isinstance(name, str) and name in sockets and name not in assigned,
-            f"{where}.part: expected a unique catalog port, not a split housing",
+            f"{where}.part: expected a unique catalog or STEP port, not a split housing",
         )
         item = sockets[name]
         assigned.add(name)
         need(_label(ref) and ref.casefold() not in refs, f"{where}.ref: invalid or duplicate reference")
         refs.add(ref.casefold())
         need(
-            item["shape"]["spec"] == entry["spec"], f"{where}.spec: wrong physical connector for {name}"
+            mounting.settings(item)["spec"] == entry["spec"],
+            f"{where}.spec: wrong physical connector for {name}",
         )
         need(
             isinstance(src, str) and src in sources and sources[src]["review"] != "rejected",
@@ -183,7 +185,11 @@ def resolve(files, parts, sources):
             route = expected
         fields = {k: entry[k] for k in ("part", "ref", "role", "mark", "protocol", "peer") if k in entry}
         bases = []
-        for source in (sources[src], sources[item["source"]]):
+        source_ids = [src, item["source"]]
+        if "sourceRef" in item.get("mountSpec", {}):
+            source_ids.append(item["mountSpec"]["sourceRef"])
+        for source_id in source_ids:
+            source = sources[source_id]
             need(source["review"] != "rejected", f"{where}: rejected connector source")
             need(
                 source["basis"] != "verified" or source["review"] == "accepted",
@@ -207,7 +213,11 @@ def resolve(files, parts, sources):
         # A proposal anywhere along the displayed route prevents a confirmed label.
         fields["status"] = next((b for b in ("proposal", "requirement") if b in bases), "confirmed")
         fields["face"] = _face(item)
-        fields["form"] = catalog.lookup(entry["spec"])[1]["label"]
+        fields["form"] = (
+            item["mountSpec"].get("label", entry["spec"])
+            if "mountSpec" in item
+            else catalog.lookup(entry["spec"])[1]["label"]
+        )
         public.append(fields)
     for (_, _, x), spans in ranges.items():
         left, right, _ = zip(*spans)

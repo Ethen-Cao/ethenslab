@@ -7,6 +7,16 @@ from pathlib import Path
 
 PHOTOGRAPHY = Path(__file__).resolve().parents[1] / "assets/photography.json"
 PRECISION = PHOTOGRAPHY.with_name("finishes-gateway.json")
+VEHICLE = PHOTOGRAPHY.with_name("finishes-vehicle.json")
+
+
+def vehicle_presets(config):
+    """Only augment finishes already provided by the vehicle library."""
+    if config.get("photography") != "precision":
+        return {}
+    current = config.get("finishes", {})
+    layers = json.loads(VEHICLE.read_text(encoding="utf-8"))
+    return {k: v for k, v in layers.items() if k in current}
 
 
 def finishes(config):
@@ -20,6 +30,8 @@ def finishes(config):
         for layer in layers:
             for name, extra in json.loads(layer.read_text(encoding="utf-8")).items():
                 result[name] = {**result.get(name, {}), **extra}
+    for key, extra in vehicle_presets(config).items():
+        result[key] = {**result[key], **extra}
     return result
 
 

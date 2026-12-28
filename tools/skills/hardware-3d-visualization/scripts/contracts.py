@@ -11,9 +11,7 @@ def vec(v, n=3):
     return isinstance(v, list) and len(v) == n and all(map(number, v))
 
 
-PART_FIELDS = (
-    "at shape group material source precision revision label repeat connector contact ports mating"
-)
+PART_FIELDS = "at shape group material source precision revision label repeat connector contact ports mating mountSpec"
 CHECK_FIELDS = {
     "aligned": ("axes parts tolerance", ""),
     "keepout": ("part bounds obstacles", ""),
@@ -93,15 +91,32 @@ class Contract:
         self.fields(part, path, "" if defaults else "id", PART_FIELDS)
         if "repeat" in part:
             self.fields(part["repeat"], path + ".repeat", "count delta")
+        mounted = "mountSpec" in part
+        if mounted:
+            if (
+                defaults
+                or not isinstance(part.get("shape"), dict)
+                or part["shape"].get("type") != "step"
+            ):
+                raise ValueError(f"{path}: mountSpec requires an explicit STEP part")
+            self.fields(
+                part["mountSpec"],
+                path + ".mountSpec",
+                "spec datum cutout",
+                "rear termination label sourceRef holes contour",
+                closed=True,
+            )
         if "ports" in part or "mating" in part:
             if (
                 defaults
                 or not isinstance(part.get("shape"), dict)
-                or part["shape"].get("kind") != "catalog"
+                or not (mounted or part["shape"].get("kind") == "catalog")
             ):
-                raise ValueError(f"{path}: ports and mating require a catalog part")
+                raise ValueError(f"{path}: ports and mating require a catalog part or STEP mountSpec")
             for port, key in rows(part, path, "ports"):
-                self.fields(port, key, "id", "connector contact label", closed=True)
+                self.fields(
+                    port, key, "id pick" if mounted else "id", "connector contact label", closed=True
+                )
         if "shape" not in part:
             return
         shape = part["shape"]
@@ -153,7 +168,13 @@ class Contract:
         for source, path in rows(req, "requirements", "sources"):
             self.fields(source, path, "id basis reference review", "value unit page")
         self.topology(files)
-        self.fields(pres, "presentation", "version variant camera groups", "studio language detailParts")
+        self.fields(
+            pres, "presentation", "version variant camera groups", "studio language detailParts views"
+        )
+        if "views" in pres:
+            from view_config import check_views
+
+            check_views(pres["views"])
         self.fields(pres["camera"], "presentation.camera", "yaw pitch openYaw openPitch fov")
         for group, path in rows(pres, "presentation", "groups"):
             self.fields(group, path, "id label interval offset")

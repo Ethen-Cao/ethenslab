@@ -205,7 +205,7 @@ async function main() {
     for (const group of data.groups) {
       const items = document.createElement('optgroup');
       items.label = group.label;
-      for (const item of data.parts.filter(p => p.group === group.id)) {
+      for (const item of [...data.parts, ...data.pickPorts].filter(p => p.group === group.id)) {
         items.append(new Option(item.label + ' · ' + item.id, item.id));
       }
       part.append(items);
@@ -237,6 +237,8 @@ async function main() {
   channel.onchange = () => focus(channel.value || null);
   port.onchange = () => focus(port.value || null);
   part.onchange = () => focus(part.value || null);
+  const count = data.detailParts?.reduce((n, id) =>
+    n + Math.max(1, data.pickPorts.filter(port => port.housing === id).length), 0);
   function render(record = false) {
     const fade = clamp((view.progress - .79) / .16, 0, 1);
     const guides = showNames ? (1 - view.detail) * clamp((1.24 - view.zoom) / .2, 0, 1) : 0;
@@ -244,7 +246,6 @@ async function main() {
     slider.value = view.progress;
     $('output').value = Math.round(view.progress * 100) + '%';
     toggle.textContent = target === 1 ? explode : assemble;
-    const count = data.detailParts?.length;
     hint.textContent = selected && !inspect && count ? tr('Detail · ' + count + ' ports', count + ' 个接口特写') :
       selected ? selected.label + ' · ' + selected.id :
       inspect ? tr('Tap a part or choose one above', '点击零件或从上方列表中选择') :

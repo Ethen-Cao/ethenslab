@@ -42,8 +42,10 @@ class CatalogTests(unittest.TestCase):
             [p["id"] for p in scene["parts"] if p.get("housing") == "coaxBank"],
             ["cam1", "cam2", "cam3", "cam4"],
         )
+        fixture_families = set(catalog.FAMILIES) - {"vehicle_headers", "vehicle_io", "amp_headers"}
         self.assertEqual(
-            set(catalog.FAMILIES), {catalog.lookup(p["spec"])[0] for p in scene["parts"] if "spec" in p}
+            fixture_families,
+            {catalog.lookup(p["spec"])[0] for p in scene["parts"] if "spec" in p},
         )
         checks = report["spatialChecks"]
         cuts = [c for c in checks if c["type"] == "aperture"]
@@ -53,7 +55,7 @@ class CatalogTests(unittest.TestCase):
         self.assertTrue(any(c["type"] == "verticalTravel" and c["pairs"] for c in checks))
         self.assertEqual(
             sum(key.startswith("catalog/") for key in hardware.inputs(self.root, files, parts)),
-            len(catalog.FAMILIES) + 1,
+            len(fixture_families) + 1,
         )
         self.assertFalse(any("mating" in p for p in parts if "mount" in p))
 

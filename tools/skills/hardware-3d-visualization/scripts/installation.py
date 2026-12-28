@@ -3,7 +3,6 @@
 from contracts import number, vec
 from kit import need
 from markings import outline
-import catalog
 import mounting
 
 EPS = 1e-5
@@ -73,9 +72,9 @@ def verify(assembly, parts, bounds):
         required = {
             p["id"]
             for p in parts
-            if mounting.is_catalog(p)
+            if mounting.is_mount(p)
             and not p.get("mount")
-            and catalog.describe(mounting.full_shape(p))["termination"] == "board"
+            and mounting.description(p)["termination"] == "board"
         }
         present = {c["socket"] for c in assembly.get("checks", []) if c["type"] == "edgeLink"}
         need(required <= present, f"missing panel-to-board links: {sorted(required - present)}")

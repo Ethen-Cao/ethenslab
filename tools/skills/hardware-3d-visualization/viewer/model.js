@@ -71,7 +71,9 @@ export async function loadAssembly(canvas, data) {
   const parts = new Map(data.parts.map(part => [nodes.get(part.node), part]));
   if (parts.has(undefined) || parts.size !== data.parts.length) throw Error('Unresolved GLB instances');
   const byId = new Map([...parts].map(([obj, p]) => [p.id, obj]));
-  const macro = data.studio?.macro ?? data.contacts[0]?.part;
+  const ports = new Map((data.pickPorts ?? []).map(p => [p.id, p]));
+  const first = data.contacts[0]?.part;
+  const macro = data.studio?.macro ?? ports.get(first)?.housing ?? first;
   const detailObjects = data.detailParts?.map(id => byId.get(id));
   const groups = data.groups.map(g => {
     const root = nodes.get(g.node);
@@ -85,15 +87,43 @@ export async function loadAssembly(canvas, data) {
   const camera = new THREE.PerspectiveCamera(preset.fov);
   const ray = new THREE.Raycaster();
   const materials = new Map();
-  let selected = null;
+  let selected = null, selectedPort;
+  // Keep the overlay outside the pickable model and the contact-shadow volume.
+  const outline = new THREE.Box3Helper(new Box3(), 0xffac39);
+  outline.material.toneMapped = false;
+  outline.visible = false;
+  scene.add(outline);
+  const portBoxes = new Map();
+  for (const port of ports.values()) {
+    const box = new Box3().setFromPoints(corners(port.bounds));
+    // A pick rectangle is on the mating face, not the full depth of a solder tail.
+    if (port.face === 'rear') box.max.z = box.min.z + .00008;
+    else box.min.z = box.max.z - .00008;
+    portBoxes.set(port.id, {home:box, box:box.clone()});
+  }
 
   function hit(x, y) {
     const pos = new THREE.Vector2(x / canvas.clientWidth * 2 - 1, 1 - y / canvas.clientHeight * 2);
     ray.setFromCamera(pos, camera);
-    const mesh = ray.intersectObject(model, true)[0]?.object;
+    const surface = ray.intersectObject(model, true)[0];
+    const mesh = surface?.object;
     let target = mesh;
     while (target && !parts.has(target)) target = target.parent;
-    return {id:parts.get(target)?.id ?? null, material:mesh?.material.name};
+    const owner = parts.get(target)?.id;
+    let nearest = surface?.distance ?? Infinity, aperture = null;
+    // A seated plug or a nearer part occludes the opening. Never select
+    // a front connector through its rear face, even in exploded mode.
+    for (const port of ports.values()) {
+      if (port.face === 'rear' ? ray.ray.direction.z <= 0 : ray.ray.direction.z >= 0) continue;
+      const point = ray.ray.intersectBox(portBoxes.get(port.id).box, new Vector3());
+      if (!point) continue;
+      const distance = point.distanceTo(ray.ray.origin);
+      if (distance <= nearest + (owner === port.housing ? .0001 : 0)) {
+        nearest = distance;
+        aperture = port.id;
+      }
+    }
+    return {id:aperture ?? owner ?? null, material:mesh?.material.name, surface:owner};
   }
 
   function pick(x, y) {
@@ -106,8 +136,10 @@ export async function loadAssembly(canvas, data) {
       mesh.material = original;
     }
     materials.clear();
-    selected = byId.get(id);
-    if (highlight) selected?.traverse(mesh => {
+    selectedPort = highlight && ports.get(id);
+    selected = byId.get(selectedPort?.housing ?? id);
+    outline.visible = !!selectedPort;
+    if (highlight && !selectedPort) selected?.traverse(mesh => {
       if (!mesh.isMesh) return;
       materials.set(mesh, mesh.material);
       mesh.material = mesh.material.clone();
@@ -119,7 +151,7 @@ export async function loadAssembly(canvas, data) {
       mesh.material.emissive?.setHex(contact ? 0x923f03 : 0x004359);
       mesh.material.metalness *= .6;
     });
-    return parts.get(selected);
+    return selectedPort || parts.get(selected);
   }
 
   function draw({progress, yaw, pitch, zoom, offsetY = 0, detail = 0, guides = 0,
@@ -139,6 +171,11 @@ export async function loadAssembly(canvas, data) {
       union.union(box);
       return {id:g.id, label:g.label, vertices, box, shift, root:g.root};
     });
+    for (const port of ports.values()) {
+      const {home, box} = portBoxes.get(port.id);
+      box.copy(home).translate(boxes.find(g => g.id === port.group).shift);
+    }
+    if (selectedPort) outline.box.copy(portBoxes.get(selectedPort.id).box).expandByScalar(.00006);
     const center = union.getCenter(new Vector3());
     light(smoothstep(progress, 0, 1));
     const peers = shading.update(boxes, union.min.y);
@@ -148,8 +185,8 @@ export async function loadAssembly(canvas, data) {
     const contact = parts.get(target);
     // Detail/video can frame several separate sockets, or one shared housing.
     // Inspect always targets only the chosen instance, including during travel.
-    const grouped = !materials.size && detailObjects;
-    const single = materials.size > 0 && !!contact?.housing;
+    const grouped = !selectedPort && !materials.size && detailObjects;
+    const single = !!selectedPort || (materials.size > 0 && !!contact?.housing);
     const subject = contact?.housing && !single && !grouped ? byId.get(contact.housing) : target;
     const face = parts.get(subject)?.face;
     let az = lerp(preset.yaw, preset.openYaw, progress) + yaw;
@@ -181,7 +218,8 @@ export async function loadAssembly(canvas, data) {
       // Box3 updates descendants but not the moving parent. Read the new
       // transform before framing, including a single jump to either end.
       const focus = new Box3();
-      for (const object of grouped || [subject]) {
+      if (selectedPort) focus.copy(portBoxes.get(selectedPort.id).box);
+      else for (const object of grouped || [subject]) {
         object.updateWorldMatrix(true, false);
         focus.expandByObject(object);
       }
@@ -235,10 +273,17 @@ export async function loadAssembly(canvas, data) {
       const pins = [];
       if (detail === 1 && !single && face) {
         const objects = grouped || [...parts.keys()].filter(obj => parts.get(obj).housing === parts.get(subject).id);
-        for (const obj of objects) {
+        const sample = (part, box) => {
+          const {x, y} = project(box.getCenter(new Vector3()));
+          if (x > 0 && x < width && y > 0 && y < height) pins.push({part, ...hit(x, y)});
+        };
+        const targets = objects.length ? objects : [subject];
+        for (const obj of targets) {
           const p = parts.get(obj);
-          const {x, y} = project(new Box3().setFromObject(obj).getCenter(new Vector3()));
-          if (x > 0 && x < width && y > 0 && y < height) pins.push({part:p.id, ...hit(x, y)});
+          const children = [...ports.values()].filter(port => port.housing === p.id);
+          if (children.length) {
+            for (const port of children) sample(port.id, portBoxes.get(port.id).box);
+          } else if (grouped || objects.length) sample(p.id, new Box3().setFromObject(obj));
         }
       }
       window.assemblyStats = {peers, axes:guideCount, compact, pins, gridBytes:shading.bytes,

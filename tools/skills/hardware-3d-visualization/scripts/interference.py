@@ -78,7 +78,22 @@ def check_internals(part):
     from mounting import is_catalog
 
     shape = part["shape"]
-    return is_catalog(part) or shape.get("matchedDrills") or shape.get("joint") == "flush"
+    return (
+        is_catalog(part)
+        or shape.get("kind")
+        in (
+            "vehicleLug",
+            "coolantStub",
+            "vehicleCover",
+            "vehiclePlug",
+            "ampPlug",
+            "ampCover",
+            "ampClip",
+            "loomWrap",
+        )
+        or shape.get("matchedDrills")
+        or shape.get("joint") == "flush"
+    )
 
 
 def inspect_assembly(parts, include_legacy=False):
@@ -149,11 +164,25 @@ def _bodies(parts, root):
 def inspect_fit(parts, root):
     """Test distinct instances in their assembled pose, including siblings and split ports."""
     items = _bodies(parts, root)
+    # A ruled side between circular sections lies inside the capsule around
+    # the corresponding centre segment. Positive clearance between every
+    # pair of capsules excludes cross-wire solids, even at a twist. Keep
+    # borderline cases and all contacts with other parts for exact CAD.
+    wire_ids = {p["id"] for p in parts if p["shape"].get("kind") == "wireRun"}
+    if len(wire_ids) > 1:
+        from wire_clearance import check
+
+        if check(parts)["minGapMM"] <= 1e-4:
+            wire_ids.clear()
+    screened = 0
     pairs = set()
     candidates = 0
     conflicts = []
     for (first, i), a, (second, j), b in _pairs(items, epsilon=0):
         if first == second:
+            continue
+        if first in wire_ids and second in wire_ids:
+            screened += 1
             continue
         pairs.add(tuple(sorted((first, second))))
         candidates += 1
@@ -175,6 +204,7 @@ def inspect_fit(parts, root):
         solids=len(items),
         candidates=candidates,
         instancePairs=len(pairs),
+        **({"separatedWirePairs": screened} if screened else {}),
         volumeToleranceMM3=VOLUME_TOLERANCE,
         overlaps=conflicts,
     )

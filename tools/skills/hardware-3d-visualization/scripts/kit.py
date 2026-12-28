@@ -95,6 +95,10 @@ def transform(v, axis, tilt):
 def solid(kind, params):
     import cadquery as cq
 
+    if kind == "wire":
+        import wire_sweep
+
+        return wire_sweep.solid(*params[:2])
     if kind == "box":
         size, r, b = params
         return geo.cad_shape(dict(type="box", size=size, radius=r, bevel=b), None)
@@ -122,6 +126,33 @@ def solid(kind, params):
     for loop in loops:
         plane = plane.polyline(list(loop)).close()
     return plane.extrude(h).val()
+
+
+def _streams(material, kind, params):
+    """A single structural primitive may carry several visible materials."""
+    if kind == "wire":
+        import wire_sweep
+
+        yield from wire_sweep.meshes(material, *params)
+        return
+    if kind == "box":
+        s, r, b = params
+        pts, tris = geo.shape_mesh(dict(type="box", size=s, radius=r, bevel=b), None)
+    elif kind == "rim":
+        pts, tris = rim_mesh(*params)
+    elif kind in ("decal", "decal90"):
+        from markings import decal
+
+        pts, tris = decal(params)
+        if kind == "decal90":
+            pts = [(-y, x, z) for x, y, z in pts]
+    elif kind == "turn":
+        prof, n = params
+        rings = [[(x, y, z) for x, y in circle(d, n)] for d, z in prof if d]
+        pts, tris = geo.loft(rings, all(d for d, z in prof))
+    else:
+        pts, tris = prism(*params)
+    yield material, pts, tris
 
 
 class Builder:
@@ -216,33 +247,17 @@ class Builder:
         for m, c, kind, params, axis, tilt, ink in self.ops:
             if ink and not include_ink:
                 continue
-            if kind == "box":
-                s, r, b = params
-                pts, tris = geo.shape_mesh(dict(type="box", size=s, radius=r, bevel=b), None)
-            elif kind == "rim":
-                pts, tris = rim_mesh(*params)
-            elif kind in ("decal", "decal90"):
-                from markings import decal
-
-                pts, tris = decal(params)
-                if kind == "decal90":
-                    pts = [(-y, x, z) for x, y, z in pts]
-            elif kind == "turn":
-                prof, n = params
-                rings = [[(x, y, z) for x, y in circle(d, n)] for d, z in prof if d]
-                pts, tris = geo.loft(rings, all(d for d, z in prof))
-            else:
-                pts, tris = prism(*params)
-            dest, inds = buckets[m]
-            start = len(dest)
-            flip = self.reverse != (ink and self.reverse_ink)
-            for v in pts:
-                x, y, z = transform(v, axis, tilt)
-                x, y, z = x + c[0], y + c[1], z + c[2]
-                for _ in range(self.roll // 90):
-                    x, z = z, -x
-                dest.append((-x, -y, z) if flip else (x, y, z))
-            inds.extend((i + start, j + start, k + start) for i, j, k in tris)
+            for material, pts, tris in _streams(m, kind, params):
+                dest, inds = buckets[material]
+                start = len(dest)
+                flip = self.reverse != (ink and self.reverse_ink)
+                for v in pts:
+                    x, y, z = transform(v, axis, tilt)
+                    x, y, z = x + c[0], y + c[1], z + c[2]
+                    for _ in range(self.roll // 90):
+                        x, z = z, -x
+                    dest.append((-x, -y, z) if flip else (x, y, z))
+                inds.extend((i + start, j + start, k + start) for i, j, k in tris)
         for m, (pts, tris) in buckets.items():
             yield m, pts, tris
 
@@ -291,6 +306,30 @@ def component(shape, lod):
         import catalog
 
         catalog.build(b, shape, lod)
+    elif shape["kind"] in ("vehicleLug", "coolantStub", "vehicleCover"):
+        import vehicle_case
+
+        vehicle_case.build(b, shape, lod)
+    elif shape["kind"] == "ampCover":
+        import amp_case
+
+        amp_case.build(b, shape, lod)
+    elif shape["kind"] == "ampPlug":
+        from components import amp_headers
+
+        amp_headers.build_plug(b, shape, lod)
+    elif shape["kind"] == "wireRun":
+        import wire_sweep
+
+        wire_sweep.build(b, shape, lod)
+    elif shape["kind"] in ("ampClip", "loomWrap"):
+        import amp_harness
+
+        amp_harness.build(b, shape, lod)
+    elif shape["kind"] == "vehiclePlug":
+        import vehicle_harness
+
+        vehicle_harness.build(b, shape, lod)
     elif shape["kind"] in ("mountWing", "coolingRib"):
         import machining
 

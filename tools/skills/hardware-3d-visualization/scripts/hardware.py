@@ -18,8 +18,11 @@ import interference
 import mounting
 import project
 import privacy
+import review_output
+import studio
 import topology
 import travel
+import wire_clearance
 
 ROOT = Path(__file__).resolve().parent.parent
 SIBLING = ROOT.parent / "cockpit-system-diagram"
@@ -34,7 +37,9 @@ def inputs(root, files, parts):
     if "photography" in files["presentation"].get("studio", {}):
         summary["palette/photography"] = project.digest(ROOT / "assets/photography.json")
         if files["presentation"]["studio"]["photography"] == "precision":
-            summary["palette/precision"] = project.digest(ROOT / "assets/finishes-gateway.json")
+            summary["palette/precision"] = project.digest(studio.PRECISION)
+            if studio.vehicle_presets(files["presentation"]["studio"]):
+                summary["palette/vehicle"] = project.digest(studio.VEHICLE)
     if (root / "system.drawio").is_file():
         summary["system.drawio"] = project.digest(root / "system.drawio")
     for p in parts:
@@ -114,8 +119,16 @@ def generate(root, files, parts, warnings, out, report):
         {key: g[key] for key in ["id", "label", "interval", "offset"]}
         for g in files["presentation"]["groups"]
     ]
-    bounds = geometry.glb(parts, files["assembly"]["materials"], groups, root, out / "product.glb")
-    report["spatialChecks"] = project.checks(files["assembly"], parts, bounds)
+    if any(p["shape"].get("kind") == "wireRun" for p in parts):
+        wire = report["wireClearance"] = wire_clearance.check(parts)
+        project.require(not wire["overlaps"], f"wire clearance conflict: {wire['overlaps'][:4]}")
+    step_meshes = {}
+    bounds = geometry.glb(
+        parts, files["assembly"]["materials"], groups, root, out / "product.glb", step_meshes=step_meshes
+    )
+    report["spatialChecks"] = project.checks(
+        files["assembly"], parts, bounds, root=root, step_meshes=step_meshes
+    )
     if files["assembly"].get("verticalTravel"):
         report["spatialChecks"].append(travel.vertical(groups, parts, bounds))
     scene = project.scene(files, parts, warnings, bounds, groups)
@@ -155,22 +168,7 @@ def render_stills(args, out, dims):
     font = args.font or os.environ.get("HARDWARE_3D_FONT")
     if font:
         cmd.extend(["--font", Path(font).expanduser().resolve(strict=True)])
-    with TemporaryDirectory(prefix="studio-") as scratch:
-        env = os.environ.copy()
-        for name in (
-            "HOME",
-            "USERPROFILE",
-            "XDG_CONFIG_HOME",
-            "XDG_CACHE_HOME",
-            "XDG_DATA_HOME",
-            "BLENDER_USER_CONFIG",
-            "BLENDER_USER_SCRIPTS",
-            "BLENDER_USER_DATAFILES",
-        ):
-            env[name] = str(Path(scratch) / name.lower())
-            Path(env[name]).mkdir(exist_ok=True)
-        env.pop("HARDWARE_3D_FONT", None)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
+    with review_output.sandbox() as (scratch, env):
         subprocess.run(
             [*cmd, "--input", out, "--out", out, *dims, "--samples", str(args.samples)],
             check=True,
@@ -179,7 +177,29 @@ def render_stills(args, out, dims):
         )
 
 
-def static_recipe():
+def static_recipe(parts=None):
+    # A project contains only a subset of optional component generators. Keep
+    # shared dependencies conservative, even when the GLB bytes happen to match.
+    optional = {
+        "vehicle_case": {"vehicleLug", "coolantStub", "vehicleCover"},
+        "vehicle_harness": {"vehiclePlug"},
+        "amp_case": {"ampCover"},
+        "amp_harness": {"ampClip", "loomWrap"},
+        "wire_sweep": {"wireRun"},
+        "wire_clearance": {"wireRun"},
+    }
+    if parts is not None:
+        kinds = {p["shape"].get("kind") for p in parts}
+        families = {catalog.lookup(p["shape"]["spec"])[0] for p in parts if mounting.is_catalog(p)}
+        if kinds & {"ampPlug", "ampClip", "loomWrap"}:
+            families.add("amp_headers")
+        if "vehiclePlug" in kinds:
+            families.update(("vehicle_io", "vehicle_headers"))
+        if "vehicle_io" in families:
+            families.add("shrouded_io")  # shared pin generator
+    else:
+        kinds = set().union(*optional.values())
+        families = set(catalog.FAMILIES)
     # Keep front-end changes independent from the offline mesh and stills recipe.
     return {
         name: project.digest(ROOT / "scripts" / (name + ".py"))
@@ -187,11 +207,18 @@ def static_recipe():
             "blender_render",
             "studio",
             "geometry",
+            "connector_step",
             "kit",
             "markings",
             "board_parts",
             "industrial",
             "mini_coax",
+            "review_output",
+            "contracts",
+            "integration",
+            "step_mount",
+            "view_config",
+            *(name for name, used in optional.items() if kinds & used),
             "enclosure",
             "project",
             "interfaces",
@@ -200,7 +227,7 @@ def static_recipe():
             "interference",
             "machining",
             "installation",
-            *("components/" + name for name in catalog.FAMILIES),
+            *("components/" + name for name in sorted(families)),
         )
     }
 
@@ -210,7 +237,11 @@ def reuse_stills(args, out, report, scene):
     previous = args.reuse_stills.resolve()
     cached = audit.verify(previous, report["inputs"])
     project.require(cached.get("toolVersion") == report["toolVersion"], "incompatible stills version")
-    project.require(cached.get("staticRecipe") == static_recipe(), "stills mismatch: generator changed")
+    project.require(
+        cached.get("staticRecipe")
+        == (report["staticRecipe"] if "staticRecipe" in report else static_recipe()),
+        "stills mismatch: generator changed",
+    )
     expected = cached["outputs"]
     for name in ["product.glb", "scene.json", "system.drawio"]:
         project.require(project.digest(out / name) == expected.get(name), f"stills mismatch: {name}")
@@ -323,6 +354,8 @@ def visual(args, out, report, scene, parts):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    doctor_cmd = sub.add_parser("doctor", help="report available local tools and setup commands")
+    doctor_cmd.add_argument("--json", action="store_true")
     audit_cmd = sub.add_parser("audit", help="verify files and optionally compare project inputs")
     audit_cmd.add_argument("out", type=Path)
     audit_cmd.add_argument("--project", type=Path)
@@ -335,6 +368,11 @@ def main():
     )
     bundle = sub.add_parser("package", help="verify, then export only presentation files to a new ZIP")
     bundle.add_argument("directory", type=Path)
+    bundle.add_argument(
+        "--allow-redistribution",
+        action="store_true",
+        help="confirm rights to share all included STEP derivatives",
+    )
     bundle.add_argument("--out", type=Path, required=True)
     mode = bundle.add_mutually_exclusive_group()
     mode.add_argument(
@@ -384,6 +422,10 @@ def main():
     for name, value in [("width", 1280), ("height", 720), ("samples", 16), ("fps", 24), ("seconds", 8)]:
         build.add_argument("--" + name, default=value, type=int)
     args = parser.parse_args()
+    if args.command == "doctor":
+        import doctor
+
+        sys.exit(doctor.run(as_json=args.json))
     if args.command in ("audit", "package") and args.strict and not args.project:
         parser.error("--strict requires --project to check source fields")
     hashes = None
@@ -405,6 +447,7 @@ def main():
                 args.editable,
                 video=video,
                 offline=args.offline,
+                allow_redistribution=args.allow_redistribution,
             )
             print(json.dumps(dict(archive=args.out.name, privacy="passed", reviews=verified["reviews"])))
         else:
@@ -412,8 +455,8 @@ def main():
         return
     report = dict(
         version=1,
-        toolVersion="1.5",
-        staticRecipe=static_recipe(),
+        toolVersion="2.0",
+        staticRecipe=static_recipe(parts),
         status="incomplete",
         privacy=dict(status="not_checked"),
         validation="strict" if args.strict else "compatible",
@@ -430,6 +473,8 @@ def main():
         },
         pending=files["requirements"]["openItems"],
     )
+    if any(p["shape"]["type"] == "step" for p in parts):
+        report["distribution"] = "local-only"
     if args.interference or (
         getattr(args, "step", False) and any(map(interference.check_internals, parts))
     ):
@@ -458,6 +503,7 @@ def main():
                         "spatialChecks",
                         "interference",
                         "assemblyFit",
+                        "wireClearance",
                         "warnings",
                     ]
                     if k in report
@@ -508,12 +554,12 @@ def main():
             report["tools"]["cadquery"] = cadquery.__version__
         if args.step and not args.reuse_stills:
             geometry.step(parts, files["assembly"]["materials"], root, out / "product.step")
-            if any(p["shape"]["type"] == "component" for p in parts):
+            if any(p["shape"]["type"] == "component" or p["shape"].get("stepColors") for p in parts):
                 report["step"] = audit.step(out / "product.step", scene)
         if args.preview:
             preview(out, files["system"])
         visual(args, out, report, scene, parts)
-        project.require(report["staticRecipe"] == static_recipe(), "generator changed during build")
+        project.require(report["staticRecipe"] == static_recipe(parts), "generator changed during build")
         project.require(inputs(root, files, parts) == hashes, "inputs changed during build")
         report["status"] = "complete"
     finally:
@@ -550,4 +596,9 @@ if __name__ == "__main__":
         ImportError,
         subprocess.CalledProcessError,
     ) as exc:
+        if isinstance(exc, ModuleNotFoundError) and exc.name in ("cadquery", "OCP"):
+            sys.exit(
+                "STEP / solid checks require CadQuery and OCP. Run python3 -B scripts/hardware.py doctor, then retry with .local/cad/bin/python -B scripts/hardware.py "
+                + sys.argv[1]
+            )
         sys.exit(f"Hardware review failed: {exc}")

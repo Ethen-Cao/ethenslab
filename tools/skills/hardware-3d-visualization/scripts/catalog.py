@@ -26,6 +26,9 @@ FAMILIES = (
     "cage_storage",
     "panel_controls",
     "mechanical_features",
+    "vehicle_io",
+    "vehicle_headers",
+    "amp_headers",
 )
 
 
@@ -133,7 +136,26 @@ def describe(s):
         spec["cutout"].reverse()
     spec["ports"] = [orient(row) for row in spec.get("ports", [[0, 0]])]
     spec["holes"] = [orient(row) for row in spec.get("holes", [])]
+    if family == "vehicle_io":
+        from components.vehicle_io import outline
+
+        spec["contour"] = [orient(row) for row in outline(spec["parameters"]["style"], 0.30)]
     return dict(family=family, **spec)
+
+
+def _profile_gap(contour, x, z):
+    """Signed distance from a section vertex to a simple, possibly concave cutout."""
+    inside = False
+    gap = math.inf
+    for i, (u, v) in enumerate(contour):
+        a, b = contour[i - 1]
+        dx, dz = u - a, v - b
+        if (b > z) != (v > z) and x < a + (z - b) * dx / dz:
+            inside = not inside
+        t = ((x - a) * dx + (z - b) * dz) / (dx * dx + dz * dz)
+        t = max(0, min(1, t))
+        gap = min(gap, math.hypot(x - a - t * dx, z - b - t * dz))
+    return gap if inside else -gap
 
 
 def measure(shape, thickness, lod):
@@ -145,7 +167,10 @@ def measure(shape, thickness, lod):
     gap = math.inf
     ys = []
 
+    @lru_cache(maxsize=512)
     def clearance(x, z):
+        if "contour" in spec:
+            return _profile_gap(spec["contour"], x, z)
         if len(opening) == 2:
             return min(opening[0] / 2 - abs(x), opening[1] / 2 - abs(z))
         # Circle apertures and STEP are polygons with 48 sides.

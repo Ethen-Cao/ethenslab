@@ -245,7 +245,7 @@ def panel(b, s, lod):
         )
         x, z, a, c = (*cut, cut[-1]) if len(cut) == 3 else cut
         need(
-            opening.keys() in ({"cut", "mate"}, {"cut", "feature"})
+            opening.keys() in ({"cut", "mate"}, {"cut", "feature"}, {"cut", "mate", "_contour"})
             and a > 0
             and c > 0
             and abs(x) + a / 2 < w / 2
@@ -257,7 +257,11 @@ def panel(b, s, lod):
             "overlapping apertures",
         )
         boxes.append((x, z, a, c))
-        cuts.append(circle(a, 48, x, z) if len(cut) == 3 else rect(a, c, x, z))
+        if "_contour" in opening:
+            # Derived by mounting.prepare. A panel opening cannot override its mate's contour.
+            cuts.append([(x + u, z + v) for u, v in opening["_contour"]])
+        else:
+            cuts.append(circle(a, 48, x, z) if len(cut) == 3 else rect(a, c, x, z))
     enclosure.panel_body(b, s, cuts, boxes)
 
     def check_print(x, z, width, height):

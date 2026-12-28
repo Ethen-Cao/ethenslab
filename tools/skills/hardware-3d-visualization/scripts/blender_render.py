@@ -838,8 +838,8 @@ def render(args):
     )
 
 
-if __name__ == "__main__":
-    args = arguments()
+def load_engine():
+    global bpy, world_to_camera_view, Vector
     try:
         import bpy
         from bpy_extras.object_utils import world_to_camera_view
@@ -848,4 +848,9 @@ if __name__ == "__main__":
         raise SystemExit(
             f"{error}. Use Blender in background mode or install bpy, see references/blender.md"
         )
+
+
+if __name__ == "__main__":
+    args = arguments()
+    load_engine()
     render(args)

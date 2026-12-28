@@ -179,7 +179,7 @@ def shade(vertices, triangles):
     return positions, [[v / math.hypot(*n) for v in n] for n in normals], indices
 
 
-def glb(parts, materials, groups, root, path):
+def glb(parts, materials, groups, root, path, *, step_info=None, step_meshes=None):
     import kit
 
     binary = bytearray()
@@ -212,12 +212,15 @@ def glb(parts, materials, groups, root, path):
         binary.extend(raw)
         return len(doc["accessors"]) - 1
 
+    mount_streams, step_stats = {}, {}
     parents, bounds, meshes, shapes = {}, {}, {}, {}
     for group in groups:
         i = group["id"]
         parents[i] = dict(name=i, children=[], extras={"instance_id": i})
         doc["nodes"].append(parents[i])
-    for name, m in materials.items():
+    materials = dict(materials)
+
+    def add_material(name, m):
         color = [linear(v) for v in bytes.fromhex(m["color"][1:])] + [1.0]
         doc["materials"].append(
             dict(
@@ -227,13 +230,32 @@ def glb(parts, materials, groups, root, path):
                 ),
             )
         )
+
+    for name, m in materials.items():
+        add_material(name, m)
+
     for part in parts:
         key = (json.dumps(part["shape"], sort_keys=True), part.get("lod"))
         if key not in shapes:
             if part["shape"]["type"] == "component":
                 streams = kit.component(part["shape"], part["lod"]).meshes()
+            elif part["shape"]["type"] == "step" and part["shape"].get("stepColors"):
+                import connector_step
+
+                shape = part["shape"]
+                streams, stats = connector_step.load(
+                    root / shape["file"], shape.get("rotate", (0, 0, 0))
+                )
+                if step_info is not None:
+                    step_stats[key] = stats
+                for name, *_ in streams:
+                    if name and name not in materials:
+                        materials[name] = connector_step.surface(name)
+                        add_material(name, materials[name])
             else:
                 streams = [(None, *shape_mesh(part["shape"], root))]
+            if step_meshes is not None and part["shape"]["type"] == "step":
+                mount_streams[key] = streams
             prims, edges = [], []
             for name, vertices, triangles in streams:
                 if name is not None and name not in materials:
@@ -250,6 +272,10 @@ def glb(parts, materials, groups, root, path):
                     )
                 )
             shapes[key] = extents(edges), prims
+        if key in step_stats:
+            step_info[part["id"]] = step_stats[key]
+        if key in mount_streams and "mountSpec" in part:
+            step_meshes[part["id"]] = mount_streams[key]
         shape_bounds, prims = shapes[key]
         mesh_key = (key, part["material"])
         if mesh_key not in meshes:

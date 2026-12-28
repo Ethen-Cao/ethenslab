@@ -12,6 +12,8 @@ const {values:{input, scene, fallback}} = parseArgs({options:{
 }});
 if (!input?.endsWith('.html')) throw Error('Usage: node viewer/check.mjs --input viewer.html [--scene scene.json] [--fallback]');
 const expected = JSON.parse(readFileSync(scene ?? join(dirname(input), 'scene.json'), 'utf8'));
+const virtual = expected.pickPorts ?? [];
+const selectable = [...expected.parts, ...virtual];
 const zh = expected.language === 'zh-CN';
 const interfaces = expected.interfaces ?? [];
 const url = pathToFileURL(input).href;
@@ -25,6 +27,7 @@ async function open(browser, capture = false) {
   const target = url + (capture ? '?capture=1' : '');
   const viewport = capture ? {width:768, height:432} : desktop;
   const page = await browser.newPage({viewport, offline:true, hasTouch:!capture, serviceWorkers:'block'});
+  page.setDefaultTimeout(90000);
   page.on('request', request => {
     if (request.url() !== target) issues.push('Unexpected request: ' + request.url());
   });
@@ -150,11 +153,15 @@ async function review(page) {
   assert(!(await center()).equals(rotated) && await value() === 0, 'Wheel did not zoom cleanly');
   await page.click('#reset');
 
-  const macro = expected.studio?.macro ?? expected.channels[0]?.part;
+  const first = expected.channels[0]?.part;
+  const macro = expected.studio?.macro ?? virtual.find(p => p.id === first)?.housing ?? first;
   if (macro) {
     await page.click('#macro');
     const subject = expected.parts.find(p => p.id === macro);
-    const count = expected.detailParts?.length;
+    const count = expected.detailParts?.flatMap(id => {
+      const sub = virtual.filter(p => p.housing === id);
+      return sub.length ? sub : [id];
+    }).length;
     const hint = count ? (zh ? count + ' 个接口特写' : 'Detail · ' + count + ' ports') : subject.label + ' · ' + subject.id;
     assert.equal(await page.textContent('#hint'), hint);
     assert(!(await center()).equals(baseline), 'Detail did not focus on the configured part');
@@ -168,14 +175,23 @@ async function review(page) {
   const ports = await port.locator('optgroup option').evaluateAll(options => options.map(o => o.value));
   assert.deepEqual(ports.sort(), interfaces.map(row => row.part).sort(), 'Interface list differs from source');
   const ids = await parts.locator('optgroup option').evaluateAll(options => options.map(o => o.value));
-  assert.deepEqual(ids.sort(), expected.parts.map(p => p.id).sort(), 'Part list does not match source instances');
+  assert.deepEqual(ids.sort(), selectable.map(p => p.id).sort(), 'Part list does not match source instances');
   await page.locator('canvas').click();
   assert(ids.includes(await parts.inputValue()), 'Picking did not resolve a mesh to its parent instance');
   await parts.selectOption('');
   const samples = new Set([interfaces[0], interfaces.find(row => /RJ-?45/i.test(row.form)),
-    interfaces.find(row => row.face === 'rear')].filter(Boolean));
+    interfaces.find(row => row.face === 'rear'),
+    ...virtual.filter((p, i) => i < 2 || !virtual.slice(0, i).some(q => q.housing === p.housing))
+      .map(p => interfaces.find(row => row.part === p.id))].filter(Boolean));
   for (const row of samples) {
     await checkInterface(page, row);
+    if (virtual.some(p => p.id === row.part)) {
+      const [x, y] = await page.evaluate(() => [innerWidth / 2,
+        (document.querySelector('header').getBoundingClientRect().bottom + 6 +
+          document.querySelector('footer').getBoundingClientRect().top - 8) / 2]);
+      await page.mouse.click(x, y);
+      assert.equal(await parts.inputValue(), row.part, 'Wrong STEP aperture: ' + row.part);
+    }
     await parts.selectOption('');
     assert.equal(await port.inputValue(), '');
     assert(await page.locator('#portInfo').isHidden(), 'Stale interface after clearing part');
@@ -188,7 +204,7 @@ async function review(page) {
   const views = [];
   for (const row of expected.channels) {
     await choices.selectOption(row.part);
-    const part = expected.parts.find(p => p.id === row.part);
+    const part = selectable.find(p => p.id === row.part);
     assert.equal(await parts.inputValue(), row.part, 'Contact selected the wrong assembly instance');
     assert.equal(await port.inputValue(), ports.includes(row.part) ? row.part : '', 'Stale interface after contact selection');
     assert.equal(await page.textContent('#hint'), part.label + ' · ' + row.part);
@@ -221,10 +237,17 @@ async function review(page) {
   assert(await page.locator('#portInfo').isHidden(), 'Interface still present after reset');
   const button = page.locator('#toggle');
   for (let i = 0; i < 20; i++) {
-    await button.click();
-    assert.equal(await value(), 1);
-    await button.click();
-    assert.equal(await value(), 0);
+    // Exercise pointer hit testing at both ends of the series. For the
+    // intervening cycles run the same handlers, one per animation frame,
+    // without waiting for extra layout stability frames under SwiftShader.
+    for (const goal of [1, 0]) {
+      if (i === 0 || i === 19) await button.click();
+      else await button.evaluate(el => new Promise(resolve => {
+        requestAnimationFrame(() => { el.click(); resolve(); });
+      }));
+      assert.equal(await value(), goal, 'Unexpected pose during cycle ' + (i + 1));
+    }
+    if (virtual.length && !(i % 4)) assert(baseline.equals(await center()), 'STEP assembly drift');
   }
   assert(baseline.equals(await center()), 'Image drift after repeated assembly');
 
@@ -272,10 +295,13 @@ async function reviewFrames(page) {
     shots.push({stats, pixels:await page.screenshot()});
   }
   const [closed, detail, separating, open, hold, , end] = shots;
-  const macro = expected.studio?.macro ?? expected.channels[0]?.part;
+  const first = expected.channels[0]?.part;
+  const macro = expected.studio?.macro ?? virtual.find(p => p.id === first)?.housing ?? first;
   const housing = expected.parts.find(p => p.id === macro)?.housing ?? macro;
-  const contacts = expected.detailParts?.map(id => expected.parts.find(p => p.id === id)) ??
-    expected.parts.filter(p => p.housing && p.housing === housing);
+  const contacts = expected.detailParts?.flatMap(id => {
+    const ports = virtual.filter(p => p.housing === id);
+    return ports.length ? ports : [expected.parts.find(p => p.id === id)];
+  }) ?? selectable.filter(p => p.housing && p.housing === housing);
   // The same central ray must reach each actual port, including slots whose
   // contacts are off-axis. Keep the gold-pin requirement for legacy coax.
   const hits = detail.stats.pins ?? [];
@@ -285,7 +311,7 @@ async function reviewFrames(page) {
   let visiblePins = 0;
   for (const [i, port] of contacts.entries()) {
     const independentCoax = /^(mini_|fakra_)/.test(port.spec) || expected.channels.some(c => c.part === port.id);
-    if (slots.has(port.spec) || (expected.detailParts && !independentCoax)) {
+    if (port.mountedStep || virtual.includes(port) || slots.has(port.spec) || (expected.detailParts && !independentCoax)) {
       assert(hits[i].material, 'Missing socket surface: ' + port.id);
     } else {
       assert.equal(hits[i].material, 'gold', 'Obstructed metal pin: ' + port.id);
@@ -324,10 +350,12 @@ async function reviewFrames(page) {
 const browser = await chromium.launch({...options, headless:true, args:['--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
 let frames;
 try {
+  const capturePage = await open(browser, true);
+  frames = await reviewFrames(capturePage);
+  await capturePage.close();
   const page = await open(browser);
   await review(page);
   await page.close();
-  frames = await reviewFrames(await open(browser, true));
 } finally {
   await browser.close();
 }

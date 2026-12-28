@@ -16,7 +16,7 @@ const local = createRequire(new URL('../.local/web/package.json', import.meta.ur
 const esbuild = local('esbuild');
 const read = name => readFileSync(join(input, name));
 const {version, title, variant, concept, camera, groups, parts, channels = [], studio,
-  language, interfaces, detailParts} = JSON.parse(read('scene.json'));
+  language, interfaces, detailParts, pickPorts = []} = JSON.parse(read('scene.json'));
 const binary = read('product.glb');
 if (binary.toString('ascii', 0, 4) !== 'glTF' || binary.readUInt32LE(4) !== 2 ||
     binary.readUInt32LE(8) !== binary.length || binary.toString('ascii', 16, 20) !== 'JSON') {
@@ -62,14 +62,28 @@ const instances = parts.map(({id, group, label, face, housing}) => {
   return {id, group, label, node, face, housing};
 });
 if (nodes.size !== groupIds.size + seen.size) throw Error('Unexpected nodes in product.glb');
+// Logical apertures on a shared STEP housing have no corresponding GLB nodes.
+const physical = new Map(parts.map(p => [p.id, p]));
+const ports = pickPorts.map(({id, label, housing, group, face, bounds}) => {
+  const parent = physical.get(housing);
+  if (!parent?.mountedStep || parent.housing || !face || face !== parent.face || group !== parent.group ||
+      typeof id !== 'string' || !id || seen.has(id) || nodes.has(id) || typeof label !== 'string' ||
+      !Array.isArray(bounds) || bounds.length !== 2 || !bounds.every(vector) ||
+      bounds[0].some((v, i) => v >= bounds[1][i] || v < parent.bounds[0][i] - 1e-4 ||
+        bounds[1][i] > parent.bounds[1][i] + 1e-4)) {
+    throw Error('Invalid STEP aperture: ' + id);
+  }
+  seen.add(id);
+  return {id, group, face, housing, label, bounds};
+});
 const contacts = channels.map(({part, channel, connector, contact}) => {
   if (!seen.has(part)) throw Error('Missing channel contact: ' + part);
   return {part, channel, connector, contact};
 });
 const {yaw, pitch, openYaw, openPitch, fov} = camera;
 const data = {title, variant, concept, camera: {yaw, pitch, openYaw, openPitch, fov},
-  groups: layers, parts: instances, contacts, glb: binary.toString('base64')};
-const byPart = new Map(parts.map(p => [p.id, p]));
+  groups: layers, parts: instances, pickPorts: ports, contacts, glb: binary.toString('base64')};
+const byPart = new Map([...physical, ...ports.map(p => [p.id, p])]);
 if (language !== undefined) {
   if (!['zh-CN', 'en'].includes(language)) throw Error('Invalid viewer language');
   data.language = language;
@@ -95,7 +109,7 @@ if (detailParts !== undefined) {
   const face = byPart.get(studio?.macro)?.face;
   if (!Array.isArray(detailParts) || detailParts.length < 2 || !face ||
       detailParts[0] !== studio.macro || new Set(detailParts).size !== detailParts.length ||
-      detailParts.some(id => byPart.get(id)?.face !== face)) {
+      detailParts.some(id => physical.get(id)?.face !== face)) {
     throw Error('Detail parts must start with the macro target and share its mounting face');
   }
   data.detailParts = detailParts;
@@ -107,7 +121,7 @@ if (studio) {
       throw Error('Unknown studio lighting preset: ' + preset);
     }
   }
-  if (macro != null && !seen.has(macro)) throw Error('Unknown macro target: ' + macro);
+  if (macro != null && !physical.has(macro)) throw Error('Unknown macro target: ' + macro);
   if (photography !== undefined && !['product', 'macro', 'engineering', 'precision'].includes(photography)) {
     throw Error('Invalid photography preset');
   }
@@ -116,6 +130,10 @@ if (studio) {
   if (photography === 'precision') {
     const extra = JSON.parse(readFileSync(join(here, '../assets/finishes-gateway.json'), 'utf8'));
     for (const [name, overrides] of Object.entries(extra)) table[name] = {...table[name], ...overrides};
+    const vehicle = JSON.parse(readFileSync(join(here, '../assets/finishes-vehicle.json'), 'utf8'));
+    for (const [name, overrides] of Object.entries(vehicle)) {
+      if (Object.hasOwn(finishes, name)) table[name] = {...table[name], ...overrides};
+    }
   }
   const surfaces = gltf.materials.flatMap(({name}) => {
     const base = Object.hasOwn(finishes, name) ? finishes[name] : null;

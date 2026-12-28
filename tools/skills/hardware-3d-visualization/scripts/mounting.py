@@ -1,16 +1,35 @@
-"""Mounting-plane and contact expansion for the optional version 1 catalog."""
+"""Panel openings, contact expansion and mating reservations for catalog and STEP mounts."""
 
 from functools import lru_cache
 import json
 import math
 
 import catalog
+import step_mount
 from contracts import vec
 from kit import need
 
 
 def is_catalog(p):
     return p.get("shape", {}).get("kind") == "catalog"
+
+
+def is_mount(p):
+    return is_catalog(p) or "mountSpec" in p
+
+
+def settings(p):
+    return p.get("mountSpec", p["shape"])
+
+
+def position(p):
+    return step_mount.origin(p) if "mountSpec" in p else p["at"]
+
+
+def description(p):
+    if "mountSpec" in p:
+        return {"holes": [], "termination": "panel", **p["mountSpec"]}
+    return catalog.describe(full_shape(p))
 
 
 def full_shape(p):
@@ -23,10 +42,26 @@ def prepare(assembly):
     catalog._index.cache_clear()
     items = keyed(assembly["parts"], "part")
     specs = {}
+    has_catalog = False
+    materials = {"terminalGreen", "safetyYellow", "codeBlack", "codeWhite", "codeBlue", "codeViolet"}
     for name, item in items.items():
         shape = item.get("shape", assembly.get("defaults", {}).get("shape", {}))
         if shape.get("kind") == "catalog":
+            has_catalog = True
             specs[name] = catalog.describe(shape)
+            # The six legacy names are public defaults. Load additional finishes
+            # only for the families that actually use them.
+            family, spec = catalog.lookup(shape["spec"])
+            if family == "vehicle_io":
+                materials.update((spec["parameters"]["shell"], "insulator", "contactSleeve"))
+            elif family == "vehicle_headers" and "finish" in spec["parameters"]:
+                materials.add(spec["parameters"]["finish"])
+            elif family == "amp_headers":
+                materials.update(("shellWhite", "shellBlack"))
+        elif "mountSpec" in item:
+            step_mount.validate({**assembly.get("defaults", {}), **item})
+            specs[name] = description(item)
+        if name in specs:
             need(
                 "repeat" not in item and "repeat" not in assembly.get("defaults", {}),
                 f"{name}: assign a unique id to each panel mount",
@@ -34,11 +69,21 @@ def prepare(assembly):
     if not specs:
         return
     _measure.cache_clear()
-    need(assembly.get("palette") == "industrial", "catalog requires the industrial palette")
-    assembly["materials"] = {
-        **assembly["materials"],
-        **{k: v for k, v in read(catalog.COLORS).items() if k not in assembly["materials"]},
-    }
+    if has_catalog:
+        for item in items.values():
+            shape = item.get("shape", {})
+            if shape.get("kind") in ("ampPlug", "vehiclePlug"):
+                materials.update(("shellBlack", "shellWhite"))
+            materials.add(item.get("material", assembly.get("defaults", {}).get("material")))
+        need(assembly.get("palette") == "industrial", "catalog requires the industrial palette")
+        assembly["materials"] = {
+            **assembly["materials"],
+            **{
+                k: v
+                for k, v in read(catalog.COLORS).items()
+                if k in materials and k not in assembly["materials"]
+            },
+        }
     for panel in items.values():
         face = panel.get("shape", {})
         if face.get("kind") != "panel":
@@ -53,8 +98,11 @@ def prepare(assembly):
             at = target.get("at", assembly.get("defaults", {}).get("at"))
             origin = panel.get("at", assembly.get("defaults", {}).get("at"))
             need(vec(at) and vec(origin), f"{mate}: missing panel or mount position")
+            at = position(dict(target, at=at))
             x, z = at[0] - origin[0], at[2] - origin[2]
             opening.setdefault("cut", [x, z, *info["cutout"]])
+            if "contour" in info:
+                opening["_contour"] = info["contour"]
             for u, v, d in info["holes"]:
                 more.append(dict(feature="mount", cut=[x + u, z + v, d]))
         face["openings"].extend(more)
@@ -67,7 +115,7 @@ def expand_ports(parts, groups):
     taken = set(groups) | {p["id"] for p in parts}
     for p in parts:
         result.append(p)
-        if "ports" not in p:
+        if "ports" not in p or "mountSpec" in p:
             continue
         name = p["id"]
         need(
@@ -99,17 +147,19 @@ def _measure(recipe, thickness, lod):
     return catalog.measure(json.loads(recipe), thickness, lod)
 
 
-def aperture(panel, unit, opening):
-    shape = full_shape(unit)
-    spec = catalog.describe(shape)
-    rear = shape.get("rear", False)
+def aperture(panel, unit, opening, streams=None):
+    spec = description(unit)
+    rear = settings(unit).get("rear", False)
     face = panel["shape"]
     name = unit["id"]
+    board_step = "mountSpec" in unit and spec["termination"] == "board"
     need(
-        not unit.get("mount") and unit["group"] == panel["group"] and face.get("rear", False) == rear,
+        not unit.get("mount")
+        and (board_step or unit["group"] == panel["group"])
+        and face.get("rear", False) == rear,
         f"{name}: panel group or orientation mismatch",
     )
-    x, y, z = unit["at"]
+    x, y, z = position(unit)
     u, v, w = panel["at"]
     thickness = face["size"][1]
     need(
@@ -121,6 +171,7 @@ def aperture(panel, unit, opening):
         len(cut) == len(spec["cutout"]) + 2 and math.dist(cut, [x - u, z - w, *spec["cutout"]]) < 1e-5,
         f"{name}: mounting cutout differs from specification",
     )
+    need(opening.get("_contour") == spec.get("contour"), f"{name}: wrong keyed profile")
     for hx, hz, d in spec["holes"]:
         need(
             any(
@@ -131,29 +182,34 @@ def aperture(panel, unit, opening):
             ),
             f"{name}: missing fastener hole",
         )
-    values = _measure(json.dumps(shape, sort_keys=True), thickness, unit.get("lod", 2))
+    if "mountSpec" in unit:
+        need(streams is not None, f"{name}: missing STEP mesh")
+        values = step_mount.measure(unit, thickness, streams)
+    else:
+        values = _measure(json.dumps(full_shape(unit), sort_keys=True), thickness, unit.get("lod", 2))
     return dict(
         type="aperture",
         part=name,
         panel=panel["id"],
-        spec=shape["spec"],
+        spec=settings(unit)["spec"],
         face="rear" if rear else "front",
         termination=spec["termination"],
         holes=len(spec["holes"]),
         cutout=cut,
+        **(dict(panelGroup=panel["group"], partGroup=unit["group"]) if board_step else {}),
         **values,
-        result="section and plane only",
+        result="STEP mesh section and plane only" if "mountSpec" in unit else "section and plane only",
     )
 
 
 def check_mounts(parts, bounds, rows):
-    mounts = {p["id"]: p for p in parts if is_catalog(p) and not p.get("mount")}
+    mounts = {p["id"]: p for p in parts if is_mount(p) and not p.get("mount")}
     if not mounts:
         return
     used = [row["part"] for row in rows if row["type"] == "aperture" and row["part"] in mounts]
     need(
         set(used) == set(mounts) and len(used) == len(mounts),
-        "each catalog mount needs exactly one panel opening",
+        "each catalog or STEP mount needs exactly one panel opening",
     )
     groups = {name: [name] for name in mounts}
     for p in parts:
@@ -173,16 +229,17 @@ def check_mounts(parts, bounds, rows):
             other, end = boxes[b]
             need(
                 any(min(hi[k], end[k]) - max(lo[k], other[k]) <= 1e-6 for k in range(3)),
-                f"{a} and {b}: overlapping catalog envelopes",
+                f"{a} and {b}: overlapping connector envelopes",
             )
         p = mounts[a]
         if "mating" not in p:
             continue
         size = p["mating"]
         need(vec(size) and min(size) > 0, f"{a}: invalid mating envelope")
-        x, _, z = p["at"]
-        y = hi[1] if p["shape"].get("rear") else lo[1]
-        target = y + (1 if p["shape"].get("rear") else -1) * size[1]
+        x, _, z = position(p)
+        rear = settings(p).get("rear")
+        y = hi[1] if rear else lo[1]
+        target = y + (1 if rear else -1) * size[1]
         area = [
             [x - size[0] / 2, min(target, y), z - size[2] / 2],
             [x + size[0] / 2, max(target, y), z + size[2] / 2],

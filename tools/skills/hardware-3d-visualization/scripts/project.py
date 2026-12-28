@@ -11,6 +11,7 @@ import interfaces
 import kit
 import mini_coax
 import mounting
+import step_mount
 import topology
 from contracts import Contract, check_references, number, require_fields, vec
 
@@ -110,7 +111,11 @@ def shape_check(s, root, part):
     elif kind == "step":
         check(text(s["file"]))
         f = Path(s["file"])
-        check(s.keys() <= {"type", "file", "rotate"} and vec(s.get("rotate", [0, 0, 0])))
+        check(
+            s.keys() <= {"type", "file", "rotate", "stepColors", "sha256"}
+            and vec(s.get("rotate", [0, 0, 0]))
+        )
+        check(type(s.get("stepColors", False)) is bool)
         require(
             not f.is_absolute()
             and (root / f).resolve().is_relative_to(root)
@@ -118,6 +123,8 @@ def shape_check(s, root, part):
             and (root / f).is_file(),
             f"{part}: STEP must be a local file under the project",
         )
+        if "sha256" in s:
+            require(s["sha256"] == digest(root / f), f"{part}: STEP checksum mismatch")
     else:
         raise ValueError(f"{part}: unsupported shape {kind}")
 
@@ -159,6 +166,16 @@ def instances(assembly, groups, sources, root):
                 f"{key}: unsupported precision claim",
             )
         require(p["precision"] != "cad" or p["shape"]["type"] == "step", f"{key}: CAD requires STEP")
+        if "mountSpec" in p:
+            source_id = p["mountSpec"].get("sourceRef", p["source"])
+            require(ident(source_id) and source_id in sources, f"{key}: unknown mountSpec sourceRef")
+            evidence = sources[source_id]
+            require(
+                evidence["review"] != "rejected"
+                and sources[p["source"]]["review"] != "rejected"
+                and (evidence["basis"] != "verified" or evidence["review"] == "accepted"),
+                f"{key}: rejected or unapproved STEP mount evidence",
+            )
         shape_check(p["shape"], root, key)
         repeat = p.get("repeat", dict(count=1, delta=[0] * 3))
         n, delta = repeat["count"], repeat["delta"]
@@ -173,6 +190,14 @@ def instances(assembly, groups, sources, root):
             ids.add(uid)
             used.add(p["group"])
             parts.append(dict(p, id=uid, at=[v + i * d for v, d in zip(p["at"], delta)]))
+    if any(p["shape"].get("stepColors") for p in parts):
+        # Coloured STEP streams use the exact sRGB code as their material id.
+        for key, material in materials.items():
+            if re.fullmatch("cad[0-9A-F]{6}", key):
+                require(
+                    material["color"].upper() == "#" + key[3:],
+                    f"{key}: conflicts with a STEP face colour",
+                )
     require(set(groups) == used, f"empty groups {set(groups) - used}")
     return mounting.expand_ports(parts, groups)
 
@@ -314,8 +339,18 @@ def load(root, *, strict=False):
     parts = instances(assembly, groups, sources, root)
     ids = {p["id"]: p for p in parts}
     check_references(assembly, parts, ids)
+    ports = step_mount.targets(parts, groups)
+    # A logical port has no matching Blender object. A camera always targets physical geometry.
+    details = pres.get("detailParts", [])
+    for name in [pres.get("studio", {}).get("macro"), *(details if isinstance(details, list) else [])]:
+        if isinstance(name, str) and name in ports:
+            raise ValueError(
+                f"{name}: studio.macro and detailParts require STEP housing {ports[name]['mount']}"
+            )
     studio(pres, assembly["materials"], ids)
     interfaces.presentation(pres, ids)
+    physical = set(ids)
+    ids.update(ports)
     base = root / "baseline.json"
     if base.exists():
         files["baseline"] = read(base)
@@ -350,7 +385,7 @@ def load(root, *, strict=False):
             f"{row['channel']}: {uid} does not match its physical connector/contact",
         )
     contacts = {}
-    for p in parts:
+    for p in ids.values():
         if "contact" in p or "connector" in p:
             pair = (p.get("connector"), p.get("contact"))
             require(all(map(text, pair)), f"{p['id']}: connector and contact must be specified together")
@@ -363,7 +398,7 @@ def load(root, *, strict=False):
                 warnings.append(f"{p['id']}: physical contact outside mapped scope")
     for node, targets in mapping.get("components", {}).items():
         require(
-            node in nodes and isinstance(targets, list) and targets and set(targets) <= ids.keys(),
+            node in nodes and isinstance(targets, list) and targets and set(targets) <= physical,
             f"{node}: invalid component mapping",
         )
     directory = interfaces.resolve(files, ids, sources)
@@ -374,6 +409,11 @@ def load(root, *, strict=False):
         topology.check_drawio(system, diagram)
     if any(p["precision"] == "proxy" for p in parts):
         warnings.append("Proxy geometry. Mechanical fit is unverified.")
+    if any(
+        "mountSpec" in p and sources[p["mountSpec"].get("sourceRef", p["source"])]["basis"] != "verified"
+        for p in parts
+    ):
+        warnings.append("STEP mounting dimensions are unverified.")
     if any(e["basis"] == "proposal" for e in links.values()):
         warnings.append("Proposed signal paths")
     if req["openItems"]:
@@ -383,12 +423,13 @@ def load(root, *, strict=False):
     return files, parts, warnings
 
 
-def checks(assembly, parts, bounds):
+def checks(assembly, parts, bounds, *, root=None, step_meshes=None):
     """Conservative checks for selected interfaces, not a full interference solver."""
     precision = {p["id"]: p["precision"] for p in parts}
     rows = []
     by_id = {p["id"]: p for p in parts}
     check_references(assembly, parts, by_id.keys() & bounds.keys())
+    meshes = step_mount.meshes(parts, root, step_meshes)
     for panel in parts:
         if panel["shape"].get("kind") != "panel":
             continue
@@ -397,8 +438,8 @@ def checks(assembly, parts, bounds):
             if "feature" in opening:
                 continue
             uid = opening["mate"]
-            if mounting.is_catalog(by_id[uid]):
-                rows.append(mounting.aperture(panel, by_id[uid], opening))
+            if mounting.is_mount(by_id[uid]):
+                rows.append(mounting.aperture(panel, by_id[uid], opening, meshes.get(uid)))
                 continue
             x, z, w, *rest = opening["cut"]
             x += panel["at"][0]
@@ -541,7 +582,7 @@ def checks(assembly, parts, bounds):
     require(not uncovered, f"mini quad assignment missing: {sorted(uncovered)}")
     import integration
 
-    rows.extend(integration.checks(assembly, parts, bounds))
+    rows.extend(integration.checks(assembly, parts, bounds, step_meshes=meshes))
     if any(p["shape"].get("kind") in ("caseScrew", "casePlate", "caseWall", "caseRail") for p in parts):
         import enclosure
 
@@ -595,8 +636,11 @@ def scene(files, parts, warnings, bounds, groups):
     }
 
     def mini_fields(p):
-        if mounting.is_catalog(p):
-            extra = dict(face="rear" if p["shape"].get("rear") else "front", spec=p["shape"]["spec"])
+        if mounting.is_mount(p):
+            settings = mounting.settings(p)
+            extra = dict(face="rear" if settings.get("rear") else "front", spec=settings["spec"])
+            if "mountSpec" in p:
+                extra["mountedStep"] = True
             if "mount" in p:
                 extra["housing"] = p["mount"]
             return extra
@@ -607,10 +651,12 @@ def scene(files, parts, warnings, bounds, groups):
             extra["housing"] = mount[p["id"]]
         return extra
 
+    picks = step_mount.scene_ports(parts, bounds)
     return dict(
         version=1,
+        **({"pickPorts": picks} if picks else {}),
         title=system["title"],
-        **{k: options[k] for k in ("language", "detailParts") if k in options},
+        **{k: options[k] for k in ("language", "detailParts", "views") if k in options},
         **({"interfaces": options["_interfaces"]} if "_interfaces" in options else {}),
         **({"studio": studio_output(files, parts, groups)} if "studio" in files["presentation"] else {}),
         variant=system["variant"],

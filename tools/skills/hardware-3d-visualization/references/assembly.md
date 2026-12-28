@@ -16,7 +16,7 @@
 
 ### 兼容与严格检查
 
-v1.5 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五份主文件、基准文件和装配片段内记录中多出的字段给出定位警告，例如 `system.links[0].source_ref`。拼写错误的字段不会代替 `sourceRef`。定稿前运行 `python3 -B scripts/hardware.py check assets/examples/studio --strict`，将示例路径替换为项目目录。严格模式遇到未知字段即停止。原有的形状、开孔、布光、微纹理和装配片段顶层仍使用封闭字段集。两种模式都拒绝缺失必填项、未知实例引用和以布尔值代替尺寸。
+v1.8 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五份主文件、基准文件和装配片段内记录中多出的字段给出定位警告，例如 `system.links[0].source_ref`。拼写错误的字段不会代替 `sourceRef`。定稿前运行 `python3 -B scripts/hardware.py check assets/examples/studio --strict`，将示例路径替换为项目目录。严格模式遇到未知字段即停止。原有的形状、开孔、布光、微纹理和装配片段顶层仍使用封闭字段集。两种模式都拒绝缺失必填项、未知实例引用和以布尔值代替尺寸。
 
 自定义信息写在对应记录的 `extensions` 对象中，例如 `"extensions":{"displayOrder":2}`。解析器只在内存中移除这些信息，保留磁盘中的图源。扩展字段不参与建模、标注或验收。以实体 ID 为键的 `materials` 与 `components` 映射中，每个键都表示实体。扩展应放在材料记录或 `mapping` 顶层。图源另行交付时仍须检查扩展内容。
 
@@ -50,7 +50,7 @@ v1.5 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五�
 | `frame` | `size: [X,Y,Z]`，`opening: [X,Z]` | 沿 Y 贯通的矩形孔框，用于面板插口 |
 | `cylinder` | `diameter`、`height`，可选 `axis` 为 x、y、z，`bore` 为内径 | 默认轴向 Z，内径为零时实心 |
 | `component` | `kind` 与各类参数 | 共享结构、材质分区与稳定 ID，仅用作示意件 |
-| `step` | `file`，可选 `rotate: [rx,ry,rz]` | 仅限项目内的相对路径。按固定 X、Y、Z 轴顺序绕原点旋转，单位为度，最后施加 `at` |
+| `step` | `file`，可选 `rotate: [rx,ry,rz]`、`sha256`、`stepColors` | 仅限项目内的相对路径。校验原始字节摘要后，`stepColors: true` 将可读的 CAD 面色带入 GLB，缺色面使用零件材质。见[原厂连接器](connector-library.md)。面板件的 [`mountSpec`](step-mount.md)、`ports` 与 `mating` 写在零件记录上，与 `shape` 同层。按固定 X、Y、Z 轴顺序绕原点旋转，单位为度，最后施加 `at` |
 
 ## 工业外观与参数零件
 
@@ -72,6 +72,12 @@ v1.5 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五�
 | `mountWing`、`coolingRib` | [双槽安装耳与圆肩鳍片](machining.md)，分别以包围盒中心和根部中心定位 |
 | `identityPlate` | [金属底边、涂层铭牌与纵向平面印字](gateway.md#新项目选项)，原点位于底面中心 |
 | `panel` | 外框中心。厚度沿 Y，`size` 按 X、Y、Z 声明，`finish` 指定板面材料，`openings` 定义贯穿孔 |
+| [`vehiclePlug`](vehicle-harness.md) | 按插口 ID 从未展开的目录件生成。插头与线缆随线束组移动 |
+| [`vehicleLug`、`coolantStub`、`vehicleCover`](vehicle-case.md) | 车载机箱安装耳、侧面管嘴及加强盖板 |
+| [`ampCover`](amp-case.md) | 一体式散热上盖，`count`、`rise`、`setback` 分别控制鳍片数量、高度和前缘退距 |
+| [`ampPlug`、`ampClip`](amplifier.md) | 前者按 `spec` 与插座共用面板基准，后者按线径 `diameter` 和端子尖端安装 |
+| [`wireRun`](amplifier.md#走线与检查) | 圆形绝缘导线，填写局部点列 `points`、外径 `diameter`、护套材质 `jacket` 和纵纹材质 `stripe`。纯色用 `null` 作为纵纹材质 |
+| [`loomWrap`](amplifier.md#走线与检查) | 包扎带，`size` 依次为内宽、沿 Y 方向的长度和内高 |
 | [`catalog`](component-library.md) | `spec` 指定规格，`at` 对准面板外表面。可选 `rear` 和 `roll`。零件记录可另加 `ports` 和 `mating` |
 | `quad`、`coax` | 四联壳体中心和单支同轴底面。壳体可选 `marks` 为四个互异字符。每个接点单独映射，按从前看左上、右上、左下、右下排列 |
 | `rj45`、`usb_a`、`usb_c`、`hdmi` | 外壳中心。示意屏蔽壳、绝缘件和触点，触点阵列简化，不能据此判断针序或协议版本 |
@@ -132,7 +138,7 @@ uv pip install --python .local/cad/bin/python cadquery==2.6.1
 
 已有环境可直接复用。输入中含 STEP 时，`check`、`build` 需要 CadQuery。输入仅有参数件时，除 `--step` 外的基础流程可用系统 Python。输出 `product.step` 是分组装配交换模型，保留 JSON 和工程模型以便编辑。不要将概念交换模型交给制造。
 
-按部件粒度准备文件。例如将散热件替换为 `{"type":"step","file":"cad/spreader.step","rotate":[0,0,90]}`，调整对应来源、版本和基准。导入器按 STEP 文件中的单位换算，保留实体相对位置。一个 STEP 内的多个实体作为一个展示实例，沿用指定材质。若各零件需要独立拾取和展开，先从工程软件分别导出并保留共同装配基准。导入前后至少核对已知长度、前面方向和一个不对称特征。
+按部件粒度准备文件。例如将散热件替换为 `{"type":"step","file":"cad/spreader.step","rotate":[0,0,90]}`，调整对应来源、版本和基准。导入器按 STEP 文件中的单位换算，保留实体相对位置。一个 STEP 内的多个实体作为一个物理实例，默认沿用指定材质。多口共壳件可通过[安装基准与子口](step-mount.md)为每个插合位置设置拾取范围。若各零件需要独立运动和展开，先从工程软件分别导出并保留共同装配基准。导入前后至少核对已知长度、前面方向和一个不对称特征。
 
 ## 空间与动作检查
 

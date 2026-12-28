@@ -4,6 +4,7 @@ import math
 
 from geometry import shape_mesh
 from kit import component, need
+import mounting
 
 
 def _distance(x, y, width, depth, radius=0):
@@ -32,10 +33,13 @@ def _cross(a, b, p):
     return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
 
 
-def _triangles(part, axis, plane, material=None):
+def _triangles(part, axis, plane, material=None, *, streams=None):
     """Coplanar triangles projected onto the two free axes."""
     shape = part["shape"]
-    if shape["type"] == "box":
+    if shape["type"] == "step":
+        need(streams is not None, f"{part['id']}: missing STEP contact mesh")
+        groups = streams
+    elif shape["type"] == "box":
         groups = [(part["material"], *shape_mesh(shape, None))]
     else:
         groups = component(shape, 0).meshes(include_ink=False)
@@ -53,9 +57,9 @@ def _triangles(part, axis, plane, material=None):
                 yield tuple(flat[i] for i in tri)
 
 
-def _face(part, axis, plane, material=None):
+def _face(part, axis, plane, material=None, *, streams=None):
     """Convex contact outline. Internal drills are handled separately."""
-    points = {p for tri in _triangles(part, axis, plane, material) for p in tri}
+    points = {p for tri in _triangles(part, axis, plane, material, streams=streams) for p in tri}
 
     def half(seq):
         chain = []
@@ -121,20 +125,17 @@ def _support(part, footprint, plane, top, label):
         )
 
 
-def edge(rule, ids, bounds):
+def edge(rule, ids, bounds, *, step_meshes=None):
     keys = ("socket", "adapter", "receiver", "pcb")
     s, a, r, p = [ids[rule[k]] for k in keys]
     (sl, sh), (al, ah), (rl, rh), (pl, ph) = [bounds[rule[k]] for k in keys]
-    rear = s["shape"].get("rear", False)
+    rear = mounting.settings(s).get("rear", False)
     label = f"{s['id']} to {p['id']}"
-    from mounting import is_catalog, full_shape
-    from catalog import describe
-
-    catalog_board = (
-        is_catalog(s) and not s.get("mount") and describe(full_shape(s))["termination"] == "board"
+    mounted_board = (
+        mounting.is_mount(s) and not s.get("mount") and mounting.description(s)["termination"] == "board"
     )
     need(
-        (catalog_board or s["shape"].get("kind") in ("power", "quad", "rj45", "usb_a", "usb_c", "hdmi"))
+        (mounted_board or s["shape"].get("kind") in ("power", "quad", "rj45", "usb_a", "usb_c", "hdmi"))
         and a["shape"].get("kind") == "edgeAdapter"
         and r["shape"].get("kind") == "edgeReceiver"
         and p["shape"].get("kind") == "pcb",
@@ -165,13 +166,17 @@ def edge(rule, ids, bounds):
     # A common tail may span separate inserts. Its convex envelope alone
     # cannot prove contact, especially when the outer housing is hollow.
     tail_y = sl[1] if rear else sh[1]
-    body = s["shape"]["kind"]
-    backing = None if catalog_board else {"quad": "resin", "power": None}.get(body, "dark")
-    tail = dict(s, shape=full_shape(s)) if catalog_board else s
+    body = s["shape"].get("kind")
+    backing = None if mounted_board else {"quad": "resin", "power": None}.get(body, "dark")
+    tail = dict(s, shape=mounting.full_shape(s)) if mounted_board else s
+    mesh = (step_meshes or {}).get(s["id"])
     foot = _face(a, 1, tail_y, "resin")
-    need(_contains(_face(tail, 1, tail_y, backing), foot), label + ": tail misses housing")
-    if catalog_board:
-        need(any(_engages(foot, t) for t in _triangles(tail, 1, tail_y)), label + ": no tail contact")
+    need(_contains(_face(tail, 1, tail_y, backing, streams=mesh), foot), label + ": tail misses housing")
+    if mounted_board:
+        need(
+            any(_engages(foot, t) for t in _triangles(tail, 1, tail_y, streams=mesh)),
+            label + ": no tail contact",
+        )
     # Contact at the PCB end uses the common flat area of two slightly different bevels.
     edge_y = rh[1] if rear else rl[1]
     shoe = _face(a, 1, edge_y, "black")
@@ -225,7 +230,7 @@ def thermal(rule, ids, bounds):
     )
 
 
-def checks(assembly, parts, bounds):
+def checks(assembly, parts, bounds, *, step_meshes=None):
     ids = {p["id"]: p for p in parts}
     rows = []
     seen = set()
@@ -235,7 +240,7 @@ def checks(assembly, parts, bounds):
                 name = rule[key]
                 need(name not in seen, f"{name}: duplicate edgeLink")
                 seen.add(name)
-            rows.append(edge(rule, ids, bounds))
+            rows.append(edge(rule, ids, bounds, step_meshes=step_meshes))
         if rule["type"] == "thermalStack":
             rows.append(thermal(rule, ids, bounds))
     required = {p["id"] for p in parts if p["shape"].get("kind") in ("edgeAdapter", "edgeReceiver")}
@@ -245,9 +250,11 @@ def checks(assembly, parts, bounds):
             for p in parts
             if p["shape"].get("kind") == "panel"
             for cut in p["shape"]["openings"]
-            if "mate" in cut and ids[cut["mate"]]["shape"].get("kind") != "catalog"
+            if "mate" in cut
+            and ids[cut["mate"]]["shape"].get("type") != "step"
+            and not mounting.is_catalog(ids[cut["mate"]])
         }
-        sockets.update(k for k in seen if ids[k]["shape"].get("kind") == "catalog")
+        sockets.update(k for k in seen if mounting.is_mount(ids[k]))
         need(seen == required | sockets, "edgeLink coverage incomplete for panel mates")
     # Check newly installed devices against *other* devices on that same board.
     for part in parts:
