@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="b57a44ae22c85923">
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="eadf2e276ffa491c">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Aer-JEPA 语音控制微型无人机原理调研与单卡训练方案 · 智能座舱工程知识库</title>
-<meta name="description" content="梳理联合嵌入预测架构（JEPA）在端侧具身控制中的演进路线，拆解 58 g 单目无人机 Aer-JEPA 18M 机地分离闭环与时延瓶颈，并给出 RTX 5090 D v2 单卡复现与训练方案。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/references/aer-jepa-drone-control-and-training/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+<meta name="description" content="梳理联合嵌入预测架构（JEPA）在端侧具身控制中的演进路线，拆解 58 g 单目无人机 Aer-JEPA 18M 机地分离闭环与时延瓶颈，并给出 RTX 5090 D v2 单卡训练与纯仿真闭环复现方案。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/references/aer-jepa-drone-control-and-training/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
   <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
 </head>
 <body>
@@ -278,7 +278,20 @@
 </ul>
 </li>
 <li>
-  <a href="#5-待核环节与参考资料">5. 待核环节与参考资料</a>
+  <a href="#5-单卡纯仿真复现闭环演示提案sim-aer-jepa-18m">5. 单卡纯仿真复现闭环演示提案（Sim-Aer-JEPA 18M）</a>
+  <ul><li>
+  <a href="#51-纯仿真闭环软件分层与模块职责">5.1 纯仿真闭环软件分层与模块职责</a>
+</li>
+<li>
+  <a href="#52-基于特权导航网格的自动造数与口令合成">5.2 基于特权导航网格的自动造数与口令合成</a>
+</li>
+<li>
+  <a href="#53-单卡实施里程碑与闭环验收口径">5.3 单卡实施里程碑与闭环验收口径</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#6-待核环节与参考资料">6. 待核环节与参考资料</a>
   <ul><li>
   <a href="#参考资料">参考资料</a>
 </li>
@@ -298,7 +311,7 @@
       </nav>
 
       <h1 id="aer-jepa-语音控制微型无人机原理调研与单卡训练方案" class="doc-title">Aer-JEPA 语音控制微型无人机原理调研与单卡训练方案</h1>
-        <p class="doc-lead">梳理联合嵌入预测架构（JEPA）在端侧具身控制中的演进路线，拆解 58 g 单目无人机 Aer-JEPA 18M 机地分离闭环与时延瓶颈，并给出 RTX 5090 D v2 单卡复现与训练方案。</p>
+        <p class="doc-lead">梳理联合嵌入预测架构（JEPA）在端侧具身控制中的演进路线，拆解 58 g 单目无人机 Aer-JEPA 18M 机地分离闭环与时延瓶颈，并给出 RTX 5090 D v2 单卡训练与纯仿真闭环复现方案。</p>
 
         <div class="meta-strip" aria-label="工程元数据">
           <span class="meta-pill">技术调研</span>
@@ -844,13 +857,110 @@ print('Output shape:', y.shape, 'Autocast dtype:', y.dtype, 'Param dtype:', next
 </tr>
 </tbody>
 </table></div>
-<h2 id="5-待核环节与参考资料">5. 待核环节与参考资料</h2>
+<h2 id="5-单卡纯仿真复现闭环演示提案sim-aer-jepa-18m">5. 单卡纯仿真复现闭环演示提案（Sim-Aer-JEPA 18M）</h2>
+<p>在不具备 58 g 微型无人机硬件、无线图传调测条件及室内试飞场地时，可在单台 RTX 5090 D v2 开发机内将“机载单目采集 + 双向无线链路 + 飞控动力学执行”替换为<strong>同机进程内三维室内渲染与轻量化飞行器运动学仿真</strong>，构建零外部硬件依赖的 <code>Sim-Aer-JEPA 18M</code> 全双工语音控机闭环演示系统（Demo）。该方案完整保留原系统的潜空间推理机制与地面站交互形态，同时规避航模硬件装配、炸机损耗与无线信道干扰等非算法阻塞项。</p>
+<h3 id="51-纯仿真闭环软件分层与模块职责">5.1 纯仿真闭环软件分层与模块职责</h3>
+<p>整套演示系统在单台 Linux 台式机内以异步多线程/多进程协同运行，划分为四个功能模块：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>模块</th>
+<th>推荐技术选型</th>
+<th>运行频率</th>
+<th>输入与输出</th>
+<th>核心工程职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>三维室内环境与飞行器运动学仿真</td>
+<td><code>Habitat-Sim</code>（加载 <code>HM3D</code> 真实室内三维扫描资产）或 <code>Genesis</code></td>
+<td><code>30 Hz</code> 物理步进与双路渲染</td>
+<td>接收 4 轴归一化虚拟摇杆量，输出 <code>1280×720</code> 显示帧、<code>160×160</code> 推理帧与速度/高度遥测</td>
+<td>将微型四旋翼建模为带一阶空气阻力阻尼、最大倾角/速度限幅（<code>≤ 0.4 m/s</code>）及球体碰撞包围盒的 4 自由度（Degrees of Freedom，DoF）运动相机 <code>[x, y, z, yaw]</code></td>
+</tr>
+<tr>
+<td>本地全双工语音转写与条件缓存</td>
+<td>主机麦克风 + <code>Silero-VAD</code> + 流式中文 ASR（<code>SenseVoice-Small</code> 或 <code>Paraformer-zh-streaming</code>）+ 冻结 <code>BGE-small-zh</code></td>
+<td>音频流式异步运行（事件触发写缓存）</td>
+<td>拾取 <code>16 kHz</code> 语音流，实时输出转写文本并更新共享缓存中的 <code>384</code> 维指令条件向量</td>
+<td>支持连续说话与中途改口打断；仅当识别文本发生实质变化且通过基础意图过滤时才重算文本向量，不阻塞 <code>30 Hz</code> 控制环路</td>
+</tr>
+<tr>
+<td><code>Sim-Aer-JEPA 18M</code> 潜空间推理引擎</td>
+<td>复用第 4.1 节 <code>E_θ + P_φ + Q_ω + π_ψ</code>（约 <code>18M</code> 参数），<code>PyTorch BF16 + torch.compile</code> 或 <code>ONNX Runtime CUDA</code></td>
+<td><code>30 Hz</code>（随仿真渲染帧同步触发）</td>
+<td>融合最近窗口 <code>160×160</code> 视觉帧、历史 <code>4</code> 步已执行摇杆量与当前缓存文本向量，输出美国手 4 轴连续控制量</td>
+<td>在 RTX 5090 D v2 上单帧推理耗时 <code>&lt; 3 ms</code>；输出动作块首步经一阶低通平滑后送入运动学仿真器</td>
+</tr>
+<tr>
+<td>桌面地面站平视显示器（Head-Up Display，HUD）</td>
+<td><code>PySide6</code>（Qt）或 <code>DearPyGui</code> 桌面客户端</td>
+<td><code>30–60 fps</code> 界面刷新</td>
+<td>订阅 <code>720p</code> 第一人称画面、ASR 实时字幕、模型输出摇杆值与推理耗时指标</td>
+<td>复刻同构地面站视图：主画面叠加航空姿态准星，底部展示<code>聆听中</code>实时转写栏，右侧渲染自动推杆的双圆美国手虚拟摇杆及单帧耗时/帧率遥测面板</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="52-基于特权导航网格的自动造数与口令合成">5.2 基于特权导航网格的自动造数与口令合成</h3>
+<p>纯仿真方案无需人工飞手遥控录包，可利用三维场景的特权几何与语义标注全自动合成大规模示范数据集：</p>
+<ol>
+<li><strong>语义目标与起止点采样</strong>：解析 <code>HM3D</code> 等室内资产的导航网格（navigation mesh，NavMesh）及三维物体语义包围盒（门洞、墙面挂画、桌椅、沙发、走廊拐角），在可通行区域随机采样初始相机位姿与视距内/邻近房间的目标物体。</li>
+<li><strong>专家轨迹生成与摇杆量反解</strong>：在 NavMesh 上运行 A* 搜索并拟合无碰撞平滑样条轨迹，使用比例-微分（Proportional-Derivative，PD）位置与偏航跟踪控制器驱动 5.1 节中的 4-DoF 阻尼飞行器模型闭环跟踪该轨迹，按 <code>30 Hz</code> 同步落盘第一人称 <code>160×160</code> 观测序列与归一化美国手 4 轴摇杆标签 <code>[yaw, throttle, roll, pitch]</code>。训练采样时随机注入轻微运动模糊、曝光扰动及 <code>0–3</code> 帧观测滞后，提升闭环鲁棒性。</li>
+<li><strong>多类别口令与抗误触负样本配对</strong>：按轨迹几何特征与目标物体语义自动合成 <code>20,000</code> 条（每条 <code>4–8 s</code>，合计约 <code>120 万</code> 帧）配对样本，覆盖四类指令分布：
+<ul>
+<li><strong>穿行类（约 30%）</strong>：目标穿过门洞连接区，匹配“穿出门”“从前面的门飞出去”等口令；</li>
+<li><strong>转向寻标类（约 30%）</strong>：大角度偏航使侧方/后方物体进入画面中心，匹配“转身，看左边的画”“往右转对准沙发”等口令；</li>
+<li><strong>抵近观察类（约 25%）</strong>：朝目标物体平滑推进并在安全距离减速收停，匹配“靠近前面的桌子”“接近左侧墙上的画”等口令；</li>
+<li><strong>急停与闲聊抗扰类（约 15%）</strong>：一半配对“停下”“保持悬停”显式制动口令，另一半随机注入无关解说旁白（如“大家看现在画面…”）并强制绑定“零推杆阻尼减速悬停”标签，从策略层抑制旁白误触发。</li>
+</ul>
+</li>
+</ol>
+<h3 id="53-单卡实施里程碑与闭环验收口径">5.3 单卡实施里程碑与闭环验收口径</h3>
+<p>依托目标台式机（RTX 5090 D v2 24 GB + 128 GB DDR5），整套 <code>Sim-Aer-JEPA 18M</code> 演示系统可在 <strong>7–10 个工作日</strong>内完成端到端闭环交付，推荐按四个里程碑推进验收：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>核心交付内容</th>
+<th>预计周期</th>
+<th>量化验收标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>M1 仿真环境与自动造数</td>
+<td>搭建室内 3D 场景 + 4-DoF 阻尼飞行器仿真器，跑通 A* + PD 专家轨迹录制与中文口令合成脚本</td>
+<td><code>2–3 天</code></td>
+<td>成功生成 <code>≥ 20,000</code> 条无穿模碰撞轨迹（存储在内存/高速固态盘），人工抽检虚拟摇杆回放平滑无高频震荡</td>
+</tr>
+<tr>
+<td>M2 两阶段 18M 模型单卡训练</td>
+<td>按第 4.2 节阶段 B 完成潜空间动力学预训练与语言条件动作头微调，核查第 4.3 节防坍塌指标</td>
+<td><code>2 天</code>（单轮训练约 <code>6–8 小时</code>）</td>
+<td>潜特征各维标准差稳定在 <code>0.5</code> 以上无坍塌；留出测试集开环摇杆预测方向一致率 <code>≥ 90%</code></td>
+</tr>
+<tr>
+<td>M3 本地流式语音与地面站 HUD 联调</td>
+<td>接入本地麦克风流式 ASR、文本向量缓存与双圆虚拟摇杆 HUD，打通 <code>30 Hz</code> 实时闭环控制</td>
+<td><code>2–3 天</code></td>
+<td>闭环运行帧率稳定在 <code>30.0 ± 0.5 Hz</code>，单帧 <code>Sim-Aer-JEPA 18M</code> 推理 P99 耗时 <code>&lt; 5 ms</code></td>
+</tr>
+<tr>
+<td>M4 陌生房间闭环评测与导出归档</td>
+<td>在未参与训练的留出室内房间测试连续语音打断控机，并导出静态 Shape <code>ONNX</code> 模型供后续端侧 SoC 压测复用</td>
+<td><code>1–2 天</code></td>
+<td>未见房间穿门与转向寻标闭环成功率 <code>≥ 85%</code>；语音中途改口至摇杆转向响应延迟 <code>&lt; 400 ms</code>；旁白闲聊误动作率 <code>&lt; 5%</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="6-待核环节与参考资料">6. 待核环节与参考资料</h2>
 <blockquote class="callout callout-pending">
 <p>待确认</p>
 <ol>
-<li><strong>原模型私有实现细节待核</strong>：<code>Aer-JEPA 18M</code> 原始视觉主干、语音条件融合结构及真机/仿真训练数据配比尚未由原作者开源，第 4 节为面向同量级指标的工程复现设计，非原模型逆向还原。</li>
+<li><strong>原模型私有实现细节待核</strong>：<code>Aer-JEPA 18M</code> 原始视觉主干、语音条件融合结构及真机/仿真训练数据配比尚未由原作者开源，第 4、5 节为面向同量级指标的工程复现与纯仿真闭环设计，非原模型逆向还原。</li>
 <li><strong>目标台式机软件环境待实测</strong>：需在目标 RTX 5090 D v2 主机上执行第 3.3 节脚本，确认本地 CUDA 12.8+ 工具链、<code>sm_120</code> 预编译算子与 <code>torch.compile</code> 运行通过。</li>
-<li><strong>仿真引擎与机载飞控协议选型待定</strong>：进入代码落地前，需确定室内四旋翼仿真器（如 Isaac Lab 或 Genesis）以及 58 g 实验机型的图传拉流与摇杆下行通信协议。</li>
+<li><strong>仿真引擎定型与后续端侧迁移待定</strong>：若优先按第 5 节实施 <code>Sim-Aer-JEPA 18M</code> 纯仿真闭环，需在 <code>Habitat-Sim</code> 与 <code>Genesis</code> 间敲定三维渲染底座；若后续扩展至 58 g 真机或车载 SoC 端侧部署，再分别对接机载图传/飞控协议或端侧 NPU 推理运行时。</li>
 </ol>
 </blockquote>
 <h3 id="参考资料">参考资料</h3>
