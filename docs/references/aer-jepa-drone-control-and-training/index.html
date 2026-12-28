@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="zh-CN" data-site-root="/ethenslab/" data-search-version="2f24dfcc43edfec6">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Aer-JEPA 语音控制微型无人机原理调研与单卡训练方案 · 智能座舱工程知识库</title>
+<meta name="description" content="梳理联合嵌入预测架构（JEPA）在端侧具身控制中的演进路线，拆解 58 g 单目无人机 Aer-JEPA 18M 机地分离闭环与时延瓶颈，并给出 RTX 5090 D v2 单卡复现与训练方案。"><link rel="canonical" href="https://ethen-cao.github.io/ethenslab/references/aer-jepa-drone-control-and-training/">  <link rel="stylesheet" href="/ethenslab/assets/kb.css?v=db54dd4ab419eee0">
+  <script src="/ethenslab/assets/kb.js?v=a15e21c7bdacea0c" defer></script>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-bar-inner">
+      <div class="brand-group">
+        <a class="brand-link" href="/ethenslab/">智能座舱工程知识库</a>
+        <nav class="top-nav" aria-label="主导航">
+          <details class="topic-menu">
+            <summary>
+              全部专题
+              <span class="topic-current">参考资料</span>
+            </summary>
+            <div class="topic-links">
+              <a href="/ethenslab/architecture/">总体架构</a>
+              <a href="/ethenslab/domains/">功能域设计</a>
+              <a href="/ethenslab/platform/">软硬件平台</a>
+              <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+              <a href="/ethenslab/engineering/">研发工程</a>
+              <a href="/ethenslab/standards/">标准与规范</a>
+              <a href="/ethenslab/tools/">工具与自动化</a>
+              <a href="/ethenslab/templates/">工程模板</a>
+              <a href="/ethenslab/cases/">工程案例</a>
+              <a href="/ethenslab/references/" aria-current="true">参考资料</a>
+            </div>
+          </details>
+        </nav>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="search-trigger" data-open-search aria-label="搜索知识库">
+          <span>搜索…</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" id="kb-theme-toggle" class="icon-btn" title="切换明暗外观" aria-label="切换明暗外观">
+          <span class="theme-icon-sun" aria-hidden="true">☀</span>
+          <span class="theme-icon-moon" aria-hidden="true">☾</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+<a class="skip-to-main" href="#kb-main">跳至正文</a>
+<div class="kb-shell">
+  <details class="kb-sidebar" data-wide="821">
+    <summary>知识库目录</summary>
+    <nav aria-label="知识库目录">
+      <div class="nav-group">
+        <ul class="nav-tree">
+<li class="nav-branch">
+  <a href="/ethenslab/architecture/">总体架构</a>
+  <details class="nav-details">
+    <summary aria-label="总体架构子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/architecture/camera-system-architecture/">座舱 Camera 系统架构设计与带宽评估</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/instrument-communication-architecture/">智能座舱仪表通信架构</a>
+</li>
+<li>
+  <a href="/ethenslab/architecture/someip-deployment-in-smart-cockpit/">智能座舱中的 SOME/IP：协议、VLAN 与部署实践</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/domains/">功能域设计</a>
+  <details class="nav-details">
+    <summary aria-label="功能域设计子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/domains/camera/">摄像头与电子后视镜</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/display/">显示与人机交互</a>
+</li>
+<li>
+  <a href="/ethenslab/domains/media/">多媒体服务</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/platform/">软硬件平台</a>
+  <details class="nav-details">
+    <summary aria-label="软硬件平台子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/platform/ai/">端侧 AI</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/audio/">音频系统</a>
+</li>
+<li>
+  <a href="/ethenslab/platform/build/">构建与集成</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/platform/#kb-hub-children"
+       aria-label="查看软硬件平台全部 11 项">查看全部 11 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/performance-stability/">性能与稳定性</a>
+  <details class="nav-details">
+    <summary aria-label="性能与稳定性子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/performance-stability/diagnostics/">故障诊断</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/monitoring/">运行监控</a>
+</li>
+<li>
+  <a href="/ethenslab/performance-stability/performance/">性能分析</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/performance-stability/#kb-hub-children"
+       aria-label="查看性能与稳定性全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/engineering/">研发工程</a>
+  <details class="nav-details">
+    <summary aria-label="研发工程子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/engineering/ci-cd/">智能座舱软件的持续集成与发布流程</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/dfmea-introduction/">设计失效模式与影响分析（DFMEA）入门</a>
+</li>
+<li>
+  <a href="/ethenslab/engineering/package-component-comparison/">UML 包与组件的选择与用法</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/standards/">标准与规范</a>
+  <details class="nav-details">
+    <summary aria-label="标准与规范子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/standards/eu-ecall-compliance/">欧洲 eCall 法规与主机厂实践调研</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/tools/">工具与自动化</a>
+  <details class="nav-details">
+    <summary aria-label="工具与自动化子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/tools/android-studio-aosp-debugging/">使用 Android Studio 调试 AOSP Java 进程</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/kvm-virtual-machine-deployment/">基于 KVM 和 QEMU 搭建 Linux 桌面虚拟机</a>
+</li>
+<li>
+  <a href="/ethenslab/tools/perfetto/">Android Perfetto 循环追踪与异常现场保存</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/tools/#kb-hub-children"
+       aria-label="查看工具与自动化全部 8 项">查看全部 8 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/templates/">工程模板</a>
+  <details class="nav-details">
+    <summary aria-label="工程模板子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/templates/requirements-analysis/">智能座舱需求分析与技术分析模板</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/cases/">工程案例</a>
+  <details class="nav-details">
+    <summary aria-label="工程案例子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/cases/gvm-watchdog-virtio-console-backpressure/">SA8797 串口日志阻塞引发 GVM 看门狗超时</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/ota-shared-uid-change-data-survival/">OTA 后系统应用 sharedUserId 变更，/data 数据是否保留？</a>
+</li>
+<li>
+  <a href="/ethenslab/cases/renderengine-rounded-corner-antialiasing/">RenderEngine 自由窗口圆角锯齿的分析与修复</a>
+</li>
+<li><a class="nav-more" href="/ethenslab/cases/#kb-hub-children"
+       aria-label="查看工程案例全部 4 项">查看全部 4 项 →</a></li>
+    </ul>
+  </details>
+</li>
+<li class="nav-branch">
+  <a href="/ethenslab/references/">参考资料</a>
+  <details class="nav-details" open>
+    <summary aria-label="参考资料子目录"></summary>
+    <ul>
+<li>
+  <a href="/ethenslab/references/aer-jepa-drone-control-and-training/" aria-current="page">Aer-JEPA 语音控制微型无人机原理调研与单卡训练方案</a>
+</li>
+<li>
+  <a href="/ethenslab/references/cockpit-global-expansion-challenges/">中国车企出海的智能座舱生态挑战</a>
+</li>
+<li>
+  <a href="/ethenslab/references/cockpit-platform-evolution/">车载系统的功能演进与平台趋势</a>
+</li>
+    </ul>
+  </details>
+</li>
+<li>
+  <a href="/ethenslab/glossary/">座舱工程术语表</a>
+</li>
+        </ul>
+      </div>
+    </nav>
+  </details>
+
+  <details class="kb-outline" data-wide="1121">
+    <summary>本文目录</summary>
+    <ul class="outline-list">
+<li>
+  <a href="#1-技术路线演进与同期方案对比">1. 技术路线演进与同期方案对比</a>
+  <ul><li>
+  <a href="#11-具身智能控制的三类主流范式">1.1 具身智能控制的三类主流范式</a>
+</li>
+<li>
+  <a href="#12-轻量-jepa-实体控制方案对比">1.2 轻量 JEPA 实体控制方案对比</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#2-aer-jepa-18m-闭环控制原理与工程瓶颈">2. Aer-JEPA 18M 闭环控制原理与工程瓶颈</a>
+  <ul><li>
+  <a href="#21-系统分层与闭环数据流">2.1 系统分层与闭环数据流</a>
+</li>
+<li>
+  <a href="#22-端到端时延构成与五类工程落地瓶颈">2.2 端到端时延构成与五类工程落地瓶颈</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#3-单卡训练台式机硬件评估与环境适配">3. 单卡训练台式机硬件评估与环境适配</a>
+  <ul><li>
+  <a href="#31-目标硬件基线与职责分工">3.1 目标硬件基线与职责分工</a>
+</li>
+<li>
+  <a href="#32-单卡-amp-训练显存与内存开销核算">3.2 单卡 AMP 训练显存与内存开销核算</a>
+</li>
+<li>
+  <a href="#33-blackwellsm_120软件栈适配要点">3.3 Blackwell（sm_120）软件栈适配要点</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#4-单卡复现与训练-18m-级控机模型的工程路径">4. 单卡复现与训练 18M 级控机模型的工程路径</a>
+  <ul><li>
+  <a href="#41-参考网络结构与高频异步参数划分">4.1 参考网络结构与高频/异步参数划分</a>
+</li>
+<li>
+  <a href="#42-数据构建与面向-58-g-真机的域随机化">4.2 数据构建与面向 58 g 真机的域随机化</a>
+</li>
+<li>
+  <a href="#43-训练期防坍塌核心监控指标">4.3 训练期防坍塌核心监控指标</a>
+</li>
+</ul>
+</li>
+<li>
+  <a href="#5-待核环节与参考资料">5. 待核环节与参考资料</a>
+  <ul><li>
+  <a href="#参考资料">参考资料</a>
+</li>
+</ul>
+</li>
+    </ul>
+  </details>
+
+  <main class="kb-main" id="kb-main" tabindex="-1">
+    <header class="kb-header">
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <a href="/ethenslab/">首页</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/references/">参考资料</a>
+        <span class="sep" aria-hidden="true">›</span>
+        <a href="/ethenslab/references/aer-jepa-drone-control-and-training/">Aer-JEPA 语音控制微型无人机原理调研与单卡训练方案</a>
+      </nav>
+
+      <h1 id="aer-jepa-语音控制微型无人机原理调研与单卡训练方案" class="doc-title">Aer-JEPA 语音控制微型无人机原理调研与单卡训练方案</h1>
+        <p class="doc-lead">梳理联合嵌入预测架构（JEPA）在端侧具身控制中的演进路线，拆解 58 g 单目无人机 Aer-JEPA 18M 机地分离闭环与时延瓶颈，并给出 RTX 5090 D v2 单卡复现与训练方案。</p>
+
+        <div class="meta-strip" aria-label="工程元数据">
+          <span class="meta-pill">技术调研</span>
+          <span class="meta-pill status-reviewed">
+            <span class="dot" aria-hidden="true"></span>
+            <span>已审阅</span>
+          </span>
+          <span class="meta-pill mono" title="适用软件基线">Linux x86_64 / NVIDIA Driver 580.x+ / CUDA 12.8+ / PyTorch (sm_120)</span>
+          <span class="meta-pill" title="适用硬件范围">NVIDIA GeForce RTX 5090 D v2 (24 GB) / Intel Core Ultra 9 285K / 128 GB DDR5</span>
+          <span class="meta-pill" data-updated>更新于 2026-12-28</span>
+        </div>
+    </header>
+
+    <article class="md-body">
+      
+<p><code>Aer-JEPA 18M</code> 是一套面向 58 g 无定位传感器微型四旋翼的离机闭环飞行控制系统：机载端仅承担单目视频采集编码与底层姿态自稳；桌面地面站先由独立自动语音识别（Automatic Speech Recognition，ASR）与文本编码模块将全双工语音实时转写并缓存为文本条件向量，再由约 18M 参数的联合嵌入预测架构（Joint-Embedding Predictive Architecture，JEPA）潜空间模型融合实时视频流与该缓存文本向量（18M 模型本身不处理原始音频），直接以约 30 Hz 输出 4 轴连续控制量。其“前置 ASR 异步条件缓存 + 高频轻量潜空间执行 + 预留上层慢系统规划”的分层范式，对端侧具身控制（embodied control）及车载多模态快慢双系统架构同样具有参考价值。</p>
+<blockquote class="callout callout-note">
+<p>说明
+<code>Aer-JEPA</code> 原作者目前仅发布了实机演示视频并在评论区披露部分硬件与设计要点，未公开论文、源码、网络定义及训练数据集。文中系统链路分析基于公开演示画面与作者披露信息还原；单卡训练架构、显存核算与实验路径则依据已公开的 JEPA 机器人及四旋翼研究基线推导得出。</p>
+</blockquote>
+<h2 id="1-技术路线演进与同期方案对比">1. 技术路线演进与同期方案对比</h2>
+<h3 id="11-具身智能控制的三类主流范式">1.1 具身智能控制的三类主流范式</h3>
+<p>面向机器人和无人机的视觉-动作控制方案主要沿三条技术路线演化，三者在数据依赖、物理一致性与端侧算力开销上存在显著差异。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>技术路线</th>
+<th>代表工作</th>
+<th>核心机制</th>
+<th>优势</th>
+<th>主要工程局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>生成式与像素重建派</td>
+<td>视频生成世界模型、NVIDIA Cosmos</td>
+<td>在像素空间或高维生成空间预测未来画面</td>
+<td>仿真视觉保真度高，便于生成合成数据</td>
+<td>像素解码器计算开销大，过度关注纹理细节易产生违背物理规律的“物理幻觉”</td>
+</tr>
+<tr>
+<td>视觉-语言-动作模型（Vision-Language-Action，VLA）端到端派</td>
+<td>Google RT 系列、Physical Intelligence π 系列</td>
+<td>跳过显式物理建模，直接将视觉画面与语言指令映射为连续动作</td>
+<td>商业迭代快，指令泛化与语义理解能力强</td>
+<td>极度依赖海量高质量真机遥操作数据；参数量大（常为数百 M 至数十 B），长尾场景易失效</td>
+</tr>
+<tr>
+<td>JEPA 潜空间预测派</td>
+<td>V-JEPA 系列、JEPA Dots 2、INTACT-Zero、SkyJEPA、Aer-JEPA</td>
+<td>不重建像素，在压缩的抽象潜空间（latent space）中预测状态演化并衔接动作策略</td>
+<td>省去像素解码器，算力开销低，能迫使模型在潜空间捕获物理动力学规律</td>
+<td>易发生表征坍塌（representation collapse），小参数量下开放语义与长程规划能力有限</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="12-轻量-jepa-实体控制方案对比">1.2 轻量 JEPA 实体控制方案对比</h3>
+<p>2026 年下半年至 12 月，学术界与独立开发者陆续公开了多套基于 JEPA 思路的真机控制成果。尽管传感器模态与控制后端各异，但均体现出“紧凑潜空间动力学表征 + 低延迟实时闭环”的演进方向。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>发布方与公开形态</th>
+<th>参数规模</th>
+<th>观测模态与控制输出</th>
+<th>训练与控制机制</th>
+<th>公开性能与验证口径</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SkyJEPA</td>
+<td>UC Berkeley、NYU ARPL（<code>arXiv:2606.23444</code>，2026-06；附开源实现与数据集）</td>
+<td>核心潜动力学模型约 <code>5.6K–9K</code></td>
+<td><strong>低维本体状态</strong>（非视觉）+ 电机指令 → 长时域状态预测</td>
+<td>纯仿真域随机化（domain randomization）2 万条轨迹（<code>skyjepa-quadrotor-sim-20k</code>）；控制端采用模型预测路径积分（Model Predictive Path Integral，MPPI）采样（512 条轨迹，20 Hz）</td>
+<td>机载 Jetson Orin NX 实时运行 C++/TensorRT MPPI，实现零样本仿真到现实迁移（Simulation-to-Reality，Sim2Real）四旋翼控制</td>
+</tr>
+<tr>
+<td>INTACT-Zero</td>
+<td>浙江大学 CAD&amp;CG、清华大学 AIR、RoboParty Lab（2026-12 演示与 <code>INTACT-JEPA</code> 开源框架）</td>
+<td>策略模型约 <code>18M</code></td>
+<td><strong>视觉画面</strong> + 目标意图 → 免搜索直接输出连续动作</td>
+<td>纯仿真 500–1000 条轨迹/任务，零真机微调；通过局部转移与远期目标同构分布映射省去推理期采样搜索，配合 <code>SADL</code> 正则防坍塌</td>
+<td>消费级 RTX 5060 推理延迟约 <code>5 ms</code>；零样本 Sim2Real 部署至双臂真机（摆字母积木、转魔方等接触丰富任务）</td>
+</tr>
+<tr>
+<td>JEPA Dots 2</td>
+<td>智澄 AI、清华大学、斯坦福大学（<code>arXiv:2612.36972</code>，2026-12）</td>
+<td>全模型约 <code>8.12 亿</code>（冻结 V-JEPA 2.1 + Qwen2.5-0.5B）；可训练参数 <code>12.2M</code>（占比 1.5%，下游网络 <code>7.87M</code>）</td>
+<td><strong>双视角画面 + 语言指令</strong> → 多步连续机械臂动作</td>
+<td>真机示范（每任务约 500 次）及仿真基准训练；双流潜空间解耦物理历史与任务语义</td>
+<td>LIBERO 40 项任务 4000 次测试整体成功率 <code>92.25%</code>，长程任务 <code>86.3%</code>（较初代提升 21.5 个百分点）；双臂真机具备目标移位改道与掉落重抓能力</td>
+</tr>
+<tr>
+<td>Aer-JEPA 18M</td>
+<td>个人/小团队抖音实机演示（2026-12，未开源）</td>
+<td>推理环路约 <code>18M</code>（不含前置 ASR）</td>
+<td><strong>单目第一人称视角（First-Person View，FPV）图传 + 前置 ASR 转写的中文指令条件向量</strong> → 4 轴摇杆量</td>
+<td>作者自训（具体数据集构成未公开），地面站离机端到端直接输出动作</td>
+<td>Mac mini 本机单帧推理 <code>12–14 ms</code>，随 30 fps 图传同步输出约 <code>30 Hz</code> 控制量；58 g 微型无人机室内低速自主飞行</td>
+</tr>
+</tbody>
+</table></div>
+<p>其中，<code>SkyJEPA</code> 验证了纯仿真域随机化对四旋翼动力学迁移的有效性，但其观测输入为低维本体状态且依赖推理期 MPPI 轨迹采样；<code>INTACT-Zero</code> 与 <code>JEPA Dots 2</code> 则证明在视觉输入下无需在线采样搜索即可由轻量下游网络直接生成连续动作。<code>JEPA Dots 2</code> 给出的三项机制对端侧轻量训练尤为关键：</p>
+<ol>
+<li><strong>物理动力学与人类意图解耦</strong>：利用掩码注意力（masked attention）在动力学预测路径前屏蔽语言指令，避免语言变化干扰对客观物理因果后果的预测。</li>
+<li><strong>极简决策接口</strong>：将双视角 1152 个视觉词元（token）经跨视角物体/目的地查询压缩为 7 个上下文 token（4 个物理历史 + 3 个任务语义），由下游流匹配（Flow Matching，FM）动作专家反复复用生成多步连续动作。</li>
+<li><strong>防子空间坍塌正则化</strong>：引入子空间高斯正则化（Subspace SIGReg），在融入本体姿态前约束各子空间特征分布逼近标准高斯分布，防止视觉特征部分维度退化为常量。</li>
+</ol>
+<h2 id="2-aer-jepa-18m-闭环控制原理与工程瓶颈">2. Aer-JEPA 18M 闭环控制原理与工程瓶颈</h2>
+<p>基于 2026 年 12 月 24 日公开的 51 秒实机演示视频（抖音作者「马良」）及评论区技术说明，该系统采用<strong>机地分离的离机推理闭环架构</strong>：58 g 机载端不运行神经网络推理，也不运行同步定位与建图（Simultaneous Localization and Mapping，SLAM），仅承担单目采集、视频硬件压缩与底层姿态定高自稳；核心潜空间决策运行在桌面端的 Mac mini 地面站（<code>Aersent Station</code>）上。</p>
+<figure><img src="/ethenslab/references/images/aer-jepa-drone-control.svg" alt="Aer-JEPA 语音控制微型无人机原理链路与工程落地瓶颈" /><figcaption>图 1　Aer-JEPA 语音控制微型无人机原理链路与工程落地瓶颈</figcaption></figure>
+<h3 id="21-系统分层与闭环数据流">2.1 系统分层与闭环数据流</h3>
+<p>单轮控制闭环跨越空中机载端、双向无线信道与地面站三个域，各环节的职责与实测证据如下表所示。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>域与模块</th>
+<th>硬件/软件实体</th>
+<th>输入与输出</th>
+<th>视频实测证据与物理边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单目采集与编码</td>
+<td>58 g 涵道四旋翼；全志 V821 异构双核 RISC-V 系统级芯片（System on Chip，SoC）</td>
+<td>采集室内单目画面与姿态/高度/电压遥测，输出低码率 H.264 视频流</td>
+<td>无全球定位系统（Global Positioning System，GPS）、无激光雷达（Light Detection and Ranging，LiDAR）、无光流（optical flow）；V821 采用系统级封装（System in Package，SiP）内置 <code>64 MB</code> DDR2 内存与 2.4 GHz Wi-Fi 4；图传 <code>1280×720 · 30 fps</code>，Linux 主核负载 <code>34%–40%</code>、玄铁 E907 实时协核负载 <code>74%–75%</code>、电池电压 <code>3.66–3.76 V</code></td>
+</tr>
+<tr>
+<td>双向无线链路</td>
+<td>室内近距 2.4 GHz 无线信道</td>
+<td>上行传输压缩图传与遥测；下行传输约 30 Hz 4 轴摇杆指令</td>
+<td>地面站遥测信号强度 <code>-45 ~ -53 dBm</code>；演示 <code>00:42</code> 附近曾出现图传从 <code>30 fps</code> 跌至 <code>19 fps</code> 的瞬时抖动</td>
+</tr>
+<tr>
+<td>图传解码与缩帧</td>
+<td>Mac mini 地面站（<code>Aersent Station</code>）</td>
+<td>接收 H.264 码流，解码并缩放为低分辨率视觉输入，对齐地面站历史控制缓冲</td>
+<td>帧同步触发下游推理；画面中心仅叠加常规航空姿态准星，不构建三维地图，不输出目标检测框</td>
+</tr>
+<tr>
+<td>底部全双工语音栏</td>
+<td><code>Aersent Station</code> 前置独立 ASR 与文本条件编码模块（非 JEPA）</td>
+<td>持续拾取操作者语音，实时转写为文本并编码更新指令条件向量缓存</td>
+<td>全程显示红点<code>聆听中</code>，飞行中可随时打断切换口令（演示出现“穿出门”“转身，看左边的画”“接近左侧的房子”）；仅向 <code>Aer-JEPA 18M</code> 传入缓存文本向量（不传原始音频），文本未变时不随 30 Hz 逐帧重算</td>
+</tr>
+<tr>
+<td>上层多模态 Agent 槽位</td>
+<td><code>Aersent Station</code> 左上角预留卡片</td>
+<td>预留用于复杂多步任务拆解（快慢双系统中的慢系统规划器）</td>
+<td>整段演示全程处于<code>未连接 / 等待上层任务</code>闲置状态，当前未参与控制</td>
+</tr>
+<tr>
+<td>核心潜空间推理</td>
+<td><code>Aer-JEPA 18M</code> 模型（Mac mini 本机推理）</td>
+<td>融合低分单目视觉特征、历史控制上下文与缓存的语音指令条件，在潜空间直接输出 4 轴控制量</td>
+<td>单帧响应耗时实测 <strong><code>12–14 ms</code></strong>，处理速率 <strong><code>~30 Hz</code></strong>（图传掉至 <code>19 fps</code> 时处理速率同步降至 <code>18.8 Hz</code>，单帧耗时仍为 <code>13 ms</code>）</td>
+</tr>
+<tr>
+<td>虚拟双摇杆输出</td>
+<td><code>Aersent Station</code> 底部双圆虚拟摇杆（<code>模型实时控制</code>）</td>
+<td>按**美国手（Mode 2）**映射为左摇杆（偏航/升降）与右摇杆（横移/前进）4 路连续指令并无线下发</td>
+<td>进入<code>AI导航中</code>后，屏幕鼠标指针保持静止、操作者无实体遥控器，双摇杆指示点由模型自动推杆</td>
+</tr>
+<tr>
+<td>机载底层飞控与执行</td>
+<td>机载飞控 + 惯性测量单元（Inertial Measurement Unit，IMU）+ 定高传感 + 涵道电机</td>
+<td>接收 4 轴摇杆量，在姿态/定高自稳下驱动旋翼改变机身位置与朝向</td>
+<td>遥测显示<code>A档 / 已解锁</code>（姿态/定高模式，无水平位置锁定）、高度 <code>1.46–2.00 m</code>、实测室内飞行速度 <code>0.14–0.27 m/s</code>；机身运动更新单目视野，闭合控制环路</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="单帧耗时-1214-ms-与控制频率-30-hz-的关系">单帧耗时 <code>12–14 ms</code> 与控制频率 <code>30 Hz</code> 的关系</h4>
+<p>单帧推理耗时 <code>12–14 ms</code> 对应理论吞吐上限约 <code>71–83 Hz</code>（<code>1000 / 13 ≈ 77 Hz</code>）；在 18M 参数规模（FP16 权重仅约 <code>36 MB</code>）下，桌面端 Apple Silicon 的内存带宽与算力远未饱和。地面站实际稳定在约 <code>30 Hz</code> 输出控制量，是因为推理采用<strong>图传帧同步触发</strong>：机载相机每 <code>33.3 ms</code>（<code>30 fps</code>）送达一帧，模型用 <code>12–14 ms</code> 完成前向决策后，其余约 <code>20 ms</code> 处于等待下一帧到达的空闲状态。<code>00:42</code> 处图传掉帧至 <code>19 fps</code> 时推理速率同步跌至 <code>18.8 Hz</code> 而单帧耗时保持 <code>13 ms</code>，直接证实控制频率受制于上行图传帧率而非模型推理算力。</p>
+<h3 id="22-端到端时延构成与五类工程落地瓶颈">2.2 端到端时延构成与五类工程落地瓶颈</h3>
+<p>以单帧闭环典型中位耗时（约 <code>133 ms</code>）衡量，本机潜空间推理仅占约 <code>10%</code>（<code>13 ms</code>），其余约 <code>90%</code> 消耗在上下行无线传输、编解码及飞控机电响应上。从原型演示走向可靠工程系统需重点解决以下五类瓶颈：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>编号</th>
+<th>瓶颈环节</th>
+<th>实测现象与量化依据</th>
+<th>工程落地风险与应对方向</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P1</td>
+<td>图传编解码与无线时延抖动</td>
+<td>推理仅占 <code>12–14 ms</code>（实测），但采集 + V821 H.264 编码 + 无线传输 + 地面解码典型延迟约 <code>50–150 ms</code>（中位约 <code>100 ms</code>），且实测曾掉帧至 <code>19 fps</code></td>
+<td>端到端延迟与抖动大头在图传链路；需采用零缓冲低延迟编码（关闭 B 帧、Slice 级发送）、前向纠错抗丢包、地面站历史动作延迟补偿输入及掉帧自适应限速</td>
+</tr>
+<tr>
+<td>P2</td>
+<td>机载内存/算力见顶与传感缺失</td>
+<td>V821 SiP 仅内置 <code>64 MB</code> DDR2，仅做采集图传时 E907 协核负载已达 <code>74%–75%</code>（实测），单节 3.7 V 锂电在数十秒内从 <code>3.76 V</code> 跌至 <code>3.66 V</code>（实测）</td>
+<td><code>64 MB</code> 机载内存物理上无法装入 18M 模型（仅 FP16 权重即约 <code>36 MB</code>）；无光流与测距传感器导致暗光、运动模糊、白墙弱纹理场景下缺乏定位冗余，无法脱离地面站独立作业</td>
+</tr>
+<tr>
+<td>P3</td>
+<td>语音抗噪与旁白误触发</td>
+<td>演示中持续<code>聆听中</code>的语音栏将操作者的解说旁白（如“大家看啊…”）一并实时转写进任务框</td>
+<td>实机近场存在高频涵道旋翼噪声，且易将非指令闲聊误判为飞行目标；需引入声学降噪、语音活动检测（Voice Activity Detection，VAD）、唤醒词或意图门控，并在策略训练中加入闲聊负样本</td>
+</tr>
+<tr>
+<td>P4</td>
+<td>小模型泛化天花板与架构边界</td>
+<td>18M 参数容量有限，演示集中于“穿出门”“看左边的画”等视距内单步短指令；上层多模态 Agent 尚未接通</td>
+<td>难以独立完成跨房间搜寻、多步逻辑记忆及开放语义推理；落地需打通“上层多模态大模型低频语义拆解 + 下层轻量 JEPA 高频反应控机”的快慢双系统</td>
+</tr>
+<tr>
+<td>P5</td>
+<td>无位置传感器下的失联兜底限制</td>
+<td>离机控制强依赖 <code>-45 ~ -53 dBm</code> 连续无线链路，实测飞行速度仅 <code>0.14–0.27 m/s</code>；机载无 GPS 与光流，<code>A档</code> 仅维持姿态与高度</td>
+<td>断链时将横滚/俯仰归零<strong>只能使机身水平改平，无法抑制残余动量或室内气流引起的水平漂移，做不到定点悬停</strong>；现有机载配置下飞控必须内置<strong>心跳超时姿态改平 + 定速缓降/触地锁桨</strong>保护（Failsafe），若要求失联定点悬停则须在机载端增配微型光流与飞行时间（Time of Flight，ToF）测距模块；若需高速机动避障则须压低全链路时延或升级带神经网络处理器（Neural Processing Unit，NPU）的机载计算平台</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="3-单卡训练台式机硬件评估与环境适配">3. 单卡训练台式机硬件评估与环境适配</h2>
+<h3 id="31-目标硬件基线与职责分工">3.1 目标硬件基线与职责分工</h3>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>硬件组件</th>
+<th>目标台式机规格</th>
+<th>在 18M 级模型训练与仿真中的职责定位</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>独立显卡（GPU）</td>
+<td>NVIDIA GeForce RTX 5090 D v2（Blackwell 架构，<code>sm_120</code>，<code>24 GB</code> GDDR7）</td>
+<td>承担模型前向/反向传播、混合精度张量核计算，以及单卡并行室内物理仿真与相机渲染；24 GB 显存对 18M 模型高度充裕</td>
+</tr>
+<tr>
+<td>处理器（CPU）</td>
+<td>Intel Core Ultra 9 285K（24 核 24 线程，<code>x86_64</code>）</td>
+<td>承担高速视频解码、多进程 <code>DataLoader</code> 预取、在线视觉退化增强（编码伪影/模糊/噪声注入）及仿真环境调度，避免小模型训练出现 GPU 数据饥饿</td>
+</tr>
+<tr>
+<td>系统内存（RAM）</td>
+<td><code>128 GB</code> DDR5（Linux 可见总容量约 <code>125 GiB</code>）</td>
+<td>可划出 <code>80–100 GiB</code> 内存空间将百万帧低分辨率训练样本或预提文本条件特征直接驻留内存（内存映射 <code>mmap</code> 或 <code>tmpfs</code>），消除固态硬盘随机读瓶颈</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="32-单卡-amp-训练显存与内存开销核算">3.2 单卡 AMP 训练显存与内存开销核算</h3>
+<p>按标准单卡 PyTorch 自动混合精度（Automatic Mixed Precision，AMP）训练模式核算：模型可训练参数（约 <code>18M</code>）以 <code>FP32</code> 驻留，前向与反向算子通过 <code>torch.amp.autocast('cuda', dtype=torch.bfloat16)</code> 动态使用 <code>BF16</code> 计算，搭配 <code>AdamW</code> 优化器与一套同构指数移动平均（Exponential Moving Average，EMA）目标编码器，显存构成如下表所示。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>显存构成项</th>
+<th>计算口径（18M 可训练参数，FP32 主参数 + BF16 autocast + AdamW）</th>
+<th>估算显存占用</th>
+<th>占 24 GB 显存比例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FP32 模型参数（Master Parameters）</td>
+<td><code>18M × 4 B</code></td>
+<td>约 <code>72 MB</code></td>
+<td>0.3%</td>
+</tr>
+<tr>
+<td>FP32 参数梯度（<code>.grad</code>）</td>
+<td><code>18M × 4 B</code></td>
+<td>约 <code>72 MB</code></td>
+<td>0.3%</td>
+</tr>
+<tr>
+<td>AdamW 一阶与二阶动量状态（FP32）</td>
+<td><code>18M × 8 B</code></td>
+<td>约 <code>144 MB</code></td>
+<td>0.6%</td>
+</tr>
+<tr>
+<td>EMA 目标编码器参数（无梯度）及 <code>autocast</code> 转型缓存</td>
+<td>约 <code>10M × 4 B</code> + 算子瞬态 BF16 权重缓存</td>
+<td>约 <code>50–80 MB</code></td>
+<td>0.2%–0.3%</td>
+</tr>
+<tr>
+<td>视频序列前向激活值（核心变动项）</td>
+<td>示意：<code>Batch = 64</code>，序列 <code>T = 8</code> 帧，<code>224×224</code> 输入，视觉 Transformer（Vision Transformer，ViT）或 ConvNeXt 轻量主干 + 预测器</td>
+<td>约 <code>4.5–9.5 GB</code></td>
+<td>19%–40%</td>
+</tr>
+<tr>
+<td>PyTorch 上下文与 CUDA 工作区预留</td>
+<td>CUDA Runtime、cuDNN/cuBLAS Workspace 与分配器缓存</td>
+<td>约 <code>1.0–1.5 GB</code></td>
+<td>4%–6%</td>
+</tr>
+<tr>
+<td><strong>合计（常规单卡训练）</strong></td>
+<td>无需启用梯度检查点（gradient checkpointing）</td>
+<td><strong>约 <code>5.8–11.4 GB</code></strong></td>
+<td><strong>24%–48%</strong></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote class="callout callout-note">
+<p>提示
+18M 模型的静态参数、梯度与优化器状态合计不足 <code>0.4 GB</code>，剩余 <code>20+ GB</code> 显存空间可支撑三项提效策略：（1）直接采用大批量（<code>Batch = 128</code> 至 <code>256</code>）稳定潜空间协方差正则化统计量；（2）开启 <code>torch.compile</code> 算子融合降低小模型内核发射开销；（3）单卡同时驻留轻量 GPU 仿真器进行在线交互验证。</p>
+</blockquote>
+<p>主机内存同样宽裕：若以 <code>160×160×3</code>（<code>uint8</code>）格式保存预处理单帧，每帧仅 <code>76.8 KB</code>，<code>100 万帧</code>（约 9.2 小时 <code>30 fps</code> 飞行序列）未压缩体积约 <code>71.5 GiB</code>，可完整放入 <code>128 GB</code> 系统内存中；若保存为高质量 JPEG 帧块，内存占用仅约 <code>8–15 GiB</code>。</p>
+<h3 id="33-blackwellsm_120软件栈适配要点">3.3 Blackwell（<code>sm_120</code>）软件栈适配要点</h3>
+<p>RTX 5090 D v2 基于 NVIDIA Blackwell 架构，CUDA 计算能力标识为 <strong><code>sm_120</code></strong>，配合 <code>580.x</code> 及以上驱动部署训练环境时需满足三项约束：</p>
+<ol>
+<li><strong>安装包含 <code>sm_120</code> 预编译内核的 PyTorch 发行包</strong>：旧版 <code>cu121</code> / <code>cu124</code> 轮子（wheel）不包含 <code>sm_120</code> 代码段，执行张量运算会抛出 <code>RuntimeError: CUDA error: no kernel image is available for execution on the device</code>。应安装 <code>cu128</code>（CUDA 12.8+）或更新工具链对应的 PyTorch 版本。</li>
+<li><strong>使用 <code>FP32</code> 主参数配合 <code>BF16 autocast</code>，勿将模型权重直接 <code>.to(bfloat16)</code></strong>：Blackwell 张量核原生支持高吞吐 <code>BF16</code> 运算且动态范围与 <code>FP32</code> 一致，无需 <code>GradScaler</code>；但模型参数本身须保持 <code>FP32</code> 以避免 <code>BF16</code>（7 位尾数）下微小权重更新归零，同时潜空间协方差/奇异值防坍塌正则项应显式包裹在 <code>torch.amp.autocast('cuda', enabled=False)</code> 中以 <code>FP32</code> 精确计算。</li>
+<li><strong>消除小模型 Python 调度与数据加载瓶颈</strong>：18M 模型单步 GPU 计算仅数毫秒，需开启 <code>torch.compile(model, mode=&quot;reduce-overhead&quot;)</code>、<code>pin_memory=True</code> 与 <code>persistent_workers=True</code>，防止 GPU 因算子发射延迟或 CPU 解码跟不上而空转。</li>
+</ol>
+<p>目标主机环境安装与实测核验命令如下：</p>
+<pre><code class="language-bash"># 1. 核对 NVIDIA 驱动版本与最高支持 CUDA Runtime
+nvidia-smi
+
+# 2. 创建虚拟环境并安装支持 Blackwell sm_120 的 PyTorch（cu128 及以上）
+python3 -m venv .venv-jepa &amp;&amp; source .venv-jepa/bin/activate
+pip install --upgrade pip
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+
+# 3. 验证 sm_120 计算能力识别、FP32+BF16 autocast 混合精度与 torch.compile
+python3 -c &quot;
+import torch
+print('PyTorch:', torch.__version__, 'CUDA:', torch.version.cuda)
+print('Device:', torch.cuda.get_device_name(0), 'Capability:', torch.cuda.get_device_capability(0))
+torch.set_float32_matmul_precision('high')
+model = torch.nn.Sequential(
+    torch.nn.Conv2d(3, 64, 3, padding=1),
+    torch.nn.GELU(),
+    torch.nn.Conv2d(64, 64, 3, padding=1),
+).cuda()  # 参数保持 FP32
+compiled_model = torch.compile(model, mode='reduce-overhead')
+x = torch.randn(32, 3, 224, 224, device='cuda')
+with torch.amp.autocast('cuda', dtype=torch.bfloat16):
+    y = compiled_model(x)
+print('Output shape:', y.shape, 'Autocast dtype:', y.dtype, 'Param dtype:', next(model.parameters()).dtype)
+&quot;
+</code></pre>
+<h2 id="4-单卡复现与训练-18m-级控机模型的工程路径">4. 单卡复现与训练 18M 级控机模型的工程路径</h2>
+<p>面向与 <code>Aer-JEPA 18M</code> 一致的观测输入（低分单目图传帧 + 地面站历史动作缓冲 + 中文短口令）和控制输出（美国手 4 轴连续摇杆量），以下复现架构综合吸收了 V-JEPA、JEPA Dots 2 与 INTACT-Zero 的公开机制。</p>
+<h3 id="41-参考网络结构与高频异步参数划分">4.1 参考网络结构与高频/异步参数划分</h3>
+<p>工程实现上需区分<strong>随 30 fps 图传逐帧运行的实时控制环路（严格控制在 <code>15–19 M</code> 参数）<strong>与</strong>地面站按文本变化异步触发的语音/文本编码模块</strong>，确保每帧控制推理时延在 Mac mini 上 <code>&lt; 15 ms</code>、在 RTX 5090 D v2 上 <code>&lt; 3 ms</code>。</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>子模块</th>
+<th>推荐轻量实现</th>
+<th>运行频率与部署形态</th>
+<th>参数规模</th>
+<th>设计职责与关键约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>在线视觉编码器 <code>E_θ</code></td>
+<td>ConvNeXt-Atto / ViT-Tiny / 裁剪版 ResNet-18（输入 <code>160×160</code> 或 <code>224×224</code>）</td>
+<td><strong>30 Hz 逐帧运行</strong>（推理保留）</td>
+<td>约 <code>8–10 M</code></td>
+<td>提取单目帧空间特征网格，保留门框边缘、透视灭点与障碍物几何线索</td>
+</tr>
+<tr>
+<td>目标视觉编码器 <code>E_ξ</code></td>
+<td>与 <code>E_θ</code> 同构，由 EMA 动量更新（<code>m = 0.996 -&gt; 0.9995</code>）</td>
+<td><strong>仅训练期使用</strong>（推理剔除）</td>
+<td>约 <code>8–10 M</code>（不入推理环）</td>
+<td>生成平滑稳定的未来帧目标潜表征 <code>z_{t+k}</code>，配合停止梯度防止表征退化</td>
+</tr>
+<tr>
+<td>动作条件潜空间预测器 <code>P_φ</code></td>
+<td>4 层轻量因果 Transformer 或门控循环单元（Gated Recurrent Unit，GRU），潜维 <code>D = 256</code> 或 <code>384</code></td>
+<td><strong>训练期多步预测；推理期 30 Hz 单步前推延迟补偿</strong></td>
+<td>约 <code>4–5 M</code></td>
+<td>接收历史视觉潜特征 <code>E_θ(I_{t-k:t})</code> 与<strong>地面站已发送历史动作缓冲 <code>a_{t-k:t-1}</code></strong>，前推补偿无线图传时延后的当前物理潜状态 <code>ẑ_t</code>；通过掩码隔离语言 token，确保物理动力学预测不受口令切换干扰</td>
+</tr>
+<tr>
+<td>异步文本编码器（冻结底座）</td>
+<td>冻结轻量多语种/中文文本编码器（如 <code>BGE-small-zh</code>）</td>
+<td><strong>仅在 ASR 文本变化时异步运行</strong>（地面站驻留，训练期可离线预提）</td>
+<td>约 <code>24 M</code>（冻结，不入 30 Hz 环）</td>
+<td>将任意实时口令编码为句/词向量并写入地面站条件缓存；口令不变时零算力开销</td>
+</tr>
+<tr>
+<td>跨模态指令查询投影 <code>Q_ω</code></td>
+<td>轻量交叉注意力查询投影（将空间特征与任务向量压缩为少量上下文 token）</td>
+<td><strong>30 Hz 逐帧运行</strong>（读取缓存文本向量）</td>
+<td>约 <code>1–2 M</code></td>
+<td>将缓存的口令向量转化为空间目标查询，在当前画面特征中锁定目标方位（如“左边的画”“门洞”）</td>
+</tr>
+<tr>
+<td>动作策略头 <code>π_ψ</code></td>
+<td>轻量流匹配网络或高斯多层感知机（Multilayer Perceptron，MLP）</td>
+<td><strong>30 Hz 逐帧运行</strong>（推理保留）</td>
+<td>约 <code>2–3 M</code></td>
+<td>融合延迟补偿后的物理潜状态 <code>ẑ_t</code> 与任务查询特征，免搜索直接输出未来 <code>H = 4..8</code> 步动作块（action chunk）<code>â_{t:t+H-1}</code>，每步为归一化美国手 4 轴杆量 <code>[yaw, throttle, roll, pitch] ∈ [-1, 1]^4</code>（执行首步或按滑动窗口加权下发）</td>
+</tr>
+<tr>
+<td><strong>30 Hz 控制环路合计</strong></td>
+<td><code>E_θ + P_φ + Q_ω + π_ψ</code></td>
+<td><strong>30 Hz 帧同步闭环</strong></td>
+<td><strong>约 <code>15–20 M</code></strong></td>
+<td>FP16 权重约 <code>30–40 MB</code>，单帧前向计算量约 <code>2–6 GFLOPs</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="42-数据构建与面向-58-g-真机的域随机化">4.2 数据构建与面向 58 g 真机的域随机化</h3>
+<p>单目端到端控机策略能否迁移至真实室内的核心瓶颈在于训练数据分布，推荐采用“大规模并行仿真打底 + 少量真机录包对齐”的两级方案。</p>
+<h4 id="阶段-a单卡并行仿真轨迹与指令合成">阶段 A：单卡并行仿真轨迹与指令合成</h4>
+<p>利用 RTX 5090 D v2 在室内三维场景资产（如 HM3D、Habitat 或 ProcTHOR）中配合四旋翼物理与渲染引擎（如 NVIDIA Isaac Lab、Genesis 或 Flightmare）批量生成示范轨迹：</p>
+<ol>
+<li><strong>采集规模与技能覆盖</strong>：采集 <code>10,000–30,000</code> 条室内短轨迹（每条 <code>3–10 s</code>，<code>30 Hz</code> 采样，合计约 <code>90–300 万</code> 帧），覆盖五类核心基元：直飞穿门、原地偏航寻标、抵近目标物体（挂画、门框、家具）、近墙避让与定高减速收停。</li>
+<li><strong>特权专家示范与口令标注</strong>：仿真器内利用特权三维地图与经典规划控制器（A* 搜索 + 最小加加速度轨迹跟踪 + 姿态内环仿真）自动生成平滑 4 轴美国手摇杆标签，并按起点与目标物体的空间方位关系自动合成多样化中文短口令（如“穿出门”“往左转看墙上的画”）。</li>
+<li><strong>针对 P1/P2 痛点的强域随机化</strong>：为避免模型在洁净无延迟仿真画面上过拟合，必须在数据管线中显式注入 58 g 离机图传的真实退化：
+<ul>
+<li><strong>图传视觉退化</strong>：随机叠加 H.264 低码率块效应（恒定码率因子 Constant Rate Factor，CRF <code>28–40</code>）、暗光传感器噪点、强光过曝、卷帘快门果冻畸变、运动模糊及相机俯仰安装角偏差（<code>±5°</code>）。</li>
+<li><strong>链路时延与掉帧随机化</strong>：训练时随机将视觉观测帧相对当前控制时刻滞后 <code>d ∈ [2, 5]</code> 帧（对应 <code>66–166 ms</code> 无线图传延迟），并以 <code>5%–10%</code> 概率模拟重复帧/掉帧（对应 <code>30 fps -&gt; 19 fps</code> 抖动），同时向 <code>P_φ</code> 提供滞后窗口内真实已发出的历史动作序列 <code>a_{t-d:t-1}</code>，迫使预测器学会前推补偿延迟。</li>
+<li><strong>动力学与掉压扰动</strong>：随机扰动机身质量、阻力系数以及单节 3.7 V 锂电放电引起的推力增益衰减（油门悬停中点漂移）。</li>
+</ul>
+</li>
+</ol>
+<h4 id="阶段-b两阶段-jepa-训练策略">阶段 B：两阶段 JEPA 训练策略</h4>
+<p>分两阶段训练可有效隔离“潜空间表征坍塌”与“下游控制策略欠拟合”两类问题，在单张 RTX 5090 D v2 上单轮实验可在数小时内完成：</p>
+<ol>
+<li><strong>第一阶段：动作条件潜空间世界模型预训练</strong>
+<ul>
+<li><strong>输入</strong>：历史视觉序列 <code>I_{t-k:t}</code>、动作序列 <code>a_{t-k:t+K-1}</code> 与未来目标帧 <code>I_{t+1:t+K}</code>（无需语言标签，可混入全部无标注自由飞行录像）。</li>
+<li><strong>目标函数</strong>：
+<code>L_stage1 = L_pred(P_φ(E_θ(I_{t-k:t}), a_{t-k:t+K-1}), sg(E_ξ(I_{t+1:t+K}))) + λ_reg · L_sigreg(E_θ(I))</code>
+其中 <code>sg(·)</code> 表示停止梯度（stop-gradient），<code>L_pred</code> 采用 Smooth-L1 或余弦距离预测多步潜状态演化；<code>L_sigreg</code> 在 <code>FP32</code> 精度下计算子空间方差-协方差或高斯分布正则项，防止特征坍塌。</li>
+<li><strong>作用</strong>：驱动 <code>E_θ</code> 与 <code>P_φ</code> 掌握室内几何透视变化以及 4 轴杆量在时延条件下的视野运动因果规律。</li>
+</ul>
+</li>
+<li><strong>第二阶段：语言条件动作策略联合微调</strong>
+<ul>
+<li><strong>输入</strong>：滞后视觉帧 <code>I_{t-k:t}</code> + 地面站历史已发动作 <code>a_{t-k:t-1}</code> + 预提/缓存口令向量 <code>g_text</code>。为缓解 P3 旁白误触发风险，按 <code>10%–20%</code> 比例随机配对无关闲聊文本与“水平改平减速/维持定高”动作标签。</li>
+<li><strong>联合损失</strong>：以较低学习率微调 <code>E_θ</code>、<code>P_φ</code>，保留小权重 <code>L_stage1</code> 维持潜空间结构，并用动作损失 <code>L_act</code>——连续动作均方误差（Mean Squared Error，MSE）或条件流匹配损失——训练 <code>Q_ω</code> 与 <code>π_ψ</code> 回归未来 <code>H</code> 步专家摇杆动作块 <code>a_{t:t+H-1}</code>。</li>
+<li><strong>单卡推荐超参起点（RTX 5090 D v2 24 GB）</strong>：</li>
+</ul>
+</li>
+</ol>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>训练配置项</th>
+<th>阶段一（潜空间动力学预训练）</th>
+<th>阶段二（语言条件策略微调）</th>
+<th>工程说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>精度模式</td>
+<td><code>FP32</code> 主参数 + <code>BF16 autocast</code>（正则项 <code>FP32</code>）</td>
+<td>同左</td>
+<td>兼顾 Blackwell 张量核吞吐与协方差矩阵数值稳定性</td>
+</tr>
+<tr>
+<td>视觉分辨率与窗口</td>
+<td><code>160×160</code> 或 <code>224×224</code>，历史窗口 <code>T = 8</code> 帧</td>
+<td>同左，输出动作块 <code>H = 4–8</code> 步</td>
+<td>训练缩放插值方式须与地面站实时解码一致</td>
+</tr>
+<tr>
+<td>批大小（Batch Size）</td>
+<td><code>128</code>（可按分辨率调至 <code>64–256</code>）</td>
+<td><code>64–128</code></td>
+<td>较大批大小保证防坍塌子空间统计量准确</td>
+</tr>
+<tr>
+<td>优化器与学习率</td>
+<td><code>AdamW</code>（<code>lr = 3e-4</code>, <code>wd = 0.05</code>，余弦退火）</td>
+<td><code>AdamW</code>（<code>E_θ/P_φ</code> <code>5e-5</code>，<code>Q_ω/π_ψ</code> <code>3e-4</code>）</td>
+<td>前 5% 步数线性预热（Warmup），梯度裁剪范数 <code>1.0</code></td>
+</tr>
+<tr>
+<td>数据加载器</td>
+<td><code>num_workers = 12..16</code>, <code>pin_memory = True</code>, <code>persistent_workers = True</code></td>
+<td>同左</td>
+<td>利用 24 核 CPU 与 <code>128 GB</code> 内存消除 I/O 等待</td>
+</tr>
+<tr>
+<td>单卡耗时估算</td>
+<td>20k 轨迹（约 100 万帧）50 Epoch 约 <code>4–10 小时</code></td>
+<td>10k 标注轨迹 30 Epoch 约 <code>2–5 小时</code></td>
+<td>视主干计算量与在线视频压缩增强开销浮动</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="阶段-c少量真机录包对齐与三级安全验证">阶段 C：少量真机录包对齐与三级安全验证</h4>
+<p>从仿真模型走向 58 g 真机室内实飞前，建议执行低成本真机域对齐与分级门禁：</p>
+<ol>
+<li><strong>真机单调时钟同步录包</strong>：由飞手在目标室内遥控采集 <code>50–200</code> 条短轨迹，地面站基于统一单调时钟（monotonic clock）同步记录实际接收到的 720p H.264 解码帧到达时间戳、下发的美国手 4 轴摇杆值、飞控姿态/定高遥测及对应中文指令。</li>
+<li><strong>真机-仿真混合微调</strong>：按 <code>1:3</code> 至 <code>1:5</code> 的真机与仿真样本采样比做小学习率混合微调，校准真实镜头内参、图传延迟分布与电池掉压特性，同时防止小样本遗忘基础避障能力。</li>
+<li><strong>三级上线门禁</strong>：
+<ul>
+<li><strong>离线潜表征体检</strong>：统计验证集潜特征各维标准差均值与有效秩（effective rank），确认无维度坍塌；用冻结特征训练线性探针（linear probe）检验能否准确回归门框相对偏航角与碰撞裕度。</li>
+<li><strong>开环录包回放</strong>：在留出真机飞行录像上核算模型输出摇杆量与人类飞手摇杆量的平均绝对误差（Mean Absolute Error，MAE）及推杆方向一致率。</li>
+<li><strong>带安全兜底的闭环试飞</strong>：导出轻量推理图（ONNX Runtime / TensorRT / CoreML）并在地面站压测 P99 单帧耗时（要求 <code>&lt; 15 ms</code>）；试飞时施加严格摇杆限幅与一阶低通平滑、绑定物理遥控器一键接管开关，并在机载飞控端强制开启<strong>心跳超时姿态改平 + 定速缓降/触地锁桨</strong>保护。</li>
+</ul>
+</li>
+</ol>
+<h3 id="43-训练期防坍塌核心监控指标">4.3 训练期防坍塌核心监控指标</h3>
+<p>JEPA 训练中最典型的静默故障是<strong>损失迅速趋零但潜特征已完全坍塌</strong>（编码器对任意画面输出近似常向量，预测误差趋近 0，下游控制彻底失效）。训练日志须同步监控以下四项指标：</p>
+<div class="table-wrapper" tabindex="0"><table>
+<thead>
+<tr>
+<th>监控指标</th>
+<th>健康收敛趋势</th>
+<th>坍塌或对齐故障信号</th>
+<th>排查与处置手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>潜空间预测损失 <code>L_pred</code></td>
+<td>平稳下降后收敛于非零平台</td>
+<td>开训数千步内骤降至 <code>0</code> 附近</td>
+<td>核查目标分支是否遗漏 <code>stop-gradient</code>、正则权重 <code>λ_reg</code> 是否过小</td>
+</tr>
+<tr>
+<td>批次特征各维标准差 <code>mean(std(z, dim=0))</code></td>
+<td>稳定在 <code>0.5–1.0</code> 量级且最小维显著大于 <code>0</code></td>
+<td>整体衰减趋零或部分子空间维归零</td>
+<td>增大 <code>L_sigreg</code> 权重并确认其在 <code>FP32</code> 下计算，检查 EMA 动量曲线</td>
+</tr>
+<tr>
+<td>特征协方差非对角能量</td>
+<td>随训练逐步降低并稳定，各通道低冗余</td>
+<td>长期居高不下，多通道高度线性相关</td>
+<td>启用子空间分组高斯正则，增强视觉裁剪与压缩退化随机性</td>
+</tr>
+<tr>
+<td>冻结特征线性探针误差（偏航/动作回归）</td>
+<td>随阶段一轮次推进单调下降</td>
+<td>无改善或剧烈震荡</td>
+<td>核查帧时间戳与历史摇杆队列的时间对齐关系及美国手 4 轴正负号定义</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="5-待核环节与参考资料">5. 待核环节与参考资料</h2>
+<blockquote class="callout callout-pending">
+<p>待确认</p>
+<ol>
+<li><strong>原模型私有实现细节待核</strong>：<code>Aer-JEPA 18M</code> 原始视觉主干、语音条件融合结构及真机/仿真训练数据配比尚未由原作者开源，第 4 节为面向同量级指标的工程复现设计，非原模型逆向还原。</li>
+<li><strong>目标台式机软件环境待实测</strong>：需在目标 RTX 5090 D v2 主机上执行第 3.3 节脚本，确认本地 CUDA 12.8+ 工具链、<code>sm_120</code> 预编译算子与 <code>torch.compile</code> 运行通过。</li>
+<li><strong>仿真引擎与机载飞控协议选型待定</strong>：进入代码落地前，需确定室内四旋翼仿真器（如 Isaac Lab 或 Genesis）以及 58 g 实验机型的图传拉流与摇杆下行通信协议。</li>
+</ol>
+</blockquote>
+<h3 id="参考资料">参考资料</h3>
+<ul>
+<li>Pan X., Li H., Liu Y., Sun J., Hu L. <em>JEPA Dots 2: Toward General Physical Intelligence (Grounding Robot Actions with Cross-View Object and Goal Queries)</em>. <code>arXiv:2612.36972</code>, 2026-12.</li>
+<li>Sun J., Zhao H., Zhang G.（浙江大学 CAD&amp;CG、清华大学 AIR、RoboParty Lab）. <em>INTACT-JEPA / INTACT-Zero: Intent-to-Action Learning for Search-Free World Models</em>, 2026-12.</li>
+<li>Rao S. et al.（UC Berkeley &amp; NYU Agile Robotics and Perception Lab）. <em>SkyJEPA: Learning Long-Horizon World Models for Zero-Shot Sim-to-Real Control of Quadrotors</em>. <code>arXiv:2606.23444</code>, 2026-06（附数据集 <code>skyjepa-quadrotor-sim-20k</code>）.</li>
+<li>抖音公开实机演示视频：《JEPA 全双工语音控制无人机》（作者：<code>马良</code> / <code>VLA_FLYIP</code>，地面站界面 <code>Aersent Station</code>，2026-12-24）.</li>
+</ul>
+
+    </article>
+
+    <footer class="kb-footer">
+
+    </footer>
+  </main>
+</div>
+
+  <dialog id="kb-search-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-search-title">
+    <div class="search-box-head">
+      <label id="kb-search-title" for="kb-search-input">搜索</label>
+      <input id="kb-search-input" class="search-input" type="search" placeholder="输入标题、正文或标签" autocomplete="off">
+      <form method="dialog"><button class="figure-btn" aria-label="关闭搜索">Esc</button></form>
+    </div>
+    <div id="kb-search-results" class="search-results" role="region" aria-label="搜索结果"></div>
+  </dialog>
+
+  <dialog id="kb-figure-dialog" class="kb-dialog" closedby="any" aria-labelledby="kb-figure-title">
+    <div class="figure-modal-shell">
+      <form method="dialog" class="figure-toolbar">
+        <span id="kb-figure-title" class="figure-kind">查看插图</span>
+        <div class="figure-actions">
+          <button type="button" class="figure-btn" data-zoom="out" aria-label="缩小">−</button>
+          <button type="button" class="figure-btn" data-zoom="fit">适应窗口</button>
+          <button type="button" class="figure-btn" data-zoom="in" aria-label="放大">＋</button>
+          <button class="figure-btn">关闭</button>
+        </div>
+      </form>
+      <div id="kb-figure-body" class="figure-modal-body" tabindex="0"></div>
+    </div>
+  </dialog>
+</body>
+</html>
