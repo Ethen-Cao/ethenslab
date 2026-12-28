@@ -1,7 +1,7 @@
 ---
 title: 智能座舱仪表通信架构
 type: architecture
-status: unreviewed
+status: reviewed
 publish: true
 description: QNX 接入外域行车信息与板载 MCU 帧，分别向本地仪表和 Android 分发。车速、实际挡位与跟车时距档位各有独立的更新条件和失效状态。
 date: '2026-09-16'

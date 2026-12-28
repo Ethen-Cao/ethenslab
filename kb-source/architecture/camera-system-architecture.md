@@ -1,7 +1,7 @@
 ---
 title: 座舱 Camera 系统架构设计与带宽评估
 type: architecture
-status: unreviewed
+status: reviewed
 publish: true
 description: 比较环视、舱内监测与电子后视镜的接入方式，按物理链路、图像接口和内存读写分别核算带宽。
 date: '2026-12-25'
