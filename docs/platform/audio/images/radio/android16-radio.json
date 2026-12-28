@@ -1,0 +1,84 @@
+{
+  "version": 2,
+  "components": {
+    "manager": ["RadioManager", "发现广播模块，打开调谐会话", "原生"],
+    "source": ["HwAudioSource", "控制已枚举的音频输入设备", "原生"],
+    "brs": ["BroadcastRadioService", "校验访问权限，管理模块和会话", "原生"],
+    "aps": ["AudioPolicyService", "通过音频策略选择输出设备", "原生"],
+    "mock": ["BroadcastRadio", "默认实现查询虚拟电台表", "原生"],
+    "patch": ["PatchPanel", "建立硬件通路或软件桥接", "原生"],
+    "client": ["Radio App", "调用 RadioTuner，接收应用回调", "原生"],
+    "service": ["Radio Service", "转发调谐请求，分发模块状态", "原生"],
+    "hal": ["IBroadcastRadio", "受理请求，异步报告结果", "原生"],
+    "select": ["Select Output", "按音频属性选择可用输出", "原生"],
+    "check": ["Check Hardware Path", "同一模块、主版本 ≥ 3、支持直连、源端有增益控制", "原生"],
+    "choice": ["Bridge Required", "是否需要软件桥接", "原生"],
+    "software": ["Software Bridge", "连接录音轨与播放轨", "原生"],
+    "hardware": ["Hardware Patch", "委托音频 HAL 建立连接", "原生"]
+  },
+  "views": {
+    "interfaces": {
+      "type": "architecture", "mode": "standard", "conformance": "engineering",
+      "title": "Android 16 参考设计的调谐与音频输入接口",
+      "frame": "BroadcastRadioIntegration",
+      "description": "左列为参考应用经系统服务访问 AIDL 虚拟广播模块的依赖，右列为输入设备可用时的音频控制依赖。省略客户端代理及音频策略内部转发。两列之间没有 PCM 传输关系。",
+      "width": 1000, "height": 684,
+      "layout": [["manager","source"],["brs","aps"],["mock","patch"]],
+      "domains": [
+        {"id":"app","type":"process","name":"com.android.car.radio","box":[32,72,936,156]},
+        {"id":"system","type":"process","name":"system_server","box":[32,288,456,156]},
+        {"id":"audio","type":"process","align":"end","name":"audioserver","box":[512,288,456,372]},
+        {"id":"default","type":"layer","name":"AIDL Reference HAL","box":[32,504,456,156]}
+      ],
+      "parents":{"manager":"app","source":"app","brs":"system","aps":"audio","mock":"default","patch":"audio"},
+      "boxes":{
+        "manager":[144,122,328,84], "source":[528,122,328,84],
+        "brs":[144,338,328,84], "aps":[528,338,328,84],
+        "mock":[144,554,328,84], "patch":[528,554,328,84]
+      },
+      "links":[
+        {"src":"manager","dst":"brs","relation":"dependency","label":"IRadioService","labelAt":[220,256]},
+        {"src":"source","dst":"aps","relation":"dependency","label":"IAudioPolicyService","labelAt":[806,256]},
+        {"src":"brs","dst":"mock","relation":"dependency","label":"IBroadcastRadio","labelAt":[210,474]},
+        {"src":"aps","dst":"patch","relation":"dependency","label":"Audio Patch","labelAt":[766,474]}
+      ]
+    },
+    "tune": {
+      "type":"sequence", "mode":"standard", "conformance":"engineering",
+      "title":"Android 16 参考设计中一次已受理的调谐请求",
+      "frame":"TuneRadioProgram",
+      "description":"会话已打开，调谐命令已被 AIDL HAL 接受。省略 Binder 代理、回调适配器及 Handler 转发。调谐完成后，当前节目信息与失败回调分属两个分支。此交互不提供声音输出确认。",
+      "width":864,
+      "layout":["client","service","hal"],
+      "links":[
+        {"src":"client","dst":"service","messageType":"sync","label":"tune(selector)"},
+        {"src":"service","dst":"hal","messageType":"sync","label":"tune(program)"},
+        {"src":"hal","dst":"service","messageType":"reply","label":"tune() : OK"},
+        {"src":"service","dst":"client","messageType":"reply","label":"tune() : void"},
+        {"kind":"注记","label":"请求已受理，等待调谐结果"},
+        {"src":"hal","dst":"service","messageType":"async","label":"onCurrentProgramInfoChanged(info)"},
+        {"src":"service","dst":"client","messageType":"async","label":"onProgramInfoChanged(info)"},
+        {"src":"hal","dst":"service","messageType":"async","label":"onTuneFailed(result, selector)"},
+        {"src":"service","dst":"client","messageType":"async","label":"onTuneFailed(result, selector)"}
+      ],
+      "activations":[{"lane":"service","start":1,"end":4},{"lane":"hal","start":2,"end":3}],
+      "fragments":[{"type":"alt","start":6,"end":9,"guard":"Program updated","operands":[{"start":8,"guard":"Tuning failed"}]}]
+    },
+    "bridge": {
+      "type":"activity","mode":"standard","conformance":"engineering",
+      "title":"Android 16 外部硬件音源的通路选择",
+      "frame":"AudioSourceRouting",
+      "description":"以一个有效输入和一个可用输出为前提。跨模块、模块主版本低于 3、不支持设备间路由或外部源无增益控制时选择软件桥接。其余情况尝试硬件连接。图中省略创建失败处理。",
+      "width":800, "height":494,
+      "boxes":{"select":[202,82,396,72],"check":[134,202,532,72],"choice":[376,324,48,48],"software":[65,398,270,72],"hardware":[465,398,270,72]},
+      "layout":[["select"],["check"],["choice"],["software","hardware"]],
+      "symbols":{"choice":"decision"},
+      "links":[
+        {"src":"select","dst":"check"},
+        {"src":"check","dst":"choice"},
+        {"src":"choice","dst":"software","guard":"Any check fails","labelAt":[292,373]},
+        {"src":"choice","dst":"hardware","guard":"All checks pass","labelAt":[508,373]}
+      ]
+    }
+  }
+}
