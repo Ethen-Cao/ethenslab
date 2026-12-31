@@ -20,7 +20,7 @@ export async function encode(options, capture) {
   const {input,out,count,fps,quality,cache,resume} = options;
   const recipe = digest(JSON.stringify({
     ...options, out:undefined, cache:undefined, resume:undefined, input:digest(read(input)),
-    sources:['video.mjs','encode.mjs','motion.mjs'].map(n=>digest(readFileSync(new URL(n,import.meta.url)))),
+    sources:['video.mjs','encode.mjs','motion.mjs','depth.mjs'].map(n=>digest(readFileSync(new URL(n,import.meta.url)))),
     ffmpeg:execFileSync('ffmpeg',['-version'],{encoding:'utf8'}).split('\n')[0],
   }));
   const temp = mkdtempSync(join(dirname(out),'.frames-'));
@@ -58,7 +58,7 @@ export async function encode(options, capture) {
           '-nostdin','-hide_banner','-loglevel','error','-f','image2pipe','-framerate',String(fps),
           '-threads','3','-vcodec','png','-i','pipe:0','-an',
           '-vf','scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p',
-          '-c:v','libx264','-threads','8','-preset','fast','-crf',quality==='premium'?'14':'16',
+          '-c:v','libx264','-threads','8','-preset','fast','-crf',quality==='premium'?'13':'16',
           '-x264-params','stitchable=1','-color_range','tv','-colorspace','bt709',
           '-color_trc','bt709','-color_primaries','bt709','-video_track_timescale',String(fps*1000),movie,
         ],{stdio:['pipe','ignore','inherit']});

@@ -2,7 +2,7 @@
 name: hardware-3d-visualization
 description: 将设备需求、PPT、接口表、实物照片、draw.io 图或 STEP 模型转为可核验的硬件信号链与三维装配。适合液冷或风冷域控、无风扇工控机、功放及盒式设备的原厂连接器选型、面板开孔和线束检查、产品渲染、爆炸图、离线交互与 360° 产品演示视频。只画二维系统图时使用 cockpit-system-diagram。
 metadata:
-  version: "2.5"
+  version: "2.5.1"
 ---
 
 # 硬件系统架构与三维展示
@@ -56,6 +56,8 @@ metadata:
 ## 360° 产品演示
 
 整机视频默认采用 18 秒连续环绕，背板减速、分组展开、标注停留、合拢复位。保留整机轮廓，单个接口微距留给交互特写。新工程用 `build --video`，复用已核验模型用 `video 构建目录`。先用 `--probe 新目录` 检查八个机位，再用 `--out 新目录` 正式输出。标准档为 1080p30，4K60 用 `--video-quality premium`。长片按[分段与续渲](references/cinematography.md#分段与续渲)设置独立缓存。仅要求静态图时无需编码视频。
+
+整机、环绕、爆炸和特写按装配包围盒动态设置近远裁剪面。检查 [丝印深度精度](references/cinematography.md#丝印深度精度)及连续帧的细字和标尺。保留原有丝印高度与抗锯齿采样。更改相机或渲染器后运行 `node viewer/check-ink.mjs --uhd`，使用硬件渲染时加 `--gpu`。
 
 ## 运行
 

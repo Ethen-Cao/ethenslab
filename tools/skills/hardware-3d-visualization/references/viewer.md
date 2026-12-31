@@ -100,7 +100,13 @@ PNG 使用 `--progress` 指定展开比例，0 为整机、1 为完全展开。�
 
 ```bash
 node viewer/check.mjs --input .local/projects/recorder/media/viewer.html --scene .local/projects/recorder/final/scene.json
+node viewer/check-ink.mjs --uhd
+node viewer/check-ink.mjs --uhd --gpu
 ```
+
+[丝印回归](../viewer/check-ink.mjs)在离线测试页生成间距 8 μm、笔画宽 0.35 mm 的面板，覆盖一个手动视角和五个连续的双采样环绕帧。默认使用 SwiftShader，`--gpu` 请求硬件加速。按控制台返回的渲染器、深度位数和 MSAA 样本数区分实测环境。
+
+程序在相同光照、机位和采样位置下分别绘制当前版本、固定精细裁剪、无丝印和旧版裁剪四组画面。在参考笔画区域，红通道绝对误差之和除以参考笔画相对底色的对比度之和。每个样本画面的误差须低于 1%。旧版对照至少有一帧超过 5%，才能证明该环境复现了深度冲突。测试读取 WebGL 像素，成片压缩质量另行检查。
 
 在桌面浏览器中，检查程序用浏览器时钟推进到动画中段，在同一事件循环核对反向前后的进度，随后检查进度递减和最终归零。这样可在软件渲染较慢时复现同一操作。另用正常时钟检查实际播放流畅度。
 

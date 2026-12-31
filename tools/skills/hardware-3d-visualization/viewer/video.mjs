@@ -1,5 +1,6 @@
 import {duration, pose, probes} from './motion.mjs';
 import {encode} from './encode.mjs';
+import {requireDepth} from './depth.mjs';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {local} from './workspace.mjs';
 import {dirname, join} from 'node:path';
@@ -35,6 +36,7 @@ if (!still && (width%2 || height%2 || count<2 || values.progress!=null || projec
 }
 
 function validate(stats,t) {
+  requireDepth(stats.depth);
   const {near,far,bounds:[l,u,r,b],labelBoxes=[]} = stats;
   const fail = why=>{throw Error(why+' at '+(t*seconds).toFixed(3)+'s')};
   if (!(near>=far*1.01 && far>0)) fail('Invalid perspective');
@@ -68,9 +70,10 @@ try {
   const device=await page.evaluate(()=>{
     const gl=document.querySelector('canvas').getContext('webgl2');
     const ext=gl.getExtension('WEBGL_debug_renderer_info');
-    return {renderer:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),samples:gl.getParameter(gl.SAMPLES)};
+    return {renderer:gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL??gl.RENDERER),
+      samples:gl.getParameter(gl.SAMPLES),bits:gl.getParameter(gl.DEPTH_BITS)};
   });
-  console.error('WebGL:',device.renderer,'MSAA',device.samples);
+  console.error('WebGL:',device.renderer,'MSAA',device.samples,'depth bits',device.bits);
   const screenshot=async()=>{
     const {data}=await cdp.send('Page.captureScreenshot',{format:'png',optimizeForSpeed:true});
     check();

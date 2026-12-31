@@ -234,11 +234,19 @@ def _slice_fragment(data, match):
     if not (
         0 < start < end < len(data)
         and end - start <= 8
-        # An isolated run of spaces before NUL is not a Windows filename.
-        and (data[end - 1] in b"<>" or (not data[end - 1] and not data[start + 3 : end - 1].strip(b" ")))
         and 0 < data[start - 1] < 32
         and data[start - 1] not in b"\t\n\v\f\r"
         and data[end] >= 128
+    ):
+        return False
+    last = data[end - 1]
+    # DRIVE stops at the first directory separator. In compressed picture
+    # data an isolated UTF-8 continuation byte cannot start the next name.
+    # Keep complete filenames, valid multibyte paths and ordinary text.
+    if not (
+        last in b"<>"
+        or (last == 0 and not data[start + 3 : end - 1].strip(b" "))
+        or (last in b"/\\" and 0x80 <= data[end] < 0xC0)
     ):
         return False
     cursor = 0

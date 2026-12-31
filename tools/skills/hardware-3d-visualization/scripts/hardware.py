@@ -31,7 +31,7 @@ import workspace
 
 ROOT = Path(__file__).resolve().parent.parent
 SIBLING = ROOT.parent / "cockpit-system-diagram"
-VERSION = "2.5"
+VERSION = "2.5.1"
 
 
 def inputs(root, files, parts):

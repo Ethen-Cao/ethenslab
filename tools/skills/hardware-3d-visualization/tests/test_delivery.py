@@ -102,7 +102,18 @@ class DisclosureTests(unittest.TestCase):
         self.assertFalse(privacy.inspect_bytes("demo.mp4", movie, ()))
         spaces = b"\x04E:/ \0\xf8"
         self.assertFalse(privacy.inspect_bytes("demo.mp4", clip(spaces), ()))
+        fragment = b"\x10F:/ab\\\x98"
+        self.assertFalse(privacy.inspect_bytes("demo.mp4", clip(fragment, header=0x41), ()))
+        self.assertIn("drive-path", privacy.markers(clip(fragment)))
+        self.assertIn("private-term", privacy.inspect_bytes("demo.mp4", clip(fragment), (b"ab",)))
         for data in (
+            clip(fragment, header=6),
+            clip(token, title=fragment),
+            clip(fragment)[:-1],
+            clip(b"\x10F:/ab\\doc.txt\0"),
+            clip(b"\x10F:/ab\\" + "标记.png".encode()),
+            clip(b"\x10F:/ab\\\0"),
+            clip(b" F:/ab\\\x98"),
             movie[:-1],
             movie + b"bad",
             clip(spaces, header=6),
@@ -387,12 +398,15 @@ class DisclosureTests(unittest.TestCase):
             audit.companion_video(primary, other)
         legacy = {key: recipe[key] for key in audit.VIEWER_FILES}
         v24 = {**legacy, "workspace.mjs": recipe["workspace.mjs"]}
+        v25 = {**v24, **{key: recipe[key] for key in audit.ORBIT_FILES}}
         for version, previous, allowed in (
             ("2.3", legacy, True),
             ("2.4", legacy, False),
             ("2.4", v24, True),
             ("2.5", v24, False),
-            ("2.5", recipe, True),
+            ("2.5", v25, True),
+            ("2.5.1", v25, False),
+            ("2.5.1", recipe, True),
         ):
             old = dict(primary, toolVersion=version, viewerRecipe=previous)
             project.save(

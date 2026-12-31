@@ -1,4 +1,5 @@
 import {rail} from './orbit.mjs';
+import {clipRange, panelGap, requireDepth} from './depth.mjs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {studio, shade} from './studio.js';
@@ -52,6 +53,8 @@ function axes(scene, guides = []) {
 
 export async function loadAssembly(canvas, data) {
   const renderer = new THREE.WebGLRenderer({canvas, alpha: true, antialias: true});
+  const gl = renderer.getContext();
+  const depthBits = gl.getParameter(gl.DEPTH_BITS);
   renderer.toneMapping = THREE.AgXToneMapping;
   renderer.toneMappingExposure = 1.32;
   const compact = matchMedia('(pointer:coarse)').matches || navigator.deviceMemory <= 4;
@@ -71,6 +74,19 @@ export async function loadAssembly(canvas, data) {
   // their common instance, never an individual material or shared mesh.
   const parts = new Map(data.parts.map(part => [nodes.get(part.node), part]));
   if (parts.has(undefined) || parts.size !== data.parts.length) throw Error('Unresolved GLB instances');
+  // Before shading or explosion, measure the original GLB once. Group
+  // translations preserve this gap, including in legacy assemblies.
+  const gapUm = panelGap([...parts.keys()].map(root => {
+    const surfaces = [];
+    root.traverse(obj => {
+      if (!obj.isMesh) return;
+      const geometry = obj.geometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      const {min, max} = geometry.boundingBox.clone().applyMatrix4(obj.matrixWorld);
+      surfaces.push({name:obj.material.name, min, max});
+    });
+    return surfaces;
+  }));
   const byId = new Map([...parts].map(([obj, p]) => [p.id, obj]));
   const ports = new Map((data.pickPorts ?? []).map(p => [p.id, p]));
   const first = data.contacts[0]?.part;
@@ -244,7 +260,7 @@ export async function loadAssembly(canvas, data) {
       zoom /= shot.zoom;
     }
     const manualAngles = [az, el];
-    let nearClip = distance / 500;
+    let size;
     if (subject && detail) {
       // Size against the shorter side, preserving context around even tiny
       // pins. Use current world transforms, including an in-flight explosion.
@@ -257,17 +273,21 @@ export async function loadAssembly(canvas, data) {
         focus.expandByObject(object);
       }
       center.lerp(focus.getCenter(new Vector3()), detail);
-      const size = focus.getSize(new Vector3());
+      size = focus.getSize(new Vector3());
+    }
+    // The target can move independently of the model, so evaluate both
+    // clipping planes only after applying the focus shift and rail motion.
+    const depths = boxes.flatMap(({vertices}) => vertices.map(v => v.clone().sub(center).dot(out)));
+    const front = Math.max(...depths), back = Math.min(...depths);
+    distance = Math.max(distance, front * 1.02);
+    const {near, far, depth} = clipRange(distance-front, distance-back, depthBits, gapUm);
+    if (record || sample !== undefined) requireDepth(depth);
+    if (size) {
       const span = Math.max(...size);
       const visible = distance * (2 * tangent / .8) * Math.min(camera.aspect, 1);
       let magnify = MathUtils.clamp(.175 * visible / span, 1, 9);
       if (face) {
         // Zoom optically, with the camera kept outside all moving groups.
-        const depth = Math.max(...boxes.flatMap(({vertices}) =>
-          vertices.map(v => v.clone().sub(center).dot(out))));
-        distance = Math.max(distance, depth * 1.02);
-        // Keep depth precision at the micron-scale printed legends.
-        nearClip = Math.max(nearClip, (distance - depth) * .5);
         const field = distance * (2 * tangent / .8);
         const framing = single ? .24 * Math.min(1, camera.aspect) / span :
           Math.min(.72 * camera.aspect / size.x, .64 / size.y);
@@ -277,8 +297,8 @@ export async function loadAssembly(canvas, data) {
     }
     camera.position.copy(center).addScaledVector(out, distance);
     camera.lookAt(center);
-    camera.near = nearClip;
-    camera.far = distance * 10;
+    camera.near = near;
+    camera.far = far;
     camera.zoom = zoom;
     const jitter = sample === undefined ? 0 : sample === 0 ? -.21 : .21;
     camera.setViewOffset(width, height, jitter, offsetY+jitter*.7, width, height);
@@ -298,7 +318,6 @@ export async function loadAssembly(canvas, data) {
       const {x, y, z} = camera.position;
       // Check the actual projection matrix at the nearest and furthest
       // assembly planes. Use the same one-millimetre ruler on both planes.
-      const depths = boxes.flatMap(({vertices}) => vertices.map(v => v.clone().sub(center).dot(out)));
       const ruler = depth => {
         const p = center.clone().addScaledVector(out, depth);
         return project(p.clone().addScaledVector(right, .001)).x - project(p).x;
@@ -325,7 +344,7 @@ export async function loadAssembly(canvas, data) {
       const xs = corners.map(c=>c.x), ys = corners.map(c=>c.y);
       window.assemblyStats = {bounds:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],
         az, el, distance, peers, axes:guideCount, compact, pins, gridBytes:shading.bytes,
-        near:ruler(Math.max(...depths)), far:ruler(Math.min(...depths))};
+        near:ruler(front), far:ruler(back), depth};
       points = {
         camera_mm:[x * 1000, -z * 1000, y * 1000],
         groups_px:Object.fromEntries(boxes.map(({id, box}) => [id, xy(box.getCenter(new Vector3()))])),

@@ -305,6 +305,14 @@ async function review(page) {
   assert(!(await page.screenshot(region)).equals(original) && await value() === 0, 'Pinch toggled or did not zoom');
 }
 
+function checkDepth({depth}, shot) {
+  assert(depth?.safe && depth.bits > 0 && depth.stepUm > 0 &&
+    depth.nearMm > 0 && depth.nearMm < depth.closestMm &&
+    depth.closestMm <= depth.farthestMm && depth.farthestMm < depth.farMm,
+    'Invalid assembly clipping planes at ' + shot);
+  if (depth.gapUm !== null) assert(depth.levels >= 4, 'Insufficient ink separation at ' + shot);
+}
+
 async function reviewFrames(page) {
   assert.equal(await page.evaluate(() => window.assemblyError), undefined);
   assert.equal(await page.locator('#concept').isVisible(), expected.concept);
@@ -318,6 +326,7 @@ async function reviewFrames(page) {
       return window.assemblyStats;
     }, frame);
     assert(stats.near > stats.far && stats.far > 0, 'Perspective ruler reversed at ' + seconds);
+    checkDepth(stats, seconds);
     assert(stats.gridBytes > 0 && stats.gridBytes <= (stats.compact ? 12e6 : 40e6), 'Voxel budget exceeded');
     const [left, top, right, bottom] = stats.bounds;
     assert(left >= 0 && top >= 0 && right <= width && bottom <= height && left < right && top < bottom,
@@ -354,6 +363,7 @@ async function reviewFrames(page) {
   }) ?? selectable.filter(p => p.housing && p.housing === housing);
   // The same central ray must reach each actual port, including slots whose
   // contacts are off-axis. Keep the gold-pin requirement for legacy coax.
+  checkDepth(detail, 'detail');
   const hits = detail.pins ?? [];
   assert.deepEqual(hits.map(h => [h.part, h.id]), contacts.map(p => [p.id, p.id]),
     'The macro shot must reach each port through its own opening');

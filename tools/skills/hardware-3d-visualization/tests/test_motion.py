@@ -21,6 +21,45 @@ class MotionTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_decal_clearance_is_local_to_each_part(self):
+        self.js("""
+            import assert from 'node:assert/strict';
+            import {panelGap} from './viewer/depth.mjs';
+            const rect=(name,lo,hi=lo,span=.05)=>({
+              name,min:{x:-span,y:-span,z:lo},max:{x:span,y:span,z:hi}
+            });
+            const panel=rect('face',-.002,.002);
+            const front=rect('ink',.002008), rear=rect('ink',-.002006);
+            assert.ok(Math.abs(panelGap([[panel,front]])-8)<1e-9);
+            assert.ok(Math.abs(panelGap([[front,panel],[panel,rear]])-6)<1e-9);
+            assert.equal(panelGap([[panel],[front],[rear]]),null);
+            assert.equal(panelGap([[panel,rect('ink',.002,.002052)]]),null);
+            assert.equal(panelGap([[front,rect('fastener',-.002,.002,.001)]]),null);
+            assert.equal(panelGap([[panel,rect('ink',.002)]]),0);
+        """)
+
+    def test_camera_depth_precision_over_motion(self):
+        self.js("""
+            import assert from 'node:assert/strict';
+            import {clipRange,requireDepth} from './viewer/depth.mjs';
+            for (const [z0,z1] of [[.601,.894],[.6,1.1],[.3,1.45]]) {
+              const {near,far,depth}=clipRange(z0,z1,24,8);
+              assert.ok(near>0 && near<z0 && far>z1);
+              const code=z=>(2**24-1)*far/(far-near)*(1-near/z);
+              assert.ok(code(z1)-code(z1-8e-6)>=depth.levels-.00001);
+              assert.ok(depth.levels>=4);
+              requireDepth(depth);
+            }
+            for(const args of [[0,.8,24],[.4,.2,24],[.1,Infinity,24],[.1,.5,0]]) {
+              assert.throws(()=>clipRange(...args,8),/depth/);
+            }
+            for(const args of [[.6,.89,16,8],[.6,.89,24,0],[.0015,1,24,8]]) {
+              assert.throws(()=>requireDepth(clipRange(...args).depth),/precision/);
+            }
+            assert.throws(()=>requireDepth(undefined),/precision/);
+            requireDepth(clipRange(.6,.89,16,null).depth);
+        """)
+
     def test_orbit_speed_rear_and_loop(self):
         self.js("""
             import assert from 'node:assert/strict';
