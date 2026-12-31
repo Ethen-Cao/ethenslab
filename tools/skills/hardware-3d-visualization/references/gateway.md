@@ -67,21 +67,22 @@
 使用具备 CadQuery 的本地解释器，网页和静帧按[离线查看器](viewer.md)与[渲染环境](blender.md)准备。每次构建使用新目录。
 
 ```bash
-.local/cad/bin/python -B scripts/hardware.py check assets/examples/gateway \
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+"$cad/bin/python" -B scripts/hardware.py check assets/examples/gateway \
   --strict --interference --assembly-fit
-.local/cad/bin/python -B scripts/hardware.py build assets/examples/gateway \
-  --out .local/gateway --strict --step --interference --assembly-fit \
+"$cad/bin/python" -B scripts/hardware.py build assets/examples/gateway \
+  --out .local/projects/gateway/final --strict --step --interference --assembly-fit \
   --images blender --width 1600 --height 1200 --samples 32 \
   --viewer --compare --fallback
-node viewer/check.mjs --input .local/gateway/viewer.html --fallback
-python3 -B scripts/hardware.py audit .local/gateway --project assets/examples/gateway --strict
-python3 -B scripts/quality.py .local/gateway
+node viewer/check.mjs --input .local/projects/gateway/final/viewer.html --fallback
+python3 -B scripts/hardware.py audit .local/projects/gateway/final --project assets/examples/gateway --strict
+python3 -B scripts/quality.py .local/projects/gateway/final
 python3 -B scripts/hardware.py build assets/examples/gateway \
-  --out .local/gateway-video --strict --width 1440 --height 900 \
+  --out .local/projects/gateway/video --strict --width 1440 --height 900 \
   --video --seconds 8 --fps 24 --zip
-python3 -B scripts/quality.py .local/gateway-video
-python3 -B scripts/hardware.py package .local/gateway --strict --project assets/examples/gateway \
-  --video-from .local/gateway-video --out .local/gateway-review.zip
+python3 -B scripts/quality.py .local/projects/gateway/video
+python3 -B scripts/hardware.py package .local/projects/gateway/final --strict --project assets/examples/gateway \
+  --video-from .local/projects/gateway/video --out .local/projects/gateway/review.zip
 ```
 
 分开输出静帧和视频时，核对两份 `product.glb`、`scene.json` 和 `system.drawio` 的摘要。对外分享带静态回退的单文件网页时选第一份构建的 `viewer.html`。生产图纸、原始资料、装配清单和未授权的中间文件留在本地。

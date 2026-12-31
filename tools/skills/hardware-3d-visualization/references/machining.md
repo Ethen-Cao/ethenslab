@@ -33,5 +33,6 @@
 两种形状的网格和 STEP 共用离散截面。每件由三个相接实体表达同一构件，装配树保留一个实例。安装耳的直壁与上口两半、鳍片的主体与两段端面分别成形。实体接缝表示造型分段。用[专项回归](../tests/test_machining.py)复核包围盒、左右贴合面、槽内通空、倒角方向、有向体积及内部交叠。
 
 ```bash
-.local/cad/bin/python -B -m unittest discover -s tests -p 'test_machining.py' -v
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+"$cad/bin/python" -B -m unittest discover -s tests -p 'test_machining.py' -v
 ```

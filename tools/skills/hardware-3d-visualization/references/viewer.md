@@ -1,14 +1,14 @@
 # 离线查看器与视频
 
-在本工具目录运行命令。已有同批的 `scene.json` 和 `product.glb` 时可以直接打包，不需要 Blender。示例从[基础构建](../SKILL.md#运行)生成的 `.local/model/` 读取模型，独立导出到 `.local/view/`，避免改动已核验的交付目录。
+在本工具目录运行命令。已有同批的 `scene.json` 和 `product.glb` 时可以直接打包，不需要 Blender。示例从[基础构建](../SKILL.md#运行)生成的 `.local/projects/recorder/final/` 读取模型，独立导出到 `.local/projects/recorder/media/`，避免改动已核验的交付目录。
 
 ## 安装
 
-使用 Node.js 22 和 npm。首次安装需要访问软件包源，仅写入本机依赖目录。再次安装可复用本机生成的锁文件。
+使用 Node.js 22 和 npm。[工作区](workspace.md)命令 `python3 -B scripts/hardware.py workspace --path web` 返回当前 Web 环境目录，兼容旧版路径。已有可用环境时跳过安装。首次安装需要访问软件包源，仅写入本机依赖目录。再次安装可复用本机生成的锁文件。
 
 ```bash
-mkdir -p .local/web
-npm install --prefix .local/web --ignore-scripts --no-audit --no-fund --save-exact three@0.180.0 esbuild@0.25.10 playwright-core@1.56.1
+mkdir -p .local/env/web
+npm install --prefix .local/env/web --ignore-scripts --no-audit --no-fund --save-exact three@0.180.0 esbuild@0.25.10 playwright-core@1.56.1
 ```
 
 Three.js 和 esbuild 使用 MIT 许可。HTML 内含 Three.js 的版权与许可全文，分发时保留。esbuild 仅在打包时运行。Playwright Core 使用 Apache-2.0 许可，仅在本机驱动浏览器。依赖、浏览器和编码工具不随仓库分发。只传递获准分发的模型、标识和图像，HTML 中的 GLB、实例名、通道对应关系和可选图片均可提取。
@@ -16,7 +16,7 @@ Three.js 和 esbuild 使用 MIT 许可。HTML 内含 Three.js 的版权与许可
 ## 打包与操作
 
 ```bash
-node viewer/build.mjs --input .local/model --out .local/view/viewer.html
+node viewer/build.mjs --input .local/projects/recorder/final --out .local/projects/recorder/media/viewer.html
 ```
 
 直接用支持 WebGL 2 的浏览器打开 HTML。程序、模型和展示参数均在同一文件中。命令检查 GLB 节点 ID、装配父子关系与外部资源引用。上游仍需核对模型版本、材料、尺寸和来源。若同一输入目录还含有对应的 `hero.png` 与 `exploded.png`，增加 `--fallback` 会嵌入两图。无法创建三维场景时可切换静态图。未嵌入图片时提供独立的 PNG 或 MP4。
@@ -84,9 +84,9 @@ node viewer/build.mjs --input .local/model --out .local/view/viewer.html
 导出使用已安装的 Chrome，可通过环境变量 `CHROME_PATH` 指定兼容 Chromium 的可执行文件。视频还需带 `libx264` 的 FFmpeg，核验用 `ffprobe`。浏览器以离线模式和 SwiftShader 软件渲染运行，仅输入本工具生成且来源可信的 HTML。浏览器无法启动或软件 WebGL 不可用时，先核查浏览器路径、执行环境和相关图形策略。静态回退模式无法生成三维动画。
 
 ```bash
-node viewer/video.mjs --input .local/view/viewer.html --out .local/view/half.png --progress 0.5 --projection .local/view/half.json
-node viewer/video.mjs --input .local/view/viewer.html --out .local/view/demo.mp4 --width 1280 --height 720 --fps 24 --seconds 8
-ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=codec_name,pix_fmt,width,height,avg_frame_rate,nb_read_frames .local/view/demo.mp4
+node viewer/video.mjs --input .local/projects/recorder/media/viewer.html --out .local/projects/recorder/media/half.png --progress 0.5 --projection .local/projects/recorder/media/half.json
+node viewer/video.mjs --input .local/projects/recorder/media/viewer.html --out .local/projects/recorder/media/demo.mp4 --width 1280 --height 720 --fps 24 --seconds 8
+ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=codec_name,pix_fmt,width,height,avg_frame_rate,nb_read_frames .local/projects/recorder/media/demo.mp4
 ```
 
 PNG 使用 `--progress` 指定展开比例，0 为整机、1 为完全展开。可选的 `--projection` 记录相机位置（模型毫米）、组包围盒中心和实例原点的投影（像素，左上原点）。对照 [Blender 输出](blender.md) 时统一画幅、相机、姿态和模型版本。投影点可在遮挡面后，需要另查可见性。交互页面为控件留白，比较投影时使用导出的静帧。
@@ -98,7 +98,7 @@ PNG 使用 `--progress` 指定展开比例，0 为整机、1 为完全展开。�
 用随附的四路示例运行。若主命令已把 `viewer.html` 和 `scene.json` 写入同一目录，可省略 `--scene`。若打包时启用了静态回退，检查时也加 `--fallback`，会再次启动关闭 WebGL 的浏览器检查两张图片。
 
 ```bash
-node viewer/check.mjs --input .local/view/viewer.html --scene .local/model/scene.json
+node viewer/check.mjs --input .local/projects/recorder/media/viewer.html --scene .local/projects/recorder/final/scene.json
 ```
 
 在桌面浏览器中，检查程序用浏览器时钟推进到动画中段，在同一事件循环核对反向前后的进度，随后检查进度递减和最终归零。这样可在软件渲染较慢时复现同一操作。另用正常时钟检查实际播放流畅度。

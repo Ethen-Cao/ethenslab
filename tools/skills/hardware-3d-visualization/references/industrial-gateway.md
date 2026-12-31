@@ -47,13 +47,15 @@
 从 Skill 根目录运行，各阶段输出到新目录。图源深度参数 `--depth` 包含两块端板，示例支持 75 至 300 mm。
 
 ```bash
-python3 -B scripts/industrial_demo.py .local/ipc-source
-python3 -B scripts/hardware.py check .local/ipc-source --strict
-.local/cad/bin/python -B scripts/hardware.py build .local/ipc-source --strict \
-  --assembly-fit --interference --step --viewer --out .local/ipc-build
-.local/blender/bin/python -B scripts/views.py --input .local/ipc-build \
-  --out .local/ipc-images --views assembly panel pinout --width 3840 --samples 24
-python3 -B scripts/hardware.py audit .local/ipc-build --project .local/ipc-source
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+blender="$(python3 -B scripts/hardware.py workspace --path blender)"
+python3 -B scripts/industrial_demo.py .local/projects/industrial/src
+python3 -B scripts/hardware.py check .local/projects/industrial/src --strict
+"$cad/bin/python" -B scripts/hardware.py build .local/projects/industrial/src --strict \
+  --assembly-fit --interference --step --viewer --out .local/projects/industrial/final
+"$blender/bin/python" -B scripts/views.py --input .local/projects/industrial/final \
+  --out .local/projects/industrial/images --views assembly panel pinout --width 3840 --samples 24
+python3 -B scripts/hardware.py audit .local/projects/industrial/final --project .local/projects/industrial/src
 ```
 
 [截面和装配回归](../tests/test_extrusion.py)覆盖三种天线方案、三档细节、错误孔位、交叉侧鳍及导槽几何。整机使用透视投影，端板与针位特写使用[正交投影](views.md)。对照照片时以面板正视图检查开孔、文字和竖装接口方向，以斜视图检查挤压方向与端盖配合。

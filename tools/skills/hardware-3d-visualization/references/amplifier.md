@@ -23,22 +23,25 @@
 
 ## 生成审阅图
 
-从 Skill 根目录运行。每个项目、模型及视图使用独立的新目录。生成图源、线间距检查和 GLB 构建只需基础环境。下列 `.local/cad/bin/python` 与 `.local/blender/bin/python` 分别可替换为装有 CadQuery、[Blender Python 模块](blender.md)的解释器。
+从 Skill 根目录运行。每个项目、模型及视图使用独立的新目录。生成图源、线间距检查和 GLB 构建只需基础环境。通过[工作区](workspace.md)定位 CadQuery 和 [Blender Python 模块](blender.md)所在环境。
 
 ```bash
-python3 -B scripts/amp_demo.py .local/amp-bare --mode bare
-python3 -B scripts/amp_demo.py .local/amp-bench --mode bench --pins 2 16 4 18
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+blender="$(python3 -B scripts/hardware.py workspace --path blender)"
+python3 -B scripts/amp_demo.py .local/projects/amplifier/bare/src --mode bare
+python3 -B scripts/amp_demo.py .local/projects/amplifier/bench/src --mode bench --pins 2 16 4 18
 for state in bare bench; do
-  src=".local/amp-$state"
-  .local/cad/bin/python -B scripts/hardware.py check "$src" --strict --interference --assembly-fit
-  python3 -B scripts/hardware.py build "$src" --out "$src-model" --strict
-  python3 -B scripts/hardware.py audit "$src-model" --project "$src" --strict
+  project=".local/projects/amplifier/$state"
+  src="$project/src"
+  "$cad/bin/python" -B scripts/hardware.py check "$src" --strict --interference --assembly-fit
+  python3 -B scripts/hardware.py build "$src" --out "$project/final" --strict
+  python3 -B scripts/hardware.py audit "$project/final" --project "$src" --strict
 done
-.local/blender/bin/python -B scripts/vehicle_views.py \
-  --input .local/amp-bare-model --out .local/amp-bare-png \
+"$blender/bin/python" -B scripts/vehicle_views.py \
+  --input .local/projects/amplifier/bare/final --out .local/projects/amplifier/bare/images \
   --views amplifier panel socket --width 2304 --samples 20
-.local/blender/bin/python -B scripts/vehicle_views.py \
-  --input .local/amp-bench-model --out .local/amp-bench-png \
+"$blender/bin/python" -B scripts/vehicle_views.py \
+  --input .local/projects/amplifier/bench/final --out .local/projects/amplifier/bench/images \
   --views bench loom bundle probes terminal --width 2304 --samples 20
 ```
 

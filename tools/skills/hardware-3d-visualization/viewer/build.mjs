@@ -1,5 +1,5 @@
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
-import {createRequire} from 'node:module';
+import {local, webModules} from './workspace.mjs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
@@ -12,7 +12,6 @@ if (!input || !out?.endsWith('.html')) {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const local = createRequire(new URL('../.local/web/package.json', import.meta.url));
 const esbuild = local('esbuild');
 const read = name => readFileSync(join(input, name));
 const {version, title, variant, concept, camera, groups, parts, channels = [], studio,
@@ -180,7 +179,7 @@ if (fallback) data.posters = ['hero.png', 'exploded.png'].map(name => read(name)
 const result = await esbuild.build({
   entryPoints: [join(here, 'viewer.js')], platform: 'browser', bundle: true, format: 'iife',
   target: 'es2020', write: false, minify: true, charset: 'utf8', legalComments: 'inline',
-  nodePaths: [join(here, '../.local/web/node_modules')],
+  nodePaths: [webModules],
 });
 const license = readFileSync(join(dirname(local.resolve('three')), '../LICENSE'), 'utf8');
 const html = readFileSync(join(here, 'index.html'), 'utf8') +

@@ -49,9 +49,10 @@
 ## 复核
 
 ```bash
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
 python3 -B scripts/catalog.py show mini_quad_z power_4
-.local/cad/bin/python -B scripts/catalog.py check mini_quad_z power_4 bnc_jack m12_x --cad
-.local/cad/bin/python -B -m unittest discover -s tests -p test_coax14.py -v
+"$cad/bin/python" -B scripts/catalog.py check mini_quad_z power_4 bnc_jack m12_x --cad
+"$cad/bin/python" -B -m unittest discover -s tests -p test_coax14.py -v
 ```
 
 检查前后向、三档细节、穿板净距、各口金针和护套的相对位置。CadQuery 可用时逐一核对实体有效性与同一组件内部的交叠体积。外壳、螺母、载体和金属接点允许共享承压面。组件内检查不覆盖板间走线或外部弯曲线束。

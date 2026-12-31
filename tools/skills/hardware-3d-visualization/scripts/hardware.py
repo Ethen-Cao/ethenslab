@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 import audit
 import geometry
@@ -23,7 +24,9 @@ import review_output
 import studio
 import topology
 import travel
+import trials
 import wire_clearance
+import workspace
 
 ROOT = Path(__file__).resolve().parent.parent
 SIBLING = ROOT.parent / "cockpit-system-diagram"
@@ -181,7 +184,7 @@ def blender_command():
         exe = shutil.which(os.environ["BPY_PYTHON"])
         project.require(exe, "BPY_PYTHON must name an executable Python with bpy installed")
     else:
-        exe = shutil.which(str(ROOT / ".local/blender/bin/python"))
+        exe = shutil.which(str(workspace.environment("blender") / "bin/python"))
     if exe:
         # Preserve venv symlinks. Resolving the target would drop site-packages.
         return [os.path.abspath(exe), "-B", script]
@@ -360,7 +363,7 @@ def visual(args, out, report, scene, parts):
         report["viewerRecipe"] = audit.viewer_recipe(ROOT)
         html = out / "viewer.html"
         for name in ("three", "esbuild", "playwright-core"):
-            package = ROOT / ".local/web/node_modules" / name / "package.json"
+            package = workspace.environment("web") / "node_modules" / name / "package.json"
             if package.exists():
                 report["tools"][name] = project.read(package)["version"]
         report["tools"]["node"] = subprocess.check_output(["node", "--version"], text=True).strip()
@@ -408,8 +411,21 @@ def visual(args, out, report, scene, parts):
 
 
 def main():
+    started = time.time_ns()
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    layout = sub.add_parser(
+        "workspace", allow_abbrev=False, help="show local paths without moving existing files"
+    )
+    layout.add_argument("--init", action="store_true", help="create missing workspace directories")
+    layout.add_argument("--path", choices=("home", *workspace.AREAS, *workspace.TOOLS))
+    cleanup = sub.add_parser(
+        "clean", allow_abbrev=False, help="list verified scratch trials, preserving all other files"
+    )
+    cleanup.add_argument("--project", type=Path, help="restrict to the given source directory")
+    action = cleanup.add_mutually_exclusive_group()
+    action.add_argument("--apply", action="store_true", help="delete only the verified trials")
+    action.add_argument("--dry-run", action="store_true", help="list candidates only (default)")
     doctor_cmd = sub.add_parser("doctor", help="report available local tools and setup commands")
     doctor_cmd.add_argument("--json", action="store_true")
     audit_cmd = sub.add_parser("audit", help="verify files and optionally compare project inputs")
@@ -443,14 +459,21 @@ def main():
     bundle.add_argument(
         "--video-from", type=Path, help="add MP4 from a verified build of the same model and diagram"
     )
-    build = sub.add_parser("build", help="generate a new review set")
+    build = sub.add_parser("build", allow_abbrev=False, help="generate a new review set")
     build.add_argument("project", type=Path)
     build.add_argument(
         "--reuse-stills",
         type=Path,
         help="copy verified Blender outputs from an identical build; with --step also copy the verified STEP",
     )
-    build.add_argument("--out", type=Path, required=True)
+    output = build.add_mutually_exclusive_group()
+    output.add_argument("--out", type=Path, help="fresh directory (default: projects/NAME/final)")
+    output.add_argument("--trial", action="store_true", help="disposable preview in managed scratch")
+    build.add_argument(
+        "--clean",
+        action="store_true",
+        help="after final audit, remove earlier trials for this source only",
+    )
     for flag, helptext in [
         ("step", "CadQuery STEP assembly"),
         ("interference", "also check legacy port internals with CadQuery"),
@@ -478,17 +501,48 @@ def main():
     for name, value in [("width", 1280), ("height", 720), ("samples", 16), ("fps", 24), ("seconds", 8)]:
         build.add_argument("--" + name, default=value, type=int)
     args = parser.parse_args()
+    if args.command == "workspace":
+        print(workspace.describe(initialize=args.init, key=args.path))
+        return
+    if args.command == "clean":
+        root = workspace.source(args.project) if args.project else None
+        report = trials.clean(root=root, apply=args.apply)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        if report["errors"]:
+            raise SystemExit(1)
+        return
+    if args.command == "build" and args.trial and args.clean:
+        parser.error("--clean requires a final build, not --trial")
     if args.command == "doctor":
         import doctor
 
         sys.exit(doctor.run(as_json=args.json))
     if args.command in ("audit", "package") and args.strict and not args.project:
         parser.error("--strict requires --project to check source fields")
+    if args.project:
+        args.project = workspace.source(args.project)
+    inputs_in_use = {
+        "audit": ("out",),
+        "package": ("directory", "video_from"),
+        "build": ("reuse_stills",),
+    }
+    with trials.reading(*(getattr(args, key) for key in inputs_in_use.get(args.command, ()))):
+        result = execute(args, parser)
+    if args.command == "build":
+        if args.clean:
+            try:
+                result["cleanup"] = trials.clean(root=args.project, apply=True, before=started)
+            except (OSError, ValueError) as exc:
+                result["cleanup"] = {"errors": [{"reason": str(exc)}]}
+        print(json.dumps(result, ensure_ascii=False))
+
+
+def execute(args, parser):
     hashes = None
     if args.command != "check":
         privacy.terms()  # Fail early on a missing/empty local policy file.
-    if args.project:
-        root = args.project.resolve()
+    root = args.project
+    if root:
         files, parts, warnings = project.load(root, strict=args.strict)
         hashes = inputs(root, files, parts)
     if args.command in ("audit", "package"):
@@ -511,7 +565,7 @@ def main():
         return
     report = dict(
         version=1,
-        toolVersion="2.3",
+        toolVersion="2.4",
         staticRecipe=static_recipe(parts),
         status="incomplete",
         privacy=dict(status="not_checked"),
@@ -594,8 +648,6 @@ def main():
     if args.reuse_stills:
         if args.images != "blender" or args.font or os.environ.get("HARDWARE_3D_FONT"):
             parser.error("--reuse-stills needs --images blender and retains the original embedded font")
-        if args.out.resolve().is_relative_to(args.reuse_stills.resolve()):
-            parser.error("keep the new build outside the previous build")
     elif args.images == "blender":
         blender_command()
     if args.video and args.fps * args.seconds < 2:
@@ -603,7 +655,9 @@ def main():
     if args.video and (args.width % 2 or args.height % 2 or args.fps > 120 or args.seconds > 3600):
         parser.error("MP4 requires even width and height, 1..120 fps, 1..3600 seconds")
     args.viewer |= args.fallback
-    out = args.out.resolve()
+    out = args.out.resolve() if args.out else workspace.destination(root, args.trial)
+    if args.reuse_stills and out.resolve().is_relative_to(args.reuse_stills.resolve()):
+        parser.error("keep the new build outside the previous build")
     out.mkdir(parents=True, exist_ok=False)
     try:
         diagram(root, files["system"], out, report)
@@ -632,18 +686,17 @@ def main():
         finally:
             project.save(out / "manifest.json", report)
     audit.verify(out, hashes)
-    print(
-        json.dumps(
-            dict(
-                status=report["status"],
-                privacy=report["privacy"]["status"],
-                reviews=report["reviews"],
-                out=str(out),
-                warnings=warnings,
-            ),
-            ensure_ascii=False,
-        )
+    result = dict(
+        status=report["status"],
+        privacy=report["privacy"]["status"],
+        reviews=report["reviews"],
+        out=str(out),
+        warnings=warnings,
     )
+    if args.trial:
+        workspace.seal(out, root)
+        result["trial"] = True
+    return result
 
 
 if __name__ == "__main__":
@@ -660,7 +713,8 @@ if __name__ == "__main__":
     ) as exc:
         if isinstance(exc, ModuleNotFoundError) and exc.name in ("cadquery", "OCP"):
             sys.exit(
-                "STEP / solid checks require CadQuery and OCP. Run python3 -B scripts/hardware.py doctor, then retry with .local/cad/bin/python -B scripts/hardware.py "
+                "STEP / solid checks require CadQuery and OCP. Run python3 -B scripts/hardware.py doctor, "
+                f"then retry with {workspace.environment('cad') / 'bin/python'} -B scripts/hardware.py "
                 + sys.argv[1]
             )
         sys.exit(f"Hardware review failed: {exc}")

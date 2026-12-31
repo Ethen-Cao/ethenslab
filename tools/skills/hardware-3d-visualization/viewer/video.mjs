@@ -1,7 +1,7 @@
 import {pose} from './motion.mjs';
 import {spawn} from 'node:child_process';
 import {mkdirSync, writeFileSync, renameSync, mkdtempSync, rmSync} from 'node:fs';
-import {createRequire} from 'node:module';
+import {local} from './workspace.mjs';
 import {dirname, join} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {pathToFileURL} from 'node:url';
@@ -65,7 +65,6 @@ async function encode(page, check) {
   }
 }
 
-const local = createRequire(new URL('../.local/web/package.json', import.meta.url));
 const {chromium} = local('playwright-core');
 const browser = await chromium.launch({
   ...(process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'}),

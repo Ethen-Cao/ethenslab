@@ -6,40 +6,41 @@
 
 ## 环境和命令
 
-以下命令从本工具目录运行。Linux 示例使用 Python 3.11 与 `bpy==5.0.1`。首次安装需要访问软件包源，已有可用环境时跳过安装。
+以下命令从本工具目录运行。Linux 示例使用 Python 3.11 与 `bpy==5.0.1`。首次安装需要访问软件包源，已有可用环境时跳过安装。[工作区](workspace.md)命令 `python3 -B scripts/hardware.py workspace --path blender` 返回当前环境目录，兼容旧版路径。
 
 ```bash
-UV_PYTHON_INSTALL_DIR="$PWD/.local/blender/python" uv venv --python 3.11 --allow-existing .local/blender
-uv pip install --python .local/blender/bin/python bpy==5.0.1
+UV_PYTHON_INSTALL_DIR="$PWD/.local/env/blender/python" uv venv --python 3.11 --allow-existing .local/env/blender
+uv pip install --python .local/env/blender/bin/python bpy==5.0.1
 ```
 
-用[演示项目](../assets/examples/studio/)生成模型和三张静态图。构建入口默认使用 `.local/blender/bin/python`，缺失时尝试系统 `blender`。显式设置 `BPY_PYTHON` 时，可填写已安装 bpy 的可执行解释器路径或 PATH 中的命令名。配置错误会停止构建。每次构建使用新目录。
+用[演示项目](../assets/examples/studio/)生成模型和三张静态图。构建入口默认查找工作区的 Blender 环境，缺失时尝试系统 `blender`。显式设置 `BPY_PYTHON` 时，可填写已安装 bpy 的可执行解释器路径或 PATH 中的命令名。配置错误会停止构建。每次构建使用新目录。
 
 ```bash
-python3 -B scripts/hardware.py build assets/examples/studio --out .local/stills \
+python3 -B scripts/hardware.py build assets/examples/studio --out .local/scratch/stills \
   --images blender --width 1600 --height 1200 --samples 24
-python3 -B scripts/hardware.py audit .local/stills --project assets/examples/studio
+python3 -B scripts/hardware.py audit .local/scratch/stills --project assets/examples/studio
 ```
 
 非 ASCII 组名需要含对应字形的字体。完整构建和独立渲染均接受 `--font`，命令行设置优先于 `HARDWARE_3D_FONT`。支持 TTF、OTF 和 TTC。下例假定已将允许嵌入和分发的字体放入本地字体目录。
 
 ```bash
-python3 -B scripts/hardware.py build assets/examples/studio --out .local/labelled \
-  --images blender --font .local/fonts/labels.otf --width 1600 --height 1200 --samples 24
+python3 -B scripts/hardware.py build assets/examples/studio --out .local/scratch/labelled \
+  --images blender --font .local/projects/studio/fonts/labels.otf --width 1600 --height 1200 --samples 24
 ```
 
-需要调整采样数或宽高时，可单独读取已有模型。直接渲染会覆盖输出目录中的同名文件，另选目录可保留原交付清单和图片。脚本默认输出 1600 × 1200 像素，CPU 每像素最多采样 16 次。低采样图供检查构图，金属反光、细线和小字需在最终尺寸与采样数下复查。
+需要调整采样数或宽高时，可单独读取已有模型。直接渲染会覆盖同名文件，输出使用独立新目录，禁止写入已核验的 `final/`。脚本默认输出 1600 × 1200 像素，CPU 每像素最多采样 16 次。低采样图供检查构图，金属反光、细线和小字需在最终尺寸与采样数下复查。
 
 ```bash
-.local/blender/bin/python -B scripts/blender_render.py \
-  --input .local/stills --out .local/proof --width 800 --height 600 --samples 4
+blender_env="$(python3 -B scripts/hardware.py workspace --path blender)"
+"$blender_env/bin/python" -B scripts/blender_render.py \
+  --input .local/scratch/stills --out .local/scratch/proof --width 800 --height 600 --samples 4
 ```
 
 也可用自带 glTF 导入器和 Cycles 的 Blender 5.0 命令行程序。脚本会重新初始化空场景，必须在独立后台进程中运行。`--python-exit-code 1` 将脚本异常传递给外层命令。
 
 ```bash
 blender --background --factory-startup --python-exit-code 1 --python scripts/blender_render.py -- \
-  --input .local/stills --out .local/large --width 3840 --height 2880 --samples 48
+  --input .local/scratch/stills --out .local/projects/studio/images --width 3840 --height 2880 --samples 48
 ```
 
 ## 布光和材质
@@ -125,7 +126,8 @@ blender --background --factory-startup --python-exit-code 1 --python scripts/ble
 可在安装 bpy 的解释器中单独运行渲染回归。路径回归使用本机 `zstd` 解压工程，核查包含空字节后内容的完整数据。字体用例默认使用本机 DejaVu Sans，可用 `HARDWARE_3D_TEST_FONT` 指定允许嵌入的测试字体。缺少对应依赖时相关用例会跳过。测试会重新打开生成的 Blender 文件，逐帧复核灯光、相机和标注，再从相机向记录的引线命中点发射射线，核对零件及其父组。
 
 ```bash
-.local/blender/bin/python -B -m unittest discover -s tests -p test_studio.py -v
+blender="$(python3 -B scripts/hardware.py workspace --path blender)"
+"$blender/bin/python" -B -m unittest discover -s tests -p test_studio.py -v
 ```
 
 ### 补拍视角与元数据

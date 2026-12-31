@@ -11,14 +11,14 @@ python3 -B scripts/hardware.py doctor --json
 
 `doctor` 离线检查基础解释器、同级硬件图工具、CAD 与 Blender 环境、网页依赖和外部命令。检查只给出安装提示，不会联网、安装软件或启动桌面窗口。CAD 与 Blender 在各自子进程中导入模块。Node.js 检查本地依赖并执行一次 esbuild 转换。浏览器、draw.io、视频、解压和转图工具仅检查可执行文件是否存在。缺少浏览器权限或图形服务仍可能使实际渲染失败。
 
-基础解释器或同级工具缺失时，`coreReady` 为假且命令失败。选装组件未满足参考版本时，`allReady` 为假。按任务查看 `checks` 各项的用途、版本和处理提示。含 STEP 的 `check` 和 `build` 均需使用 [CadQuery 环境](assembly.md#真实模型与混合建模)，例如 `.local/cad/bin/python -B scripts/hardware.py check 项目目录`。
+基础解释器或同级工具缺失时，`coreReady` 为假且命令失败。选装组件未满足参考版本时，`allReady` 为假。按任务查看 `checks` 各项的用途、版本和处理提示。含 STEP 的 `check` 和 `build` 均需使用 [CadQuery 环境](assembly.md#真实模型与混合建模)，通过[工作区](workspace.md)选择环境后运行 `"$cad/bin/python" -B scripts/hardware.py check 项目目录`。
 
 ## 原厂图纸转图
 
 在执行目录上方写缓存的 Poppler 版本会把字体缓存留在项目树中。以下命令把进程工作目录、上两级目录、用户配置和缓存都放在可清理的临时目录内。参数 `--page` 从 1 开始，`--size` 为最长边的像素数。输出需使用新文件名。
 
 ```bash
-python3 -B scripts/review_output.py pdf .local/source.pdf --page 1 --size 1600 --out .local/page-1.png
+python3 -B scripts/review_output.py pdf .local/projects/study/source.pdf --page 1 --size 1600 --out .local/projects/study/page-1.png
 ```
 
 原 PDF 保持不变。输出 PNG 只检查元数据，图纸内容、型号与授权范围需要人工核对。
@@ -80,13 +80,14 @@ GLB 的 JSON 字段、完整二进制块及网页内嵌模型均参与检查。�
 以下示例沿用[完整构建](design.md#可运行示例)的输出。使用专用词表时先在当前环境中指定上述变量。
 
 ```bash
-.local/cad/bin/python -B scripts/hardware.py audit .local/review --project assets/examples/studio --strict
-.local/cad/bin/python -B scripts/hardware.py package .local/review --project assets/examples/studio --strict \
-  --offline --out .local/offline.zip
-.local/cad/bin/python -B scripts/hardware.py package .local/review --project assets/examples/studio --strict \
-  --out .local/presentation.zip
-.local/cad/bin/python -B scripts/hardware.py package .local/review --project assets/examples/studio --strict \
-  --editable --out .local/editable.zip
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+"$cad/bin/python" -B scripts/hardware.py audit .local/projects/studio/final --project assets/examples/studio --strict
+"$cad/bin/python" -B scripts/hardware.py package .local/projects/studio/final --project assets/examples/studio --strict \
+  --offline --out .local/projects/studio/offline.zip
+"$cad/bin/python" -B scripts/hardware.py package .local/projects/studio/final --project assets/examples/studio --strict \
+  --out .local/projects/studio/presentation.zip
+"$cad/bin/python" -B scripts/hardware.py package .local/projects/studio/final --project assets/examples/studio --strict \
+  --editable --out .local/projects/studio/editable.zip
 ```
 
 - `--offline` 用于转发独立网页。构建目录必须有 `viewer.html`。若有 `demo.mp4` 或指定了同版 `--video-from`，一并收入视频。压缩包只含这一个或两个文件，不额外携带独立模型、源图、审查记录或嵌套 ZIP。解压后可分别打开网页和视频。网页自身含可提取的三维几何，确认分发授权后也可单独发送 HTML。仅获准提供视频时使用 `build --video --zip` 生成的 `demo.zip`。
@@ -109,16 +110,21 @@ GLB 的 JSON 字段、完整二进制块及网页内嵌模型均参与检查。�
 
 完整命令见[可运行示例](design.md#可运行示例)。渲染与视频耗时较长时可分两步运行。两次保持输入、词表和画质参数一致。初次生成时可选择字体，再次构建保留工程中已嵌入的字体。
 
+第一步的最后一行 JSON 给出本次试渲染的 `out`。正式构建复用该目录中的静帧，完成核验后按[工作区清理规则](workspace.md)清理该工程先前登记的试渲染。需要保留试渲染时，省略 `--clean`。
+
 ```bash
-.local/cad/bin/python -B scripts/hardware.py build assets/examples/studio \
-  --out .local/stills --step --images blender --width 1600 --height 1200 --samples 40 --strict
-.local/cad/bin/python -B scripts/hardware.py build assets/examples/studio \
-  --out .local/review --reuse-stills .local/stills --step --images blender --preview \
+set -eo pipefail
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+trial=$("$cad/bin/python" -B scripts/hardware.py build assets/examples/studio \
+  --trial --step --images blender --width 1600 --height 1200 --samples 40 --strict | \
+  tail -n 1 | python3 -c 'import json, sys; print(json.load(sys.stdin)["out"])')
+"$cad/bin/python" -B scripts/hardware.py build assets/examples/studio \
+  --reuse-stills "$trial" --step --images blender --preview --clean \
   --width 1600 --height 1200 --samples 40 --viewer --compare --fallback --video \
   --seconds 9 --fps 24 --zip --strict
-python3 -B scripts/quality.py .local/review
+python3 -B scripts/quality.py .local/projects/studio/final
 ```
 
-旧目录必须校验通过，并含同版 `staticRecipe`。该字段记录生成基础几何、STEP 与静帧的脚本摘要。检查版本、输入、重建的 GLB、场景 JSON、原生图、分辨率、采样数和复制后的文件摘要。需要 STEP 时源目录必须含该文件。缺失或不同即停止复用。构建环境、字体与原有引擎版本按旧静帧记录解释。审计早期成果无需该字段，重用早期成果须先重建。只保留已核验的交付目录和原始图源，按目录清除已替代的试渲染和编码临时文件。
+旧目录必须校验通过，并含同版 `staticRecipe`。该字段记录生成基础几何、STEP 与静帧的脚本摘要。检查版本、输入、重建的 GLB、场景 JSON、原生图、分辨率、采样数和复制后的文件摘要。需要 STEP 时源目录必须含该文件。缺失或不同即停止复用。构建环境、字体与原有引擎版本按旧静帧记录解释。审计早期成果无需该字段，重用早期成果须先重建。保留已核验的完整交付目录、源工程和必要报告。未登记的手动输出不在自动清理范围内。
 
 可选 `--baseline 上版构建目录` 对比同画幅静帧。FFmpeg 将图像和视频解码为 480 × 360 灰度分析帧，计算亮度、对比度、梯度、首尾差、分解停留段逐帧平均绝对差和最大亮度步进。指标触发复核时核查构图和反光变化，不能以指标大小直接评判质感。完播计数、清晰度、动态边缘闪烁和材质匹配仍需分别检查。

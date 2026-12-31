@@ -40,13 +40,15 @@
 从 Skill 根目录运行。目录已存在时另选空路径。基础建模仅需标准 Python 和同级系统图 Skill，CAD 与渲染依赖见[环境检查](delivery.md#本机环境检查)。
 
 ```bash
-python3 -B scripts/liquid_demo.py .local/liquid-src
-python3 -B scripts/hardware.py check .local/liquid-src --strict
-.local/cad/bin/python -B scripts/hardware.py build .local/liquid-src \
-  --out .local/liquid-build --strict --step --interference --assembly-fit
-python3 -B scripts/hardware.py audit .local/liquid-build --project .local/liquid-src
-.local/blender/bin/python -B scripts/views.py --input .local/liquid-build \
-  --out .local/liquid-png --views assembly panel coolant --width 4320 --samples 40
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+blender="$(python3 -B scripts/hardware.py workspace --path blender)"
+python3 -B scripts/liquid_demo.py .local/projects/liquid/src
+python3 -B scripts/hardware.py check .local/projects/liquid/src --strict
+"$cad/bin/python" -B scripts/hardware.py build .local/projects/liquid/src \
+  --out .local/projects/liquid/final --strict --step --interference --assembly-fit
+python3 -B scripts/hardware.py audit .local/projects/liquid/final --project .local/projects/liquid/src
+"$blender/bin/python" -B scripts/views.py --input .local/projects/liquid/final \
+  --out .local/projects/liquid/images --views assembly panel coolant --width 4320 --samples 40
 ```
 
 [命名机位](views.md)共用一个装配模型。`assembly` 从右前上方观察整机，`panel` 沿面板法线正视接口，`coolant` 展示管嘴和右侧安装耳。正视机位采用远距透视，尺寸从 CAD 模型读取。

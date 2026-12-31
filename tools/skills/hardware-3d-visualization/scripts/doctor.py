@@ -9,18 +9,17 @@ import subprocess
 import sys
 
 from review_output import sandbox
+import workspace
 
 ROOT = Path(__file__).resolve().parents[1]
-CAD_SETUP = (
-    "uv venv --python 3.12 .local/cad && uv pip install --python .local/cad/bin/python cadquery==2.6.1"
-)
+CAD_SETUP = "uv venv --python 3.12 .local/env/cad && uv pip install --python .local/env/cad/bin/python cadquery==2.6.1"
 BPY_SETUP = (
-    'UV_PYTHON_INSTALL_DIR="$PWD/.local/blender/python" uv venv --python 3.11 --allow-existing .local/blender'
-    " && uv pip install --python .local/blender/bin/python bpy==5.0.1"
+    'UV_PYTHON_INSTALL_DIR="$PWD/.local/env/blender/python" uv venv --python 3.11 --allow-existing .local/env/blender'
+    " && uv pip install --python .local/env/blender/bin/python bpy==5.0.1"
 )
 WEB = {"three": "0.180.0", "esbuild": "0.25.10", "playwright-core": "1.56.1"}
 WEB_SETUP = (
-    "npm install --prefix .local/web --ignore-scripts --no-audit --no-fund --save-exact "
+    "npm install --prefix .local/env/web --ignore-scripts --no-audit --no-fund --save-exact "
     + " ".join(f"{name}@{version}" for name, version in WEB.items())
 )
 
@@ -75,14 +74,14 @@ def diagnose():
                 return probe([os.path.abspath(program), "-B", "-c", code], cwd, env)
             return None
 
-        cad = ROOT / ".local/cad/bin/python"
+        cad = workspace.environment("cad") / "bin/python"
         cad_version = module(
             cad if cad.exists() else sys.executable,
             "import cadquery as cq; import OCP; print(cq.__version__)",
         )
         add("cadquery", cad_version == "2.6.1", "STEP 与实体检查", CAD_SETUP, version=cad_version)
         override = os.environ.get("BPY_PYTHON")
-        bpy = override if override is not None else ROOT / ".local/blender/bin/python"
+        bpy = override if override is not None else workspace.environment("blender") / "bin/python"
         bpy_version = module(bpy, "import bpy; print('.'.join(map(str, bpy.app.version)))")
         hint = (
             "核对 BPY_PYTHON 指定的解释器，或取消该变量后使用默认环境"
@@ -105,7 +104,7 @@ def diagnose():
                 "if(p.endsWith('esbuild'))lib.transformSync('let a=1');"
                 "console.log(require(p+'/package.json').version)"
             )
-            package = ROOT / ".local/web/node_modules" / name
+            package = workspace.environment("web") / "node_modules" / name
             value = probe([node, "-e", check, package], cwd, env) if node else None
             add(name, value == expected, "离线网页、截图或视频", WEB_SETUP, version=value)
     for exe, purpose, hint in [

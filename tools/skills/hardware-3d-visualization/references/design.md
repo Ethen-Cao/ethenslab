@@ -1,6 +1,6 @@
 # 从硬件需求到系统架构与三维演示
 
-**设计说明 v2.2 · 2026-12-31**
+**设计说明 v2.4 · 2026-12-31**
 
 本工具面向盒式电子产品。系统架构师提供需求、产品说明或已有硬件架构图，结构工程师可补充面板基准、器件封装和机械交换模型。交付内容包括可编辑系统图、整机图、爆炸图、接口特写、浏览器交互模型与演示视频。每份成果都能回到同一配置的连接记录与装配件。
 
@@ -21,9 +21,9 @@
 | 一份装配生成四种三维输出 | 同一 GLB、稳定实例 ID、展示参数与两种渲染器 | 允许光照和材质近似不同，禁止在二维画面上拉伸伪造分解或透视 |
 | 支持复核和变更 | 新目录、交付清单、输入输出摘要、反例与回读 | 清单用于识别版本混用，无权替代技术签核或发布授权 |
 
-## 版本 2.2 的工程边界
+## 版本 2.4 的工程边界
 
-工具版本与图源版本分开管理。五份 JSON 继续使用 `version: 1`。原生图、已确认的接点及历史样件继续作为对账基准。公开工具包含通用逻辑、示例和厂商索引。供应商原始文件、生成的网格和内部装配依据由本机单独保管。
+工具版本与图源版本分开管理。五份 JSON 继续使用 `version: 1`。原生图、已确认的接点及历史样件继续作为对账基准。仓库包含通用逻辑、示例、厂商索引和 48 份原厂 STEP。[原厂索引](../assets/connector-index/p0.json)收录其中 47 款。`list` 与 `check` 仅覆盖索引内的料号，未收录的 Adam Tech `USB-C31-S-RA-CS1D-BK-TR` 不计入校验数量。派生网格、内部装配依据和未获分发授权的原件只保存在本机。
 
 | 设计问题 | 实现与边界 |
 | --- | --- |
@@ -38,16 +38,17 @@
 
 ## 可运行示例
 
-以下命令从 Skill 目录运行。先执行 `python3 -B scripts/hardware.py doctor`。各例按需选择，输出目录已存在时另取新名。图源使用独立副本，清除示例来源与无依据的标签。轻量模型见[基础构建](../SKILL.md#运行)。
+以下命令从 Skill 目录运行。先执行 `python3 -B scripts/hardware.py doctor`。使用[工作区](workspace.md)命令定位新旧环境。各例按需选择，输出目录已存在时另取新名。图源使用独立副本，清除示例来源与无依据的标签。轻量模型见[基础构建](../SKILL.md#运行)。
 
 ### 接口与装配核验
 
 ```bash
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
 python3 -B scripts/catalog.py list
 python3 -B scripts/catalog.py show mini_quad_z de9_male
 python3 -B scripts/hardware.py check assets/examples/io_fixture --strict
-.local/cad/bin/python -B scripts/catalog.py check --cad
-.local/cad/bin/python -B scripts/hardware.py check assets/examples/gateway --strict --interference --assembly-fit
+"$cad/bin/python" -B scripts/catalog.py check --cad
+"$cad/bin/python" -B scripts/hardware.py check assets/examples/gateway --strict --interference --assembly-fit
 ```
 
 - [双面板样件](../assets/examples/io_fixture/)展示目录件组合。共壳四联只开一个主孔，四个子口分别指定接点。旧式 [mini 护套](assembly.md#四联同轴接口)的四个针位与塑壳成套选择，关联一条 `quad` 规则。核对锁扣、键肋、针尖及外导体内退量。
@@ -56,11 +57,13 @@ python3 -B scripts/hardware.py check assets/examples/io_fixture --strict
 
 ### 实物照片与线束
 
+以下命令创建图源。已运行对应命令时，后续示例直接复用同一 `src/`，跳过重复的图源创建步骤。
+
 ```bash
-python3 -B scripts/vehicle_demo.py .local/vehicle
-python3 -B scripts/vehicle_demo.py .local/vehicle-wired --plug M1_1 M2_2 --long-leads
-python3 -B scripts/amp_demo.py .local/amp --mode bench
-python3 -B scripts/amp_demo.py .local/amp-bare --mode bare
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/src
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/two-plugs/src --plug M1_1 M2_2 --long-leads
+python3 -B scripts/amp_demo.py .local/projects/amplifier/bench/src --mode bench
+python3 -B scripts/amp_demo.py .local/projects/amplifier/bare/src --mode bare
 ```
 
 [车载控制器](vehicle-interfaces.md#生成审阅图)先统一对插面的观察方向，核对共腔、隔墙、金属套筒、锁止窗和内退量。`vehicle_quad_*` 与 `vehicle_pair_dual` 分别表达共腔四联和共壳双联。固定孔位后分别检查空座及[局部插合](vehicle-harness.md)。板间连接与壳体分层见[双板机壳](vehicle-case.md)。
@@ -72,12 +75,13 @@ python3 -B scripts/amp_demo.py .local/amp-bare --mode bare
 [采集盒](../assets/examples/studio/)使用已配置的三维样件和镜头。需要原生图时将其保存为项目内的 `system.drawio`，先对照拓扑检查再沿用布局。命令依赖 [CAD](assembly.md#真实模型与混合建模)、[Blender](blender.md#环境和命令) 及[查看器环境](viewer.md#安装)。先以低采样确认方向与取景，再生成目标画幅。
 
 ```bash
-.local/cad/bin/python -B scripts/hardware.py build assets/examples/studio \
-  --out .local/review --step --preview --images blender --viewer --compare --fallback \
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+"$cad/bin/python" -B scripts/hardware.py build assets/examples/studio \
+  --out .local/projects/studio/final --step --preview --images blender --viewer --compare --fallback \
   --width 1600 --height 1200 --samples 40 --video --seconds 9 --fps 24 --zip --strict
-.local/cad/bin/python -B scripts/hardware.py audit .local/review --project assets/examples/studio --strict
-node viewer/check.mjs --input .local/review/viewer.html --fallback
-python3 -B scripts/quality.py .local/review
+"$cad/bin/python" -B scripts/hardware.py audit .local/projects/studio/final --project assets/examples/studio --strict
+node viewer/check.mjs --input .local/projects/studio/final/viewer.html --fallback
+python3 -B scripts/quality.py .local/projects/studio/final
 ```
 
 `presentation.studio` 的 `photography` 可选 `product`、`precision`、`macro` 或 `engineering`。精细机箱可用 `industrial` 调色板、`printStyle: "outline"` 的平面印字、`detail: "industrial"` 的接口和 `guides: true` 的对位线。近景以插座内部可见结构为准，小图检查轮廓、遮挡和方向。跨渲染器沿用同一套结构和基准。使用中文分组时由 `--font` 或 `HARDWARE_3D_FONT` 指定获准嵌入的字体，命令行优先。
@@ -86,7 +90,7 @@ python3 -B scripts/quality.py .local/review
 
 ## v1.8 原厂连接器
 
-[料号索引](../assets/connector-index/p0.json)记录厂家产品页、原文件名、STEP 摘要、键码与插合面朝向。[原厂连接器库](connector-library.md)复用装配中的 STEP 导入和 GLB 检查。公开索引与本机 CAD 分开存放，按需安装。参数件继续沿用原有目录和安装规则。
+[料号索引](../assets/connector-index/p0.json)记录厂家产品页、原文件名、STEP 摘要、键码与插合面朝向。[原厂连接器库](connector-library.md)复用装配中的 STEP 导入和 GLB 检查。随仓库提供的原件位于 `.local/connectors/`，首次使用前按需生成本地网格和校验记录。参数件继续沿用原有目录和安装规则。
 
 ## v1.7 功放接口与线束
 

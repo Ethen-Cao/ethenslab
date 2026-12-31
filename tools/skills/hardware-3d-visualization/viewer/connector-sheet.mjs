@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {createRequire} from 'node:module';
+import {local} from './workspace.mjs';
 import {tmpdir} from 'node:os';
 import {join, dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -25,8 +25,11 @@ if (!rows.length || rows.length > 16 || new Set(rows).size !== rows.length || ro
   throw Error('Select 1–16 different indexed connectors per sheet');
 }
 const library = fileURLToPath(new URL('../scripts/connector_library.py',import.meta.url));
-execFileSync('python3',['-B',library,'check',...rows.map(r=>r.mpn)],{stdio:['ignore','ignore','inherit']});
-const data=rows.map(r=>{
+// Use exactly the records verified by the library, including its legacy cache lookup.
+const models = execFileSync('python3',['-B',library,'check',...rows.map(r=>r.mpn)],
+  {encoding:'utf8',stdio:['ignore','pipe','inherit']}).trim().split(/\r?\n/).map(line => JSON.parse(line));
+if (models.length !== rows.length) throw Error('Missing connector verification records');
+const data=rows.map((r,i)=>{
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]+$/.test(r.mpn)) throw Error('Invalid MPN');
   const name = join(input,r.mpn+(front?'-front':''));
   const meta = getJSON(name+'.json'), png = readFileSync(name+'.png');
@@ -34,8 +37,10 @@ const data=rows.map(r=>{
       String(meta.rotation) !== String(r.viewRotation) || String(meta.yawPitch) !== (front?'0,0':'31,19')) {
     throw Error('Re-render '+r.mpn+' before composing the sheet');
   }
-  const model = getJSON(new URL(`../.local/connectors/${r.manufacturer}/${r.family}/${r.mpn}/model.json`,import.meta.url));
-  if (model.meshSha256!==meta.meshSha256 || model.stepSha256!==r.sha256) throw Error("Stale mesh for "+r.mpn);
+  const model = models[i];
+  if (model.mpn!==r.mpn || model.meshSha256!==meta.meshSha256 || model.stepSha256!==r.sha256) {
+    throw Error('Stale mesh for '+r.mpn);
+  }
   const side = r.mount==='cable'?'线端':'板端';
   const style = r.configuration==='right angle'?'弯式':'直式';
   const coding = r.code==='-' ? '键码待核' : r.code+' 码';
@@ -44,7 +49,6 @@ const data=rows.map(r=>{
     name:family?(r.manufacturer==='TE'?'TE Connectivity':r.manufacturer):r.family,
     specs:side+'   /   '+style+'   /   '+r.ports+' 口   /   '+coding+note};
 });
-const local = createRequire(new URL('../.local/web/package.json',import.meta.url));
 const {chromium} = local('playwright-core');
 const options = process.env.CHROME_PATH ? {executablePath:resolve(process.env.CHROME_PATH)} : {channel:'chrome'};
 const original = process.cwd();

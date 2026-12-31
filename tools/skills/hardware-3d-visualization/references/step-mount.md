@@ -74,7 +74,8 @@
 ## 检查范围
 
 ```bash
-.local/cad/bin/python -B scripts/hardware.py check PROJECT --strict --assembly-fit
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+"$cad/bin/python" -B scripts/hardware.py check PROJECT --strict --assembly-fit
 ```
 
 1. **穿板净空**。按实际板厚裁剪旋转后的三角网格，保留板厚内部顶点和与内外表面的交点。检查深度覆盖，并计算至矩形、48 边近似圆孔或凸多边形的最小边隙 `minEdge`。有 `contour` 时报告保留轮廓，按到各边线段的实际距离判断穿板净空。偏出斜边的零件即使位于矩形包络内也无法通过检查。紧贴板外的法兰、板内的尾脚不参与孔径计算。网格近似、简化几何和加工公差都可能影响实际配合。

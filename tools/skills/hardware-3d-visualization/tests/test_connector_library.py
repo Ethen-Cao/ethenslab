@@ -1,7 +1,10 @@
 """Vendor input isolation, assembly hand-off and round trip without supplier data or a network."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import find_spec
+from io import StringIO
 from pathlib import Path
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -119,6 +122,136 @@ class SupplierParts(unittest.TestCase):
         project.save(folder / "model.json", stats)
         return folder, stats
 
+    def use_workspace(self):
+        home, bundled = self.tmp / "private", self.tmp / "bundled"
+        self.enterContext(patch.object(library.workspace, "HOME", home))
+        self.enterContext(patch.object(library.workspace, "roots", return_value=(home, bundled)))
+        self.cache = bundled / "connectors"
+        return home
+
+    def cli(self, command):
+        key = self.row["mpn"]
+        with (
+            patch.object(sys, "argv", ["connector_library.py", command, key]),
+            patch.object(library, "entries", return_value={key: self.row}),
+            redirect_stdout(StringIO()) as output,
+            redirect_stderr(StringIO()) as errors,
+        ):
+            status = library.main()
+        return status, output.getvalue(), errors.getvalue()
+
+    def test_list_distinguishes_legacy_install_from_partial_new_cache(self):
+        self.use_workspace()
+        legacy = library.install(self.row, self.source, self.cache)
+        self.assertTrue((legacy / "metadata.json").is_file())
+        status, output, errors = self.cli("list")
+        self.assertEqual((status, output.split()[3], errors), (0, "cached", ""))
+        self.cached_fixture()
+        self.assertEqual(self.cli("list")[1].split()[3], "ready")
+        mesh = library._mesh_destination(self.row)
+        mesh.mkdir(parents=True)
+        project.save(mesh / "metadata.json", {})
+        result = self.cli("list")
+        self.assertEqual(result, self.cli("check"))
+        self.assertEqual(result[:2], (1, ""))
+        self.assertIn("stale index entry", result[2])
+
+    def test_list_rejects_dangling_links_in_new_cache_even_with_valid_fallback(self):
+        self.use_workspace()
+        self.cached_fixture()
+        mesh = library._mesh_destination(self.row)
+        mesh.mkdir(parents=True)
+        for name in ("metadata.json", "model.json", library.MODEL):
+            with self.subTest(name=name):
+                (mesh / name).symlink_to("missing")
+                result = self.cli("list")
+                self.assertEqual(result, self.cli("check"))
+                self.assertEqual(result[:2], (1, ""))
+                self.assertIn("symlinked", result[2])
+                (mesh / name).unlink()
+
+    def test_workspace_install_and_stage_protect_both_stores(self):
+        home = self.use_workspace()
+        source = library.install(self.row, self.source)
+        self.assertTrue(source.is_relative_to(home / "connectors"))
+        self.assertEqual([file.name for file in source.iterdir()], [library.STEP])
+        self.assertFalse(self.cache.exists())
+        with patch.object(library, "check"):
+            for path in (self.cache, home / "connectors", home / "cache/connectors"):
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "cannot stage"):
+                    library.stage(self.row, path / "study")
+            study = home / "projects/study/src"
+            part = library.stage(self.row, study)["part"]
+            self.assertEqual((study / part["shape"]["file"]).read_bytes(), self.source.read_bytes())
+
+    def test_existing_cache_is_read_only_and_corruption_does_not_fall_back(self):
+        home = self.use_workspace()
+        original, stats = self.cached_fixture()
+        self.assertEqual(library.folder(self.row), original)
+        self.assertEqual(library.mesh_folder(self.row), original)
+        self.assertEqual(library.check(self.row), stats)
+        self.assertFalse(home.exists())
+        mesh = home / "cache" / original.relative_to(self.cache.parent)
+        mesh.mkdir(parents=True)
+        shutil.copyfile(original / library.MODEL, mesh / library.MODEL)
+        self.assertEqual(library.mesh_folder(self.row), mesh)
+        with self.assertRaises(FileNotFoundError):
+            library.check(self.row)
+        for name in ("metadata.json", "model.json"):
+            shutil.copyfile(original / name, mesh / name)
+        self.assertEqual(library.check(self.row), stats)
+        (mesh / library.MODEL).write_bytes(b"wrong")
+        with self.assertRaisesRegex(ValueError, "modified GLB"):
+            library.check(self.row)
+        self.assertEqual(library.check(self.row, self.cache), stats)
+        source = home / original.relative_to(self.cache.parent)
+        source.mkdir(parents=True)
+        (source / library.STEP).write_text("wrong")
+        with self.assertRaisesRegex(ValueError, "STEP"):
+            library.check(self.row)
+
+    def test_workspace_writes_cannot_follow_links_into_another_store(self):
+        home = self.use_workspace()
+        home.mkdir()
+        self.cache.mkdir(parents=True)
+        for name in ("cache", "connectors"):
+            (home / name).symlink_to(self.cache, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlinked"):
+            library.install(self.row, self.source)
+        with self.assertRaisesRegex(ValueError, "symlinked"):
+            library._mesh_destination(self.row)
+        self.assertFalse(list(self.cache.iterdir()))
+
+    def test_old_recipe_requires_both_exact_algorithms_and_matching_parameters(self):
+        current = library.recipe({"cadquery": "fixture", "cadquery-ocp": "fixture"})
+        for key in (
+            "66c7ee34b3ba8ed61b331d10d58010b9c4b9cecd36d477588ac5bb4faaa234e5",
+            "1edbef59f1c7059bfaf58ed6bf435affd757438d60152e8236982181e7b75524",
+        ):
+            old = dict(current, algorithmSha256=key)
+            self.assertTrue(library._same_recipe(old, current))
+            for change in (dict(algorithmSha256="0" * 64), dict(tools={}), dict(relativeDeflection=1)):
+                self.assertFalse(library._same_recipe(old, dict(current, **change)))
+                self.assertFalse(library._same_recipe(dict(old, **change), current))
+
+    def test_recipe_ignores_layout_but_detects_producer_changes(self):
+        original = library.getsource
+        current = library.recipe({})
+
+        def edited_recipe(replacement):
+            def edited(obj):
+                source = original(obj)
+                return source.replace("return stats", replacement) if obj is library.prepare else source
+
+            with patch.object(library, "getsource", side_effect=edited):
+                return library.recipe({})
+
+        self.assertEqual(edited_recipe("# Added comment\n\n    return  (stats)"), current)
+        changed = edited_recipe("return None")
+        self.assertNotEqual(changed, current)
+        for key in library._LEGACY_SOURCE_HASHES:
+            self.assertFalse(library._same_recipe(dict(current, algorithmSha256=key), changed))
+
     def test_recipe_and_diagnostics_invalidate_cache(self):
         folder, stats = self.cached_fixture()
         with patch.object(library, "cad_tools", return_value=None):
@@ -160,6 +293,23 @@ class SupplierParts(unittest.TestCase):
         (folder / library.MODEL).write_bytes(b"broken")
         with self.assertRaisesRegex(ValueError, "GLB"):
             library.check(self.row, self.cache)
+
+    @unittest.skipUnless(find_spec("cadquery"), "OCCT is optional")
+    def test_prepare_writes_only_to_private_mesh_cache(self):
+        import cadquery as cq
+
+        home = self.use_workspace()
+        cq.exporters.export(cq.Workplane().box(2, 3, 4), str(self.source))
+        row = dict(self.row, sha256=project.digest(self.source))
+        source = library.install(row, self.source, self.cache)
+        original = {p.name: p.read_bytes() for p in source.iterdir()}
+        stats = library.prepare(row)
+        self.assertEqual(library.check(row), stats)
+        self.assertEqual({p.name: p.read_bytes() for p in source.iterdir()}, original)
+        mesh = library.mesh_folder(row)
+        self.assertTrue(mesh.is_relative_to(home / "cache/connectors"))
+        self.assertEqual({p.name for p in mesh.iterdir()}, {"model.json", "model.glb", "metadata.json"})
+        self.assertFalse((home / "connectors").exists())
 
     @unittest.skipUnless(find_spec("cadquery"), "OCCT is optional")
     def test_real_mesh_colour_scale_and_rotation(self):

@@ -43,21 +43,22 @@
 在 Skill 根目录运行。各命令写入新目录。创建项目和构建 GLB 只需标准库。静帧示例使用装有 bpy 的 [Blender Python 环境](blender.md)。[双板机壳](vehicle-case.md)与[线束](vehicle-harness.md)可以独立复用。
 
 ```bash
-python3 -B scripts/vehicle_demo.py .local/vehicle
-python3 -B scripts/hardware.py build .local/vehicle --out .local/vehicle-model --strict
-.local/blender/bin/python -B scripts/vehicle_views.py --input .local/vehicle-model \
-  --out .local/vehicle-views --width 2304 --samples 24
+blender="$(python3 -B scripts/hardware.py workspace --path blender)"
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/src
+python3 -B scripts/hardware.py build .local/projects/cockpit/src --out .local/projects/cockpit/final --strict
+"$blender/bin/python" -B scripts/vehicle_views.py --input .local/projects/cockpit/final \
+  --out .local/projects/cockpit/images --width 2304 --samples 24
 
-python3 -B scripts/vehicle_demo.py .local/vehicle-lower \
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/lower/src \
   --plug M1_1 M2_2 M3_1 M3_3 M3_4 M4_3 --long-leads
-python3 -B scripts/hardware.py build .local/vehicle-lower --out .local/lower-model --strict
-.local/blender/bin/python -B scripts/vehicle_views.py --input .local/lower-model \
-  --out .local/lower-views --views mating --width 2304 --samples 24
+python3 -B scripts/hardware.py build .local/projects/cockpit/lower/src --out .local/projects/cockpit/lower/final --strict
+"$blender/bin/python" -B scripts/vehicle_views.py --input .local/projects/cockpit/lower/final \
+  --out .local/projects/cockpit/lower/images --views mating --width 2304 --samples 24
 
-python3 -B scripts/vehicle_demo.py .local/vehicle-wired --plug M1_1 M2_2 M4_3 P1 P2 M8 --long-leads
-python3 -B scripts/hardware.py build .local/vehicle-wired --out .local/wired-model --strict
-.local/blender/bin/python -B scripts/vehicle_views.py --input .local/wired-model \
-  --out .local/wired-views --views harness --width 2304 --samples 24
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/wired/src --plug M1_1 M2_2 M4_3 P1 P2 M8 --long-leads
+python3 -B scripts/hardware.py build .local/projects/cockpit/wired/src --out .local/projects/cockpit/wired/final --strict
+"$blender/bin/python" -B scripts/vehicle_views.py --input .local/projects/cockpit/wired/final \
+  --out .local/projects/cockpit/wired/images --views harness --width 2304 --samples 24
 ```
 
 | 镜头 | 核对重点 |
@@ -73,11 +74,12 @@ python3 -B scripts/hardware.py build .local/vehicle-wired --out .local/wired-mod
 ## 装配核验
 
 ```bash
-.local/cad/bin/python -B scripts/hardware.py check .local/vehicle-wired --strict --interference --assembly-fit
-.local/cad/bin/python -B scripts/hardware.py build .local/vehicle --out .local/vehicle-assembly \
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+"$cad/bin/python" -B scripts/hardware.py check .local/projects/cockpit/wired/src --strict --interference --assembly-fit
+"$cad/bin/python" -B scripts/hardware.py build .local/projects/cockpit/src --out .local/scratch/cockpit-assembly \
   --strict --interference --assembly-fit --viewer --images blender --width 1920 --height 1440 --samples 18
-python3 -B scripts/hardware.py audit .local/vehicle-assembly --project .local/vehicle --strict
-python3 -B scripts/quality.py .local/vehicle-assembly
+python3 -B scripts/hardware.py audit .local/scratch/cockpit-assembly --project .local/projects/cockpit/src --strict
+python3 -B scripts/quality.py .local/scratch/cockpit-assembly
 ```
 
 用空座项目核对垂直分解行程，用带线项目检查当前姿态的实体交叠。带线分解先向外拔出线端件，再分离各组。多轴运动、锁止弹性、触点接触、线缆最小弯曲半径和实际冷却回路均需单独验证。输出保留概念标识。

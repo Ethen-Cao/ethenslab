@@ -7,12 +7,13 @@
 从 Skill 根目录运行[双板示例](../scripts/vehicle_demo.py)。每条命令使用新目录。
 
 ```bash
-python3 -B scripts/vehicle_demo.py .local/empty
-python3 -B scripts/vehicle_demo.py .local/partial --plug M1_1 M2_2 M4_3 P1 P2 M8
-python3 -B scripts/vehicle_demo.py .local/detail --plug P1 P2 M1_1 M2_2 M4_3 --long-leads
-python3 -B scripts/vehicle_demo.py .local/full --all-ports
-python3 -B scripts/vehicle_demo.py .local/detached --plug M2_1 M2_2 M2_3 M2_4 --gap 12
-.local/cad/bin/python -B scripts/hardware.py check .local/partial --strict --interference --assembly-fit
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/empty/src
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/partial/src --plug M1_1 M2_2 M4_3 P1 P2 M8
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/detail/src --plug P1 P2 M1_1 M2_2 M4_3 --long-leads
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/full/src --all-ports
+python3 -B scripts/vehicle_demo.py .local/projects/cockpit/detached/src --plug M2_1 M2_2 M2_3 M2_4 --gap 12
+"$cad/bin/python" -B scripts/hardware.py check .local/projects/cockpit/partial/src --strict --interference --assembly-fit
 ```
 
 | 示例位置 | 线端件 | 可见结构 |

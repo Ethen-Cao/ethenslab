@@ -9,6 +9,7 @@ from statistics import mean
 import subprocess
 
 import audit
+import trials
 from project import require
 
 W, H = 480, 360
@@ -142,7 +143,8 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", type=Path)
     opts = parser.parse_args()
     try:
-        summary = evaluate(opts.build, opts.baseline)
+        with trials.reading(opts.build, opts.baseline):
+            summary = evaluate(opts.build, opts.baseline)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
     print(json.dumps(summary, indent=2))

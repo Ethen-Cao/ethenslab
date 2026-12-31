@@ -353,6 +353,17 @@ class DisclosureTests(unittest.TestCase):
         project.save(other / "manifest.json", manifest)
         with self.assertRaisesRegex(ValueError, "viewerRecipe"):
             audit.companion_video(primary, other)
+        legacy = {key: recipe[key] for key in audit.VIEWER_FILES}
+        for version in ("2.3", "2.4"):
+            old = dict(primary, toolVersion=version, viewerRecipe=legacy)
+            project.save(
+                other / "manifest.json", dict(manifest, toolVersion=version, viewerRecipe=legacy)
+            )
+            if version == "2.3":
+                self.assertEqual(audit.companion_video(old, other), video)
+            else:
+                with self.assertRaisesRegex(ValueError, "viewerRecipe"):
+                    audit.companion_video(old, other)
 
     def test_bundle_only_requested_models_and_media(self):
         (self.out / "product.glb").write_bytes(glb())

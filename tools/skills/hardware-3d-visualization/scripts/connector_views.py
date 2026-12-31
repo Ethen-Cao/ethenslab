@@ -15,7 +15,7 @@ def photograph(row, args, out):
     import numpy as np
 
     stats = library.check(row)
-    model = library.folder(row) / library.MODEL
+    model = library.mesh_folder(row) / library.MODEL
     scene = render.configure(args)
     bpy = render.bpy
     scene.frame_end = 1

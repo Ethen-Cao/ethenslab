@@ -33,8 +33,9 @@ assembly.setdefault("checks", []).extend(amp_case.checks())
 `amp_case.checks()` 核对板孔与支撑柱、底板与围壁、功率器件与导热凸台的几何接触。测试包含三档细节、截面参数、垂直分解和额外的实体交叠检查。
 
 ```bash
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
 python3 -B -m unittest discover -s tests -p test_amp_case.py -v
-.local/cad/bin/python -B -m unittest discover -s tests -p test_amp_case.py -v
+"$cad/bin/python" -B -m unittest discover -s tests -p test_amp_case.py -v
 ```
 
 侧面紧固件只保留头部轮廓。模型未定义散热性能、材料牌号、螺纹啮合、导热垫压缩量、电气连接或功率通道数量。

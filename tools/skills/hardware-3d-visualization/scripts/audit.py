@@ -286,7 +286,7 @@ VIEWER_FILES = (
 
 def viewer_recipe(root):
     """Tie an offline page to the same viewer, camera motion and capture implementation."""
-    return {name: digest(root / "viewer" / name) for name in VIEWER_FILES}
+    return {name: digest(root / "viewer" / name) for name in (*VIEWER_FILES, "workspace.mjs")}
 
 
 def companion_video(primary, directory):
@@ -300,9 +300,13 @@ def companion_video(primary, directory):
         # Stills and movies can have different poster bytes and frame sizes.
         # Up to v1.4 there was no viewer recipe in the build manifest.
         recipe = primary.get("viewerRecipe")
-        if primary["toolVersion"] not in ("1.0", "1.1", "1.2", "1.3", "1.4"):
+        version = tuple(map(int, primary["toolVersion"].split(".")))
+        if version >= (1, 5):
+            required = set(VIEWER_FILES)
+            if version >= (2, 4):
+                required.add("workspace.mjs")
             require(
-                isinstance(recipe, dict) and recipe.keys() >= set(VIEWER_FILES),
+                isinstance(recipe, dict) and recipe.keys() >= required,
                 "missing or incomplete viewerRecipe",
             )
         require(recipe == other.get("viewerRecipe"), "video build differs: viewerRecipe")

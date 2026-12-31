@@ -29,10 +29,11 @@
 从工具根目录查询，前三条命令只需标准库。最后一条需要 CadQuery。
 
 ```bash
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
 python3 -B scripts/catalog.py list
 python3 -B scripts/catalog.py show mini_quad_z vehicle_quad_berry vehicle_pair_dual m12_x de9_male
 python3 -B scripts/catalog.py check
-.local/cad/bin/python -B scripts/catalog.py check --cad
+"$cad/bin/python" -B scripts/catalog.py check --cad
 ```
 
 ## 一块面板与一个四联件

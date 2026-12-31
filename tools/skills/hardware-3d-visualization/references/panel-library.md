@@ -74,8 +74,9 @@ D-Sub 参数按 `pattern` 选择排布，`gender` 区分针式和孔式。混合
 从工具目录运行以下命令。查看规格明细和正反向装配，再以 CadQuery 核对实体有效性、包络和内部交叠。没有显式装配关系的独立零件仍需在总装中检查。
 
 ```bash
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
 python3 -B scripts/catalog.py show ecu_32 terminal_4 power_button_16 breather
-.local/cad/bin/python -B scripts/catalog.py check terminal_2x5 terminal_2_lock antenna_cap --cad
-.local/cad/bin/python -B scripts/catalog.py check de9_male terminal_4 reset ground_m4 --cad
-.local/cad/bin/python -B -m unittest discover -s tests -p test_panel14.py
+"$cad/bin/python" -B scripts/catalog.py check terminal_2x5 terminal_2_lock antenna_cap --cad
+"$cad/bin/python" -B scripts/catalog.py check de9_male terminal_4 reset ground_m4 --cad
+"$cad/bin/python" -B -m unittest discover -s tests -p test_panel14.py
 ```

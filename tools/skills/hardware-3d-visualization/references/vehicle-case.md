@@ -38,8 +38,9 @@ assembly.setdefault("checks", []).extend(vehicle_case.checks())
 四组沿 Z 轴自下而上取递增位移，保持相邻接触面在全行程内不交叉。引导线可使用 `studio.guides` 根据已核验的隔柱与板孔生成。独立测试覆盖三个细节级别、两条导热链、板间连接、分解行程和管帽状态。安装 CadQuery 后还会检查新增铸件的内部实体和整组装配的跨实例公共体积。
 
 ```bash
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
 python3 -B -m unittest discover -s tests -p 'test_vehicle_case.py' -v
-.local/cad/bin/python -B -m unittest discover -s tests -p 'test_vehicle_case.py' -v
+"$cad/bin/python" -B -m unittest discover -s tests -p 'test_vehicle_case.py' -v
 ```
 
 装入面板、线束和其他模块后，须对合并后的工程重新执行 `hardware.py check --strict --interference --assembly-fit`，并分别检查闭合和分解姿态。

@@ -29,7 +29,8 @@
 | `mark` | 角标位置或大小，支持 `left`、`right`、`center`、`compact` |
 
 ```sh
-.local/blender/bin/python -B scripts/views.py --input BUILD --out NEW --views front detail --width 2160 --samples 24
+blender="$(python3 -B scripts/hardware.py workspace --path blender)"
+"$blender/bin/python" -B scripts/views.py --input BUILD --out NEW --views front detail --width 2160 --samples 24
 ```
 
 省略 `--views` 渲染全部机位。目录必须是构建目录外的新路径。脚本校验构建清单，在隔离环境中渲染，再次核对输入摘要，检查 PNG 与 `views.json`，全部通过后移入目标目录。图片和清单的扫描无法替代图中文字、实物标识和授权范围的人审。详见 [交付约束](delivery.md)。

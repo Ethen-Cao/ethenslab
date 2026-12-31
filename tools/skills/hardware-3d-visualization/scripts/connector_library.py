@@ -2,6 +2,8 @@
 """Pinned manufacturer STEP catalogue. Source files and derived meshes stay in the local store."""
 
 import argparse
+import ast
+from functools import lru_cache
 import hashlib
 from importlib import metadata
 from inspect import getsource
@@ -18,11 +20,12 @@ from zipfile import BadZipFile, ZipFile
 from io import BytesIO
 
 import project
+import workspace
 from project import digest, require
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = ROOT / "assets/connector-index/p0.json"
-CACHE = ROOT / ".local/connectors"
+CACHE = workspace.HOME / "connectors"
 LIMIT = 64 * 1024 * 1024
 HOSTS = {
     "Rosenberger": {"products.rosenberger.com"},
@@ -94,10 +97,52 @@ def entries(path=INDEX):
     return items
 
 
-def folder(row, cache=CACHE):
+def _part_dir(row, cache):
     path = cache / row["manufacturer"] / row["family"] / row["mpn"]
     require(path.resolve().is_relative_to(cache.resolve()), "outside connector cache")
     return path
+
+
+def folder(row, cache=None):
+    """Locate the original, including a checkout's bundled STEP when using a private workspace."""
+    if cache is not None:
+        return _part_dir(row, cache)
+    for root in workspace.roots():
+        path = _part_dir(row, root / "connectors")
+        if (path / STEP).exists() or (path / STEP).is_symlink():
+            return path
+    return _part_dir(row, workspace.HOME / "connectors")
+
+
+def _mesh_destination(row):
+    root = workspace.HOME
+    require(not root.is_symlink() and not (root / "cache").is_symlink(), "symlinked cache root")
+    base = root / "cache/connectors"
+    path = _part_dir(row, base)
+    require(path.resolve() == root.resolve() / path.relative_to(root), "symlinked connector cache")
+    return path
+
+
+def _cached_mesh(row):
+    """Never mix a partial or invalid cache with files from a lower priority location."""
+    for root in workspace.roots():
+        for directory in ("cache/connectors", "connectors"):
+            path = _part_dir(row, root / directory)
+            # Old install wrote metadata beside the STEP before preparing a mesh.
+            names = (
+                (MODEL, "model.json")
+                if directory == "connectors"
+                else (MODEL, "model.json", "metadata.json")
+            )
+            if any(os.path.lexists(path / name) for name in names):
+                return path
+    return None
+
+
+def mesh_folder(row, cache=None):
+    if cache is not None:
+        return _part_dir(row, cache)
+    return _cached_mesh(row) or _mesh_destination(row)
 
 
 def verify_step(path, row):
@@ -148,7 +193,7 @@ def unpack(data, row):
     return data
 
 
-def install(row, src=None, cache=CACHE):
+def install(row, src=None, cache=None):
     """Accept one explicitly selected local file or a pinned, official URL. Never replace a revision."""
     if src is None:
         require_downloadable(row)
@@ -166,6 +211,13 @@ def install(row, src=None, cache=CACHE):
         if src is not None and not archive:
             verify_step(src, row)
         return dest
+    if cache is None:
+        home = workspace.HOME
+        require(dest.is_relative_to(home / "connectors"), "cannot install in fallback store")
+        require(
+            not home.is_symlink() and dest.resolve() == home.resolve() / dest.relative_to(home),
+            "symlinked connector store",
+        )
     dest.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=dest.parent) as tmp:
         path = Path(tmp) / STEP
@@ -177,7 +229,8 @@ def install(row, src=None, cache=CACHE):
             verify_step(src, row)
             shutil.copyfile(src, path)
         verify_step(path, row)
-        project.save(Path(tmp) / "metadata.json", row)
+        if cache is not None:  # Explicit, single-directory library supplied by an API caller.
+            project.save(Path(tmp) / "metadata.json", row)
         Path(tmp).rename(dest)
     return dest
 
@@ -203,15 +256,31 @@ def cad_tools(*, active=False):
     except metadata.PackageNotFoundError:
         if active:
             raise ValueError(
-                "prepare requires the CadQuery environment (.local/cad/bin/python)"
+                f"prepare requires the CadQuery environment ({workspace.environment('cad') / 'bin/python'})"
             ) from None
-        paths = list((ROOT / ".local/cad/lib").glob("python*/site-packages"))
+        paths = list((workspace.environment("cad") / "lib").glob("python*/site-packages"))
         found = {
             d.name.lower().replace("_", "-"): d.version
             for d in metadata.distributions(path=paths)
             if d.name and d.name.lower().replace("_", "-") in packages
         }
         return found or None
+
+
+def _syntax(node):
+    """Ignore comments, locations and empty optional fields added by newer Python versions."""
+    if isinstance(node, ast.AST):
+        fields = {k: _syntax(v) for k, v in ast.iter_fields(node) if v is not None and v != []}
+        return [type(node).__name__, fields]
+    if isinstance(node, list):
+        return [_syntax(item) for item in node]
+    return repr(node)
+
+
+@lru_cache(maxsize=1)
+def _algorithm_digest(sources):
+    trees = [_syntax(ast.parse(source)) for source in sources]
+    return hashlib.sha256(json.dumps(trees, sort_keys=True).encode()).hexdigest()
 
 
 def recipe(tools):
@@ -236,9 +305,8 @@ def recipe(tools):
         material,
         prepare,
     )
-    source = "\n".join(getsource(f) for f in functions)
     return dict(
-        algorithmSha256=hashlib.sha256(source.encode()).hexdigest(),
+        algorithmSha256=_algorithm_digest(tuple(getsource(f) for f in functions)),
         tools=tools,
         relativeDeflection=connector_step.RELATIVE_DEFLECTION,
         angularDeflectionRad=connector_step.ANGULAR_DEFLECTION_RAD,
@@ -251,7 +319,7 @@ def report_digest(stats):
     return hashlib.sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def prepare(row, cache=CACHE):
+def prepare(row, cache=None):
     """Run OCCT validity, meshing, mm-to-metre and glTF checks before promoting a derived file."""
     import audit
     import connector_mesh
@@ -260,6 +328,8 @@ def prepare(row, cache=CACHE):
     tools = cad_tools(active=True)
     base = folder(row, cache)
     verify_step(base / STEP, row)
+    destination = base if cache is not None else _mesh_destination(row)
+    destination.mkdir(parents=True, exist_ok=True)
     parts = [
         dict(
             id="connector", shape=step_shape(row, STEP), at=[0, 0, 0], group="model", material="default"
@@ -267,7 +337,7 @@ def prepare(row, cache=CACHE):
     ]
     groups = [dict(id="model")]
     info = {}
-    with TemporaryDirectory(dir=base) as tmp:
+    with TemporaryDirectory(dir=destination) as tmp:
         path = Path(tmp) / MODEL
         boxes = geometry.glb(parts, {"default": material(row)}, groups, base, path, step_info=info)
         stats = info["connector"]
@@ -292,15 +362,36 @@ def prepare(row, cache=CACHE):
         stats["reportSha256"] = report_digest(stats)
         project.save(Path(tmp) / "model.json", stats)
         project.save(Path(tmp) / "metadata.json", row)
-        os.replace(Path(tmp) / "metadata.json", base / "metadata.json")
-        os.replace(path, base / MODEL)
-        os.replace(Path(tmp) / "model.json", base / "model.json")
+        os.replace(Path(tmp) / "metadata.json", destination / "metadata.json")
+        os.replace(path, destination / MODEL)
+        os.replace(Path(tmp) / "model.json", destination / "model.json")
     return stats
 
 
-def check(row, cache=CACHE):
-    base = folder(row, cache)
-    verify_step(base / STEP, row)
+# v2.3 and early v2.4 hashed raw source. Only the mesh output location changed.
+# Bind those two hashes to this specific producer, never to an arbitrary future recipe.
+_LEGACY_SOURCE_HASHES = (
+    "66c7ee34b3ba8ed61b331d10d58010b9c4b9cecd36d477588ac5bb4faaa234e5",
+    "1edbef59f1c7059bfaf58ed6bf435affd757438d60152e8236982181e7b75524",
+)
+_LEGACY_SYNTAX_HASH = "8e34e239864af196868aa860069590b9c34f491e624535c137bd9440eadf27a5"
+
+
+def _same_recipe(saved, current):
+    if saved == current:
+        return True
+    return current["algorithmSha256"] == _LEGACY_SYNTAX_HASH and any(
+        saved == dict(current, algorithmSha256=key) for key in _LEGACY_SOURCE_HASHES
+    )
+
+
+def check(row, cache=None):
+    verify_step(folder(row, cache) / STEP, row)
+    base = mesh_folder(row, cache)
+    require(
+        not any((base / name).is_symlink() for name in (MODEL, "model.json", "metadata.json")),
+        "symlinked connector mesh or metadata",
+    )
     require(project.read(base / "metadata.json") == row, "stale index entry; run prepare")
     stats = project.read(base / "model.json")
     saved = stats.get("meshRecipe")
@@ -308,7 +399,7 @@ def check(row, cache=CACHE):
     require(
         isinstance(recorded, dict)
         and set(recorded) == {"cadquery", "cadquery-ocp"}
-        and stats["meshRecipe"] == recipe(cad_tools() or recorded)
+        and _same_recipe(saved, recipe(cad_tools() or recorded))
         and stats.get("reportSha256") == report_digest(stats)
         and "meshQuality" in stats,
         "missing or stale mesh recipe or diagnostics; run prepare",
@@ -323,12 +414,20 @@ def check(row, cache=CACHE):
     return stats
 
 
-def stage(row, root, cache=CACHE):
+def stage(row, root, cache=None):
     """Copy the original into an assembly's own cad/ directory without approving a design."""
     check(row, cache)
     src = folder(row, cache) / STEP
     root = root.resolve()
-    require(not root.is_relative_to(cache.resolve()), "cannot stage inside connector cache")
+    stores = (
+        [cache]
+        if cache is not None
+        else [home / name for home in workspace.roots() for name in ("connectors", "cache/connectors")]
+    )
+    require(
+        not any(root.is_relative_to(store.resolve()) for store in stores),
+        "cannot stage inside connector cache",
+    )
     target = root / "cad" / (row["mpn"] + ".step")
     require(target.resolve().is_relative_to(root), "cad directory outside project")
     target.parent.mkdir(exist_ok=True, parents=True)
@@ -396,12 +495,12 @@ def main():
                 ):
                     continue
                 state = "indexed"
-                if (target / STEP).exists():
+                if _cached_mesh(row) is not None:
+                    stats = check(row)
+                    state = "ready*" if stats["meshQuality"]["reviewSuggested"] else "ready"
+                elif os.path.lexists(target / STEP):
                     verify_step(target / STEP, row)
                     state = "cached"
-                    if (target / "model.json").exists():
-                        stats = check(row)
-                        state = "ready*" if stats["meshQuality"]["reviewSuggested"] else "ready"
                 usage = f" {LOCAL_ONLY}" if row.get("usage") == LOCAL_ONLY else ""
                 print(
                     f"{row['manufacturer']:14} {row['family']:9} {key:23} {state:8} {row['mount']:6} {row['ports']}P {row['code']:3} {row['configuration']}{usage}"

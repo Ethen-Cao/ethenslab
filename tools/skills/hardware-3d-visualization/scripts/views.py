@@ -11,6 +11,7 @@ import blender_render as render
 from project import digest
 import studio
 import review_output
+import trials
 from view_config import check_views, framing
 
 
@@ -167,7 +168,8 @@ def main(selector=project_cameras):
     parser.add_argument("--samples", type=int, default=24)
     args = parser.parse_args()
     try:
-        render_set(args.input, args.out, selector, args)
+        with trials.reading(args.input):
+            render_set(args.input, args.out, selector, args)
     except (OSError, KeyError, ValueError, ImportError, RuntimeError) as exc:
         parser.error(str(exc))
 

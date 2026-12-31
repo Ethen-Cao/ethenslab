@@ -41,9 +41,10 @@ USB-C 金属壳外廓为 8.88 × 3.10，内口为 8.34 × 2.56。金属壳内口
 多口组件的端口标识按上表顺序分配。翻转、竖置时保持原有 ID 与端口对应。分区点选时共用金属壳归总成，各口内芯和背板分别归入对应端口。触片数量用于几何核查，不计入业务通道。精细等级 2 展开小型金属触片，较低等级保留开口和安装基准。
 
 ```bash
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
 python3 -B scripts/catalog.py show usb_c_24 rj45_dual
-.local/cad/bin/python -B scripts/catalog.py check usb_a_stack hdmi_a sfp_lc sim_slot --cad
-.local/cad/bin/python -B -m unittest discover -s tests -p test_slots14.py
+"$cad/bin/python" -B scripts/catalog.py check usb_a_stack hdmi_a sfp_lc sim_slot --cad
+"$cad/bin/python" -B -m unittest discover -s tests -p test_slots14.py
 ```
 
 使用 [屏蔽件生成器](../scripts/components/shielded_io.py) 或 [光笼及卡槽生成器](../scripts/components/cage_storage.py) 调整设计后，分别检查开口、触片、联排口位置和内部实体之间的交叠。检查通过只覆盖已建模的部件。

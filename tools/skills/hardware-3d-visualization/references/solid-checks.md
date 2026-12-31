@@ -7,9 +7,10 @@
 在工具根目录使用已安装 CadQuery 的 Python 环境。第一条命令检查[双面板样例](../assets/examples/io_fixture/)。第二条命令同时检查接口内部和跨实例的实体，再导出 STEP。构建使用新的输出目录。
 
 ```bash
-.local/cad/bin/python -B scripts/hardware.py check assets/examples/io_fixture --assembly-fit --strict
-.local/cad/bin/python -B scripts/hardware.py build assets/examples/io_fixture \
-  --out .local/panel-fit --assembly-fit --step --strict
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+"$cad/bin/python" -B scripts/hardware.py check assets/examples/io_fixture --assembly-fit --strict
+"$cad/bin/python" -B scripts/hardware.py build assets/examples/io_fixture \
+  --out .local/scratch/panel-fit --assembly-fit --step --strict
 ```
 
 成功时读取检查结果或构建清单中的 `assemblyFit`。双面板样例在细节档 2 下含 38 个实例和 391 个实体。CadQuery 2.6.1 实测有 289 对实体进入求交，涉及 46 对实例，未检出超过容差的体积交叠。候选数随模型细节和几何内核数值精度变化。

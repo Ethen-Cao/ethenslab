@@ -127,16 +127,22 @@ v1.8 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五�
 
 ## 真实模型与混合建模
 
-使用 CadQuery 2.6.1 和 Python 3.12 的独立环境，可避免与 Blender 的 Python 依赖耦合。仅首次安装需下载依赖。
+使用 CadQuery 2.6.1 和 Python 3.12 的独立环境，可避免与 Blender 的 Python 依赖耦合。新[工作区](workspace.md)按以下命令安装，已有环境可跳过安装。
 
 ```bash
-uv venv --python 3.12 .local/cad
-uv pip install --python .local/cad/bin/python cadquery==2.6.1
-.local/cad/bin/python -B scripts/hardware.py build assets/examples/recorder --out .local/cad-preview --step
-.local/cad/bin/python -B -m unittest discover -s tests -v
+uv venv --python 3.12 .local/env/cad
+uv pip install --python .local/env/cad/bin/python cadquery==2.6.1
 ```
 
-已有环境可直接复用。输入中含 STEP 时，`check`、`build` 需要 CadQuery。输入仅有参数件时，除 `--step` 外的基础流程可用系统 Python。输出 `product.step` 是分组装配交换模型，保留 JSON 和工程模型以便编辑。不要将概念交换模型交给制造。
+`workspace --path cad` 返回当前 CadQuery 环境目录，兼容旧版路径。
+
+```bash
+cad="$(python3 -B scripts/hardware.py workspace --path cad)"
+"$cad/bin/python" -B scripts/hardware.py build assets/examples/recorder --out .local/scratch/cad-preview --step
+"$cad/bin/python" -B -m unittest discover -s tests -v
+```
+
+输入中含 STEP 时，`check`、`build` 需要 CadQuery。输入仅有参数件时，除 `--step` 外的基础流程可用系统 Python。输出 `product.step` 是分组装配交换模型，保留 JSON 和工程模型以便编辑。不要将概念交换模型交给制造。
 
 按部件粒度准备文件。例如将散热件替换为 `{"type":"step","file":"cad/spreader.step","rotate":[0,0,90]}`，调整对应来源、版本和基准。导入器按 STEP 文件中的单位换算，保留实体相对位置。一个 STEP 内的多个实体作为一个物理实例，默认沿用指定材质。多口共壳件可通过[安装基准与子口](step-mount.md)为每个插合位置设置拾取范围。若各零件需要独立运动和展开，先从工程软件分别导出并保留共同装配基准。导入前后至少核对已知长度、前面方向和一个不对称特征。
 

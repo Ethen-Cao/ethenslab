@@ -2,7 +2,7 @@
 name: hardware-3d-visualization
 description: 将设备需求、PPT、接口表、实物照片、draw.io 图或 STEP 模型转为可核验的硬件信号链与三维装配。适合液冷或风冷域控、无风扇工控机、功放及盒式设备的原厂连接器选型、面板开孔和线束检查、产品渲染、爆炸图、离线交互与视频。只画二维系统图时使用 cockpit-system-diagram。
 metadata:
-  version: "2.3"
+  version: "2.4"
 ---
 
 # 硬件系统架构与三维展示
@@ -11,17 +11,26 @@ metadata:
 
 | 任务 | 参考资料 | 入口 |
 | --- | --- | --- |
+| 工作区、试渲染与清理 | [目录与保留规则](references/workspace.md) | `python3 -B scripts/hardware.py workspace` |
 | 检查本机依赖、图纸转 PNG | [环境与图纸](references/delivery.md#本机环境检查) | `python3 -B scripts/hardware.py doctor` |
 | 复核原生图、接点和信号方向 | [拓扑](references/topology.md) · [接口表](references/interfaces.md) | `python3 -B scripts/topology.py diff --help` |
 | 从需求建立整机与面板布局 | [输入与装配](references/assembly.md) · [工业设计与排版](references/panel-design.md) · [示例](references/design.md#可运行示例) | 见下方基础构建 |
 | 选型、原厂 STEP 取件及正斜视图 | [料号与许可](references/connector-library.md) | `python3 -B scripts/connector_library.py list` |
-| 原厂件穿板、子口和插拔空间 | [STEP 安装](references/step-mount.md) · [实体检查](references/solid-checks.md) | `.local/cad/bin/python -B scripts/hardware.py check 项目目录 --assembly-fit` |
+| 原厂件穿板、子口和插拔空间 | [STEP 安装](references/step-mount.md) · [实体检查](references/solid-checks.md) | `cad="$(python3 -B scripts/hardware.py workspace --path cad)" && "$cad/bin/python" -B scripts/hardware.py check assets/examples/io_fixture --assembly-fit` |
 | 参数化接口、板件及外壳 | [目录件](references/component-library.md) · [板件](references/boards.md) · [机壳](references/enclosure.md) | `python3 -B scripts/catalog.py list` |
 | 液冷域控、异形上盖与单排面板 | [液冷样机](references/liquid-controller.md) · [分型开孔](references/split-panel.md) · [安装耳与管嘴](references/case-fittings.md) · [可选风冷](references/air-cooling.md) | `python3 -B scripts/liquid_demo.py --help` |
 | 无风扇工控机、型材机箱与端板 | [工业网关](references/industrial-gateway.md) · [丝印与针位表](references/panel-ink.md) · [底板与沉头螺钉](references/ipc-mounting.md) | `python3 -B scripts/industrial_demo.py --help` |
 | 从照片还原控制器或功放 | [车载面板](references/vehicle-interfaces.md) · [线束](references/vehicle-harness.md) · [功放](references/amplifier.md) | `python3 -B scripts/vehicle_demo.py --help` 或 `python3 -B scripts/amp_demo.py --help` |
-| 多机位、静帧与爆炸图 | [自定义机位](references/views.md) · [Blender](references/blender.md) | `.local/blender/bin/python -B scripts/views.py --help` |
+| 多机位、静帧与爆炸图 | [自定义机位](references/views.md) · [Blender](references/blender.md) | `blender="$(python3 -B scripts/hardware.py workspace --path blender)" && "$blender/bin/python" -B scripts/views.py --help` |
 | 离线网页、视频及分阶段交付 | [查看器](references/viewer.md) · [复核与打包](references/delivery.md) | `python3 -B scripts/hardware.py package --help` |
+
+## 工作目录
+
+新工程放在 `.local/projects/<名称>/src/`，正式成果与校验清单保存在同级 `final/`。多机位图片、视频和分发包单独存放，禁止在已核验的目录内追加文件。指定 `--out` 时沿用原路径。已存在的目录、虚拟环境和原厂 STEP 保持原位。
+
+- 通过 `workspace --path` 定位当前环境。新装环境用 `env/`，旧路径继续可用。原厂 STEP 位于 `connectors/`，新网格写入 `cache/connectors/`。
+- 用 `build --trial` 生成可丢弃的试渲染。需要自动清理时，正式构建带 `--clean`，仅在审核产物完整性和脱敏结果通过后清理同一源目录的先前试渲染。需要长期保留的成果必须独立构建。
+- 单独执行 `clean` 只列候选。显式执行 `clean --apply` 才会删除。禁止按扩展名、目录名或时间批量清空工作区。详见[目录与保留规则](references/workspace.md)。
 
 ## 建模依据
 
@@ -49,8 +58,8 @@ metadata:
 
 ```bash
 python3 -B scripts/hardware.py check assets/examples/recorder
-python3 -B scripts/hardware.py build assets/examples/recorder --out .local/model
-python3 -B scripts/hardware.py audit .local/model --project assets/examples/recorder
+python3 -B scripts/hardware.py build assets/examples/recorder
+python3 -B scripts/hardware.py audit .local/projects/recorder/final --project assets/examples/recorder
 ```
 
 [完整构建命令与专项示例](references/design.md#可运行示例)覆盖精细装配、接口、网关、摄影及视频。

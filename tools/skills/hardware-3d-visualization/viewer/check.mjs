@@ -1,7 +1,7 @@
 /** Offline browser regression check for the bundled recorder example. */
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createRequire} from 'node:module';
+import {local} from './workspace.mjs';
 import {dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
@@ -17,7 +17,6 @@ const selectable = [...expected.parts, ...virtual];
 const zh = expected.language === 'zh-CN';
 const interfaces = expected.interfaces ?? [];
 const url = pathToFileURL(input).href;
-const local = createRequire(new URL('../.local/web/package.json', import.meta.url));
 const {chromium} = local('playwright-core');
 const options = process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'};
 const desktop = {width:1280, height:720};
