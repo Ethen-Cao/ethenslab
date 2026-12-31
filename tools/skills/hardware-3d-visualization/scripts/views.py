@@ -11,7 +11,7 @@ import blender_render as render
 from project import digest
 import studio
 import review_output
-from view_config import check_views
+from view_config import check_views, framing
 
 
 def shot(src, out, key, model, args, config):
@@ -26,7 +26,11 @@ def shot(src, out, key, model, args, config):
     render.seamless_horizon(scene, style)
     groups, _ = render.load_product(scene, src, model)
     scene.camera = render.link(scene, "Review camera", render.bpy.data.cameras.new("Review camera"))
-    corners = render.pose(scene, model, groups, False)
+    mode = framing(config)
+    opened = mode == "exploded"
+    if opened and len({tuple(g["offset"]) for g in model["groups"]}) < 2:
+        raise ValueError(f"{key}: exploded view needs relative group offsets")
+    corners = render.pose(scene, model, groups, opened)
     camera = scene.camera
     camera.animation_data_clear()
     target = render.Vector(mid) * 0.001
@@ -94,10 +98,20 @@ def shot(src, out, key, model, args, config):
     )
     overlay.text(mark, x, y, 24 * u, 296 * u)
     render.composite_mark(scene)
+    # The proof overlay has its own pinhole camera. Change only the product
+    # camera after the overlay is detached, keeping its pixel coordinates.
+    if config.get("projection") == "orthographic":
+        camera.data.type = "ORTHO"
+        camera.data.sensor_fit = "HORIZONTAL"
+        camera.data.ortho_scale = width * 0.001
+    check = render.check_camera(scene, model, groups, mode) if mode else None
     path = out / (key + ".png")
     render.bpy.ops.render.render(write_still=False)
     render.bpy.data.images["Render Result"].save_render(str(path), scene=scene)
-    return render.inspect_png(path, args.width, args.height)
+    stats = render.inspect_png(path, args.width, args.height)
+    if check:
+        stats["projectionCheck"] = check
+    return stats
 
 
 def project_cameras(model, args):

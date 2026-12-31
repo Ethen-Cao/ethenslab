@@ -101,6 +101,27 @@ def _card(b, front, back, lod):
             b.extrude("gold", ((i - 3.5) * 1.1, 0, 0), [[(-z, y) for y, z in profile]], 0.48, "x")
 
 
+def _sim(b, front, back, lod):
+    """Empty slot with opposed finger scallops in a thin metal surround."""
+    bezel = rect(18.6, 5.1, r=0.48)
+    cavity = rect(16.8, 1.68, r=0.14)
+    n = (6, 12, 24)[lod]
+    upper = (
+        [(-8.65, 1.12)]
+        + [(5.48 * (2 * i / n - 1), 2.26 - 1.14 * (2 * i / n - 1) ** 2) for i in range(n + 1)]
+        + [(8.65, 1.12)]
+    )
+    mouth = upper + [(-x, -z) for x, z in upper]
+    b.extrude("satin", (0, (front + 0.56) / 2, 0), [bezel, mouth], 0.56 - front)
+    stop = back - 1.5
+    b.extrude("black", (0, (0.56 + stop) / 2, 0), [bezel, cavity], stop - 0.56)
+    b.extrude("resin", (0, back - 0.75, 0), [bezel], 1.5)
+    if lod == 2:
+        for side in (-1, 1):
+            # Spring guides tucked into the chamber, separate from the scoop.
+            b.box("nickel", (side * 8.19, 7.5, 0), (0.42, 12, 0.76), 0.09, 0.045)
+
+
 def build(b, spec, lod):
     p = spec["parameters"]
     front, back = spec["depth"]
@@ -108,7 +129,10 @@ def build(b, spec, lod):
         set(p) == {"standard", "state"} and spec.get("ports", [[0, 0]]) == [[0, 0]],
         "invalid storage fields",
     )
-    if p["standard"] == "sfp":
+    if p["standard"] == "sim":
+        need(p["state"] == "empty", "unknown SIM state")
+        _sim(b, -front, back, lod)
+    elif p["standard"] == "sfp":
         need(p["state"] in ("empty", "cap", "lc"), "unknown SFP state")
         _sfp(b, p["state"], -front, back, lod)
     else:

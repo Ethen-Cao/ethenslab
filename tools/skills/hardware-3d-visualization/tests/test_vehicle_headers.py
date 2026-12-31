@@ -11,6 +11,9 @@ import kit  # noqa: E402
 from components import vehicle_headers  # noqa: E402
 
 HEADERS = (
+    "keyed_8_blue",
+    "keyed_8_black",
+    "keyed_8_berry",
     "ecu_12_stacked",
     "shielded_keyed_gray",
     "ecu_12_mixed",
@@ -27,6 +30,26 @@ def _shape(key, **pose):
 
 
 class VehicleHeaders(unittest.TestCase):
+    def test_keyed_eight_recess_and_polarising_rib(self):
+        variants = (("blue", -3.5), ("black", 0), ("berry", 3.5))
+        for name, k in variants:
+            key = f"keyed_8_{name}"
+            for lod in range(3):
+                with self.subTest(key=key, lod=lod):
+                    model = kit.component(_shape(key), lod)
+                    pins = [op for op in model.ops if op[0] == "satin"]
+                    self.assertEqual(len(pins), 8)
+                    for _, (_, y, _), _, (dims, *_), *_ in pins:
+                        self.assertAlmostEqual(y - dims[1] / 2 + 6, 2.5)
+                    rib_x = {
+                        round(x, 2)
+                        for mat, vertices, _ in model.meshes(False)
+                        if mat == "shell" + name.title()
+                        for x, y, z in vertices
+                        if abs(y + 6) < 1e-6 and abs(z + 5.85) < 1e-6
+                    }
+                    self.assertEqual((min(rib_x), max(rib_x)), (k - 1, k + 1))
+
     def test_single_receptacle_cutout_and_mating_datum(self):
         for key in HEADERS:
             family, part = catalog.lookup(key)

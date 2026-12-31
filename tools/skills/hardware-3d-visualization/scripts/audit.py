@@ -8,6 +8,7 @@ from zipfile import ZipFile
 from hashlib import sha256
 from fractions import Fraction
 
+import camera_check
 import privacy
 from project import digest, read, require
 
@@ -161,7 +162,7 @@ def projections(a, b, width, height):
     return report
 
 
-def perspective(scene, parts, captured, opened, width, height):
+def perspective(scene, parts, captured, opened, width, height, *, checks=None):
     """Check against the optical formula, not another engine using the same transforms."""
     camera = scene["camera"]
     yaw = camera["openYaw" if opened else "yaw"]
@@ -173,22 +174,29 @@ def perspective(scene, parts, captured, opened, width, height):
     focal = height / (2 * tan(radians(camera["fov"]) / 2))
     delta = {g["id"]: g["offset"] if opened else [0, 0, 0] for g in scene["groups"]}
     require(set(captured["parts_px"]) == {p["id"] for p in parts}, "missing projection anchors")
-    errors = []
-    for p in parts:
-        relative = [x + d - c for x, d, c in zip(p["at"], delta[p["group"]], pos)]
+
+    def pixel(point):
+        relative = [x - c for x, c in zip(point, pos)]
 
         def along(v):
             return sum(a * b for a, b in zip(relative, v))
 
         depth = along(forward)
-        require(depth > 0, f"{p['id']}: origin behind camera")
-        expected = (width / 2 + focal * along(right) / depth, height / 2 - focal * along(up) / depth)
+        require(depth > 0, "projection point behind camera")
+        return (width / 2 + focal * along(right) / depth, height / 2 - focal * along(up) / depth)
+
+    errors = []
+    for p in parts:
+        expected = pixel([x + d for x, d in zip(p["at"], delta[p["group"]])])
         error = dist(expected, captured["parts_px"][p["id"]])
         require(
             error <= 0.005 * min(width, height),
             f"{p['id']}: perspective projection drift {error:.4f} px",
         )
         errors.append(error)
+    if checks is not None:
+        mode = "exploded" if opened else camera.get("framing", "assembly")
+        checks.update(camera_check.measure(scene, mode, "PERSP", forward, pixel))
     return round(max(errors), 6)
 
 

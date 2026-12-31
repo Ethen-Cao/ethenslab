@@ -109,7 +109,7 @@ v1.8 沿用 `version: 1`，原有项目无需批量迁移。默认模式对五�
 
 ### 面板与印字
 
-目录件允许只填写 `{"mate":"实例 ID"}`，加载时自动派生切口和锁紧孔。开孔绑定外壳，接点从外壳内拆分。通风槽使用 `feature: "vent"` 加 `cut` 单独开孔。背板的印字和刻度在 +Y 外侧，从背面可正读。坐标中心仍按全局 X 的方向在面板上定位。旧式零件继续显式定义切口。参见[面板样例](../assets/examples/io_fixture/assembly.json)。
+目录件允许只填写 `{"mate":"实例 ID"}`，加载时自动派生切口和锁紧孔。开孔绑定外壳，接点从外壳内拆分。通风槽使用 `feature: "vent"` 加 `cut` 单独开孔。[型材端板](industrial-gateway.md)使用 `feature: "reserved"` 表示预留孔，`feature: "fastener"` 表示紧固孔。两者均保留实体切口，不计入物理接口。背板的印字和刻度在 +Y 外侧，从背面可正读。坐标中心仍按全局 X 的方向在面板上定位。旧式零件继续显式定义切口。参见[面板样例](../assets/examples/io_fixture/assembly.json)。
 
 面板可用 `returnRadius` 延续机壳俯视圆角，或用 `faceRadius` 修整前视外框，两者互斥。`seats` 定义螺钉头部的圆柱沉孔。`"printStyle":"outline"` 将相交笔画合成共面轮廓，适用于接口近景。
 

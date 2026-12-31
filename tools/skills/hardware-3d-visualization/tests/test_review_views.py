@@ -32,6 +32,7 @@ class Cameras(unittest.TestCase):
             dict(id="../oops"),
             dict(center=[0, 0, True]),
             dict(visibility=True),
+            dict(projection="flat"),
             dict(aspect=0),
             dict(yaw=float("nan")),
             dict(distance=0),
@@ -44,6 +45,11 @@ class Cameras(unittest.TestCase):
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 check_views([{**self.front, **change}])
+
+    def test_projected_views(self):
+        for mode in ("perspective", "orthographic"):
+            front = dict(self.front, projection=mode)
+            self.assertEqual(check_views([front]), {"front": front})
 
     def test_legacy_views_check_visibility(self):
         amp = dict(
@@ -97,6 +103,7 @@ class Cameras(unittest.TestCase):
             return hardware.static_recipe([dict(shape=dict(type="component", kind=kind, **kw))])
 
         view = recipe("catalog", spec="vehicle_quad_black")
+        self.assertIn("camera_check", view)
         self.assertTrue({"components/vehicle_io", "components/shrouded_io", "step_mount"} <= view.keys())
         self.assertFalse(
             {"amp_case", "amp_harness", "wire_sweep", "components/amp_headers"} & view.keys()

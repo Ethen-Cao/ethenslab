@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 
 # A Blender --python invocation may not put the script directory on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import camera_check
 import studio
 
 
@@ -380,6 +381,28 @@ def closeup(scene, obj, extents, opened, surround=None, rear=False, precision=Fa
 def project(scene, point):
     p = world_to_camera_view(scene, scene.camera, point)
     return (p.x * scene.render.resolution_x, (1 - p.y) * scene.render.resolution_y)
+
+
+def check_camera(scene, model, groups, framing):
+    bpy.context.view_layer.update()
+    for group in model["groups"]:
+        uid = group["id"]
+        matrix = groups[uid].matrix_world
+        offset = Vector(group["offset"]) if framing == "exploded" else Vector()
+        if (matrix.translation * 1000 - offset).length > 0.01 or any(
+            abs(matrix[i][j] - (i == j)) > 1e-5 for i in range(3) for j in range(3)
+        ):
+            raise ValueError(f"{framing}: {uid} must use only its declared translation")
+    camera = scene.camera
+    forward = camera.matrix_world.to_quaternion() @ Vector((0, 0, -1))
+
+    def pixel(point):
+        p = world_to_camera_view(scene, camera, Vector(point) * 0.001)
+        if not camera.data.clip_start < p.z < camera.data.clip_end:
+            raise ValueError(f"{framing}: reference outside camera depth range")
+        return (p.x * scene.render.resolution_x, (1 - p.y) * scene.render.resolution_y)
+
+    return camera_check.measure(model, framing, camera.data.type, forward, pixel)
 
 
 def record(scene, corners, parts):
@@ -772,6 +795,8 @@ def render(args):
             extents = bounds([p for box in corners.values() for p in box])
             if key != "macro":
                 report[key] = record(scene, corners, parts)
+                mode = "exploded" if opened else model["camera"].get("framing", "assembly")
+                report[key]["projectionCheck"] = check_camera(scene, model, groups, mode)
                 break
             pid = config["macro"]
             info = next(row for row in model["parts"] if row["id"] == pid)

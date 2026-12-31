@@ -306,6 +306,26 @@ def component(shape, lod):
         import catalog
 
         catalog.build(b, shape, lod)
+    elif shape["kind"] in ("keyholePlate", "crossSeat", "crossScrew"):
+        import ipc_mounting
+
+        ipc_mounting.build(b, shape, lod)
+    elif shape["kind"] == "extrudedEnclosure":
+        import extrusion
+
+        extrusion.build(b, shape, lod)
+    elif shape["kind"] in ("caseLug", "coolantPort"):
+        import case_fittings
+
+        case_fittings.build(b, shape, lod)
+    elif shape["kind"] in ("axialFan", "airDuct"):
+        import air_cooling
+
+        air_cooling.build(b, shape, lod)
+    elif shape["kind"] == "profilePlate":
+        import profile_plate
+
+        profile_plate.build(b, shape, lod)
     elif shape["kind"] in ("vehicleLug", "coolantStub", "vehicleCover"):
         import vehicle_case
 

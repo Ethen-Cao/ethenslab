@@ -8,7 +8,7 @@
 
 ## 选件
 
-先核对机械系列、插合口数与固定方式，再从[规格表](../assets/catalog/)选择 ID。下表按规格计数，共 11 族 74 款。一个带四个插合口的壳体仍占一个安装位置。要使用已确认的厂商模型，按[真实模型与混合建模](assembly.md#真实模型与混合建模)导入 STEP。
+先核对机械系列、插合口数与固定方式，再从[规格表](../assets/catalog/)选择 ID。下表按规格计数，共 11 族 83 款。一个带四个插合口的壳体仍占一个安装位置。要使用已确认的厂商模型，按[真实模型与混合建模](assembly.md#真实模型与混合建模)导入 STEP。
 
 接口用途和面板形态应分别核对。例如设备侧以 RJ45 承载诊断通信时选 `rj45`。只有模型本体带有 16 位梯形诊断母座时才选 `obd16_socket`。协议、对端和配套线束由项目资料确定，不能从“诊断”字样推定插座、引脚或接线关系。
 
@@ -18,12 +18,12 @@
 | [circular_io](coax.md) | 9 | M8、M12 多种针排，SMA、BNC、直流圆孔与四针电源 |
 | [shielded_io](slots.md) | 11 | 双面 USB-C、叠层 USB-A、HDMI、DisplayPort、单口及多口 RJ45 |
 | [multipin_io](panel-library.md) | 7 | DE-9、HD-15、DB-25、16 位诊断母座、32 与 64 位混合线束 |
-| [terminal_power](panel-library.md) | 7 | 插拔端子排、C14 外形、XT30 和 XT60 外形 |
-| [cage_storage](slots.md) | 4 | SFP 空笼、防尘盖、带双工模块、microSD |
+| [terminal_power](panel-library.md) | 9 | 插拔端子排、两排五列与单排两位锁紧端子、C14 外形、XT30 和 XT60 外形 |
+| [cage_storage](slots.md) | 5 | SIM 卡槽、SFP 空笼、防尘盖、带双工模块、microSD |
 | [panel_controls](panel-library.md) | 5 | 灯圈按钮、复位、拨码和音频口 |
-| [mechanical_features](panel-library.md) | 4 | 透气件、接地柱、风扇护网 |
+| [mechanical_features](panel-library.md) | 5 | 天线孔堵头、透气件、接地柱、风扇护网 |
 | [vehicle_io](vehicle-interfaces.md) | 7 | 共腔四联同轴座六种外观、共壳双联屏蔽座 |
-| [vehicle_headers](vehicle-interfaces.md) | 6 | 12 位混合座、40 位双排座、两款屏蔽方口、两款内退式扁口 |
+| [vehicle_headers](vehicle-interfaces.md) | 11 | 三款 8 位带键护套座、两款 12 位混合座、40 位双排座、三款屏蔽方口、两款内退式扁口 |
 | [amp_headers](amplifier.md) | 4 | 功放宽间距座、双腔混合座、密排座和紧凑座 |
 
 从工具根目录查询，前三条命令只需标准库。最后一条需要 CadQuery。

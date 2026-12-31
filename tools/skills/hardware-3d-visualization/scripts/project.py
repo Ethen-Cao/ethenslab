@@ -330,6 +330,7 @@ def load(root, *, strict=False):
             f"{name}: invalid motion or label",
         )
     cam = pres["camera"]
+    require(cam.get("framing", "assembly") in ("assembly", "oblique"), "invalid camera framing")
     require(
         all(number(cam[k]) for k in ("yaw", "pitch", "openYaw", "openPitch", "fov"))
         and 1 < cam["fov"] < 150
@@ -525,6 +526,11 @@ def checks(assembly, parts, bounds, *, root=None, step_meshes=None):
                 details = mini_coax.inspect_mount(housing, [by_id[i] for i in items], bounds)
             rows.append(dict(type=kind, part=rule["part"], contacts=items, **details))
             continue
+        if kind == "extrudedCase":
+            import extrusion
+
+            rows.append(extrusion.check(by_id, rule["parts"]))
+            continue
         if kind == "aligned":
             axes = rule["axes"]
             keys = rule["parts"]
@@ -654,8 +660,15 @@ def scene(files, parts, warnings, bounds, groups):
         return extra
 
     picks = step_mount.scene_ports(parts, bounds)
+    cases = [r["parts"] for r in files["assembly"].get("checks", []) if r["type"] == "extrudedCase"]
+    datum = {}
+    if len(cases) == 1:
+        import extrusion
+
+        datum["projectionDatum"] = extrusion.projection_datum({p["id"]: p for p in parts}, cases[0])
     return dict(
         version=1,
+        **datum,
         **({"pickPorts": picks} if picks else {}),
         title=system["title"],
         **{k: options[k] for k in ("language", "detailParts", "views") if k in options},
@@ -664,7 +677,11 @@ def scene(files, parts, warnings, bounds, groups):
         variant=system["variant"],
         concept=bool(warnings),
         groups=groups,
-        camera={k: camera[k] for k in ["yaw", "pitch", "openYaw", "openPitch", "fov"]},
+        camera={
+            k: camera[k]
+            for k in ("yaw", "pitch", "openYaw", "openPitch", "fov", "framing")
+            if k in camera
+        },
         channels=[
             {
                 k: v

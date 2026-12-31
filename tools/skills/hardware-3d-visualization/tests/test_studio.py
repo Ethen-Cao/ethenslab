@@ -13,6 +13,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import hardware  # noqa: E402
+import industrial_demo  # noqa: E402
+import mechanical_demo  # noqa: E402
 import project  # noqa: E402
 import studio  # noqa: E402
 
@@ -129,6 +131,52 @@ class StudioTests(unittest.TestCase):
             args.extend(["--font", font])
         subprocess.run(args, env=env, stdout=subprocess.DEVNULL, check=True)
         return out, source
+
+    @unittest.skipUnless(find_spec("bpy"), "Run with the Blender Python environment")
+    def test_review_cameras_measure_open_geometry_and_reject_unbalanced_set(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src, build = root / "src", root / "build"
+            docs = industrial_demo.documents()
+            views = docs["presentation"]["views"]
+            views.extend(
+                [
+                    dict(views[0], id="exploded", width=440, yaw=30, distance=2.5),
+                    dict(views[0], id="tilted", framing="assembly", yaw=28),
+                ]
+            )
+            mechanical_demo.write(src, docs)
+            base = [sys.executable, "-B"]
+            subprocess.run(
+                [*base, ROOT / "scripts/hardware.py", "build", src, "--strict", "--out", build],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+            run = [
+                *base,
+                ROOT / "scripts/views.py",
+                "--input",
+                build,
+                "--width",
+                "800",
+                "--samples",
+                "1",
+            ]
+            valid, invalid = root / "good", root / "bad"
+            subprocess.run(
+                [*run, "--out", valid, "--views", "exploded", "panel"],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+            outputs = project.read(valid / "views.json")["views"]
+            self.assertEqual(outputs["exploded"]["projectionCheck"]["planesYmm"], [-70, 3, 147, 220])
+            self.assertAlmostEqual(outputs["panel"]["projectionCheck"]["frontRearRatio"], 1, places=5)
+            failed = subprocess.run(
+                [*run, "--out", invalid, "--views", "assembly", "tilted"], capture_output=True, text=True
+            )
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("left/right height difference", failed.stderr)
+            self.assertFalse(invalid.exists())
 
     @unittest.skipUnless(find_spec("bpy") and shutil.which("zstd"), "Requires bpy and zstd")
     def test_no_paths_in_compressed_project(self):
@@ -249,6 +297,9 @@ class StudioTests(unittest.TestCase):
             scene = bpy.context.scene
             self.assertEqual(scene.frame_end, 3)
             self.assertEqual(report["photography"], "product")
+            for shot in ("hero", "exploded"):
+                self.assertGreater(report[shot]["projectionCheck"]["frontRearRatio"], 1.01)
+            self.assertNotIn("projectionCheck", report["macro"])
             self.assertNotIn("focus_mm", report["macro"])
             # Inspect a textured metal in a multi-material connector.
             material = bpy.data.materials["silver"]

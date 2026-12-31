@@ -82,6 +82,15 @@ def check_internals(part):
         is_catalog(part)
         or shape.get("kind")
         in (
+            "keyholePlate",
+            "crossScrew",
+            "crossSeat",
+            "extrudedEnclosure",
+            "caseLug",
+            "coolantPort",
+            "axialFan",
+            "airDuct",
+            "profilePlate",
             "vehicleLug",
             "coolantStub",
             "vehicleCover",
@@ -91,6 +100,7 @@ def check_internals(part):
             "ampClip",
             "loomWrap",
         )
+        or (shape.get("kind") == "panel" and ("split" in shape or "endProfile" in shape))
         or shape.get("matchedDrills")
         or shape.get("joint") == "flush"
     )

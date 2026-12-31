@@ -187,11 +187,27 @@ def static_recipe(parts=None):
         "vehicle_harness": {"vehiclePlug"},
         "amp_case": {"ampCover"},
         "amp_harness": {"ampClip", "loomWrap"},
+        "case_fittings": {"caseLug", "coolantPort"},
+        "profile_plate": {"profilePlate"},
+        "ipc_mounting": {"keyholePlate", "crossScrew", "crossSeat"},
+        "extrusion": {"extrudedEnclosure", "endProfile"},
+        "panel_ink": {"panelInk"},
+        "split_panel": {"splitPanel"},
+        "air_cooling": {"axialFan", "airDuct"},
         "wire_sweep": {"wireRun"},
         "wire_clearance": {"wireRun"},
     }
     if parts is not None:
         kinds = {p["shape"].get("kind") for p in parts}
+        for part in parts:
+            shape = part["shape"]
+            if shape.get("kind") == "panel":
+                if "split" in shape:
+                    kinds.add("splitPanel")
+                if "endProfile" in shape:
+                    kinds.add("endProfile")
+                if shape.keys() & {"portLabels", "labelGroups", "pinTables"}:
+                    kinds.add("panelInk")
         families = {catalog.lookup(p["shape"]["spec"])[0] for p in parts if mounting.is_catalog(p)}
         if kinds & {"ampPlug", "ampClip", "loomWrap"}:
             families.add("amp_headers")
@@ -207,6 +223,7 @@ def static_recipe(parts=None):
         name: project.digest(ROOT / "scripts" / (name + ".py"))
         for name in (
             "blender_render",
+            "camera_check",
             "studio",
             "geometry",
             "connector_step",
@@ -274,8 +291,10 @@ def visual(args, out, report, scene, parts):
 
     def inspect_pose(engine, pose, points):
         target = report.setdefault("perspectiveMaxPx", {}).setdefault(engine, {})
+        checks = report.setdefault("projectionChecks", {}).setdefault(engine, {})
+        checks[pose] = {}
         target[pose] = audit.perspective(
-            scene, parts, points, pose == "exploded", args.width, args.height
+            scene, parts, points, pose == "exploded", args.width, args.height, checks=checks[pose]
         )
 
     if args.images == "blender":
@@ -457,7 +476,7 @@ def main():
         return
     report = dict(
         version=1,
-        toolVersion="2.0",
+        toolVersion="2.2",
         staticRecipe=static_recipe(parts),
         status="incomplete",
         privacy=dict(status="not_checked"),

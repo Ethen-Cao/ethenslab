@@ -235,7 +235,7 @@ def panel(b, s, lod):
             isinstance(opening, dict)
             and (
                 (isinstance(opening.get("mate"), str) and opening["mate"])
-                or opening.get("feature") in ("mount", "vent")
+                or opening.get("feature") in ("mount", "vent", "reserved", "fastener")
             ),
             f"openings[{i}].mate: expected part ID",
         )
@@ -262,7 +262,18 @@ def panel(b, s, lod):
             cuts.append([(x + u, z + v) for u, v in opening["_contour"]])
         else:
             cuts.append(circle(a, 48, x, z) if len(cut) == 3 else rect(a, c, x, z))
-    enclosure.panel_body(b, s, cuts, boxes)
+    if "endProfile" in s:
+        import extrusion
+
+        extrusion.end_plate(b, s, cuts, lod)
+    elif "split" in s:
+        import split_panel
+
+        split_panel.build(b, s, cuts, boxes)
+    else:
+        enclosure.panel_body(b, s, cuts, boxes)
+
+    printed = []
 
     def check_print(x, z, width, height):
         need(
@@ -284,6 +295,7 @@ def panel(b, s, lod):
             all(abs(x - u) > (width + a) / 2 or abs(z - v) > (height + c) / 2 for u, v, a, c in boxes),
             "mark over aperture",
         )
+        printed.append((x, z, width, height))
 
     # Turn the lettering around Z for a +Y panel. Keep the opening and
     # label centres in the panel's original X coordinates.
@@ -311,6 +323,11 @@ def panel(b, s, lod):
                 b.ink = True
                 b.box("mark", (x, -d / 2 - 0.01, tick_z), (1.85, 0.02, 0.28))
                 b.ink = False
+
+    if s.keys() & {"portLabels", "pinTables", "labelGroups"}:
+        import panel_ink
+
+        panel_ink.build(b, s, lod, check_print, printed)
 
 
 def build(b, s, lod):
@@ -347,8 +364,13 @@ def build(b, s, lod):
             | {
                 "size",
                 "openings",
+                "split",
+                "endProfile",
                 "finish",
                 "legends",
+                "portLabels",
+                "pinTables",
+                "labelGroups",
                 "ticks",
                 "returnRadius",
                 "faceRadius",

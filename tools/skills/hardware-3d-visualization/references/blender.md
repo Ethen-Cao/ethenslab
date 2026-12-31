@@ -2,6 +2,8 @@
 
 `scripts/blender_render.py` 读取同一批生成的 `scene.json` 和 `product.glb`，用 Cycles 输出静态图及可编辑场景。几何、面板字样、基础颜色、金属度和初始粗糙度均来自共享模型。整机与爆炸图沿用查看器的相机和分组位移。特写单独取景。
 
+主图和爆炸图执行[透视与比例校验](views.md#透视与比例校验)。`presentation.camera.framing` 默认为 `assembly`。展示侧面时可设为 `oblique`，前后比例检查仍然生效。构建器按相机位置和焦距独立复算 Blender 与 Web 静帧的投影，在 `manifest.json` 的 `projectionChecks` 中记录结果。校验脚本变更后需重新渲染，旧静帧缓存失效。
+
 ## 环境和命令
 
 以下命令从本工具目录运行。Linux 示例使用 Python 3.11 与 `bpy==5.0.1`。首次安装需要访问软件包源，已有可用环境时跳过安装。

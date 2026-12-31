@@ -24,6 +24,9 @@ USB-C 金属壳外廓为 8.88 × 3.10，内口为 8.34 × 2.56。金属壳内口
 | `sfp_cap` | 15.3 × 10.7 | 3.1 / 39 | 笼体前端装橡胶防尘盖 |
 | `sfp_lc` | 15.3 × 10.7 | 10.5 / 39 | 装入带拉环的双工 LC 模块 |
 | `micro_sd` | 13.1 × 2.25 | 0.35 / 14 | 空卡槽与八个内部弹片 |
+| `sim_slot` | 19 × 5.5 | 0.35 / 16 | SIM 空槽、取卡凹弧和腔内导片 |
+
+`sim_slot` 的金属口沿上下各留一个取卡凹弧，中央槽口后接卡腔和止挡。精细等级 2 增加两侧导片。此模型描述面板空槽，未指定卡片尺寸标准、内部触点数量或退卡机构。
 
 三种 SFP 状态共用同一笼体。按展示工况选择一个规格。两只光纤插孔属于一个模块，笼体和模块作为一个静态总成移动。光口形态不能证明链路速率、光纤类型或光模块兼容性。
 
@@ -39,7 +42,7 @@ USB-C 金属壳外廓为 8.88 × 3.10，内口为 8.34 × 2.56。金属壳内口
 
 ```bash
 python3 -B scripts/catalog.py show usb_c_24 rj45_dual
-.local/cad/bin/python -B scripts/catalog.py check usb_a_stack hdmi_a sfp_lc --cad
+.local/cad/bin/python -B scripts/catalog.py check usb_a_stack hdmi_a sfp_lc sim_slot --cad
 .local/cad/bin/python -B -m unittest discover -s tests -p test_slots14.py
 ```
 

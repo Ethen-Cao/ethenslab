@@ -70,7 +70,7 @@ def documents(*, variant, title, groups, directory, materials, items, plugs, che
         "presentation": dict(
             **meta,
             groups=motions,
-            camera=dict(yaw=0.37, pitch=0.365, openYaw=0.40, openPitch=0.40, fov=24),
+            camera=dict(framing="oblique", yaw=0.37, pitch=0.365, openYaw=0.40, openPitch=0.40, fov=24),
             studio=dict(lod=2, photography="precision", macro=focus[0], guides=guides),
             detailParts=focus,
         ),

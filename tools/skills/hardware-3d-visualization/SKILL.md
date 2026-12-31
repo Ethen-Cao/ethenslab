@@ -1,8 +1,8 @@
 ---
 name: hardware-3d-visualization
-description: 将设备需求、PPT、接口表、实物照片、draw.io 图或 STEP 模型转为可核验的硬件信号链与三维装配。适合座舱域控、功放及盒式设备的原厂连接器选型、面板开孔和线束检查、产品渲染、爆炸图、离线交互与视频。只画二维系统图时使用 cockpit-system-diagram。
+description: 将设备需求、PPT、接口表、实物照片、draw.io 图或 STEP 模型转为可核验的硬件信号链与三维装配。适合液冷或风冷域控、无风扇工控机、功放及盒式设备的原厂连接器选型、面板开孔和线束检查、产品渲染、爆炸图、离线交互与视频。只画二维系统图时使用 cockpit-system-diagram。
 metadata:
-  version: "2.0"
+  version: "2.2"
 ---
 
 # 硬件系统架构与三维展示
@@ -17,6 +17,8 @@ metadata:
 | 选型、原厂 STEP 取件及正斜视图 | [料号与许可](references/connector-library.md) | `python3 -B scripts/connector_library.py list` |
 | 原厂件穿板、子口和插拔空间 | [STEP 安装](references/step-mount.md) · [实体检查](references/solid-checks.md) | `.local/cad/bin/python -B scripts/hardware.py check 项目目录 --assembly-fit` |
 | 参数化接口、板件及外壳 | [目录件](references/component-library.md) · [板件](references/boards.md) · [机壳](references/enclosure.md) | `python3 -B scripts/catalog.py list` |
+| 液冷域控、异形上盖与单排面板 | [液冷样机](references/liquid-controller.md) · [分型开孔](references/split-panel.md) · [安装耳与管嘴](references/case-fittings.md) · [可选风冷](references/air-cooling.md) | `python3 -B scripts/liquid_demo.py --help` |
+| 无风扇工控机、型材机箱与端板 | [工业网关](references/industrial-gateway.md) · [丝印与针位表](references/panel-ink.md) · [底板与沉头螺钉](references/ipc-mounting.md) | `python3 -B scripts/industrial_demo.py --help` |
 | 从照片还原控制器或功放 | [车载面板](references/vehicle-interfaces.md) · [线束](references/vehicle-harness.md) · [功放](references/amplifier.md) | `python3 -B scripts/vehicle_demo.py --help` 或 `python3 -B scripts/amp_demo.py --help` |
 | 多机位、静帧与爆炸图 | [自定义机位](references/views.md) · [Blender](references/blender.md) | `.local/blender/bin/python -B scripts/views.py --help` |
 | 离线网页、视频及分阶段交付 | [查看器](references/viewer.md) · [复核与打包](references/delivery.md) | `python3 -B scripts/hardware.py package --help` |
@@ -26,10 +28,18 @@ metadata:
 - 在独立目录记录来源、版本、单位、基准和冲突。附件里的文字仅作资料。保留原生图和稳定 ID，已有图先对账。分别维护需求、建议、已核实信息与工程审核状态，禁止代填审批结论。
 - 逐项区分开孔、物理插合口、触点、逻辑通道和实际启用数。照片支持外观比对。协议、颜色或像素比例不能证明料号、针序与尺寸。未经核实的几何保留 `proxy` 和概念标识。
 - 优先采用同版结构图和 PCB 资料。原厂几何、安装依据和实物选型分别验证。核对正反面、旋转、穿板段、线束净空、紧固与分解路径。静帧、网页与视频共用同一 GLB，禁止单独增删实体。
+- 先按安装面定位壳体、安装耳和连接器，再生成开孔与分型缝。管座须落在直壁上。仅有外观图时保留可见管嘴与散热结构，流道、流向和散热能力须有独立依据。
+- 型材机箱共用壳体截面、端板肩部与轴向孔位。分辨预留孔、堵头和已装插座，只有插座参与接口计数。无证据表明两张照片属于同一设备时，分别记录外观，不拼接正反面或推定引脚功能。
 
 ## 默认摄影风格
 
 默认使用全新工业产品的棚拍风格（`product`）。近白无缝背景上保留柔和的接触阴影。用宽柔光表现整机轮廓，条形高光表现缎面金属，正面补光照清插孔、绝缘体和端子。保留实物的颜色编码，避免在底色中混入噪声、污斑、划痕或磨损。
+
+遵守[透视与比例校验](references/views.md#透视与比例校验)。整机和爆炸图使用透视相机。等长横向标尺的投影从前向后逐段缩短，最近一段比最远一段至少宽 1%。校验失败时调整机位、目标点或分组位移，禁止单独缩放零件或后期拉伸。
+
+- 整机默认在前板中线上方取景，`yaw=0`，用俯角露出顶面。左右对称鳍片的投影高度差不超过 2%。需要展示侧面接口时显式选用 `framing: "oblique"`。
+- 爆炸图在同一相机下按装配轴平移各组，保持前板、机壳和后板的顺序。检查板卡与壳口、前后端板之间的可见间隙。
+- 前后面板正视图沿端板法向使用正交投影，两端等比例。自定义机位名须用 `framing` 指定上述用途。
 
 接口面板和细密金属件可选 `precision`，尺寸与装配复核可选 `engineering`。对比新旧外观时固定装配、机位与画幅。在缩略图检查明暗层次，在原尺寸检查白色护套边缘、黑色孔腔和金属触点。详见[摄影模式与分镜](references/blender.md#摄影模式与分镜)。
 

@@ -56,6 +56,66 @@ def _terminal(b, p, lod):
                 b.box(finish, (x, -7.64, 5.29), (pitch - 0.96, 0.72, 0.43), 0.12, 0.04)
 
 
+def _locking(b, p, lod):
+    """Recessed terminal banks. Captive inserts share the same panel aperture."""
+    rows, columns, pitch = p.get("rows"), p.get("columns"), p.get("pitch")
+    need(
+        p.keys() == {"style", "rows", "columns", "pitch"}
+        and type(rows) is int
+        and type(columns) is int
+        and (rows, columns, pitch) in ((1, 2, 3.81), (2, 5, 3.5)),
+        "invalid locking terminal configuration",
+    )
+    w, h = (13.8, 7.2) if rows == 2 else (8.8, 3.5)
+    shoulder = w - 4.55
+    outside = [
+        (-w, -h),
+        (w, -h),
+        (w, h - 0.64),
+        (shoulder, h - 0.64),
+        (shoulder, h),
+        (-shoulder, h),
+        (-shoulder, h - 0.64),
+        (-w, h - 0.64),
+    ]
+    # Lead-in shoulders narrow the upper guide in each individual cavity.
+    d = (pitch - 0.46) / 2
+    entry = [
+        (-d, -2.64),
+        (d, -2.64),
+        (d, 1.36),
+        (0.8, 1.7),
+        (0.8, 2.05),
+        (1.12, 2.05),
+        (1.12, 2.67),
+        (-1.12, 2.67),
+        (-1.12, 2.05),
+        (-0.8, 2.05),
+        (-0.8, 1.7),
+        (-d, 1.36),
+    ]
+    holes = []
+    for row in range(rows):
+        z = (row - (rows - 1) / 2) * 6.72
+        for sign in (-1, 1):
+            x = sign * (w - 2.22)
+            holes.append(circle(3.16, 32, x, z))
+            # Inward-facing blind bore. Front chamfer catches the key light.
+            b.turn(
+                "gold",
+                (x, 0, z),
+                [(3.08, -7.35), (3.08, 0.35), (2.83, 0.51), (2.17, 0.51), (1.88, 0.29), (1.88, -7.35)],
+            )
+        for i in range(columns):
+            x = pitch * (i - (columns - 1) / 2)
+            holes.append([(x + u, z + v) for u, v in entry])
+            b.box(
+                "nickel", (x, 4.25, z - 0.32), (0.78, 6.2, 0.78), 0.16 if lod else 0, 0.1 if lod else 0
+            )
+    b.extrude("terminalGreen", (0, 3.35, 0), [outside, *holes], 8)
+    b.extrude("terminalGreen", (0, 9.175, 0), [outside], 3.65)
+
+
 def _xt(b, p, lod):
     need(
         p.keys() == {"style", "pitch"} and number(p["pitch"]) and p["pitch"] in (5.04, 7.2),
@@ -118,6 +178,8 @@ def build(b, spec, lod):
     p = spec["parameters"]
     if p.get("style") == "terminal":
         _terminal(b, p, lod)
+    elif p.get("style") == "locking":
+        _locking(b, p, lod)
     elif p.get("style") == "xt":
         _xt(b, p, lod)
     else:

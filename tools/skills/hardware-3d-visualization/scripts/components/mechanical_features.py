@@ -76,7 +76,29 @@ def _guard(b, n, lod):
 
 def build(b, spec, lod):
     p = spec["parameters"]
-    if p.get("style") == "vent":
+    if p.get("style") == "blank":
+        need(p == {"style": "blank", "diameter": 6.1}, "invalid blanking plug")
+        # The rubber head seats at Y=0, with no metal coaxial insert behind it.
+        d = p["diameter"]
+        b.turn(
+            "rubber",
+            (0, 0, 0),
+            [
+                (0, -5),
+                (d - 0.5, -5),
+                (d, -4.68),
+                (d, 0),
+                (8.5, 0),
+                (8.5, 0.61),
+                (8.25, 0.93),
+                (7.71, 1.15),
+                (6.65, 1.15),
+                (6.35, 0.99),
+                (0, 0.99),
+            ],
+            sides=(24, 48, 64)[lod],
+        )
+    elif p.get("style") == "vent":
         need(
             p.keys() == {"style", "slots"} and type(p["slots"]) is int and 6 <= p["slots"] <= 12,
             "invalid vent slots",

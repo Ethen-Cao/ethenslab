@@ -153,6 +153,55 @@ def _keyed(b, finish, front, back, lod):
             b.box("turned", (sign * 1.13, -1.89, z), (0.48, 2.54, 0.45), 0.096, 0.038)
 
 
+# Distance from the centre to the lower polarising rib in the mating view.
+# The colour/key combinations are concept variants, not manufacturer codes.
+_KEY_X = {"shellBlue": -3.5, "shellBlack": 0, "shellBerry": 3.5}
+
+
+def _keyed_eight(b, finish, front, lod):
+    k = _KEY_X[finish]
+    opening = [
+        (-6.8, -7.7),
+        (k - 1, -7.7),
+        (k - 1, -5.85),
+        (k + 1, -5.85),
+        (k + 1, -7.7),
+        (6.8, -7.7),
+        (6.8, 3.6),
+        (5.8, 3.6),
+        (5.8, 4.75),
+        (6.8, 4.75),
+        (6.8, 6.65),
+        (5.75, 7.7),
+        (3.22, 7.7),
+        (3.22, 5.72),
+        (2.12, 5.72),
+        (2.12, 7.7),
+        (-2.12, 7.7),
+        (-2.12, 5.72),
+        (-3.22, 5.72),
+        (-3.22, 7.7),
+        (-5.75, 7.7),
+        (-6.8, 6.65),
+        (-6.8, 4.75),
+        (-5.8, 4.75),
+        (-5.8, 3.6),
+        (-6.8, 3.6),
+    ]
+    _wall(b, finish, front, 16, 18, [opening], lod)
+    b.extrude("black", (0, -0.4, -0.6), [rect(11.8, 6.7, r=0.65)], 0.8)
+    for x in (-4.35, -1.45, 1.45, 4.35):
+        for z in (-2.3, 1.1):
+            b.box("satin", (x, -2.15, z), (0.86, 2.7, 0.78), 0.16 if lod else 0, 0.1 if lod else 0)
+    if lod:
+        # Ramp between the twin upper guides, clear of both terminal rows.
+        ramp = [(-7.7, -4.28), (-6.55, -2.75), (-6.55, -1.8), (-7.7, -1.8)]
+        b.extrude(finish, (0, 0, 0), [ramp], 3.45, "x")
+    if lod == 2:
+        for side in (-1, 1):
+            b.box(finish, (side * 6.46, -2.62, -4.4), (0.68, 5.24, 1.34), 0.13, 0.055)
+
+
 def _recessed(b, finish, front, lod):
     # A shared guide hood around a deeply set, shielded oblong jack. No bus
     # assignment or electrical pin count can be derived from this appearance.
@@ -189,6 +238,7 @@ def build(b, spec, lod):
     variants = {
         "stacked": (32, 17, 9, (None,)),
         "keyed": (12, 14, 5, ("codeGray",)),
+        "keyed8": (16, 18, 6, tuple(_KEY_X)),
         "mixed": (32, 17, 9, (None,)),
         "dual": (54, 14, 8, (None,)),
         "shielded": (12, 14, 5, ("codeBlack", "codeGray")),
@@ -212,7 +262,9 @@ def build(b, spec, lod):
         _shielded(b, finish, front, spec["depth"][1], lod)
         return
     b.extrude("resin", (0, 4.5, 0), [rect(width, height, r=0.76)], 9)
-    if style == "mixed":
+    if style == "keyed8":
+        _keyed_eight(b, finish, front, lod)
+    elif style == "mixed":
         _mixed(b, front, lod)
     elif style == "stacked":
         _stacked(b, front, lod)

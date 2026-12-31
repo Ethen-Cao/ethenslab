@@ -52,6 +52,19 @@ GLYPHS = dict(
 )
 
 
+# The compact Type-C legend has three lower-case letters. The descenders
+# and polarity signs stay within the existing cap-height clearance box.
+GLYPHS.update(
+    {
+        "y": "0733 673201",
+        "p": "00075766635202",
+        "e": "03636556160501105061",
+        "_": "0060",
+        "+": "0565 3238",
+    }
+)
+
+
 def validate_text(text):
     """Only engrave glyphs understood by the offline lettering renderer."""
     if not isinstance(text, str) or not text.strip() or len(text) > 64:
@@ -157,6 +170,15 @@ def _paths(char):
         ]
     if char == "4":
         return [[(0.092, 0.435), (-0.267, -0.142), (0.287, -0.142)], [(0.158, 0.105), (0.158, -0.435)]]
+    if char == "y":
+        return [
+            [(-0.24, 0.22), (0, -0.23)],
+            [(0.24, 0.22), (-0.065, -0.36), (-0.14, -0.43), (-0.24, -0.43)],
+        ]
+    if char == "p":
+        return [[(-0.22, -0.43), (-0.22, 0.22)], arc(0.01, -0.015, 0.23, 0.235, -180, 180, 21)]
+    if char == "e":
+        return [[(-0.23, -0.045)] + arc(0, -0.045, 0.23, 0.265, 0, 315, 19)]
     if char == "-":
         return [[(-0.184, 0), (0.184, 0)]]
     return [

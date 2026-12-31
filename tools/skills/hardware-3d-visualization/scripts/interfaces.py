@@ -85,7 +85,14 @@ def _legend(entry, item, panels, cutouts, ranges, where):
     )
     mark = entry["mark"]
     plate = panels[panel]
-    legends = [r for r in plate["shape"].get("legends", []) if r[2] == mark]
+    shape = plate["shape"]
+    if shape.keys() & {"portLabels", "labelGroups"}:
+        import panel_ink
+
+        labels = panel_ink.labels(shape)
+    else:
+        labels = shape.get("legends", [])
+    legends = [r for r in labels if r[2] == mark]
     need(legends, f"{where}.mark: not printed on {panel}")
     # Captions may be shared across adjacent jacks or printed on the cover
     # above the cutout. Locate them in assembled X, before the rear ink flip.

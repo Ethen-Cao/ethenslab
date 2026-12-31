@@ -18,6 +18,7 @@ CHECK_FIELDS = {
     "contact": ("lower upper", "min"),
     "clearance": ("lower upper", "min"),
     "quad": ("part contacts", ""),
+    "extrudedCase": ("parts", ""),
     "edgeLink": ("socket adapter receiver pcb", ""),
     "thermalStack": ("parts", ""),
 }
@@ -136,7 +137,7 @@ class Contract:
         for row, key in rows(shape, path + ".shape", "openings"):
             if isinstance(row, dict) and "feature" in row:
                 self.fields(row, key, "cut feature", closed=True)
-                if row["feature"] != "vent":
+                if row["feature"] not in ("vent", "reserved", "fastener"):
                     raise ValueError(f"{key}: invalid free opening")
             else:
                 self.fields(row, key, "mate", "cut", closed=True)
@@ -175,7 +176,7 @@ class Contract:
             from view_config import check_views
 
             check_views(pres["views"])
-        self.fields(pres["camera"], "presentation.camera", "yaw pitch openYaw openPitch fov")
+        self.fields(pres["camera"], "presentation.camera", "yaw pitch openYaw openPitch fov", "framing")
         for group, path in rows(pres, "presentation", "groups"):
             self.fields(group, path, "id label interval offset")
         if "studio" in pres:
