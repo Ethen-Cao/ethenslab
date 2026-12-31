@@ -71,3 +71,4 @@ blender="$(python3 -B scripts/hardware.py workspace --path blender)"
 - `--path` 支持 `home`、六个一级目录及 `cad`、`blender`、`web`、`lint`。每种环境独立查找，先用 `env/<名称>`，再用旧版 `<名称>`。设置独立根目录后，优先查该根目录，再查 Skill 自带的 `.local/`。均未找到时返回新环境建议位置。Blender 渲染仍优先使用显式指定的 `BPY_PYTHON`。
 - 原厂 STEP 与网格按料号分别查找。每个根目录内先查 `cache/connectors/` 下的派生文件，再查与原厂 STEP 同目录的旧网格。新建网格仅写入当前工作区的缓存。取件与复核见[原厂模型库](connector-library.md#维护与复核)。
 - 已有构建仍可按原路径审计。复用静帧和合并视频要求相同的工具版本、图源与配方摘要。跨版本重新构建时选择新目录。
+- 旧版整机仅需重新拍摄时，可用 [`video` 命令](cinematography.md#复用模型)直接读取交付清单及关联原件。另选 `media/` 下的新目录保存结果，保留原版本、分发限制和工程审核状态。分段续渲用 `cache/video/` 下独立的批次目录，禁止与源工程、试版或交付目录混放。

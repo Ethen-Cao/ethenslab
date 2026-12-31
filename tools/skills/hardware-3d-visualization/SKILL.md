@@ -1,8 +1,8 @@
 ---
 name: hardware-3d-visualization
-description: 将设备需求、PPT、接口表、实物照片、draw.io 图或 STEP 模型转为可核验的硬件信号链与三维装配。适合液冷或风冷域控、无风扇工控机、功放及盒式设备的原厂连接器选型、面板开孔和线束检查、产品渲染、爆炸图、离线交互与视频。只画二维系统图时使用 cockpit-system-diagram。
+description: 将设备需求、PPT、接口表、实物照片、draw.io 图或 STEP 模型转为可核验的硬件信号链与三维装配。适合液冷或风冷域控、无风扇工控机、功放及盒式设备的原厂连接器选型、面板开孔和线束检查、产品渲染、爆炸图、离线交互与 360° 产品演示视频。只画二维系统图时使用 cockpit-system-diagram。
 metadata:
-  version: "2.4"
+  version: "2.5"
 ---
 
 # 硬件系统架构与三维展示
@@ -22,7 +22,8 @@ metadata:
 | 无风扇工控机、型材机箱与端板 | [工业网关](references/industrial-gateway.md) · [丝印与针位表](references/panel-ink.md) · [底板与沉头螺钉](references/ipc-mounting.md) | `python3 -B scripts/industrial_demo.py --help` |
 | 从照片还原控制器或功放 | [车载面板](references/vehicle-interfaces.md) · [线束](references/vehicle-harness.md) · [功放](references/amplifier.md) | `python3 -B scripts/vehicle_demo.py --help` 或 `python3 -B scripts/amp_demo.py --help` |
 | 多机位、静帧与爆炸图 | [自定义机位](references/views.md) · [Blender](references/blender.md) | `blender="$(python3 -B scripts/hardware.py workspace --path blender)" && "$blender/bin/python" -B scripts/views.py --help` |
-| 离线网页、视频及分阶段交付 | [查看器](references/viewer.md) · [复核与打包](references/delivery.md) | `python3 -B scripts/hardware.py package --help` |
+| 整机环绕、关键帧与续渲 | [360° 产品演示](references/cinematography.md) | `python3 -B scripts/hardware.py video --help` |
+| 离线网页及分阶段交付 | [查看器](references/viewer.md) · [复核与打包](references/delivery.md) | `python3 -B scripts/hardware.py package --help` |
 
 ## 工作目录
 
@@ -52,6 +53,10 @@ metadata:
 
 接口面板和细密金属件可选 `precision`，尺寸与装配复核可选 `engineering`。对比新旧外观时固定装配、机位与画幅。在缩略图检查明暗层次，在原尺寸检查白色护套边缘、黑色孔腔和金属触点。详见[摄影模式与分镜](references/blender.md#摄影模式与分镜)。
 
+## 360° 产品演示
+
+整机视频默认采用 18 秒连续环绕，背板减速、分组展开、标注停留、合拢复位。保留整机轮廓，单个接口微距留给交互特写。新工程用 `build --video`，复用已核验模型用 `video 构建目录`。先用 `--probe 新目录` 检查八个机位，再用 `--out 新目录` 正式输出。标准档为 1080p30，4K60 用 `--video-quality premium`。长片按[分段与续渲](references/cinematography.md#分段与续渲)设置独立缓存。仅要求静态图时无需编码视频。
+
 ## 运行
 
 基础示例使用 Python 3.11+ 和同仓库的 `cockpit-system-diagram`。每次构建使用新目录，含 STEP 的 `check` 和 `build` 使用 CadQuery 环境。版本 1 图源继续可用，定稿用 `--strict` 检查，扩展属性放入 `extensions`。
@@ -68,5 +73,5 @@ python3 -B scripts/hardware.py audit .local/projects/recorder/final --project as
 
 1. 核对 `manifest.json` 中的输入输出摘要、`envelopes`（主体尺寸 / 整机最大外包络 / 含插头净空）、`boardSupport`、`panelLint`、`evidenceBoundaries`、工程审核、脱敏与使用范围。内部图纸、原始模型及未获分发授权的成果只留本机 `.local/`。交付前按[交付规则](references/delivery.md)重查文件与授权。自动扫描无法判断图片中的文字或可识别外形。
 2. **严守证据边界**：静态零干涉只证明闭合几何无重叠，不得外推为热设计达标、EMC 消除串扰、完整针序已定或工程已定型；有 `unmountedBoardConnectors > 0` 或未审项时须如实披露缺口。
-3. 在目标尺寸复核遮挡、标注、插合面、同轴内腔层次、立柱露边与爆炸层级。网页检查子口拾取、连续开合和复位，区分浏览器仿真与实机结果。视频抽查首尾、展开与特写。仅交付获准的文件。
+3. 在目标尺寸复核遮挡、标注、插合面、同轴内腔层次、立柱露边与爆炸层级。网页检查子口拾取、连续开合和复位，区分浏览器仿真与实机结果。视频检查环绕速度、背板丝印、展开标注、首尾循环和解码结果。仅交付获准的文件。
 4. 修改工具后运行 `python3 -B -m unittest discover -s tests -v`，在 CAD 环境复跑，按改动执行[三帧渲染](references/blender.md#输出和复核)、新旧示例和浏览器检查。见[验收与边界](references/design.md#验收与边界)。

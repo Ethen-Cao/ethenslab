@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import connector_views  # noqa: E402
 import doctor  # noqa: E402
+import movie  # noqa: E402
 import privacy  # noqa: E402
 import review_output  # noqa: E402
 
@@ -116,6 +117,24 @@ class StandaloneReviews(unittest.TestCase):
         self.root = Path(work)
         self.dest = self.root / "review"
         self.enterContext(patch.dict(os.environ, HARDWARE_3D_PRIVATE_TERMS=""))
+
+    def test_orbit_keyframes_check_count_dimensions_and_private_metadata(self):
+        self.dest.mkdir()
+        report = dict(motion=dict(width=1, height=1))
+        (self.dest / "motion.json").write_text("{}")
+        for i in range(7):
+            (self.dest / f"{i}.png").write_bytes(png())
+        with self.assertRaisesRegex(ValueError, "eight"):
+            movie._probe_report(self.dest, report)
+        (self.dest / "7.png").write_bytes(png(b"/home/owner"))
+        with self.assertRaisesRegex(ValueError, "dimensions"):
+            movie._probe_report(self.dest, dict(motion=dict(width=2, height=1)))
+        with self.assertRaisesRegex(ValueError, "host-path"):
+            movie._probe_report(self.dest, report)
+        (self.dest / "probe.json").unlink()
+        (self.dest / "7.png").write_bytes(png())
+        movie._probe_report(self.dest, report)
+        self.assertEqual(len(report["outputs"]), 9)
 
     def test_sandbox_scopes_relative_font_cache_and_restores_after_failure(self):
         origin = Path.cwd()

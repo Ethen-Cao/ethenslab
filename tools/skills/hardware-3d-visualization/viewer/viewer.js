@@ -1,4 +1,5 @@
 import {loadAssembly} from './model.js';
+import {duration as demoSeconds, pose} from './motion.mjs';
 
 const $ = selector => document.querySelector(selector);
 const data = JSON.parse($('#model').textContent);
@@ -10,7 +11,7 @@ const capture = new URLSearchParams(location.search).has('capture');
 document.body.classList.toggle('capture', capture);
 document.body.classList.toggle('engineering', data.studio?.photography === 'engineering');
 document.title = $('h1').textContent = data.title;
-$('#variant').textContent = data.variant ?? '';
+$('#variant').textContent = capture && data.title.includes(data.variant) ? '' : data.variant ?? '';
 $('#concept').hidden = !data.concept;
 const canvas = $('canvas'), slider = $('#progress'), toggle = $('#toggle'), status = $('#status');
 const channel = $('#channel');
@@ -130,7 +131,7 @@ function svg(tag, attributes, text) {
   return obj;
 }
 
-const fontSize = () => Math.max(12, Math.min(canvas.clientWidth, canvas.clientHeight) * .026);
+const fontSize = () => Math.max(12, Math.min(canvas.clientWidth, canvas.clientHeight) * .023);
 const measure = document.createElement('canvas').getContext('2d');
 const labelFont = zh ? getComputedStyle(document.body).fontFamily : 'Arial';
 function annotate(groups, alpha) {
@@ -144,7 +145,8 @@ function annotate(groups, alpha) {
   if (!ordered.length) return;
   const key = w <= h;
   const available = bottom - (key ? Math.ceil(ordered.length / 2) * row : 0);
-  if (available - top < row * (ordered.length - 1)) return;
+  const rows = key ? ordered.length : Math.max(...[-1, 1].map(side => ordered.filter(g => g.side === side).length));
+  if (available - top < row * (rows - 1)) return;
   labels.style.opacity = alpha;
   labels.style.font = measure.font = '600 ' + unit + 'px ' + labelFont;
   const ink = '#102e40', accent = '#007f90';
@@ -156,39 +158,68 @@ function annotate(groups, alpha) {
     while (s.length && measure.measureText(s.join('') + '…').width > width) s.pop();
     return s.join('') + '…';
   };
+  // Arrange each column independently. Prefer the closest free row outside
+  // the projected product, with leaders ending just before the text.
+  if (!key) {
+    for (const side of [-1, 1]) {
+      const column = ordered.filter(g => g.side === side);
+      let next = top;
+      for (const [i, g] of column.entries()) {
+        const limit = available - row * (column.length - i - 1);
+        const desired = clamp(g.y - unit, next, limit);
+        const fromEdge = x => side < 0 ? x : w - x;
+        const anchor = fromEdge(g.x);
+        const minSpace = Math.min(measure.measureText(g.label).width, w * .22) + margin + 1.5 * unit;
+        const freeSpace = y => Math.min(anchor, ...groups
+          .filter(p => y >= (p.top ?? 0) - unit && y <= p.bottom + unit)
+          .map(p => side < 0 ? p.left : w - p.right));
+        const ys = [desired];
+        for (let j = 1; j <= 6; j++) ys.push(clamp(desired - j * unit, next, limit), clamp(desired + j * unit, next, limit));
+        const room = y => freeSpace(y) >= minSpace;
+        const clear = y => groups.every(p => p === g ||
+          (side < 0 ? p.left >= g.x : p.right <= g.x) ||
+          y < p.top - unit * .7 || y > p.bottom + unit * .7);
+        const y = ys.find(candidate => room(candidate) && clear(candidate)) ?? ys.find(room) ?? desired;
+        next = y + row;
+        const space = clamp(freeSpace(y) - unit, Math.min(minSpace, anchor - unit), w * .265);
+        const name = fit(g.label, Math.max(unit, space - margin - unit * .6));
+        const tip = fromEdge(Math.max(margin + unit, space));
+        const bend = g.x + side * Math.min(Math.abs(tip - g.x) * .7, Math.abs(g.y - y));
+        svg('polyline', {points:[[g.x,g.y],[bend,y],[tip,y]].join(' '), fill:'none',
+          stroke:accent, 'stroke-width':Math.max(1.1, unit * .061), 'stroke-linejoin':'round'});
+        svg('circle', {cx:g.x, cy:g.y, r:unit * .18, fill:accent, stroke:'#fff', 'stroke-width':unit * .085, 'data-group':g.id});
+        svg('text', {...textStyle, x:tip + side * unit * .48, y, 'text-anchor':side < 0 ? 'end' : 'start'}, name);
+      }
+    }
+    return;
+  }
   let next = top;
   for (const [i, g] of ordered.entries()) {
-    const y = clamp(g.y - (key ? 0 : unit * 1.55), next, available - row * (ordered.length - i - 1));
+    const y = clamp(g.y, next, available - row * (ordered.length - i - 1));
     next = y + row;
     const edge = g.side < 0 ? margin : w - margin;
-    const tip = edge + g.side * (key ? 0 : unit * .18);
-    const end = key ? y : y + unit * .55;
-    const bend = g.x + g.side * Math.abs(end - g.y);
-    const points = [[g.x, g.y], [bend, end], [tip, end]];
+    const bend = g.x + g.side * Math.abs(y - g.y);
+    const points = [[g.x, g.y], [bend, y], [edge, y]];
     svg('polyline', {points:points.join(' '), fill:'none', stroke:accent, 'stroke-width':Math.max(1.2, unit * .064)});
     svg('circle', {cx:g.x, cy:g.y, r:unit * .195, fill:accent, stroke:'#fff', 'stroke-width':unit * .092, 'data-group':g.id});
-    if (key) {
-      svg('circle', {cx:edge, cy:y, r:unit * .74, fill:accent});
-      svg('text', {x:edge, y, fill:'#fff', 'text-anchor':'middle', 'dominant-baseline':'central'}, String(i + 1));
-      const ly = bottom - (Math.ceil(ordered.length / 2) - 1 - Math.floor(i / 2)) * row;
-      const lx = margin + (i % 2) * (w - margin) / 2;
-      svg('text', {...textStyle, x:lx, y:ly, fill:accent}, String(i + 1));
-      svg('text', {...textStyle, x:lx + unit * 1.36, y:ly}, fit(g.label, (w - margin) / 2 - 2.6 * unit));
-    } else {
-      const space = g.side < 0 ? g.left - margin : w - margin - g.right;
-      const name = fit(g.label, Math.max(space - unit * .5, w * .18));
-      svg('text', {...textStyle, x:edge, y:y - unit * .26, 'text-anchor':g.side < 0 ? 'start' : 'end'}, name);
-    }
+    svg('circle', {cx:edge, cy:y, r:unit * .74, fill:accent});
+    svg('text', {x:edge, y, fill:'#fff', 'text-anchor':'middle', 'dominant-baseline':'central'}, String(i + 1));
+    const ly = bottom - (Math.ceil(ordered.length / 2) - 1 - Math.floor(i / 2)) * row;
+    const lx = margin + (i % 2) * (w - margin) / 2;
+    svg('text', {...textStyle, x:lx, y:ly, fill:accent}, String(i + 1));
+    svg('text', {...textStyle, x:lx + unit * 1.36, y:ly}, fit(g.label, (w - margin) / 2 - 2.6 * unit));
   }
 }
 
 async function main() {
   const model = await loadAssembly(canvas, data);
-  const defaults = () => ({progress:0, yaw:0, pitch:0, zoom:1, detail:0, faceYaw:0, facePitch:0});
+  const defaults = () => ({progress:0, yaw:0, pitch:0, zoom:1, detail:0, faceYaw:0, facePitch:0,
+    cinematic:false, labelAlpha:undefined, clock:undefined});
   const view = defaults();
-  const part = $('#part'), macro = $('#macro');
+  const part = $('#part'), macro = $('#macro'), play = $('#play');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let target = 1, animation, focusAnimation, inspect = false, showNames = true, selected;
+  let playback, elapsed = 0, manualZoom = 1, manualAngles;
   status.hidden = true;
   $('nav').hidden = footer.hidden = false;
   macro.hidden = !model.macro;
@@ -241,8 +272,8 @@ async function main() {
   const count = data.detailParts?.reduce((n, id) =>
     n + Math.max(1, data.pickPorts.filter(port => port.housing === id).length), 0);
   function render(record = false) {
-    const fade = clamp((view.progress - .79) / .16, 0, 1);
-    const guides = showNames ? (1 - view.detail) * clamp((1.24 - view.zoom) / .2, 0, 1) : 0;
+    const fade = view.labelAlpha ?? clamp((view.progress - .79) / .16, 0, 1);
+    const guides = showNames ? view.cinematic ? 1 : (1 - view.detail) * clamp((1.24 - view.zoom) / .2, 0, 1) : 0;
     const alpha = fade * guides;
     slider.value = view.progress;
     $('output').value = Math.round(view.progress * 100) + '%';
@@ -262,11 +293,65 @@ async function main() {
       pose.zoom *= clamp((bottom - top) / (h * .8), .3, 1);
       pose.offsetY = (h - bottom - top) / 2;
     }
-    const {points, anchors} = model.draw(pose, record, alpha);
+    const result = model.draw(pose, record, alpha);
+    const {points, anchors} = result;
+    manualZoom = (result.manualZoom ?? pose.zoom) * view.zoom / pose.zoom;
+    manualAngles = result.manualAngles;
     annotate(anchors, alpha);
+    if (record) {
+      window.assemblyStats.labelBoxes = Array.from(labels.querySelectorAll('text'), node => {
+        const {x, y, width:w, height:h} = node.getBoundingClientRect();
+        return {x, y, w, h};
+      });
+    }
     return points;
   }
+  function pause() {
+    cancelAnimationFrame(playback);
+    playback = undefined;
+    play.setAttribute('aria-pressed', 'false');
+    button('play', tr('Play', '演示'), view.cinematic ? tr('Resume demo', '继续演示') : tr('Play demo', '播放演示'));
+  }
+  function takeOver() {
+    if (!view.cinematic) return;
+    view.cinematic = false;
+    pause();
+    elapsed = 0;
+    const {yaw, pitch, openYaw, openPitch} = data.camera;
+    if (manualAngles) [view.yaw, view.pitch] = manualAngles;
+    view.yaw -= yaw + view.progress * (openYaw - yaw);
+    view.pitch -= pitch + view.progress * (openPitch - pitch);
+    view.zoom = manualZoom;
+    view.labelAlpha = undefined;
+    view.clock = undefined;
+  }
+  pause();
+  play.onclick = () => {
+    if (playback !== undefined) return pause();
+    cancelAnimationFrame(animation);
+    cancelAnimationFrame(focusAnimation);
+    if (!view.cinematic) {
+      inspectMode(false);
+      focus(null, true);
+      Object.assign(view, defaults());
+    }
+    play.setAttribute('aria-pressed', 'true');
+    button('play', tr('Pause', '暂停'), tr('Pause demo', '暂停演示'));
+    const start = performance.now() - elapsed;
+    function tick(now) {
+      elapsed = Math.max(0, now - start) % (demoSeconds * 1000);
+      Object.assign(view, pose(elapsed / (demoSeconds * 1000)));
+      target = view.progress > .5 ? 0 : 1;
+      render();
+      playback = requestAnimationFrame(tick);
+    }
+    tick(start + elapsed);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && playback !== undefined) pause();
+  });
   function animate() {
+    takeOver();
     cancelAnimationFrame(animation);
     const from = view.progress, to = target;
     target = 1 - to;
@@ -287,10 +372,12 @@ async function main() {
     $('#choices').hidden = !value;
   }
   $('#inspect').onclick = () => {
+    takeOver();
     inspectMode(!inspect);
     focus(null);
   };
   macro.onclick = () => {
+    takeOver();
     const active = macro.getAttribute('aria-pressed') === 'true';
     inspectMode(false);
     focus(active ? null : model.macro);
@@ -301,6 +388,7 @@ async function main() {
     render();
   };
   $('#reset').onclick = () => {
+    takeOver();
     cancelAnimationFrame(animation);
     target = 1;
     Object.assign(view, defaults());
@@ -309,6 +397,7 @@ async function main() {
   };
   toggle.onclick = animate;
   slider.oninput = () => {
+    takeOver();
     cancelAnimationFrame(animation);
     view.progress = Number(slider.value);
     target = view.progress > .5 ? 0 : 1;
@@ -323,6 +412,7 @@ async function main() {
   let tap = false;
   canvas.onpointerdown = event => {
     if (event.button !== 0) return;
+    takeOver();
     canvas.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
     tap = pointers.size === 1;
@@ -361,6 +451,7 @@ async function main() {
   };
   canvas.onwheel = event => {
     event.preventDefault();
+    takeOver();
     view.zoom = clamp(view.zoom * Math.exp(-event.deltaY * (event.deltaMode ? .04 : .0015)), .55, 5);
     render();
   };

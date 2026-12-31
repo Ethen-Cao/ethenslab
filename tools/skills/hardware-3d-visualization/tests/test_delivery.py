@@ -85,6 +85,38 @@ class DisclosureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             privacy.require_clean(report)
 
+    def test_mp4_fragments_require_complete_avc_picture_framing(self):
+        def box(kind, data):
+            return struct.pack(">I4s", len(data) + 8, kind) + data
+
+        def clip(payload, header=0x65, title=b""):
+            return (
+                box(b"ftyp", b"isom")
+                + box(b"moov", box(b"avcC", b"") + title)
+                + box(b"mdat", struct.pack(">IB", len(payload) + 1, header) + payload)
+            )
+
+        token = b"\x05D:\\ABC<\xf1"
+        movie = clip(token)
+        self.assertIn("drive-path", privacy.markers(movie))
+        self.assertFalse(privacy.inspect_bytes("demo.mp4", movie, ()))
+        spaces = b"\x04E:/ \0\xf8"
+        self.assertFalse(privacy.inspect_bytes("demo.mp4", clip(spaces), ()))
+        for data in (
+            movie[:-1],
+            movie + b"bad",
+            clip(spaces, header=6),
+            clip(b"\x04E:/a\0\xf8"),
+            clip(token, header=6),  # supplemental data
+            clip(token, title=token),
+            clip(b"\x05D:\\ABC\0\xf1"),
+            clip(b"\x05D:\\ABC\\notes.txt\0"),
+            clip(b" C:/path<\xf1"),
+        ):
+            self.assertIn("drive-path", privacy.inspect_bytes("demo.mp4", data, ()))
+        self.assertIn("private-term", privacy.inspect_bytes("demo.mp4", movie, (b"abc",)))
+        self.assertIn("host-path", privacy.inspect_bytes("demo.mp4", clip(b"/home/studio/"), ()))
+
     def test_drive_fragment_requires_a_complete_blender5_mesh(self):
         # Cover both an in-vertex and a cross-vertex coincidence. Neither
         # requires repeated coordinates or a fixed offset in the vertex.
@@ -354,12 +386,19 @@ class DisclosureTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "viewerRecipe"):
             audit.companion_video(primary, other)
         legacy = {key: recipe[key] for key in audit.VIEWER_FILES}
-        for version in ("2.3", "2.4"):
-            old = dict(primary, toolVersion=version, viewerRecipe=legacy)
+        v24 = {**legacy, "workspace.mjs": recipe["workspace.mjs"]}
+        for version, previous, allowed in (
+            ("2.3", legacy, True),
+            ("2.4", legacy, False),
+            ("2.4", v24, True),
+            ("2.5", v24, False),
+            ("2.5", recipe, True),
+        ):
+            old = dict(primary, toolVersion=version, viewerRecipe=previous)
             project.save(
-                other / "manifest.json", dict(manifest, toolVersion=version, viewerRecipe=legacy)
+                other / "manifest.json", dict(manifest, toolVersion=version, viewerRecipe=previous)
             )
-            if version == "2.3":
+            if allowed:
                 self.assertEqual(audit.companion_video(old, other), video)
             else:
                 with self.assertRaisesRegex(ValueError, "viewerRecipe"):

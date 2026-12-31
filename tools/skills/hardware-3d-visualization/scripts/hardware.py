@@ -17,6 +17,7 @@ import geometry
 import catalog
 import interference
 import mounting
+import movie
 import panel_lint
 import project
 import privacy
@@ -30,6 +31,7 @@ import workspace
 
 ROOT = Path(__file__).resolve().parent.parent
 SIBLING = ROOT.parent / "cockpit-system-diagram"
+VERSION = "2.5"
 
 
 def inputs(root, files, parts):
@@ -360,16 +362,8 @@ def visual(args, out, report, scene, parts):
         for key in ("hero", "exploded"):
             inspect_pose("blender", key, rendered[key])
     if args.viewer or args.video or args.images == "web" or args.compare:
-        report["viewerRecipe"] = audit.viewer_recipe(ROOT)
-        html = out / "viewer.html"
-        for name in ("three", "esbuild", "playwright-core"):
-            package = workspace.environment("web") / "node_modules" / name / "package.json"
-            if package.exists():
-                report["tools"][name] = project.read(package)["version"]
-        report["tools"]["node"] = subprocess.check_output(["node", "--version"], text=True).strip()
-        build = ["node", ROOT / "viewer/build.mjs", "--input", out, "--out", html]
-        subprocess.run(build, check=True)
-        capture = ["node", ROOT / "viewer/video.mjs", "--input", html, *dims]
+        build = movie.viewer(out, report)
+        capture = ["node", ROOT / "viewer/video.mjs", "--input", out / "viewer.html", *dims]
         if args.images == "web" or args.compare:
             for i, pose in enumerate(["hero", "exploded"]):
                 name = ("web-" if args.compare else "") + pose
@@ -392,15 +386,7 @@ def visual(args, out, report, scene, parts):
                         rendered[pose], project.read(points), args.width, args.height
                     )
         if args.video:
-            report["tools"]["ffmpeg"] = (
-                subprocess.check_output(["ffmpeg", "-version"], text=True).splitlines()[0].split()[2]
-            )
-            path = out / "demo.mp4"
-            subprocess.run(
-                [*capture, "--out", path, "--fps", str(args.fps), "--seconds", str(args.seconds)],
-                check=True,
-            )
-            report["video"] = audit.video(path, args.width, args.height, args.fps, args.seconds)
+            movie.render(args, out, report)
             if args.zip:
                 audit.package(out, write=True)
         if args.fallback:
@@ -459,6 +445,14 @@ def main():
     bundle.add_argument(
         "--video-from", type=Path, help="add MP4 from a verified build of the same model and diagram"
     )
+    video = sub.add_parser(
+        "video", allow_abbrev=False, help="render a 360° movie or keyframes from a verified build"
+    )
+    video.add_argument("directory", type=Path, help="existing build directory with manifest.json")
+    video.add_argument("--project", type=Path, help="also compare source project digests")
+    target = video.add_mutually_exclusive_group(required=True)
+    target.add_argument("--out", type=Path, help="fresh movie build directory")
+    target.add_argument("--probe", type=Path, help="fresh keyframe review directory instead of MP4")
     build = sub.add_parser("build", allow_abbrev=False, help="generate a new review set")
     build.add_argument("project", type=Path)
     build.add_argument(
@@ -479,7 +473,7 @@ def main():
         ("interference", "also check legacy port internals with CadQuery"),
         ("preview", "local draw.io PNG"),
         ("viewer", "offline interactive HTML"),
-        ("video", "H.264 MP4 and viewer"),
+        ("video", "360° H.264 MP4 and viewer"),
         ("zip", "bundle only the MP4"),
         ("compare", "compare Blender and web projections"),
         ("fallback", "embed renders for devices without WebGL"),
@@ -495,12 +489,15 @@ def main():
             action="store_true",
             help="test cross-instance solid intersections at the closed pose with CadQuery",
         )
-    for cmd in (build, check, audit_cmd, bundle):
+    for cmd in (build, check, audit_cmd, bundle, video):
         cmd.add_argument("--strict", action="store_true", help="reject unrecognized project fields")
 
-    for name, value in [("width", 1280), ("height", 720), ("samples", 16), ("fps", 24), ("seconds", 8)]:
-        build.add_argument("--" + name, default=value, type=int)
+    build.add_argument("--samples", default=16, type=int)
+    for cmd in (build, video):
+        movie.options(cmd)
     args = parser.parse_args()
+    if args.command in ("build", "video"):
+        movie.settings(args, parser)
     if args.command == "workspace":
         print(workspace.describe(initialize=args.init, key=args.path))
         return
@@ -517,19 +514,20 @@ def main():
         import doctor
 
         sys.exit(doctor.run(as_json=args.json))
-    if args.command in ("audit", "package") and args.strict and not args.project:
+    if args.command in ("audit", "package", "video") and args.strict and not args.project:
         parser.error("--strict requires --project to check source fields")
     if args.project:
         args.project = workspace.source(args.project)
     inputs_in_use = {
         "audit": ("out",),
         "package": ("directory", "video_from"),
+        "video": ("directory",),
         "build": ("reuse_stills",),
     }
     with trials.reading(*(getattr(args, key) for key in inputs_in_use.get(args.command, ()))):
         result = execute(args, parser)
-    if args.command == "build":
-        if args.clean:
+    if args.command in ("build", "video"):
+        if args.command == "build" and args.clean:
             try:
                 result["cleanup"] = trials.clean(root=args.project, apply=True, before=started)
             except (OSError, ValueError) as exc:
@@ -545,6 +543,8 @@ def execute(args, parser):
     if root:
         files, parts, warnings = project.load(root, strict=args.strict)
         hashes = inputs(root, files, parts)
+    if args.command == "video":
+        return movie.from_build(args, hashes, VERSION)
     if args.command in ("audit", "package"):
         directory = args.out if args.command == "audit" else args.directory
         verified = audit.verify(directory, hashes)
@@ -565,7 +565,7 @@ def execute(args, parser):
         return
     report = dict(
         version=1,
-        toolVersion="2.4",
+        toolVersion=VERSION,
         staticRecipe=static_recipe(parts),
         status="incomplete",
         privacy=dict(status="not_checked"),
@@ -638,11 +638,6 @@ def execute(args, parser):
         and not args.images
     ):
         parser.error("--zip needs --video, --compare needs --images blender, --fallback needs --images")
-    if (
-        not 240 <= min(args.width, args.height) <= max(args.width, args.height) <= 8192
-        or min(args.samples, args.seconds, args.fps) < 1
-    ):
-        parser.error("invalid resolution or render settings")
     if args.font and args.images != "blender":
         parser.error("--font requires --images blender")
     if args.reuse_stills:
@@ -650,12 +645,10 @@ def execute(args, parser):
             parser.error("--reuse-stills needs --images blender and retains the original embedded font")
     elif args.images == "blender":
         blender_command()
-    if args.video and args.fps * args.seconds < 2:
-        parser.error("MP4 requires at least two frames")
-    if args.video and (args.width % 2 or args.height % 2 or args.fps > 120 or args.seconds > 3600):
-        parser.error("MP4 requires even width and height, 1..120 fps, 1..3600 seconds")
     args.viewer |= args.fallback
     out = args.out.resolve() if args.out else workspace.destination(root, args.trial)
+    if args.video:
+        movie.check_cache(args, root, out)
     if args.reuse_stills and out.resolve().is_relative_to(args.reuse_stills.resolve()):
         parser.error("keep the new build outside the previous build")
     out.mkdir(parents=True, exist_ok=False)

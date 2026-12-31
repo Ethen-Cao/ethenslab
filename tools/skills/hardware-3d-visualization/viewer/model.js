@@ -1,3 +1,4 @@
+import {rail} from './orbit.mjs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {studio, shade} from './studio.js';
@@ -154,17 +155,43 @@ export async function loadAssembly(canvas, data) {
     return selectedPort || parts.get(selected);
   }
 
-  function draw({progress, yaw, pitch, zoom, offsetY = 0, detail = 0, guides = 0,
+  // Integrate two true camera samples before adding sharp DOM labels.
+  // Both samples use the multisampled WebGL drawing buffer. Its premultiplied
+  // RGBA values (including contact shadows) must be averaged, not alpha-overlaid.
+  let exposure;
+  function expose(index) {
+    if (!exposure) {
+      const images = [0, 1].map(() => new THREE.FramebufferTexture(canvas.width, canvas.height));
+      const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
+        uniforms:{a:{value:images[0]}, b:{value:images[1]}},
+        depthWrite:false, depthTest:false, toneMapped:false,
+        vertexShader:'varying vec2 v; void main(){ v=uv;gl_Position=vec4(position.xy,0.,1.); }',
+        fragmentShader:'varying vec2 v; uniform sampler2D a,b; void main(){gl_FragColor=.5*(texture2D(a,v)+texture2D(b,v));}',
+      }));
+      quad.frustumCulled = false;
+      exposure = {images, quad};
+    }
+    renderer.copyFramebufferToTexture(exposure.images[index]);
+    if (index === 1) renderer.render(exposure.quad,camera);
+  }
+  let track, railAspect;
+  function draw({sample, clock, cinematic, progress, yaw, pitch, zoom, offsetY = 0, detail = 0, guides = 0,
       faceYaw = 0, facePitch = 0}, record, labels) {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     const ratio = renderer.getPixelRatio();
     if (canvas.width !== Math.floor(width * ratio) || canvas.height !== Math.floor(height * ratio)) {
       renderer.setSize(width, height, false);
     }
+    const aspect = width/height;
+    if (cinematic && railAspect !== aspect) {
+      track = rail(groups, preset, aspect);
+      railAspect = aspect;
+    }
+    const shot = cinematic ? track({clock, progress, yaw, pitch}) : null;
     const union = new Box3();
     const boxes = groups.map(g => {
       const step = smoothstep(progress, ...g.interval);
-      const shift = g.delta.clone().multiplyScalar(step);
+      const shift = shot ? shot.shift(g) : g.delta.clone().multiplyScalar(step);
       g.root.position.copy(g.home).add(shift);
       const vertices = g.vertices.map(point => point.clone().add(shift));
       const box = new Box3().setFromPoints(vertices);
@@ -176,7 +203,7 @@ export async function loadAssembly(canvas, data) {
       box.copy(home).translate(boxes.find(g => g.id === port.group).shift);
     }
     if (selectedPort) outline.box.copy(portBoxes.get(selectedPort.id).box).expandByScalar(.00006);
-    const center = union.getCenter(new Vector3());
+    const center = shot ? shot.center : union.getCenter(new Vector3());
     light(smoothstep(progress, 0, 1));
     const peers = shading.update(boxes, union.min.y);
     const guideCount = guideLines(boxes, guides);
@@ -189,8 +216,8 @@ export async function loadAssembly(canvas, data) {
     const single = !!selectedPort || (materials.size > 0 && !!contact?.housing);
     const subject = contact?.housing && !single && !grouped ? byId.get(contact.housing) : target;
     const face = parts.get(subject)?.face;
-    let az = lerp(preset.yaw, preset.openYaw, progress) + yaw;
-    let el = lerp(preset.pitch, preset.openPitch, progress) + pitch;
+    let az = shot ? shot.az : lerp(preset.yaw, preset.openYaw, progress) + yaw;
+    let el = shot ? shot.el : lerp(preset.pitch, preset.openPitch, progress) + pitch;
     if (face && detail) {
       // Approach from the specified mating side by the shorter arc. Manual
       // orbit in the detail view remains independent of the assembly view.
@@ -211,6 +238,12 @@ export async function loadAssembly(canvas, data) {
       const extent = Math.max(Math.abs(v.dot(right)) / camera.aspect, Math.abs(v.dot(up)));
       distance = Math.max(distance, v.dot(out) + extent / tangent);
     }
+    const manualZoom = shot ? distance / shot.distance * zoom / shot.zoom : zoom;
+    if (shot) {
+      distance = shot.distance;
+      zoom /= shot.zoom;
+    }
+    const manualAngles = [az, el];
     let nearClip = distance / 500;
     if (subject && detail) {
       // Size against the shorter side, preserving context around even tiny
@@ -247,8 +280,10 @@ export async function loadAssembly(canvas, data) {
     camera.near = nearClip;
     camera.far = distance * 10;
     camera.zoom = zoom;
-    camera.setViewOffset(width, height, 0, offsetY, width, height);
+    const jitter = sample === undefined ? 0 : sample === 0 ? -.21 : .21;
+    camera.setViewOffset(width, height, jitter, offsetY+jitter*.7, width, height);
     renderer.render(scene, camera);
+    if (sample !== undefined) expose(sample);
 
     const project = point => {
       const v = point.clone().project(camera);
@@ -286,7 +321,10 @@ export async function loadAssembly(canvas, data) {
           } else if (grouped || objects.length) sample(p.id, new Box3().setFromObject(obj));
         }
       }
-      window.assemblyStats = {peers, axes:guideCount, compact, pins, gridBytes:shading.bytes,
+      const corners = boxes.flatMap(g => g.vertices.map(project));
+      const xs = corners.map(c=>c.x), ys = corners.map(c=>c.y);
+      window.assemblyStats = {bounds:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],
+        az, el, distance, peers, axes:guideCount, compact, pins, gridBytes:shading.bytes,
         near:ruler(Math.max(...depths)), far:ruler(Math.min(...depths))};
       points = {
         camera_mm:[x * 1000, -z * 1000, y * 1000],
@@ -294,10 +332,11 @@ export async function loadAssembly(canvas, data) {
         parts_px:Object.fromEntries([...parts].map(([obj, part]) => [part.id, xy(obj.getWorldPosition(new Vector3()))])),
       };
     }
-    if (!labels) return {points, anchors:[]};
+    if (!labels) return {manualZoom, manualAngles, points, anchors:[]};
     const anchors = boxes.map(({id, label, vertices, box, root}, i) => {
       const center = box.getCenter(new Vector3());
-      const side = width > height && i % 2 === 0 ? -1 : 1;
+      const side = cinematic && width > height ? (project(center).x < width/2 ? -1 : 1)
+        : width > height && i % 2 === 0 ? -1 : 1;
       const outer = vertices.reduce((a, b) => a.dot(right) * side > b.dot(right) * side ? a : b).clone();
       outer.y = lerp(center.y, box.max.y, .52);
       const anchor = project(center.clone().lerp(outer, .78));
@@ -316,10 +355,10 @@ export async function loadAssembly(canvas, data) {
         }
       }
       const bounds = vertices.map(project);
-      return {id, label, ...anchor, side, left:Math.min(...bounds.map(p => p.x)),
+      return {id, label, ...anchor, side, top:Math.min(...bounds.map(p=>p.y)), left:Math.min(...bounds.map(p => p.x)),
         right:Math.max(...bounds.map(p => p.x)), bottom:Math.max(...bounds.map(p => p.y))};
     });
-    return {points, anchors};
+    return {manualZoom, manualAngles, points, anchors};
   }
   return {draw, select, pick, macro};
 }

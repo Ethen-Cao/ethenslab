@@ -67,8 +67,9 @@ def delta(a, b):
     return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
 
 
-def motion(frames, count):
-    # viewer/motion.mjs holds the same pose from .575 to .765; stay inside that window.
+def motion(frames, count, *, orbit=False):
+    # Keep the original hold window for pre-2.5 builds. For orbit, exclude label fades.
+    start, end = (13.6 / 18, 15.6 / 18) if orbit else (0.58, 0.76)
     require(count >= 2, "short video")
     hold = []
     first = previous = None
@@ -79,7 +80,7 @@ def motion(frames, count):
             first = frame
         levels.append(sum(frame) / len(frame))
         if previous is not None:
-            if 0.58 <= (i - 1) / (count - 1) and i / (count - 1) <= 0.76:
+            if start <= (i - 1) / (count - 1) and i / (count - 1) <= end:
                 hold.append(delta(previous, frame))
             changes.append(abs(levels[-1] - levels[-2]))
         previous = frame
@@ -124,7 +125,11 @@ def evaluate(root, baseline=None):
             if difference:
                 report["review"].append({stem: difference})
     if "video" in data:
-        video = motion(decode(root / "demo.mp4"), int(data["video"]["nb_read_frames"]))
+        video = motion(
+            decode(root / "demo.mp4"),
+            int(data["video"]["nb_read_frames"]),
+            orbit=data.get("motion", {}).get("preset") == "orbit360",
+        )
         report["video"] = video
         if (
             video["holdPairs"] == 0

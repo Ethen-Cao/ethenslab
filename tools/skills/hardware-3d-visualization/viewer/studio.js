@@ -29,6 +29,16 @@ export function studio(renderer, {closed = 'studio', open = 'exploded', photogra
   panel([-1.3, 3.5, -1], 1.4, 2.6, [4.4, 4.55, 4.7]);
   panel([2.3, 1.9, 2.6], .93, 3, [5, 5.2, 5.5]);
   panel([0, -2, 0], 10, 9, [.86, .87, .89]);
+  if (product && photography !== 'precision') {
+    // The orbit sees both mating faces. A low rear bounce reaches recessed
+    // terminals; the high ribbon reflects in the lid at grazing incidence.
+    panel([.48, -.64, -2.65], 3.16, 1.14, [1.64, 1.66, 1.7]);
+    panel([.34, 1.06, -2.56], 3.44, .36, [4.7, 4.95, 5.3]);
+    // Stagger the stripboxes so their reflections sweep the side walls at
+    // different azimuths. All four cards are baked into the same PMREM.
+    panel([-2.85, .38, -.48], .54, 2.76, [4.8, 4.9, 5.05]);
+    panel([2.82, .76, .52], .43, 2.58, [3.8, 3.95, 4.15]);
+  }
   if (photography === 'precision') {
     // Slim specular edges at the rib crowns and a dark reflection in the channels.
     panel([1.85, 3.2, .25], .38, 4.6, [10.8, 11.8, 13.4]);
@@ -49,6 +59,9 @@ export function studio(renderer, {closed = 'studio', open = 'exploded', photogra
   if (photography === 'precision') {
     profiles.studio = [.89, .93, .71];
     profiles.exploded = [.85, 1.54, .81];
+  } else if (product) {
+    profiles.studio = [.91, 1, .76];
+    profiles.exploded = [.84, 1.5, .83];
   }
   function light(progress) {
     const [env, front, back] = profiles[closed].map((v, i) => THREE.MathUtils.lerp(v, profiles[open][i], progress));
@@ -200,8 +213,9 @@ function surface(original, {field, unit, origin, dims, peers}, noise, finish = {
       noiseMap:{value:noise}, frequency:{value:frequency}, spread:{value:spread}, bump:{value:.28 * depth / grain},
       brushAxis:{value:new Vector3(...(finish.brushAxis ?? [0,0,0])).normalize()},
       turnPitch:{value:pitch * .001}, largeScale:{value:mottle ? 1000 / (64 * mottle) : 0},
-      aoDensity:{value:product ? new THREE.Vector4(2.7, 2.9, 1.1, .73) : new THREE.Vector4(2.2, 3.8, 5, 1)},
-      bounce:{value:product ? .035 : 0},
+      // Keep contact edges defined while reducing broad halos around sockets.
+      aoDensity:{value:product ? new THREE.Vector4(2.65, 2.15, .62, .68) : new THREE.Vector4(2.2, 3.8, 5, 1)},
+      bounce:{value:product ? .085 : 0},
     });
     // Statically named slots also work on WebGL 2 drivers that do not support
     // indexing sampler arrays with a loop variable.

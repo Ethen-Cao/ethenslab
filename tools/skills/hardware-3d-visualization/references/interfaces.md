@@ -62,6 +62,6 @@
 
 ## 交互和回查
 
-`presentation.language` 可选 `zh-CN` 或 `en`。独立插座需要联合特写时，把 `presentation.detailParts` 设为 2 到 32 个同组、同侧、互不重复的实例 ID，第一个与 `studio.macro` 一致。目录件共壳子口沿用旧版自动取景。STEP 的逻辑子口共用一个实体，特写目标填写该实体的 ID。Blender 计算联合包围盒，对每个实例分别做 9 × 9 射线采样，每件至少命中 4 次。结果见 `rendered.json` 的 `macro.visibleByPart`。网页与视频沿用同一组目标，检查模式可单选。双端采用不同构图，不能拿特写做像素一致性判断。
+`presentation.language` 可选 `zh-CN` 或 `en`。独立插座需要联合特写时，把 `presentation.detailParts` 设为 2 到 32 个同组、同侧、互不重复的实例 ID，第一个与 `studio.macro` 一致。目录件共壳子口沿用旧版自动取景。STEP 的逻辑子口共用一个实体，特写目标填写该实体的 ID。Blender 计算联合包围盒，对每个实例分别做 9 × 9 射线采样，每件至少命中 4 次。结果见 `rendered.json` 的 `macro.visibleByPart`。网页交互特写沿用同一组目标，检查模式可单选。360° 演示保持整机取景。双端采用不同构图，不能拿特写做像素一致性判断。
 
 `hardware.py check` 输出 `interfaces`。独立基准如已启用，应包含经核准的接口映射。修改接口后用 [topology.py diff](topology.md) 对照基准路径和图纸。边的 `affectedParts` 包含基准中显式经过该边的目录实例。来自原通道的隐式路径沿用通道的接点报告。

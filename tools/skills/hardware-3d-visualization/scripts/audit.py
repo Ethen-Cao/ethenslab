@@ -209,12 +209,14 @@ def video(path, width, height, fps, seconds):
         "v:0",
         "-count_frames",
         "-show_entries",
-        "stream=width,height,codec_name,pix_fmt,nb_read_frames,avg_frame_rate",
+        "stream=width,height,codec_name,pix_fmt,nb_read_frames,avg_frame_rate,"
+        "color_space,color_primaries,color_transfer,time_base:frame=pts",
         "-of",
         "json",
         path,
     ]
-    info = json.loads(subprocess.check_output(args))["streams"][0]
+    probe = json.loads(subprocess.check_output(args))
+    info = probe["streams"][0]
     require(
         info["codec_name"] == "h264"
         and info["pix_fmt"] == "yuv420p"
@@ -222,6 +224,23 @@ def video(path, width, height, fps, seconds):
         and Fraction(info["avg_frame_rate"]) == fps
         and int(info["nb_read_frames"]) == int(fps * seconds + 0.5),
         "MP4 format, rate or frame count differs",
+    )
+    require(
+        all(info.get(key) == "bt709" for key in ("color_space", "color_primaries", "color_transfer")),
+        "expected explicit BT.709 matrix, primaries and transfer",
+    )
+    # The average alone misses a duplicated timestamp followed by a gap.
+    # ffprobe returns decoded frames in presentation order, including B-frames.
+    ticks = Fraction(info["time_base"]) * fps
+    frames = probe.get("frames", [])
+    require(
+        ticks > 0
+        and len(frames) == int(info["nb_read_frames"])
+        and all(
+            frame.get("pts") is not None and frame["pts"] * ticks.numerator == i * ticks.denominator
+            for i, frame in enumerate(frames)
+        ),
+        "uneven or missing MP4 presentation timestamps",
     )
     return info
 
@@ -282,11 +301,14 @@ VIEWER_FILES = (
     "motion.mjs",
     "video.mjs",
 )
+ORBIT_FILES = ("orbit.mjs", "encode.mjs")
 
 
 def viewer_recipe(root):
     """Tie an offline page to the same viewer, camera motion and capture implementation."""
-    return {name: digest(root / "viewer" / name) for name in (*VIEWER_FILES, "workspace.mjs")}
+    return {
+        name: digest(root / "viewer" / name) for name in (*VIEWER_FILES, "workspace.mjs", *ORBIT_FILES)
+    }
 
 
 def companion_video(primary, directory):
@@ -305,6 +327,8 @@ def companion_video(primary, directory):
             required = set(VIEWER_FILES)
             if version >= (2, 4):
                 required.add("workspace.mjs")
+            if version >= (2, 5):
+                required.update(ORBIT_FILES)
             require(
                 isinstance(recipe, dict) and recipe.keys() >= required,
                 "missing or incomplete viewerRecipe",

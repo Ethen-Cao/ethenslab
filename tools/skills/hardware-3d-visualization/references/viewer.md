@@ -21,6 +21,7 @@ node viewer/build.mjs --input .local/projects/recorder/final --out .local/projec
 
 直接用支持 WebGL 2 的浏览器打开 HTML。程序、模型和展示参数均在同一文件中。命令检查 GLB 节点 ID、装配父子关系与外部资源引用。上游仍需核对模型版本、材料、尺寸和来源。若同一输入目录还含有对应的 `hero.png` 与 `exploded.png`，增加 `--fallback` 会嵌入两图。无法创建三维场景时可切换静态图。未嵌入图片时提供独立的 PNG 或 MP4。
 
+- **演示 / Play** 循环播放[18 秒整机运镜](cinematography.md)。再次点击暂停，继续时沿用当前位置。拖动接管视角，**Reset** 退出演示并恢复工程机位。
 - 单击或轻触模型可分解、合拢。运动中再次触发可从当前位置反向。也可按 **Explode** 或 **Assemble**，用滑块停在中间位置。
 - 拖动旋转，滚轮或双指缩放。**Reset** 恢复初始视角和整机状态。
 - **Detail** 拉近指定零件，保留原材质。再次按下返回总览。按钮优先使用 `presentation.json` 的 `studio.macro` 实例 ID，未指定时取首个映射接点。两者均缺失时隐藏按钮。
@@ -69,29 +70,29 @@ node viewer/build.mjs --input .local/projects/recorder/final --out .local/projec
 
 常规零件的特写围绕实例包围盒中心取景。选中内部零件后，如被机壳遮挡，可先展开并转动视角。打包前确认实例 ID、接点映射和表面标识一致。
 
-[目录件](component-library.md)按 `face` 识别前后，多个子口通过 `housing` 关联同一壳体。选择接点时聚焦独立子口，电影特写保留整个插合面。运动中先更新父组位置再计算目标外廓。直接跳到完全展开或完全合拢时仍应对准原接点。
+[目录件](component-library.md)按 `face` 识别前后，多个子口通过 `housing` 关联同一壳体。选择接点时聚焦独立子口，交互特写保留整个插合面。运动中先更新父组位置再计算目标外廓。直接跳到完全展开或完全合拢时仍应对准原接点。
 
-多个分立插座需要同框时，在 `presentation.json` 顶层设置 `detailParts`，例如 `["jack1","jack2","jack3","jack4"]`。首项与 `studio.macro` 一致。列表包含 2 至 32 个朝向一致、属于同一运动组且互不重复的接口实例。**Detail** 和浏览器视频使用各实例当前外廓的并集，检查模式仍逐件选取。该选项不会创建新的外壳、孔位或电气连接。省略时沿用单件和共壳特写规则。
+多个分立插座需要同框时，在 `presentation.json` 顶层设置 `detailParts`，例如 `["jack1","jack2","jack3","jack4"]`。首项与 `studio.macro` 一致。列表包含 2 至 32 个朝向一致、属于同一运动组且互不重复的接口实例。**Detail** 使用各实例当前外廓的并集，检查模式仍逐件选取。该选项不会创建新的外壳、孔位或电气连接。省略时沿用单件和共壳特写规则。
 
 四联护套与四个同轴接点均配置 `profile: "mini"` 时，装配检查会按安装关系输出 `face` 和接点的 `housing`。前装接口从 −Y 接近，后装从 +Y 接近。查看器核对护套与接点属于同一运动组且插合朝向一致。旧图源省略这些字段时保持原取景方式。
 
-- **Detail** 和视频以所属护套为取景中心，显示四个腔口、编号和机械键。镜头沿较短转角接近接口，使用光学变焦并保留最前方零件到相机的间隙。近裁剪面按模型离相机最近的包围盒位置收紧，减少薄层标记的闪烁。
+- **Detail** 以所属护套为取景中心，显示四个腔口、编号和机械键。镜头沿较短转角接近接口，使用光学变焦并保留最前方零件到相机的间隙。近裁剪面按模型离相机最近的包围盒位置收紧，减少薄层标记的闪烁。
 - **Inspect** 下选择 **Contacts**、**All parts** 或直接拾取金属接点，会将该接点移到画面中心，突出同一实例的套筒、绝缘支撑和中心针。护套及其余接点保持原色。接点近景可单独旋转、缩放，退出后沿用原整机方位。高亮仅用于定位，材料与颜色应在 **Detail** 下核对。
 - 新增接口时需实际检查遮挡和取景。分解或手动转动后，线缆、护套内壁及邻近零件仍可能遮住接点。可重新选择接点或复位到整机视图。
 
 ## 静帧与视频
 
-导出使用已安装的 Chrome，可通过环境变量 `CHROME_PATH` 指定兼容 Chromium 的可执行文件。视频还需带 `libx264` 的 FFmpeg，核验用 `ffprobe`。浏览器以离线模式和 SwiftShader 软件渲染运行，仅输入本工具生成且来源可信的 HTML。浏览器无法启动或软件 WebGL 不可用时，先核查浏览器路径、执行环境和相关图形策略。静态回退模式无法生成三维动画。
+导出使用已安装的 Chrome，可通过环境变量 `CHROME_PATH` 指定兼容 Chromium 的可执行文件。视频还需带 `libx264` 的 FFmpeg，核验用 `ffprobe`。浏览器离线运行，默认用 SwiftShader，可用 `--gpu` 请求硬件加速，仅输入本工具生成且来源可信的 HTML。浏览器无法启动或软件 WebGL 不可用时，先核查浏览器路径、执行环境和相关图形策略。静态回退模式无法生成三维动画。
 
 ```bash
 node viewer/video.mjs --input .local/projects/recorder/media/viewer.html --out .local/projects/recorder/media/half.png --progress 0.5 --projection .local/projects/recorder/media/half.json
-node viewer/video.mjs --input .local/projects/recorder/media/viewer.html --out .local/projects/recorder/media/demo.mp4 --width 1280 --height 720 --fps 24 --seconds 8
+node viewer/video.mjs --input .local/projects/recorder/media/viewer.html --out .local/projects/recorder/media/demo.mp4 --quality standard
 ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=codec_name,pix_fmt,width,height,avg_frame_rate,nb_read_frames .local/projects/recorder/media/demo.mp4
 ```
 
 PNG 使用 `--progress` 指定展开比例，0 为整机、1 为完全展开。可选的 `--projection` 记录相机位置（模型毫米）、组包围盒中心和实例原点的投影（像素，左上原点）。对照 [Blender 输出](blender.md) 时统一画幅、相机、姿态和模型版本。投影点可在遮挡面后，需要另查可见性。交互页面为控件留白，比较投影时使用导出的静帧。
 
-视频从整机转向接口面，拉近 **Detail** 对应零件，退回全景后分层展开，停留展示分组标注，再合拢回到首帧视角。没有特写目标时只环绕整机并开合。镜头按固定帧时钟计算，静止期间复用同一画面。默认输出 192 帧无声 H.264、yuv420p，支持快速起播。宽和高须为偶数。竖屏可设 `--width 1080 --height 1920 --fps 30 --seconds 22`，对应 660 帧。按目标设备复核特写取景和标签可读性。需要调整镜头节奏时修改视频与回归检查共用的 `viewer/motion.mjs` 中的 `pose` 函数，位移和展开次序沿用共享场景。
+视频与网页自动演示共用 [360° 运镜](cinematography.md)。正式交付使用 `hardware.py video` 完成构建审计、脱敏和视频检查。上面的 Node 命令用于单独检查当前版查看器。直接给历史 HTML 传入新运镜可能缺失相机和标注数据，旧工程从原交付目录重新打包。
 
 ## 浏览器回归检查
 
@@ -107,4 +108,4 @@ node viewer/check.mjs --input .local/projects/recorder/media/viewer.html --scene
 
 检查程序记录页面请求和着色器错误，核对标题、概念标记、展开中途反向、滑块、拖动、滚轮、特写目标、零件清单、模型拾取、接点与实例联动、聚焦前后及 20 次开合后的中心画面。它在三个小屏视口核对标签之间以及与控件之间的边界，并用 Chromium 触摸仿真检查轻触与双指缩放。示例的画面中心有可拾取的外壳和四个不同的接点视图。更换模型时按真实几何位置调整拾取动作。仿真不能代替手机实测，需在目标浏览器另查加载时间、帧率和可读性。
 
-检查程序还用视频相同的镜头函数抽查 7 个时间点，核对同长近远标尺的投影、概念标记、体素预算、合拢和分离时的邻组采样、对位线条数、停留帧与循环首尾的像素一致性。输出中的 `closedPeers` 和 `openPeers` 统计仍有采样权重的有向邻组对。`gridBytes` 是单通道体素基层字节数。精细示例还逐路单击检查视图中心，确认实际拾取的实例与菜单一致。检查程序在视频特写时刻向四个接点的包围盒中心投射射线，要求首个命中实例正确、表面材质均为 `gold`，并在 `visiblePins` 中记录通过数。基础示例未声明该护套时此项为 0。双层 USB-A 和联排 RJ45 的接触片偏离中心，按各子口首命中实例及表面材质是否存在核验。`visiblePorts` 统计当前特写可见的独立子口，`visiblePins` 只统计要求金针命中的接点。该检查仅验证指定视角的可见性。抽帧通过后还须查看实际编码视频，留意镜头移动中的细线闪烁、孔位对齐和文字清晰度。
+检查程序还用视频相同的镜头函数抽查 9 个时间点，核对同长近远标尺的投影、概念标记、体素预算、合拢和分离时的邻组采样、对位线条数、停留帧与循环首尾的像素一致性。输出中的 `closedPeers` 和 `openPeers` 统计仍有采样权重的有向邻组对。`gridBytes` 是单通道体素基层字节数。精细示例还逐路单击检查视图中心，确认实际拾取的实例与菜单一致。检查程序单独调用接口特写，向四个接点的包围盒中心投射射线，要求首个命中实例正确、表面材质均为 `gold`，并在 `visiblePins` 中记录通过数。基础示例未声明该护套时此项为 0。双层 USB-A 和联排 RJ45 的接触片偏离中心，按各子口首命中实例及表面材质是否存在核验。`visiblePorts` 统计当前特写可见的独立子口，`visiblePins` 只统计要求金针命中的接点。该检查仅验证指定视角的可见性。抽帧通过后还须查看实际编码视频，留意镜头移动中的细线闪烁、孔位对齐和文字清晰度。

@@ -224,7 +224,53 @@ def _wide_windows_path(data, codec):
     return False
 
 
-def markers(data, private=(), *, blend=False, glb=None):
+def _slice_fragment(data, match):
+    """Distinguish a short accidental drive token inside compressed H.264 picture data.
+
+    Recognize only our single-mdat, four-byte-length AVC layout. Preserve all
+    metadata (including SEI), file boundaries and terminated filenames.
+    """
+    start, end = match.span()
+    if not (
+        0 < start < end < len(data)
+        and end - start <= 8
+        # An isolated run of spaces before NUL is not a Windows filename.
+        and (data[end - 1] in b"<>" or (not data[end - 1] and not data[start + 3 : end - 1].strip(b" ")))
+        and 0 < data[start - 1] < 32
+        and data[start - 1] not in b"\t\n\v\f\r"
+        and data[end] >= 128
+    ):
+        return False
+    cursor = 0
+    boxes = {}
+    while cursor + 8 <= len(data):
+        size, kind = struct.unpack_from(">I4s", data, cursor)
+        if size < 8 or kind in boxes or kind not in (b"ftyp", b"free", b"moov", b"mdat"):
+            return False
+        boxes[kind] = (cursor + 8, cursor + size)
+        cursor += size
+    if cursor != len(data) or not boxes.keys() >= {b"ftyp", b"moov", b"mdat"}:
+        return False
+    begin, stop = boxes[b"moov"]
+    if data[4:8] != b"ftyp" or b"avcC" not in data[begin:stop]:
+        return False
+    cursor, stop = boxes[b"mdat"]
+    if not cursor < start < end < stop:
+        return False
+    picture = False
+    while cursor + 5 <= stop:
+        size = struct.unpack_from(">I", data, cursor)[0]
+        header = data[cursor + 4]
+        if not size or header & 128:
+            return False
+        limit = cursor + 4 + size
+        if cursor + 5 < start < end < limit:
+            picture = (header & 31) in (1, 5)
+        cursor = limit
+    return cursor == stop and picture
+
+
+def markers(data, private=(), *, blend=False, glb=None, mp4=False):
     normalized = data.lower().replace(b"\\", b"/")
     flags = set()
     home = str(Path.home()).replace("\\", "/").encode().lower()
@@ -251,6 +297,8 @@ def markers(data, private=(), *, blend=False, glb=None):
                     positions = _glb_positions(glb, data)
                 if _glb_fragment(data, match, positions):
                     continue
+            elif mp4 and pattern is DRIVE and _slice_fragment(data, match):
+                continue
             flags.add("drive-path")
             break
     if blend:
@@ -478,6 +526,8 @@ def inspect_bytes(name, data, private, *, expected=None, review=False):
                 flags.update(look(expanded))
                 inspect_tree(graph)
         return flags
+    if name == "demo.mp4":
+        return markers(data, private, mp4=True)
     if name == "demo.zip":
         with ZipFile(io.BytesIO(data)) as archive:
             require(
@@ -485,7 +535,7 @@ def inspect_bytes(name, data, private, *, expected=None, review=False):
                 "invalid video ZIP",
             )
             return (
-                look(archive.read("demo.mp4"))
+                inspect_bytes("demo.mp4", archive.read("demo.mp4"), private)
                 | look(archive.comment)
                 | look(archive.infolist()[0].comment)
             )

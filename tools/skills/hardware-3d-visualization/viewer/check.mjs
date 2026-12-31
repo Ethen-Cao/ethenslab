@@ -5,7 +5,7 @@ import {local} from './workspace.mjs';
 import {dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
-import {pose} from './motion.mjs';
+import {duration, pose} from './motion.mjs';
 
 const {values:{input, scene, fallback}} = parseArgs({options:{
   input:{type:'string'}, scene:{type:'string'}, fallback:{type:'boolean'},
@@ -125,6 +125,31 @@ async function review(page) {
   assert(await value() > 0 && await value() < from, 'Reverse did not travel towards closed');
   await page.clock.fastForward(1600);
   assert.equal(await value(), 0, 'Reverse did not return to the assembled pose');
+  const play = page.locator('#play');
+  await play.click();
+  await page.clock.fastForward(6000);
+  const rear = await center();
+  assert(!rear.equals(baseline), 'Demo did not orbit the product');
+  await play.click();
+  assert.equal(await play.getAttribute('aria-pressed'), 'false');
+  await page.clock.fastForward(4000);
+  assert(rear.equals(await center()), 'Paused demo moved');
+  await play.click();
+  await page.clock.fastForward(8100);
+  assert.equal(await value(), 1, 'Resume lost the demo position');
+  await checkLabels(page);
+  await page.mouse.move(640, 360);
+  await page.mouse.down();
+  await page.mouse.move(680, 360);
+  await page.mouse.up();
+  assert.equal(await play.getAttribute('aria-pressed'), 'false', 'Drag did not stop playback');
+  await page.clock.fastForward(4000);
+  assert.equal(await value(), 1, 'Playback continued after takeover');
+  await play.click();
+  await page.clock.fastForward(3000);
+  await page.locator('#reset').click();
+  assert.equal(await play.getAttribute('aria-pressed'), 'false');
+  assert(baseline.equals(await center()), 'Reset left a cinematic camera active');
   await page.clock.resume();
   await page.emulateMedia({reducedMotion:'reduce'});
   await progress.press('PageUp');
@@ -284,16 +309,42 @@ async function reviewFrames(page) {
   assert.equal(await page.evaluate(() => window.assemblyError), undefined);
   assert.equal(await page.locator('#concept').isVisible(), expected.concept);
   const shots = [];
-  for (const t of [0, .21, .42, .6, .72, .9, 1]) {
+  const samples = [0, 3.1, 6, 8.9, 11.5, 14, 15.5, 17, duration];
+  const {width, height} = page.viewportSize();
+  for (const seconds of samples) {
+    const frame = pose(seconds / duration);
     const stats = await page.evaluate(frame => {
       window.renderAssembly(frame, true);
       return window.assemblyStats;
-    }, pose(t));
-    assert(stats.near > stats.far && stats.far > 0, 'Perspective ruler reversed at t=' + t);
+    }, frame);
+    assert(stats.near > stats.far && stats.far > 0, 'Perspective ruler reversed at ' + seconds);
     assert(stats.gridBytes > 0 && stats.gridBytes <= (stats.compact ? 12e6 : 40e6), 'Voxel budget exceeded');
+    const [left, top, right, bottom] = stats.bounds;
+    assert(left >= 0 && top >= 0 && right <= width && bottom <= height && left < right && top < bottom,
+      'Product out of frame at ' + seconds);
+    if (frame.labelAlpha === 0) assert.equal(stats.labelBoxes.length, 0, 'Premature group labels');
+    if (frame.labelAlpha === 1 && expected.groups.length <= 12) {
+      assert.equal(stats.labelBoxes.length, expected.groups.length, 'Missing cinematic labels');
+      for (const [i, box] of stats.labelBoxes.entries()) {
+        assert(box.x >= 0 && box.y >= 0 && box.x + box.w <= width && box.y + box.h <= height,
+          'Cinematic label clipped');
+        for (const b of stats.labelBoxes.slice(i + 1)) {
+          assert(box.x + box.w <= b.x || b.x + b.w <= box.x || box.y + box.h <= b.y || b.y + b.h <= box.y,
+            'Overlapping cinematic labels');
+        }
+      }
+    }
     shots.push({stats, pixels:await page.screenshot()});
   }
-  const [closed, detail, separating, open, hold, , end] = shots;
+  const [closed, rightSide, rear, leftSide, separating, open, hold, , end] = shots;
+  assert(Math.cos(closed.stats.az) > .999 && Math.cos(rear.stats.az) < -.999 &&
+    Math.sin(rightSide.stats.az) > .9 && Math.sin(leftSide.stats.az) < -.9,
+    'Orbit missed the front, right, rear or left side of the product');
+  // Connector inspection is independent of the full-assembly presentation.
+  const detail = await page.evaluate(() => {
+    window.renderAssembly({detail:1}, true);
+    return window.assemblyStats;
+  });
   const first = expected.channels[0]?.part;
   const macro = expected.studio?.macro ?? virtual.find(p => p.id === first)?.housing ?? first;
   const housing = expected.parts.find(p => p.id === macro)?.housing ?? macro;
@@ -303,7 +354,7 @@ async function reviewFrames(page) {
   }) ?? selectable.filter(p => p.housing && p.housing === housing);
   // The same central ray must reach each actual port, including slots whose
   // contacts are off-axis. Keep the gold-pin requirement for legacy coax.
-  const hits = detail.stats.pins ?? [];
+  const hits = detail.pins ?? [];
   assert.deepEqual(hits.map(h => [h.part, h.id]), contacts.map(p => [p.id, p.id]),
     'The macro shot must reach each port through its own opening');
   const slots = new Set(['usb_a_stack', 'rj45_dual', 'rj45_quad']);
