@@ -171,9 +171,38 @@ def _bodies(parts, root):
     return items
 
 
+def _extruded_voids(parts):
+    """Exact empty rectangular through-voids for extrudedEnclosure parts (world X and Z)."""
+    import extrusion
+
+    voids = {}
+    for part in parts:
+        shape = part["shape"]
+        if shape.get("kind") != "extrudedEnclosure":
+            continue
+        holes = extrusion._hollow(shape)
+        loop = holes[0]
+        vx = min(abs(x) for x, _ in loop)
+        vz_lo = min(z for _, z in loop)
+        vz_hi = max(z for _, z in loop)
+        # Prove no longitudinal bore or inner wall edge enters (-vx, +vx) x (vz_lo, vz_hi).
+        if not all(min(abs(x) for x, _ in hole) > vx for hole in holes[1:]):
+            continue
+        if not all(
+            (x * x1 >= 0 and min(abs(x), abs(x1)) >= vx) or (z == z1 and z in (vz_lo, vz_hi))
+            for (x, z), (x1, z1) in zip(loop, loop[1:] + loop[:1])
+        ):
+            continue
+        cx, _, cz = part["at"]
+        voids[part["id"]] = (cx - vx, cx + vx, cz + vz_lo, cz + vz_hi)
+    return voids
+
+
 def inspect_fit(parts, root):
     """Test distinct instances in their assembled pose, including siblings and split ports."""
     items = _bodies(parts, root)
+    bounds_by_key = {(name, i): bb for (name, i), _, bb in items}
+    voids = _extruded_voids(parts)
     # A ruled side between circular sections lies inside the capsule around
     # the corresponding centre segment. Positive clearance between every
     # pair of capsules excludes cross-wire solids, even at a twist. Keep
@@ -185,6 +214,7 @@ def inspect_fit(parts, root):
         if check(parts)["minGapMM"] <= 1e-4:
             wire_ids.clear()
     screened = 0
+    void_pruned = 0
     pairs = set()
     candidates = 0
     conflicts = []
@@ -194,6 +224,13 @@ def inspect_fit(parts, root):
         if first in wire_ids and second in wire_ids:
             screened += 1
             continue
+        if first in voids or second in voids:
+            shell_id, other_key = (first, (second, j)) if first in voids else (second, (first, i))
+            vx0, vx1, vz0, vz1 = voids[shell_id]
+            obb = bounds_by_key[other_key]
+            if obb[0][0] >= vx0 and obb[0][1] <= vx1 and obb[2][0] >= vz0 and obb[2][1] <= vz1:
+                void_pruned += 1
+                continue
         pairs.add(tuple(sorted((first, second))))
         candidates += 1
         try:
@@ -215,6 +252,7 @@ def inspect_fit(parts, root):
         candidates=candidates,
         instancePairs=len(pairs),
         **({"separatedWirePairs": screened} if screened else {}),
+        **({"prunedVoidPairs": void_pruned} if void_pruned else {}),
         volumeToleranceMM3=VOLUME_TOLERANCE,
         overlaps=conflicts,
     )

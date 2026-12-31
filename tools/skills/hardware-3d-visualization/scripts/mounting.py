@@ -258,3 +258,172 @@ def check_mounts(parts, bounds, rows):
                 f"{a}: blocked mating envelope at {k}",
             )
         rows.append(dict(type="mating", part=a, bounds=area, result="declared envelope only"))
+
+
+_NON_CARRIER_KINDS = {
+    "panel",
+    "extrudedEnclosure",
+    "casePlate",
+    "caseWall",
+    "caseRail",
+    "caseScrew",
+    "crossScrew",
+    "crossSeat",
+    "screw",
+    "standoff",
+    "indicator",
+    "fin",
+    "silkscreen",
+    "coolingRib",
+    "mountWing",
+    "identityPlate",
+    "profilePlate",
+    "keyholePlate",
+    "vehicleLug",
+    "coolantStub",
+    "vehicleCover",
+    "ampCover",
+    "caseLug",
+    "coolantPort",
+    "axialFan",
+    "airDuct",
+}
+
+
+def check_board_support(assembly, parts, bounds, rows):
+    """Detect board-termination mounts lacking a contacting PCB, carrier, or edgeLink."""
+    board_mounts = {
+        p["id"]: p
+        for p in parts
+        if is_mount(p) and not p.get("mount") and description(p).get("termination") == "board"
+    }
+    if not board_mounts:
+        return None
+    linked = {c["socket"] for c in assembly.get("checks", []) if c["type"] == "edgeLink"}
+    panels = {
+        o["mate"]: p
+        for p in parts
+        if p["shape"].get("kind") == "panel"
+        for o in p["shape"].get("openings", [])
+        if "mate" in o
+    }
+    carriers = {}
+    for p in parts:
+        uid = p["id"]
+        if uid in board_mounts or p.get("mount") or is_mount(p):
+            continue
+        shape = p["shape"]
+        if shape.get("kind") in _NON_CARRIER_KINDS:
+            continue
+        if p.get("material") == "rubber" or shape.get("type") == "cylinder":
+            continue
+        if uid in bounds:
+            carriers[uid] = bounds[uid]
+
+    groups = {name: [name] for name in board_mounts}
+    for p in parts:
+        if p.get("mount") in groups:
+            groups[p["mount"]].append(p["id"])
+
+    supported, unsupported = {}, []
+    tol = 0.5
+    for uid, part in sorted(board_mounts.items()):
+        if uid in linked:
+            supported[uid] = "edgeLink"
+            continue
+        panel = panels.get(uid)
+        if not panel or panel["id"] not in bounds:
+            unsupported.append(uid)
+            continue
+        rear = settings(part).get("rear", False)
+        p_lo, p_hi = bounds[panel["id"]]
+        inner_y = p_lo[1] if rear else p_hi[1]
+        ids = groups[uid]
+        m_lo = [min(bounds[i][0][ax] for i in ids) for ax in range(3)]
+        m_hi = [max(bounds[i][1][ax] for i in ids) for ax in range(3)]
+        # Internal tail zone behind the panel inner surface.
+        tail_lo = [m_lo[0] - tol, (m_lo[1] - tol) if rear else (inner_y - tol), m_lo[2] - tol]
+        tail_hi = [m_hi[0] + tol, (inner_y + tol) if rear else (m_hi[1] + tol), m_hi[2] + tol]
+        hit = None
+        for cid, (c_lo, c_hi) in carriers.items():
+            # Carrier must lie on the interior side of the panel, not outside it.
+            if rear and c_lo[1] >= inner_y + tol:
+                continue
+            if not rear and c_hi[1] <= inner_y - tol:
+                continue
+            if all(min(tail_hi[ax], c_hi[ax]) - max(tail_lo[ax], c_lo[ax]) > 0 for ax in range(3)):
+                hit = cid
+                break
+        if hit is not None:
+            supported[uid] = hit
+        else:
+            unsupported.append(uid)
+
+    summary = dict(
+        type="boardSupport",
+        supported=supported,
+        unsupported=unsupported,
+        result="bounding-box tail support check",
+    )
+    rows.append(summary)
+    return summary
+
+
+def check_cutout_bleed(parts, bounds, rows):
+    """Flag non-mated standoffs or cylinders visible through an unrelated panel cutout."""
+    standoff_ids = {
+        p["id"]: p
+        for p in parts
+        if not is_mount(p)
+        and not p.get("mount")
+        and (
+            p["shape"].get("type") == "cylinder"
+            or p["shape"].get("kind") in ("standoff", "screw", "crossScrew", "crossSeat")
+        )
+        and p["id"] in bounds
+    }
+    if not standoff_ids:
+        return []
+    findings = []
+    for panel in parts:
+        if panel["shape"].get("kind") != "panel" or panel["id"] not in bounds:
+            continue
+        p_lo, p_hi = bounds[panel["id"]]
+        rear = panel["shape"].get("rear", False)
+        inner_y = p_lo[1] if rear else p_hi[1]
+        for opening in panel["shape"].get("openings", []):
+            if "feature" in opening:
+                continue
+            mate = opening["mate"]
+            cut = opening["cut"]
+            cx = panel["at"][0] + cut[0]
+            cz = panel["at"][2] + cut[1]
+            if len(cut) == 4:
+                hw, hh = cut[2] / 2.0, cut[3] / 2.0
+            else:
+                hw = hh = cut[2] / 2.0
+            for sid, sp in standoff_ids.items():
+                if sid == mate or sp.get("group") != panel["group"]:
+                    continue
+                slo, shi = bounds[sid]
+                # Only check hardware sitting immediately behind the panel inner face (<= 6 mm).
+                if rear:
+                    if shi[1] > inner_y + 0.1 or slo[1] < inner_y - 6.0:
+                        continue
+                else:
+                    if slo[1] < inner_y - 0.1 or shi[1] > inner_y + 6.0:
+                        continue
+                ox = min(cx + hw, shi[0]) - max(cx - hw, slo[0])
+                oz = min(cz + hh, shi[2]) - max(cz - hh, slo[2])
+                if ox > 0.05 and oz > 0.05:
+                    finding = dict(
+                        type="cutoutBleed",
+                        panel=panel["id"],
+                        cutoutMate=mate,
+                        part=sid,
+                        overlapMM=[round(ox, 4), round(oz, 4)],
+                        result="behind-panel projection check",
+                    )
+                    rows.append(finding)
+                    findings.append(finding)
+    return findings

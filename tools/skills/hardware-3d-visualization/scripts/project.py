@@ -11,6 +11,7 @@ import interfaces
 import kit
 import mini_coax
 import mounting
+import panel_lint
 import step_mount
 from studio import DEFAULT_PHOTOGRAPHY
 import topology
@@ -407,6 +408,13 @@ def load(root, *, strict=False):
     directory = interfaces.resolve(files, ids, sources)
     if directory is not None:
         pres["_interfaces"] = directory
+    budgets = interfaces.channel_budgets(files)
+    if budgets:
+        pres["_channelBudgets"] = budgets
+    lint_findings = panel_lint.audit_panels(files, parts)
+    if lint_findings:
+        pres["_panelLint"] = lint_findings
+        warnings.extend(item["message"] for item in lint_findings)
     diagram = root / "system.drawio"
     if diagram.exists():
         topology.check_drawio(system, diagram)
@@ -483,6 +491,8 @@ def checks(assembly, parts, bounds, *, root=None, step_meshes=None):
                 )
             )
     mounting.check_mounts(parts, bounds, rows)
+    board_support = mounting.check_board_support(assembly, parts, bounds, rows)
+    mounting.check_cutout_bleed(parts, bounds, rows)
     if "installation" in assembly:
         import installation
 
@@ -491,6 +501,11 @@ def checks(assembly, parts, bounds, *, root=None, step_meshes=None):
     for rule in assembly.get("checks", []):
         kind = rule["type"]
         if kind in ("edgeLink", "thermalStack"):
+            continue
+        if kind == "boardSupport":
+            allowed = set(rule.get("allowUnmounted", []))
+            missing = sorted(set(board_support["unsupported"]) - allowed) if board_support else []
+            require(not missing, f"boardSupport: unmounted board-termination connectors: {missing}")
             continue
         if kind == "quad":
             housing = by_id[rule["part"]]
@@ -632,7 +647,43 @@ def studio_output(files, parts, groups):
     return data
 
 
-def scene(files, parts, warnings, bounds, groups):
+_BODY_KINDS = {
+    "extrudedEnclosure",
+    "panel",
+    "casePlate",
+    "caseWall",
+    "caseRail",
+    "profilePlate",
+    "ampCover",
+    "vehicleCover",
+}
+
+
+def envelopes(parts, bounds, spatial_checks=()):
+    """Report overall max bounding box, core housing body box, and mated plug box (mm)."""
+    if not bounds:
+        return {}
+
+    def summarize(boxes):
+        lo = [round(min(b[0][i] for b in boxes), 3) for i in range(3)]
+        hi = [round(max(b[1][i] for b in boxes), 3) for i in range(3)]
+        size = [round(hi[i] - lo[i], 3) for i in range(3)]
+        return dict(sizeMM=size, boundsMM=[lo, hi])
+
+    all_boxes = list(bounds.values())
+    result = dict(overallEnvelope=summarize(all_boxes))
+    body_boxes = [
+        bounds[p["id"]] for p in parts if p["shape"].get("kind") in _BODY_KINDS and p["id"] in bounds
+    ]
+    if body_boxes:
+        result["bodyEnvelope"] = summarize(body_boxes)
+    mating_boxes = [r["bounds"] for r in spatial_checks if r.get("type") == "mating" and "bounds" in r]
+    if mating_boxes:
+        result["matedEnvelope"] = summarize(all_boxes + mating_boxes)
+    return result
+
+
+def scene(files, parts, warnings, bounds, groups, spatial_checks=()):
     system = files["system"]
     options = files["presentation"]
     camera = files["presentation"]["camera"]
@@ -666,9 +717,11 @@ def scene(files, parts, warnings, bounds, groups):
         import extrusion
 
         datum["projectionDatum"] = extrusion.projection_datum({p["id"]: p for p in parts}, cases[0])
+    env = envelopes(parts, bounds, spatial_checks)
     return dict(
         version=1,
         **datum,
+        **({"envelopes": env} if env else {}),
         **({"pickPorts": picks} if picks else {}),
         title=system["title"],
         **{k: options[k] for k in ("language", "detailParts", "views") if k in options},

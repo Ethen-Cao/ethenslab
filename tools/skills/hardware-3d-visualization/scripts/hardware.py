@@ -16,6 +16,7 @@ import geometry
 import catalog
 import interference
 import mounting
+import panel_lint
 import project
 import privacy
 import review_output
@@ -30,6 +31,7 @@ SIBLING = ROOT.parent / "cockpit-system-diagram"
 
 def inputs(root, files, parts):
     summary = {name + ".json": project.digest(root / (name + ".json")) for name in files}
+    summary["rules/interface"] = project.digest(panel_lint.RULES_PATH)
     for name in files["assembly"].get("include", []):
         summary[name] = project.digest(root / name)
     if "palette" in files["assembly"]:
@@ -133,7 +135,39 @@ def generate(root, files, parts, warnings, out, report):
     )
     if files["assembly"].get("verticalTravel"):
         report["spatialChecks"].append(travel.vertical(groups, parts, bounds))
-    scene = project.scene(files, parts, warnings, bounds, groups)
+    env = project.envelopes(parts, bounds, report["spatialChecks"])
+    if env:
+        report["envelopes"] = env
+    board_support = next((r for r in report["spatialChecks"] if r.get("type") == "boardSupport"), None)
+    if board_support is not None:
+        report["boardSupport"] = {k: board_support[k] for k in ("supported", "unsupported")}
+        if board_support["unsupported"]:
+            msg = (
+                f"{len(board_support['unsupported'])} board-termination connector(s) lack a supporting PCB/carrier: "
+                + ", ".join(board_support["unsupported"])
+            )
+            if msg not in warnings:
+                warnings.append(msg)
+    bleeds = [r for r in report["spatialChecks"] if r.get("type") == "cutoutBleed"]
+    if bleeds:
+        report["cutoutBleed"] = bleeds
+        for item in bleeds:
+            msg = f"{item['panel']}: {item['part']} intrudes into {item['cutoutMate']} cutout projection"
+            if msg not in warnings:
+                warnings.append(msg)
+    if "_panelLint" in files["presentation"]:
+        report["panelLint"] = files["presentation"]["_panelLint"]
+    if "_channelBudgets" in files["presentation"]:
+        report["channelBudgets"] = files["presentation"]["_channelBudgets"]
+    report["concept"] = bool(warnings)
+    report["evidenceBoundaries"] = dict(
+        staticGeometryVerified=bool(report.get("assemblyFit", {}).get("ok")),
+        thermalSimulated=False,
+        emcVerified=False,
+        pinoutAudited=files["requirements"]["reviews"]["architecture"] == "accepted",
+        unmountedBoardConnectors=len(board_support["unsupported"]) if board_support else 0,
+    )
+    scene = project.scene(files, parts, warnings, bounds, groups, report["spatialChecks"])
     if "interfaces" in scene:
         report["interfaces"] = scene["interfaces"]
     project.save(out / "scene.json", scene)
@@ -241,6 +275,7 @@ def static_recipe(parts=None):
             "enclosure",
             "project",
             "interfaces",
+            "panel_lint",
             "catalog",
             "mounting",
             "interference",
@@ -476,7 +511,7 @@ def main():
         return
     report = dict(
         version=1,
-        toolVersion="2.2",
+        toolVersion="2.3",
         staticRecipe=static_recipe(parts),
         status="incomplete",
         privacy=dict(status="not_checked"),
@@ -520,11 +555,17 @@ def main():
                     k: report[k]
                     for k in [
                         "glb",
+                        "envelopes",
                         "interfaces",
+                        "channelBudgets",
+                        "boardSupport",
+                        "cutoutBleed",
+                        "panelLint",
                         "spatialChecks",
                         "interference",
                         "assemblyFit",
                         "wireClearance",
+                        "evidenceBoundaries",
                         "warnings",
                     ]
                     if k in report

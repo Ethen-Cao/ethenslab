@@ -38,7 +38,16 @@ python3 -B scripts/review_output.py pdf .local/source.pdf --page 1 --size 1600 -
 | `privacy.status` | 实际产物按下表检查通过。复核和打包重新读取内容，旧版清单也执行扫描 | 缺解码器、未列入清单的文件、符号链接、扫描异常或敏感标记均阻止交付。查明原因后从干净图源重新构建，保留原检查记录 |
 | `reviews` 与 `concept` | 由架构和结构负责人分别维护工程状态 | 待确认的方案只供概念评审，保留画面和模型中的提示。工具不代替审批 |
 
-`manifest.json` 保存来源摘要、范围、未决项与本地审核记录，不属于分发文件。它与原始需求、日志、图源和词表必须留在本地。完整性检查用于防止错用版本，不提供签名或身份认证。
+`manifest.json` 保存来源摘要、范围、未决项、三口径尺寸 `envelopes`、`boardSupport`、`panelLint`、`channelBudgets`、`evidenceBoundaries` 与本地审核记录，不属于分发文件。它与原始需求、日志、图源和词表必须留在本地。完整性检查用于防止错用版本，不提供签名或身份认证。
+
+### 证据边界与汇报约束
+
+交付说明与评审结论须严格以 `manifest.json` 中的 `evidenceBoundaries` 为界，禁止越界外推：
+
+- **几何与干涉**：`assemblyFit.ok` 仅证明合拢态无体积重叠，不能表述为“结构已定型”或“满足插拔/振动要求”；若 `boardSupport.unsupported` 非空，必须显式列出缺失承载板或转接结构的板端连接器。
+- **热设计与 EMC**：外壳增大散热面积或前后面板分面隔离仅属方向性改善，在缺乏功耗 TDP、环境温度、热仿真与 EMC 实测数据前，不得宣称“满足被动散热需求”或“消除串扰”。
+- **电气针脚容量**：连接器针数大于等于信号数仅证明理论引脚容量充足，未完成含 GND/AGND/Vref/屏蔽与备用针的完整针位表审核前，不得宣称“已完成全部信号精确分配”。
+- **整机尺寸**：汇报尺寸时须同时引用 `envelopes.bodyEnvelope`（主体）与 `envelopes.overallEnvelope`（含鳍片、护耳、连接器与脚垫的最大外包络），有插头声明时一并给出 `envelopes.matedEnvelope`。
 
 ## 产物检查
 

@@ -21,6 +21,7 @@ CHECK_FIELDS = {
     "extrudedCase": ("parts", ""),
     "edgeLink": ("socket adapter receiver pcb", ""),
     "thermalStack": ("parts", ""),
+    "boardSupport": ("", "allowUnmounted"),
 }
 
 
@@ -80,9 +81,11 @@ class Contract:
                 entry,
                 path,
                 "ref part spec role sourceRef",
-                "protocol peer mark markPanel route aggregate",
+                "protocol peer mark markPanel route routes aggregate allocations reserved",
                 closed=True,
             )
+            for alloc, apath in rows(entry, path, "allocations"):
+                self.fields(alloc, apath, "source bus count", "pins reserved", closed=True)
         if not isinstance(mapping.get("components", {}), dict):
             raise ValueError(f"{prefix}mapping.components: expected object")
         for row, path in rows(mapping, prefix + "mapping", "channels"):
@@ -244,3 +247,8 @@ def check_references(assembly, parts, known):
                     raise ValueError(f"{path}.{key}: expected nonempty instance list")
                 for instance, location in rows(rule, path, key):
                     reference(instance, location)
+        if kind == "boardSupport" and "allowUnmounted" in rule:
+            if not isinstance(rule["allowUnmounted"], list):
+                raise ValueError(f"{path}.allowUnmounted: expected instance list")
+            for instance, location in rows(rule, path, "allowUnmounted"):
+                reference(instance, location)

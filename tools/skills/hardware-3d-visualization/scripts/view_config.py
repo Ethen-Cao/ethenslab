@@ -7,13 +7,15 @@ from contracts import number, vec
 
 def framing(item):
     key = item["id"]
-    default = {"hero": "assembly", "panel": "front"}.get(key, key)
-    choices = ("assembly", "oblique", "exploded", "front", "rear")
+    default = {"hero": "assembly", "panel": "front", "rear_quarter": "rear_oblique"}.get(key, key)
+    choices = ("assembly", "oblique", "rear_oblique", "exploded", "front", "rear")
     if "framing" not in item:
         return default if default in choices else None
     mode = item["framing"]
     if mode not in choices or (
-        default in choices and default != mode and (default, mode) != ("assembly", "oblique")
+        default in choices
+        and default != mode
+        and (default, mode) not in (("assembly", "oblique"), ("rear_oblique", "oblique"))
     ):
         raise ValueError(f"{key}: invalid camera framing")
     return mode

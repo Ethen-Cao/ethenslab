@@ -1,10 +1,10 @@
 """Resolve a public panel directory from assembly instances and reviewed source records."""
 
 from collections import Counter, defaultdict
-import re
 
 import catalog
 import mounting
+import panel_lint
 from kit import need
 
 
@@ -74,7 +74,7 @@ def _trace(route, links, where):
     return paths[0]
 
 
-def _legend(entry, item, panels, cutouts, ranges, where):
+def _legend(entry, item, panels, cutouts, ranges, where, *, verified=False):
     if "mark" not in entry:
         need("markPanel" not in entry, f"{where}.markPanel needs mark")
         return
@@ -100,15 +100,45 @@ def _legend(entry, item, panels, cutouts, ranges, where):
     label_x = min(legends, key=lambda r: abs(r[0] - x))[0]
     half = mounting.description(item)["cutout"][0] / 2
     ranges[panel, mark, label_x].append((x - half, x + half, where))
-    # A service name alone can be mistaken for the shape of the vehicle-side socket.
-    token = re.sub("[^A-Z0-9]", "", mark.upper())
-    if entry["spec"].startswith("rj45"):
-        need(
-            not ("J1962" in token or "OBD" in token) or "RJ45" in token or "ETH" in token,
-            f"{where}.mark: distinguish RJ45 from the vehicle diagnostic socket",
-        )
-    if entry["spec"] == "obd16_socket":
-        need("RJ45" not in token, f"{where}.mark: RJ45 conflicts with the 16-position socket")
+    panel_lint.check_mark_layers(entry["spec"], mark, where, verified=verified)
+
+
+def _pin_capacity(entry, item):
+    if "mountSpec" in item:
+        return None
+    _, spec = catalog.lookup(entry["spec"])
+    params = spec.get("parameters", {})
+    if "signalPins" in params:
+        return params["signalPins"]
+    if "pins" in params:
+        return params["pins"]
+    return None
+
+
+def channel_budgets(files):
+    """Aggregate optional interface channel allocations by bus and source node."""
+    entries = files["mapping"].get("interfaces", [])
+    if not entries:
+        return {}
+    totals = defaultdict(lambda: defaultdict(lambda: dict(active=0, reserved=0, pins=0)))
+    found = False
+    for row in entries:
+        for alloc in row.get("allocations", []):
+            found = True
+            bucket = totals[alloc["bus"]][alloc["source"]]
+            bucket["active"] += alloc["count"]
+            bucket["reserved"] += alloc.get("reserved", 0)
+            bucket["pins"] += alloc.get("pins", 0)
+    if not found:
+        return {}
+    return {
+        bus: {
+            "totalActive": sum(v["active"] for v in by_src.values()),
+            "totalReserved": sum(v["reserved"] for v in by_src.values()),
+            "bySource": dict(by_src),
+        }
+        for bus, by_src in sorted(totals.items())
+    }
 
 
 def resolve(files, parts, sources):
@@ -177,20 +207,29 @@ def resolve(files, parts, sources):
             f"{where}.sourceRef: missing or rejected source",
         )
         need(type(entry.get("aggregate", False)) is bool, f"{where}.aggregate: expected boolean")
+        need(type(entry.get("reserved", False)) is bool, f"{where}.reserved: expected boolean")
         for field in ("role", "protocol", "peer", "mark"):
             if field in entry:
                 need(
                     _label(entry[field]),
                     f"{where}.{field}: expected a printable label up to 120 characters",
                 )
-        _legend(entry, item, panels, cutouts, ranges, where)
+        src_verified = sources[src]["basis"] == "verified" and sources[src]["review"] == "accepted"
+        _legend(entry, item, panels, cutouts, ranges, where, verified=src_verified)
+        need(not ("route" in entry and "routes" in entry), f"{where}: specify route or routes, not both")
         route = entry.get("route")
+        routes = entry.get("routes")
         if name in channels:
             c = channels[name]
             expected = [c["edge"]] + ([c["output"]] if "output" in c else [])
-            need(entry.get("route", expected) == expected, f"{where}.route: differs from mapped channel")
+            need(
+                routes is None and entry.get("route", expected) == expected,
+                f"{where}.route: differs from mapped channel",
+            )
             route = expected
         fields = {k: entry[k] for k in ("part", "ref", "role", "mark", "protocol", "peer") if k in entry}
+        if entry.get("reserved"):
+            fields["reserved"] = True
         bases = []
         source_ids = [src, item["source"]]
         if "sourceRef" in item.get("mountSpec", {}):
@@ -203,8 +242,29 @@ def resolve(files, parts, sources):
                 f"{where}.sourceRef: verified entry needs accepted evidence",
             )
             bases.append(source["basis"])
-        if route is not None:
+        traced_nodes = set()
+        if routes is not None:
+            need(
+                isinstance(routes, list) and 1 <= len(routes) <= 16,
+                f"{where}.routes: expected 1..16 routes",
+            )
+            paths = []
+            for r_idx, r in enumerate(routes):
+                p = _trace(r, links, f"{where}.routes[{r_idx}]")
+                traced_nodes.update(p)
+                for edge in r:
+                    evidence = links[edge].get("sourceRef")
+                    need(
+                        not evidence or sources[evidence]["review"] != "rejected",
+                        f"{where}.routes[{r_idx}]: rejected source on {edge}",
+                    )
+                bases.extend(links[k]["basis"] for k in r)
+                paths.append([nodes[n] for n in p])
+                uses[min(tuple(r), tuple(reversed(r)))].append(entry)
+            fields["paths"] = paths
+        elif route is not None:
             path = _trace(route, links, where)
+            traced_nodes.update(path)
             for edge in route:
                 evidence = links[edge].get("sourceRef")
                 need(
@@ -216,7 +276,44 @@ def resolve(files, parts, sources):
             # Traversing a bidirectional path backwards still uses the same links.
             uses[min(tuple(route), tuple(reversed(route)))].append(entry)
         else:
-            need("route" not in entry and "aggregate" not in entry, f"{where}.route: missing or null")
+            need(
+                "route" not in entry and "routes" not in entry and "aggregate" not in entry,
+                f"{where}.route: missing or null",
+            )
+        if "allocations" in entry:
+            allocs = entry["allocations"]
+            need(isinstance(allocs, list) and allocs, f"{where}.allocations: expected nonempty list")
+            used_pins = 0
+            for a_idx, alloc in enumerate(allocs):
+                awhere = f"{where}.allocations[{a_idx}]"
+                src_node, bus, count = alloc["source"], alloc["bus"], alloc["count"]
+                res_count = alloc.get("reserved", 0)
+                need(isinstance(src_node, str) and src_node in nodes, f"{awhere}.source: unknown node")
+                if traced_nodes:
+                    need(
+                        src_node in traced_nodes,
+                        f"{awhere}.source: {src_node} is not on the interface route(s)",
+                    )
+                need(_label(bus), f"{awhere}.bus: expected printable bus name")
+                need(
+                    type(count) is int
+                    and type(res_count) is int
+                    and count >= 0
+                    and res_count >= 0
+                    and (count + res_count) > 0,
+                    f"{awhere}.count: expected non-negative channel counts with positive total",
+                )
+                if "pins" in alloc:
+                    pins = alloc["pins"]
+                    need(type(pins) is int and pins > 0, f"{awhere}.pins: expected positive integer")
+                    used_pins += pins
+            cap = _pin_capacity(entry, item)
+            if cap is not None and used_pins:
+                need(
+                    used_pins <= cap,
+                    f"{where}.allocations: {used_pins} allocated pins exceed {entry['spec']} capacity ({cap})",
+                )
+            fields["allocations"] = allocs
         # A proposal anywhere along the displayed route prevents a confirmed label.
         fields["status"] = next((b for b in ("proposal", "requirement") if b in bases), "confirmed")
         fields["face"] = _face(item)
@@ -233,9 +330,10 @@ def resolve(files, parts, sources):
             min(left) + max(left) <= 2 * x <= min(right) + max(right),
             f"{spans[0][2]}.mark: legend centre outside its connector or bank",
         )
+    shared_parts = {r["part"] for rows in uses.values() if len(rows) > 1 for r in rows}
     for route, rows in uses.items():
         need(
-            all(r.get("aggregate", False) == (len(rows) > 1) for r in rows),
+            all(r.get("aggregate", False) == (r["part"] in shared_parts) for r in rows),
             f"mapping.interfaces: aggregate must match shared route {route}",
         )
     need(

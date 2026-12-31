@@ -52,13 +52,15 @@ def shot(src, out, key, model, args, config):
         if material.name in finishes:
             studio.finish(material, finishes[material.name])
     preset = config.get("lighting", "engineering" if style == "engineering" else "studio")
+    mid_y = (extents[0].y + extents[1].y) * 0.5
+    rear_camera = camera.location.y > mid_y + 1e-3
     render.light_frame(
         scene,
         floor,
         extents,
         preset,
         False,
-        target=target if preset == "macro" else None,
+        target=target if preset == "macro" or rear_camera else None,
         photography=style,
     )
     if "fill" in config:

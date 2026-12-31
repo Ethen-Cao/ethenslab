@@ -55,10 +55,22 @@ def measure(model, framing, projection, forward, project):
         normal = (0, -1 if framing == "rear" else 1, 0)
         if dist(forward, normal) > 1e-4:
             raise ValueError(f"{framing}: align camera with the panel normal (pitch 0)")
+    elif framing == "rear_oblique":
+        if forward[1] >= 0:
+            raise ValueError(f"{framing}: camera must face the product from the +Y side")
+    elif framing == "oblique":
+        if abs(forward[1]) <= 1e-4:
+            raise ValueError(f"{framing}: camera must face the product from the -Y or +Y side")
     elif forward[1] <= 0:
         raise ValueError(f"{framing}: camera must face the product from the -Y side")
 
     source, planes, xs, front, base, top = _datum(model, framing == "exploded")
+    rear_view = not panel and forward[1] < 0
+    if rear_view:
+        planes = list(reversed(planes))
+        near_y = planes[0]
+    else:
+        near_y = front
 
     def segment(a, b):
         p, q = project(a), project(b)
@@ -74,6 +86,8 @@ def measure(model, framing, projection, forward, project):
         if max(widths) / min(widths) > 1.0001:
             raise ValueError(f"{framing}: unequal orthographic scale at front and rear")
     else:
+        if rear_view:
+            horizontal = tuple(-px for px in horizontal)
         for lengths in (widths, horizontal):
             if (
                 lengths[-1] <= 0
@@ -84,7 +98,7 @@ def measure(model, framing, projection, forward, project):
                     f"{framing}: front-to-rear spans must decrease (at least {MIN_GAIN:.0%} overall), "
                     f"got {[round(v, 2) for v in lengths]} px. Reduce yaw or adjust camera distance and target."
                 )
-    heights = [segment((x, front, base), (x, front, top))[0] for x in xs]
+    heights = [segment((x, near_y, base), (x, near_y, top))[0] for x in xs]
     imbalance = max(heights) / min(heights) - 1
     if framing == "assembly" and imbalance > MAX_IMBALANCE:
         raise ValueError(

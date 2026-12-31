@@ -106,12 +106,24 @@ def _obd16(b, spec, p, lod):
             b.extrude("nickel", (x, -3.28, z), [rect(2.32, 1.52), rect(1.89, 0.98)], 3.36)
 
 
+_MIXED_KEYS = {
+    "A": (-9.5, "codeBlack"),
+    "B": (-3.5, "codeWhite"),
+    "C": (3.5, "codeBlue"),
+    "D": (9.5, "codeViolet"),
+}
+
+
 def _mixed(b, spec, p, lod):
     need(
-        p.keys() == {"style", "rows", "signalPins", "powerBlades"}
+        {"style", "rows", "signalPins", "powerBlades"}
+        <= p.keys()
+        <= {"style", "rows", "signalPins", "powerBlades", "key"}
         and all(type(p[k]) is int for k in ("rows", "signalPins", "powerBlades")),
         "invalid ECU pin count",
     )
+    key = p.get("key")
+    need(key is None or (isinstance(key, str) and key in _MIXED_KEYS), "invalid ECU keying code")
     rows, signals, blades = p["rows"], p["signalPins"], p["powerBlades"]
     need(
         2 <= rows <= 4
@@ -134,8 +146,14 @@ def _mixed(b, spec, p, lod):
 
     b.extrude("resin", (0, -6.05, 0), [rect(w, 14, r=1.3), *windows(0)], 9.1)
     b.extrude("black", (0, -10.8, 0), [rect(w - 0.26, 13.74, r=1.17), *windows(0.09)], 0.4)
-    # Polarising rib, latch ramp and retaining shoulders.
-    b.box("black", (0, -5.95, 4.8), (1.24, 8.9, 0.8), 0.16, 0.08)
+    # Polarising rib (offset and colour-coded when keyed), latch ramp and retaining shoulders.
+    if key is None:
+        b.box("black", (0, -5.95, 4.8), (1.24, 8.9, 0.8), 0.16, 0.08)
+    else:
+        kx, key_mat = _MIXED_KEYS[key]
+        need(abs(kx) + 1.0 < (w - 14) / 2, "keying rib outside central cavity")
+        b.box(key_mat, (kx, -5.95, 4.8), (1.4, 8.9, 0.8), 0.16, 0.08)
+        b.box(key_mat, (0, -1.72, 8.05), (w - 8.0, 0.44, 1.3), 0.16, 0.08)
     b.extrude("black", (0, -6, 0), [[(-7, -3.8), (-7, 1.8), (-8.6, 1.8), (-8.6, 0.35)]], 7.8, "x")
     for sign in (-1, 1):
         b.box("resin", (sign * (w / 2 + 0.65), -6.05, -0.35), (1.3, 6.4, 3.2), 0.2, 0.09)
