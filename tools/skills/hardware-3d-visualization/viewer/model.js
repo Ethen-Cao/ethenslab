@@ -379,7 +379,7 @@ export async function loadAssembly(canvas, data) {
       m[11]=-k; m[14]=m[10]*near-(k*near+bias); m[15]=bias;
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
     }
-    dark({active:!!story,camera,boxes,clock,progress,light:story?.light});
+    dark({active:!!story,camera,boxes,clock,progress,light:story?.light,shot:story?.shot});
     renderer.render(scene, camera);
     if (sample !== undefined || story?.blend) integrate(sample,story?.blend);
 

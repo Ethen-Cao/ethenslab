@@ -307,15 +307,26 @@ def _slice_fragment(data, match):
     if not (0 < start < end < len(data) and end - start <= 8):
         return False
     unc = match.re is UNC
+    verify_every_byte = False
     if unc:
-        # Only a broken UTF-8 lead byte directly before a short bare token
-        # and an invalid path character after it warrant decoding. Never
-        # exempt UNC via a byte pattern alone, even inside mdat.
-        if not (
-            0xC2 <= data[start - 1] <= 0xF4
-            and data[end] in b"*?<>|"
-            and re.fullmatch(rb"\\\\[A-Za-z0-9]+\\[A-Za-z0-9]+", data[start:end])
-        ):
+        # Never exempt UNC via a byte pattern alone. For binary delimiters
+        # require decoding evidence at every byte, including separators.
+        token = data[start:end].decode("utf-8")
+        if not all(part.isalnum() for part in token[2:].split("\\")):
+            return False
+        broken_lead = 0xC2 <= data[start - 1] <= 0xF4
+        minimal = end - start == 5 and data[start - 1] in b"*?<>|" and data[end] == ord("=")
+        # A valid multibyte name must also be followed by an impossible
+        # UTF-8 byte after the control character, not another text field.
+        binary_tail = (
+            broken_lead and not token.isascii() and end + 1 < len(data) and data[end + 1] >= 0xF5
+        )
+        if minimal or binary_tail:
+            pos = end + int(minimal)
+            if pos >= len(data) or not 0 < data[pos] < 32 or data[pos] in b"\t\n\v\f\r":
+                return False
+            verify_every_byte = True
+        elif not (token.isascii() and broken_lead and data[end] in b"*?<>|"):
             return False
     last = data[end - 1]
     # DRIVE stops at the first directory separator. In compressed picture
@@ -369,7 +380,7 @@ def _slice_fragment(data, match):
         cursor = limit
     if cursor != stop or not picture:
         return False
-    if fragment:
+    if fragment and not unc:
         return True
     if not units or data[units[0][0]] & 31 != 5:
         return False
@@ -379,6 +390,9 @@ def _slice_fragment(data, match):
     config = data[avcc + 4 : avcc - 4 + length]
     # Require independent decoding evidence at the prefix, host and share.
     offsets = (start, start + 1, end - 2) if unc else (start,)
+    if verify_every_byte:
+        # _coded_picture flips a bit in the byte after the supplied offset.
+        offsets = range(start - 1, end - 1)
     return all(_coded_picture(data, config, pos, end, units) for pos in offsets)
 
 

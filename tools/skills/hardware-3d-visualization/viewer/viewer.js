@@ -219,8 +219,16 @@ async function main() {
   const view = defaults();
   const part = $('#part'), macro = $('#macro'), play = $('#play');
   const preset = $('#preset'), timeline = $('#timeline'), previous = $('#previous'), next = $('#next');
-  for (const [id, name] of [['orbit360', tr('Orbit 360°', '整机环绕')], ['assembly', tr('Assembly', '分层拆装')],
-      ['cinematic', tr('Cinematic', '产品特写')]]) preset.add(new Option(name, id));
+  const demos = [
+    ['orbit360', tr('Orbit 360°', '整机环绕')],
+    ['assembly', tr('Assembly', '分层拆装')],
+    ['cinematic', tr('Cinematic', '产品特写')],
+    ['arc', tr('Arc', '弧形环绕')],
+  ];
+  if (data.groups.some(g => g.offset.some((v, i) => v !== data.groups[0].offset[i]))) {
+    demos.push(['exploded-orbit', tr('Exploded orbit', '分层环绕')]);
+  }
+  for (const [id, name] of demos) preset.add(new Option(name, id));
   if (zh) {
     preset.setAttribute('aria-label', '演示分镜');
     timeline.setAttribute('aria-label', '演示帧');

@@ -14,14 +14,16 @@ import workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_FILES = ("product.glb", "scene.json", "system.drawio")
-PRESET_SECONDS = {"orbit360": 18, "assembly": 24, "cinematic": 30}
+# The dark studio timelines share story.mjs, Cycles and continuous motion checks.
+STORY_SECONDS = {"assembly": 24, "cinematic": 30, "arc": 12, "exploded-orbit": 24}
+PRESET_SECONDS = {"orbit360": 18, **STORY_SECONDS}
 
 
 def options(cmd):
     cmd.add_argument(
         "--video-preset",
         choices=tuple(PRESET_SECONDS),
-        help="orbit360 (default), staged assembly or cinematic teardown",
+        help="orbit360 (default), staged assembly, cinematic teardown, closed arc or exploded orbit",
     )
     cmd.add_argument(
         "--video-quality",
@@ -32,7 +34,9 @@ def options(cmd):
     cmd.add_argument("--height", type=int)
     cmd.add_argument("--fps", type=int)
     cmd.add_argument(
-        "--seconds", type=int, help="override duration (orbit360 18s, assembly 24s, cinematic 30s)"
+        "--seconds",
+        type=int,
+        help="override duration (" + ", ".join(f"{k} {v}s" for k, v in PRESET_SECONDS.items()) + ")",
     )
     cmd.add_argument("--gpu", action="store_true", help="request hardware WebGL instead of SwiftShader")
     cmd.add_argument("--cache", type=Path, help="separate directory for resumable video segments")

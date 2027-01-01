@@ -6,6 +6,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -42,6 +43,9 @@ class MovieTests(unittest.TestCase):
             (["video", ".", "--video-quality", "premium"], (3840, 2160, 60, 18)),
             (["build", ".", "--video", "--video-preset", "assembly"], (1920, 1080, 30, 24)),
             (["video", ".", "--video-preset", "cinematic"], (1920, 1080, 30, 30)),
+            (["build", ".", "--video", "--video-preset", "arc"], (1920, 1080, 30, 12)),
+            (["video", ".", "--video-preset", "exploded-orbit"], (1920, 1080, 30, 24)),
+            (["video", ".", "--video-preset", "arc", "--seconds", 18], (1920, 1080, 30, 18)),
             (["video", ".", "--video-preset", "cinematic", "--seconds", 10], (1920, 1080, 30, 10)),
             (
                 ["video", ".", "--width", 640, "--height", 360, "--fps", 12, "--seconds", 2],
@@ -56,7 +60,7 @@ class MovieTests(unittest.TestCase):
                     self.assertEqual(actual.video_preset, "orbit360")
 
     def test_probe_and_movie_use_identical_camera_settings(self):
-        for preset in ("orbit360", "assembly", "cinematic"):
+        for preset in movie.PRESET_SECONDS:
             with self.subTest(preset=preset), patch.object(hardware, "execute", return_value={}) as call:
                 self.cli("video", ".", "--probe", self.out, "--video-preset", preset)
                 args = call.call_args.args[0]
@@ -68,6 +72,20 @@ class MovieTests(unittest.TestCase):
                 self.assertEqual(command[command.index("--seconds") + 1], str(args.seconds))
                 self.assertEqual(report["motion"]["preset"], preset)
                 self.assertEqual(report["motion"]["seconds"], args.seconds)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_cli_and_browser_presets_have_the_same_durations(self):
+        program = """
+            import {duration} from './viewer/motion.mjs';
+            import {stories} from './viewer/story.mjs';
+            const presets = {orbit360:duration};
+            for (const [name,story] of Object.entries(stories)) presets[name]=story.seconds;
+            console.log(JSON.stringify(presets));
+        """
+        presets = subprocess.check_output(
+            ["node", "--input-type=module", "-"], input=program, text=True, cwd=ROOT
+        )
+        self.assertEqual(json.loads(presets), movie.PRESET_SECONDS)
 
     def test_invalid_options_and_path_overlap_do_not_start_encoder(self):
         with patch.object(movie, "render") as render, redirect_stderr(StringIO()):
@@ -258,7 +276,7 @@ class MovieTests(unittest.TestCase):
                 return quality.evaluate(self.out)
 
         frames = [bytes([i if i <= 50 else 100 - i]) for i in range(101)]
-        for preset in ("assembly", "cinematic"):
+        for preset in movie.STORY_SECONDS:
             with self.subTest(preset=preset):
                 result = inspect(preset, frames)
                 self.assertEqual(result["video"]["holdPairs"], 0)
@@ -359,17 +377,19 @@ class ScreenMotionTests(unittest.TestCase):
         self.assertEqual(stats["alerts"][0]["screenSpeed"], 0.25)
 
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
-    def test_replay_only_a_matching_plan_for_both_teardown_presets(self):
+    def test_replay_only_a_matching_plan_for_all_story_presets(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         group = dict(id="tray", bounds=[[-20, -15, -5], [20, 15, 5]], offset=[0, 0, 0], interval=[0, 1])
+        cover = dict(group, id="lid", bounds=[[-20, -15, 5], [20, 15, 7]], offset=[0, 0, 22])
+        # An off-axis part remains trackable when the camera orbits the closed product.
+        part = dict(group="lid", bounds=[[12, 7, 5], [14, 9, 7]])
         project.save(
-            root / "scene.json", dict(camera={"openYaw": 0.5}, parts=[self.part], groups=[group])
+            root / "scene.json",
+            dict(camera={"openYaw": 0.5}, parts=[self.part, part], groups=[group, cover]),
         )
         recipe = {k: project.digest(ROOT / "viewer" / k) for k in ("story.mjs", "motion.mjs")}
-        for preset in ("cinematic", "assembly"):
-            spec = dict(
-                preset=preset, fps=12, seconds=movie.PRESET_SECONDS[preset], width=640, height=360
-            )
+        for preset, seconds in movie.STORY_SECONDS.items():
+            spec = dict(preset=preset, fps=12, seconds=seconds, width=640, height=360)
             count = spec["fps"] * spec["seconds"]
             manifest = dict(
                 motion=spec, video={"nb_read_frames": count}, outputs={}, viewerRecipe=recipe
@@ -383,6 +403,10 @@ class ScreenMotionTests(unittest.TestCase):
                 stats = report["video"]["screenMotion"]
                 self.assertGreater(stats["sampledFrames"], count / 2)
                 self.assertGreater(stats["peaks"]["cameraSpeed"]["value"], 0)
+                if preset in ("arc", "exploded-orbit"):
+                    self.assertNotIn("cuts", report["video"])
+                    self.assertEqual(stats["sampledFrames"], count - 2)
+                    self.assertEqual(stats["peaks"]["cameraSpeed"]["shot"], preset)
                 self.assertEqual(report["review"], [])
                 manifest["viewerRecipe"] = {**recipe, "story.mjs": "stale"}
                 self.assertNotIn("screenMotion", quality.evaluate(root)["video"])

@@ -96,7 +96,7 @@ export function noir(renderer, scene) {
   const positions = lights.map(l => l.position.clone());
   let backdrop, reflections, enabled = false;
   const fill = new THREE.PointLight(0xeef6ff);
-  return ({active, camera, boxes, clock = 0, progress = 0, light = 1}) => {
+  return ({active, camera, boxes, clock = 0, progress = 0, light = 1, shot}) => {
     if (!active) {
       if (enabled) {
         backdrop.visible = false;
@@ -126,7 +126,11 @@ export function noir(renderer, scene) {
     };
     const locked=damp(.545,.633)-damp(.80,.90);
     const face=damp(.155,.226)-damp(.335,.423);
-    const phase = 2 * Math.PI * (clock+locked*(2/3-clock)+face*(.28-clock));
+    // The arc presets have no reading holds. A small continuous sweep
+    // keeps reflections moving with the lens and loops without a light cut.
+    const continuous=shot==='arc' || shot==='exploded-orbit';
+    const phase = 2 * Math.PI * (continuous ? .13*Math.sin(2*Math.PI*clock)
+      : clock+locked*(2/3-clock)+face*(.28-clock));
     const pan = Math.sin(phase), glide = Math.sin(phase * 2);
     // A near-field fill sweeps across otherwise flat, parallel end panels.
     // Keep it outside the current assembly, and scale power with distance

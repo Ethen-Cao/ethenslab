@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the shared teardown timeline with Blender Cycles, from a verified build."""
+"""Render a shared product timeline with Blender Cycles from a verified build."""
 
 import argparse
 from contextlib import contextmanager
@@ -15,7 +15,7 @@ import blender_render as render
 from contracts import number, vec
 from cycles_stage import Stage
 import hardware
-from movie import BASE_FILES, PRESET_SECONDS
+from movie import BASE_FILES, STORY_SECONDS
 import privacy
 from project import digest, read, require, save
 import review_output
@@ -26,7 +26,7 @@ STORY = Path(__file__).resolve().parents[1] / "viewer/story.mjs"
 
 def settings(args):
     if args.seconds is None:
-        args.seconds = PRESET_SECONDS[args.preset]
+        args.seconds = STORY_SECONDS[args.preset]
     require(
         all(240 <= n <= 8192 and n % 2 == 0 for n in (args.width, args.height))
         and 1 <= args.samples <= 4096
@@ -369,11 +369,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--preset", choices=("cinematic", "assembly"), default="cinematic")
+    parser.add_argument(
+        "--preset",
+        choices=tuple(STORY_SECONDS),
+        default="cinematic",
+        help="shared camera timeline (default: cinematic)",
+    )
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--fps", type=int, default=30)
-    parser.add_argument("--seconds", type=int)
+    parser.add_argument(
+        "--seconds",
+        type=int,
+        help="override duration (" + ", ".join(f"{k} {v}s" for k, v in STORY_SECONDS.items()) + ")",
+    )
     parser.add_argument("--samples", type=int, default=32)
     parser.add_argument("--articulation", type=Path, help="optional joint and flexible mesh bindings")
     parser.add_argument("--frames", type=int, nargs="+", help="zero-based PNG indices instead of MP4")

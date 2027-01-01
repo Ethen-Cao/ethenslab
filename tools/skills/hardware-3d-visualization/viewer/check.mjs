@@ -22,6 +22,8 @@ const {chromium} = local('playwright-core');
 const options = process.env.CHROME_PATH ? {executablePath:process.env.CHROME_PATH} : {channel:'chrome'};
 const desktop = {width:1280, height:720};
 const issues = [];
+const presets = ['orbit360', 'assembly', 'cinematic', 'arc'];
+if (new Set(expected.groups.map(g => g.offset.join(','))).size > 1) presets.push('exploded-orbit');
 
 async function open(browser, capture = false) {
   const target = url + (capture ? '?capture=1' : '');
@@ -103,9 +105,13 @@ async function reviewTimeline(page, center, baseline) {
   const preset = page.locator('#preset'), timeline = page.locator('#timeline'), play = page.locator('#play');
   const previous = page.locator('#previous'), next = page.locator('#next');
   const index = async () => Number(await timeline.inputValue());
+  const seek = frame => timeline.evaluate((el, i) => {
+    el.value = i;
+    el.dispatchEvent(new Event('input', {bubbles:true}));
+  }, frame);
   const dark = () => page.evaluate(() => document.body.classList.contains('noir'));
   const names = await preset.locator('option').evaluateAll(options => options.map(o => o.value));
-  assert.deepEqual(names, ['orbit360', 'assembly', 'cinematic']);
+  assert.deepEqual(names, presets);
   for (const name of names) {
     const seconds = stories[name]?.seconds ?? duration;
     const last = 30 * seconds - 1;
@@ -138,10 +144,17 @@ async function reviewTimeline(page, center, baseline) {
     if (name === 'cinematic') {
       const i = Math.round(last * 8.35 / seconds);
       assert(sample(i / last).dissolve, 'Check must exercise a camera dissolve');
-      await timeline.evaluate((el, frame) => {
-        el.value = frame;
-        el.dispatchEvent(new Event('input', {bubbles:true}));
-      }, i);
+      await seek(i);
+    }
+    if (name === 'arc' || name === 'exploded-orbit') {
+      const expectedProgress = name === 'arc' ? 0 : 1;
+      const mid = Math.round(last / 2);
+      await seek(mid - 30);
+      assert.equal(Number(await page.locator('#progress').inputValue()), expectedProgress);
+      const before = await center();
+      await seek(mid + 30);
+      assert.equal(Number(await page.locator('#progress').inputValue()), expectedProgress);
+      assert(!before.equals(await center()), 'Camera did not move during the hold in ' + name);
     }
     const i = await index(), still = await center();
     assert(!still.equals(start), 'Timeline did not update the camera in ' + name);
@@ -358,6 +371,7 @@ async function review(page) {
       r.left >= (controls[i - 1]?.right ?? 0) && r.right <= innerWidth);
   });
   assert(controlsFit, 'Timeline controls overlap or clip at 320px');
+  assert((await page.locator('#timeline').boundingBox()).width >= 44, 'Scrubber too narrow at 320px');
   if (interfaces.length) {
     await page.click('#inspect');
     await checkInterface(page, interfaces[0]);
@@ -507,5 +521,5 @@ if (fallback) {
 }
 assert.deepEqual(issues, []);
 console.log(JSON.stringify({parts:expected.parts.length, contacts:expected.channels.length, interfaces:interfaces.length, frames,
-  timeline:['orbit360','assembly','cinematic'],
+  timeline:presets,
   macro:expected.studio?.macro ?? expected.channels[0]?.part, cycles:20, touch:'emulated', fallback:!!fallback}));

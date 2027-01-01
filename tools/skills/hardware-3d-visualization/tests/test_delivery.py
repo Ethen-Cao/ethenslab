@@ -166,8 +166,40 @@ class DisclosureTests(unittest.TestCase):
                 privacy.subprocess, "run", side_effect=[digest, changed] * index + [digest, digest]
             ):
                 self.assertIn("drive-path", privacy.inspect_bytes("demo.mp4", clip(token), ()))
+        shortest = rb"|\\A\B=" + b"\x03"
+        multibyte = b"\xd7" + r"\\2\mü".encode() + b"\x19\xfe"
+        for suspect, count in ((shortest, 5), (multibyte, 7)):
+            results = [digest, changed] * count
+            with patch.object(privacy.subprocess, "run", side_effect=results) as run:
+                self.assertFalse(privacy.inspect_bytes("demo.mp4", clip(suspect), ()))
+                self.assertEqual(run.call_count, 2 * count)
+                streams = [bytes(c.kwargs["input"]) for c in run.call_args_list[1::2]]
+                for i, stream in enumerate(streams, 1):
+                    expected = bytearray(suspect)
+                    expected[i] ^= 1
+                    self.assertIn(bytes(expected), stream)
+            for i in range(count):
+                with patch.object(
+                    privacy.subprocess, "run", side_effect=[digest, changed] * i + [digest, digest]
+                ):
+                    self.assertIn("drive-path", privacy.inspect_bytes("demo.mp4", clip(suspect), ()))
         with patch.object(privacy.subprocess, "run") as decoder:
             for bad in (
+                clip(shortest, header=6),
+                clip(shortest[1:]),
+                clip(shortest.replace(b"=", b";")),
+                clip(shortest.replace(b"=", b",")),
+                clip(shortest[:-1] + b"\0"),
+                clip(shortest[:-1] + b"\n"),
+                clip(shortest[:-2] + rb"\file"),
+                clip(shortest.replace(b"B", b"BC")),
+                clip(shortest[:-1] + b"plain"),
+                clip(multibyte, header=6),
+                clip(multibyte[1:]),
+                clip(multibyte[:-1] + b"a"),
+                clip(multibyte[:-2] + b"\x00\xfe"),
+                clip(multibyte[:-2] + rb"\file"),
+                clip(multibyte.replace(b"m", b".")),
                 clip(token, header=6),
                 clip(token, header=1),
                 clip(token)[:-1],

@@ -33,7 +33,12 @@ def invoke(name, *params):
 
 class CyclesMotionTests(unittest.TestCase):
     def test_frame_numbers_and_render_limits(self):
-        for preset, seconds in (("assembly", 24), ("cinematic", 30)):
+        for preset, seconds in (
+            ("assembly", 24),
+            ("cinematic", 30),
+            ("arc", 12),
+            ("exploded-orbit", 24),
+        ):
             args = options(preset=preset, frames=[0, seconds * 30 - 1])
             self.assertEqual(cycles.settings(args)["seconds"], seconds)
         for params in (
@@ -167,6 +172,44 @@ class CyclesMotionTests(unittest.TestCase):
             self.assertAlmostEqual(pixels[scene + 2], 72, delta=1)
             self.assertLess(pixels[scene + 1], 245)
             self.assertGreater(pixels[proof + 1], 250)
+
+    @unittest.skipUnless(
+        find_spec("bpy") and shutil.which("node") and shutil.which("ffmpeg"),
+        "requires bpy, node and FFmpeg",
+    )
+    def test_cycles_orbit_presets_use_continuous_perspective(self):
+        with TemporaryDirectory() as tmp:
+            src = Path(tmp) / "model"
+            invoke("hardware.py", "build", ROOT / "assets/examples/recorder", "--strict", "--out", src)
+            for preset, seconds in (("arc", 12), ("exploded-orbit", 24)):
+                with self.subTest(preset=preset):
+                    out = Path(tmp) / preset
+                    invoke(
+                        "cycles_motion.py",
+                        "--input",
+                        src,
+                        "--out",
+                        out,
+                        "--preset",
+                        preset,
+                        "--width",
+                        "448",
+                        "--height",
+                        "252",
+                        "--samples",
+                        "2",
+                        "--frames",
+                        "0",
+                        str(15 * seconds),
+                        str(30 * seconds - 1),
+                    )
+                    report = read(out / "rendered.json")
+                    self.assertEqual(report["motion"]["seconds"], seconds)
+                    for frame in report["frames"]:
+                        self.assertEqual(frame["shot"], preset)
+                        self.assertEqual(frame["projection"], "PERSP")
+                        self.assertGreaterEqual(frame["nearFarRatio"], 1.01)
+                        self.assertNotIn("dissolve", frame)
 
     @unittest.skipUnless(
         find_spec("bpy") and shutil.which("node") and shutil.which("ffmpeg"),

@@ -14,6 +14,14 @@ const corners = box => Array.from({length:8},(_,j)=>[0,1,2].map(i=>box[(j>>i)&1]
 const radians = a => a*Math.PI/180;
 
 export const stories = {
+  arc: {seconds:12, probes:[
+    ['01-hero',0], ['02-approach',1.5], ['03-front',3], ['04-turn',4.5],
+    ['05-side',6], ['06-rise',7.5], ['07-top',9], ['08-loop',12],
+  ]},
+  'exploded-orbit': {seconds:24, probes:[
+    ['01-product',0], ['02-slide',3.7], ['03-lift',5.6], ['04-open',7],
+    ['05-profile',12], ['06-reverse',17], ['07-return',20.3], ['08-loop',24],
+  ]},
   cinematic: {seconds:30, probes:[
     ['01-reveal',2.24], ['02-surface',4.43], ['03-ports',7.0], ['04-rear',9.55],
     ['05-withdraw',17.5], ['06-core',20], ['07-layers',24.65], ['08-return',28.95],
@@ -145,9 +153,9 @@ function separatedAngle(layers,aspect,sign,fov) {
 
 // C2 uniform cubic B-spline. Smooth first, then spread any missing
 // clearance to neighbouring controls, never clamp the interpolated camera.
-function cameraRail(samples) {
+function cameraRail(samples,periodic=false) {
   const steps=samples.length-1;
-  const index=i=>Math.max(0,Math.min(steps,i));
+  const index=i=>periodic ? (i+steps)%steps : Math.max(0,Math.min(steps,i));
   const rail=samples.map((r,i)=>{
     let target=[0,0,0],distance=0,total=0;
     for(let j=-10;j<=10;j++) {
@@ -179,16 +187,111 @@ function cameraRail(samples) {
   };
 }
 
+// A closed orbit of the assembled product. Keep the lens, aim and radius
+// fixed even when a different corner becomes the widest point in view.
+function productArc(layers,aspect,sign) {
+  const points=layers.flatMap(l=>l.points), target=center(range(points));
+  const shifts=Object.fromEntries(layers.map(({g})=>[g.id,[0,0,0]]));
+  const fov=20, slope=Math.tan(radians(fov)/2);
+  function direction(t) {
+    const a=2*Math.PI*t;
+    return optics(sign*30*Math.cos(a),18-7*Math.sin(a));
+  }
+  let radius=0;
+  for(let i=0;i<240;i++) {
+    const {out,right,up}=direction(i/240);
+    for(const p of points) {
+      const v=sub(p,target);
+      const across=Math.abs(dot(v,right))/(aspect*.89), above=Math.abs(dot(v,up))/.865;
+      radius=Math.max(radius,dot(v,out)+Math.max(across,above)/slope);
+    }
+  }
+  return t=>{
+    const axes=direction(t>=1?0:clamp(t));
+    return {shot:'arc',detail:false,eye:add(target,mul(axes.out,radius)),target,
+      fov,shifts,progress:0,light:1};
+  };
+}
+
+// Side-on to the longest extraction direction. For a vertical stack stay
+// in front. Limit the pitch using the free gap above each lower layer.
+function layerView(layers,aspect,sign,fov) {
+  const n=layers.length;
+  let travel=0, axis=0, pitch=22;
+  for(let i=0;i<n;i++) for(let j=0;j<i;j++) {
+    const a=layers[i].g, b=layers[j].g;
+    const [dx,dy,dz]=sub(a.offset,b.offset);
+    const span=Math.hypot(dx,dy);
+    if(span>travel) {
+      travel=span;
+      axis=Math.atan2(dy,dx)*180/Math.PI;
+    }
+    if(span || !dz) continue;
+    const [top,base]=dz>0?[a,b]:[b,a];
+    const gap=top.bounds[0][2]+top.offset[2]-base.bounds[1][2]-base.offset[2];
+    const envelope=size(range([...top.bounds,...base.bounds]));
+    const diagonal=Math.hypot(envelope[0],envelope[1]);
+    if(gap>0 && diagonal>0) pitch=Math.min(pitch,Math.atan2(gap,diagonal)*180/Math.PI);
+  }
+  const side=(axis+270)%180-90;
+  const yaw=Math.abs(side)>89.999 ? sign*90 : side;
+  const half=Math.abs(yaw)>89.999 ? Math.min(26,90-separatedAngle(layers,aspect,sign,fov)) : 28;
+  return {yaw,half,pitch:Math.max(7,pitch)};
+}
+
+function explodedOrbit(layers,aspect,sign,drawer,shift) {
+  const first=layers[0].g.offset;
+  if(!layers.some(({g})=>g.offset.some((v,i)=>v!==first[i])))
+    throw Error('Exploded orbit requires distinct group offsets');
+  const fov=19, {yaw,half,pitch}=layerView(layers,aspect,sign,fov);
+  const facing=yaw<0?-1:yaw>0?1:sign;
+  const entry=yaw-facing*half, exit=yaw+facing*half;
+  const home=entry-facing*Math.min(28,10+Math.abs(yaw)*.2);
+  // Join the two arcs at nonzero angular speed and zero acceleration.
+  // A single quintic easing at each end of the sweep would stop the
+  // camera just as the last layer settles.
+  const speed=facing*Math.min(Math.abs(entry-home)/7,Math.abs(exit-entry)/10);
+  const tangent=x=>x*(1-x)**3*(1+3*x);
+  // The outbound and return strokes use the same assembly coordinates.
+  // Only move the camera during the central, fully exploded, ten seconds.
+  function pose(t) {
+    const s=24*t, time=Math.min(s,24-s);
+    const phase=drawer && time>=4.4 ? 1+.83*clamp((time-4.4)/2.6)
+      : clamp((time-.65)/(drawer?3.75:6.35));
+    const shifts=Object.fromEntries(layers.map(({g})=>[g.id,shift(g,phase)]));
+    const approach=ease(s,0,7), sweep=ease(s,7,17), depart=ease(s,17,24);
+    const az=s<7 ? mix(home,entry,approach)-7*speed*tangent(1-s/7)
+      : s<17 ? mix(entry,exit,sweep)+10*speed*tangent((s-7)/10)
+      : mix(exit,home,depart);
+    const el=mix(21,pitch*(.88+.102*Math.sin(Math.PI*sweep)),approach-depart);
+    return {axes:optics(az,el),shifts,progress:phase/(drawer?1.83:1)};
+  }
+  const rail=cameraRail(Array.from({length:601},(_,i)=>{
+    const {axes,shifts}=pose(i/600);
+    const points=layers.flatMap(({g,points})=>points.map(v=>add(v,shifts[g.id])));
+    return fit(points,axes,aspect,fov,.87);
+  }),true);
+  return clock=>{
+    const t=clock>=1?0:clamp(clock);
+    const {axes,shifts,progress}=pose(t);
+    const {target,distance}=rail(t);
+    return {shot:'exploded-orbit',detail:false,eye:add(target,mul(axes.out,distance)),
+      target,fov,shifts,progress,light:1};
+  };
+}
+
 export function plan(scene,preset,aspect) {
   if (!Object.hasOwn(stories,preset) || !Number.isFinite(aspect) || aspect<=0) throw Error('Invalid shot plan');
   const {groups,parts}=scene, {drawer,shift}=mechanism(groups);
+  const sign=scene.camera.openYaw<0?-1:1;
+  const layers=groups.map(g=>({g,points:corners(g.bounds)}));
+  if(preset==='arc') return productArc(layers,aspect,sign);
+  if(preset==='exploded-orbit') return explodedOrbit(layers,aspect,sign,drawer,shift);
   const envelope=range(groups.flatMap(g=>g.bounds)), [w,d,h]=size(envelope), home=center(envelope);
   const {card}=focusParts(parts,groups);
   const sliding = drawer && card && card.group.offset[1]<0 && card.group.offset[2]>0;
-  const sign=scene.camera.openYaw<0?-1:1;
   const film=preset==='cinematic';
   const maxPhase=drawer ? 1.83 : 1;
-  const layers=groups.map(g=>({g,points:corners(g.bounds)}));
   const fov=drawer ? 19 : 22;
   const openAngle=drawer ? separatedAngle(layers,aspect,sign,fov)
       : Math.min(58,Math.max(20,Math.abs(scene.camera.openYaw)*180/Math.PI));

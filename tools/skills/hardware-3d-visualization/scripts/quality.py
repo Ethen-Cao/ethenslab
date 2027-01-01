@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 import audit
 import trials
-from movie import PRESET_SECONDS
+from movie import STORY_SECONDS
 from project import digest, read, require
 
 W, H = 480, 360
@@ -74,7 +74,7 @@ def _verified_story(root, data):
     """Only use the matching WebGL recipe or the exact Cycles storyboard."""
     spec = data.get("motion", {})
     if (
-        spec.get("preset") not in ("cinematic", "assembly")
+        spec.get("preset") not in STORY_SECONDS
         or not shutil.which("node")
         or not {"width", "height", "fps", "seconds"} <= spec.keys()
     ):
@@ -152,7 +152,7 @@ def _tracks(story, parts):
         centres.append((part["group"], tuple((a + b) / 2 for a, b in zip(lo, hi))))
     frames = story["frames"]
     # At very low sample counts a complete dissolve can fall between frames.
-    sparse = fps * story["seconds"] < 2 * PRESET_SECONDS[story["preset"]]
+    sparse = fps * story["seconds"] < 2 * STORY_SECONDS[story["preset"]]
     for i in range(1, len(frames) - 1):
         views = frames[i - 1 : i + 2]
         if any("dissolve" in view for view in views):
@@ -185,7 +185,7 @@ def _tracks(story, parts):
 
 def screen_motion(story, parts):
     """Per-frame P90 over in-frame centres. Bounds alone cannot establish occlusion."""
-    scale = max(1, PRESET_SECONDS[story["preset"]] / story["seconds"])
+    scale = max(1, STORY_SECONDS[story["preset"]] / story["seconds"])
     # Express both axes in frame widths. Apply review thresholds per long edge.
     edge = max(1, story["height"] / story["width"])
     speed, acceleration = 0.6 * edge * scale, 3 * edge * scale**2
@@ -316,13 +316,13 @@ def evaluate(root, baseline=None):
     if "video" in data:
         spec = data.get("motion", {})
         preset = spec.get("preset")
-        continuous = preset in ("assembly", "cinematic")
+        continuous = preset in STORY_SECONDS
         count = int(data["video"]["nb_read_frames"])
         # The camera timeline scales with duration. Allow proportionally
         # larger frame steps when it is sampled below 12 nominal fps.
         scale = 1
         if continuous and "fps" in spec:
-            scale = max(1, min(4, 12 * PRESET_SECONDS[preset] / max(1, count)))
+            scale = max(1, min(4, 12 * STORY_SECONDS[preset] / max(1, count)))
         story = _verified_story(root, data)
         video = motion(
             decode(root / "demo.mp4"),

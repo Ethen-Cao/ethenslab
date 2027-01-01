@@ -74,13 +74,14 @@ class MotionTests(unittest.TestCase):
                 if(f[2]>e[2]) assert.equal(e[2],88);
                 assert.ok(b[1]-42<c[1]-21);
                 assert.ok(f[2]>=e[2] && e[2]>=d[2]);
-                if(preset==='assembly') assert.ok(!detail);
+                if(preset!=='cinematic') assert.ok(!detail);
+                if(preset==='arc') assert.equal(progress,0);
                 if(progress===1) {
                   open=true;
                   for(const g of groups) assert.deepEqual(shifts[g.id],g.offset);
                 }
               }
-              assert.ok(open);
+              assert.equal(open,preset!=='arc');
               if(preset==='cinematic') {
                 for(const shot of ['ports','rear','drawer','core','board']) assert.ok(names.has(shot));
               }
@@ -224,6 +225,81 @@ class MotionTests(unittest.TestCase):
             }
         """)
 
+    def test_assembled_arc_locks_distance_and_never_moves_parts(self):
+        self.js("""
+            import assert from 'node:assert/strict';
+            import {plan,stories} from './viewer/story.mjs';
+            const group={id:'body',bounds:[[-105,-52,-18],[135,62,70]],offset:[5,7,80],interval:[0,1]};
+            for(const sign of [-1,1]) {
+              const data={groups:[group],parts:[],camera:{openYaw:.5*sign}};
+              const take=plan(data,'arc',16/9);
+              const start=take(0);
+              assert.equal(stories.arc.probes.length,8);
+              assert.deepEqual(take(1),start);
+              assert.deepEqual(start.target,[15,5,26]);
+              const radius=f=>Math.hypot(...f.eye.map((x,i)=>x-f.target[i]));
+              const angle=f=>Math.atan2(f.eye[0]-15,5-f.eye[1])*180/Math.PI;
+              assert.ok(Math.abs(angle(start)-sign*30)<1e-7);
+              assert.ok(Math.abs(angle(take(.5))+sign*30)<1e-7);
+              assert.ok(take(.75).eye[2]>take(.25).eye[2]);
+              for(let i=0;i<720;i++) {
+                const f=take(i/719);
+                assert.equal(f.shot,'arc');
+                assert.equal(f.progress,0);
+                assert.equal(f.dissolve,undefined);
+                assert.deepEqual(f.shifts.body,[0,0,0]);
+                assert.deepEqual(f.target,start.target);
+                assert.equal(f.fov,start.fov);
+                assert.ok(Math.abs(radius(f)-radius(start))<1e-8);
+              }
+              for(const groups of [[group],[group,{...group,id:'same'}]])
+                assert.throws(()=>plan({...data,groups},'exploded-orbit',1),/distinct group offsets/);
+            }
+        """)
+
+    def test_exploded_orbit_stages_then_moves_camera_only(self):
+        self.js("""
+            import assert from 'node:assert/strict';
+            import {plan,stories} from './viewer/story.mjs';
+            const groups=[
+              {id:'frame',offset:[0,0,0],interval:[0,1],bounds:[[-95,-50,0],[95,50,55]]},
+              {id:'tray',offset:[0,-210,0],interval:[.1,1],bounds:[[-90,-48,10],[90,48,16]]},
+              {id:'card',offset:[0,-210,75],interval:[.1,1],bounds:[[-88,-45,18],[88,45,25]]},
+              {id:'cap',offset:[0,-210,135],interval:[.1,1],bounds:[[-40,-25,25],[40,25,30]]},
+            ];
+            const name='exploded-orbit';
+            assert.equal(stories[name].probes.length,8);
+            const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
+            for(const sign of [-1,1]) {
+              const take=plan({groups,parts:[],camera:{openYaw:sign*.6}},name,16/9);
+              const yaw=f=>sign*Math.atan2(f.eye[0]-f.target[0],f.target[1]-f.eye[1]);
+              assert.deepEqual(take(0),take(1));
+              assert.ok(dist(take(1-1e-8).eye,take(0).eye)<1e-4);
+              const entry=take(7/24), exit=take(17/24);
+              assert.ok(yaw(exit)-yaw(entry)>.5,'not enough parallax');
+              assert.ok(yaw(take((7+.01)/24))-yaw(take((7-.01)/24))>.0002,'entry pause');
+              let last=-Infinity;
+              for(let i=0;i<1440;i++) {
+                const t=i/1439, f=take(t);
+                assert.equal(f.shot,name);
+                assert.equal(f.dissolve,undefined);
+                assert.equal(f.detail,false);
+                const {tray,card,cap}=f.shifts;
+                if(Math.abs(tray[1])<210-1e-7) {
+                  assert.equal(card[2],0);
+                  assert.equal(cap[2],0);
+                }
+                if(t>=7/24 && t<=17/24) {
+                  assert.equal(f.progress,1);
+                  for(const g of groups) assert.ok(dist(f.shifts[g.id],g.offset)<1e-8);
+                  assert.ok(yaw(f)>=last-1e-10,'orbit changed direction while open');
+                  last=yaw(f);
+                }
+                assert.ok(dist(cap,take(1-t).shifts.cap)<1e-7,'asymmetric reassembly');
+              }
+            }
+        """)
+
     def test_story_projection_in_landscape_and_portrait(self):
         self.js("""
             import assert from 'node:assert/strict';
@@ -234,8 +310,8 @@ class MotionTests(unittest.TestCase):
             ];
             const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
             const unit=v=>v.map(x=>x/Math.hypot(...v));
-            for(const aspect of [16/9,9/16,1]) {
-              const take=plan({groups,parts:[],camera:{openYaw:-.6}},'assembly',aspect);
+            for(const aspect of [16/9,9/16,1]) for(const preset of ['assembly','arc','exploded-orbit']) {
+              const take=plan({groups,parts:[],camera:{openYaw:-.6}},preset,aspect);
               for(let j=0;j<=480;j++) {
                 const {eye,target,fov,shifts}=take(j/480);
                 const dir=unit(eye.map((x,i)=>x-target[i]));
