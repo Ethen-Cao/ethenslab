@@ -31,7 +31,7 @@ import workspace
 
 ROOT = Path(__file__).resolve().parent.parent
 SIBLING = ROOT.parent / "cockpit-system-diagram"
-VERSION = "2.5.1"
+VERSION = "2.7"
 
 
 def inputs(root, files, parts):
@@ -446,7 +446,7 @@ def main():
         "--video-from", type=Path, help="add MP4 from a verified build of the same model and diagram"
     )
     video = sub.add_parser(
-        "video", allow_abbrev=False, help="render a 360° movie or keyframes from a verified build"
+        "video", allow_abbrev=False, help="render a product movie or keyframes from a verified build"
     )
     video.add_argument("directory", type=Path, help="existing build directory with manifest.json")
     video.add_argument("--project", type=Path, help="also compare source project digests")
@@ -473,7 +473,7 @@ def main():
         ("interference", "also check legacy port internals with CadQuery"),
         ("preview", "local draw.io PNG"),
         ("viewer", "offline interactive HTML"),
-        ("video", "360° H.264 MP4 and viewer"),
+        ("video", "H.264 product movie and viewer"),
         ("zip", "bundle only the MP4"),
         ("compare", "compare Blender and web projections"),
         ("fallback", "embed renders for devices without WebGL"),

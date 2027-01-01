@@ -3,6 +3,7 @@ import {clipRange, panelGap, requireDepth} from './depth.mjs';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {studio, shade} from './studio.js';
+import {noir} from './noir.js';
 
 const {Vector3, Box3, MathUtils} = THREE;
 const {lerp, smoothstep} = MathUtils;
@@ -100,8 +101,11 @@ export async function loadAssembly(canvas, data) {
   const shading = shade(scene, groups, data.studio, compact);
   const guideLines = axes(scene, data.studio?.guides);
   scene.add(model);
+  const dark = noir(renderer, scene);
   const preset = data.camera;
-  const camera = new THREE.PerspectiveCamera(preset.fov);
+  const perspective = new THREE.PerspectiveCamera(preset.fov);
+  const parallel = new THREE.OrthographicCamera();
+  let camera = perspective;
   const ray = new THREE.Raycaster();
   const materials = new Map();
   let selected = null, selectedPort;
@@ -171,27 +175,73 @@ export async function loadAssembly(canvas, data) {
     return selectedPort || parts.get(selected);
   }
 
-  // Integrate two true camera samples before adding sharp DOM labels.
-  // Both samples use the multisampled WebGL drawing buffer. Its premultiplied
-  // RGBA values (including contact shadows) must be averaged, not alpha-overlaid.
+  // Integrate the two jittered samples for each camera separately, then
+  // dissolve the two views. Never reuse a pixel from a previous movie frame.
+  // The third texture exists only for transitions. The DOM stays sharp.
   let exposure;
-  function expose(index) {
+  function integrate(sample,blend) {
     if (!exposure) {
       const images = [0, 1].map(() => new THREE.FramebufferTexture(canvas.width, canvas.height));
       const quad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), new THREE.ShaderMaterial({
-        uniforms:{a:{value:images[0]}, b:{value:images[1]}},
+        uniforms:{a:{value:images[0]}, b:{value:images[1]}, weight:{value:.5}, stepUV:{value:new THREE.Vector2()}},
         depthWrite:false, depthTest:false, toneMapped:false,
         vertexShader:'varying vec2 v; void main(){ v=uv;gl_Position=vec4(position.xy,0.,1.); }',
-        fragmentShader:'varying vec2 v; uniform sampler2D a,b; void main(){gl_FragColor=.5*(texture2D(a,v)+texture2D(b,v));}',
+        fragmentShader:`
+          varying vec2 v;
+          uniform sampler2D a,b;
+          uniform vec2 stepUV;
+          uniform float weight;
+          vec4 readView(vec2 uv) {
+            if (weight==0.) return texture2D(a,uv);
+            return mix(texture2D(a,uv),texture2D(b,uv),weight);
+          }
+          void main(){
+            vec4 pixel=readView(v);
+            if (dot(stepUV,stepUV)>0.) {
+              vec2 p=stepUV*1.384615, q=stepUV*3.230769;
+              pixel=.227027*pixel+.316216*(readView(v+p)+readView(v-p))
+                    +.0702705*(readView(v+q)+readView(v-q));
+            }
+            gl_FragColor=pixel;
+          }`,
       }));
       quad.frustumCulled = false;
       exposure = {images, quad};
     }
-    renderer.copyFramebufferToTexture(exposure.images[index]);
-    if (index === 1) renderer.render(exposure.quad,camera);
+    const {images,quad}=exposure;
+    function capture(i) {
+      if (!images[i]) images[i]=new THREE.FramebufferTexture(canvas.width,canvas.height);
+      const image=images[i];
+      image.minFilter=image.magFilter=THREE.LinearFilter;
+      // A preceding fullscreen pass can leave texture unit 1 active while
+      // unit 0 is still bound to the destination. Select 0 even on a cache hit.
+      renderer.state.activeTexture(gl.TEXTURE0);
+      renderer.copyFramebufferToTexture(image);
+    }
+    function combine(other,weight,x=0,y=0) {
+      const uniforms=quad.material.uniforms;
+      uniforms.b.value=images[other];
+      uniforms.weight.value=weight;
+      uniforms.stepUV.value.set(x/canvas.width,y/canvas.height);
+      renderer.render(quad,camera);
+    }
+    if (sample!==undefined) {
+      capture(sample);
+      if (!sample) return;
+      combine(1,.5);
+    }
+    if (blend==='store') capture(2);
+    else if (blend>0) {
+      // Short focus pull at mid-dissolve suppresses overlapping fine type.
+      const radius=1.35*Math.min(canvas.width,canvas.height)/1080*(4*blend*(1-blend))**2;
+      capture(0);
+      combine(2,blend,radius,0);
+      capture(0);
+      combine(1,0,0,radius);
+    }
   }
   let track, railAspect;
-  function draw({sample, clock, cinematic, progress, yaw, pitch, zoom, offsetY = 0, detail = 0, guides = 0,
+  function draw({sample, clock, cinematic, story, progress, yaw, pitch, zoom, offsetY = 0, detail = 0, guides = 0,
       faceYaw = 0, facePitch = 0}, record, labels) {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     const ratio = renderer.getPixelRatio();
@@ -203,7 +253,21 @@ export async function loadAssembly(canvas, data) {
       track = rail(groups, preset, aspect);
       railAspect = aspect;
     }
-    const shot = cinematic ? track({clock, progress, yaw, pitch}) : null;
+    let shot = cinematic ? track({clock, progress, yaw, pitch}) : null;
+    const ortho = story?.orthoHeight !== undefined;
+    camera = ortho ? parallel : perspective;
+    if (ortho) {
+      camera.top = story.orthoHeight / 2000;
+      camera.bottom = -camera.top;
+      camera.right = camera.top * aspect;
+      camera.left = -camera.right;
+    }
+    camera.fov = story?.fov ?? preset.fov;
+    if (story) {
+      const center = vector(story.target), eye = vector(story.eye).sub(center);
+      shot = {center, distance:eye.length(), zoom:1, shift:g=>vector(story.shifts[g.id]),
+        az:Math.atan2(eye.x,eye.z), el:Math.atan2(eye.y,Math.hypot(eye.x,eye.z))};
+    }
     const union = new Box3();
     const boxes = groups.map(g => {
       const step = smoothstep(progress, ...g.interval);
@@ -245,7 +309,7 @@ export async function loadAssembly(canvas, data) {
     const out = new Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
     const right = new Vector3(Math.cos(az), 0, -Math.sin(az));
     const up = new Vector3().crossVectors(out, right);
-    const tangent = .8 * Math.tan(MathUtils.degToRad(preset.fov / 2));
+    const tangent = .8 * Math.tan(MathUtils.degToRad(camera.fov / 2));
     camera.aspect = width / height;
     // Fit the projected corners of each translated group, including depth foreshortening.
     let distance = 0;
@@ -280,7 +344,7 @@ export async function loadAssembly(canvas, data) {
     const depths = boxes.flatMap(({vertices}) => vertices.map(v => v.clone().sub(center).dot(out)));
     const front = Math.max(...depths), back = Math.min(...depths);
     distance = Math.max(distance, front * 1.02);
-    const {near, far, depth} = clipRange(distance-front, distance-back, depthBits, gapUm);
+    const {near, far, depth} = clipRange(distance-front, distance-back, depthBits, gapUm, ortho);
     if (record || sample !== undefined) requireDepth(depth);
     if (size) {
       const span = Math.max(...size);
@@ -302,8 +366,22 @@ export async function loadAssembly(canvas, data) {
     camera.zoom = zoom;
     const jitter = sample === undefined ? 0 : sample === 0 ? -.21 : .21;
     camera.setViewOffset(width, height, jitter, offsetY+jitter*.7, width, height);
+    const perspectiveWeight=story?.perspectiveWeight;
+    if (perspectiveWeight!==undefined) {
+      // D is the bounded distance to the focus plane. Keep its pixel scale
+      // while W moves from Z to D. Re-map Z at both clipping planes, and
+      // preserve the off-axis pixel shift (including the two jitter samples).
+      const k=perspectiveWeight, bias=(1-k)*distance;
+      const m=camera.projectionMatrix.elements;
+      m[12]=-m[8]*bias; m[13]=-m[9]*bias;
+      m[8]*=k; m[9]*=k;
+      m[10]=-(k*(far+near)+2*bias)/(far-near);
+      m[11]=-k; m[14]=m[10]*near-(k*near+bias); m[15]=bias;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    }
+    dark({active:!!story,camera,boxes,clock,progress,light:story?.light});
     renderer.render(scene, camera);
-    if (sample !== undefined) expose(sample);
+    if (sample !== undefined || story?.blend) integrate(sample,story?.blend);
 
     const project = point => {
       const v = point.clone().project(camera);
@@ -345,6 +423,19 @@ export async function loadAssembly(canvas, data) {
       window.assemblyStats = {bounds:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)],
         az, el, distance, peers, axes:guideCount, compact, pins, gridBytes:shading.bytes,
         near:ruler(front), far:ruler(back), depth};
+      if (story) {
+        const {shot,detail,fov,shifts,target,eye}=story;
+        Object.assign(window.assemblyStats,{shot,detail,fov,shifts,target,eye,perspectiveWeight});
+        if (ortho) {
+          // Measure drift using the actual camera matrix over a board-width
+          // square. Check both axes independently of the depth rulers.
+          const p = project(center);
+          const row = project(center.clone().add(new Vector3(camera.right,0,0)));
+          const column = project(center.clone().add(new Vector3(0,0,camera.right)));
+          Object.assign(window.assemblyStats,{orthoHeight:story.orthoHeight,
+            rowDriftPx:Math.abs(p.y-row.y),columnDriftPx:Math.abs(p.x-column.x)});
+        }
+      }
       points = {
         camera_mm:[x * 1000, -z * 1000, y * 1000],
         groups_px:Object.fromEntries(boxes.map(({id, box}) => [id, xy(box.getCenter(new Vector3()))])),

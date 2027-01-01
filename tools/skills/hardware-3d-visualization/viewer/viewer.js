@@ -1,5 +1,6 @@
 import {loadAssembly} from './model.js';
 import {duration as demoSeconds, pose} from './motion.mjs';
+import {plan, stories} from './story.mjs';
 
 const $ = selector => document.querySelector(selector);
 const data = JSON.parse($('#model').textContent);
@@ -214,12 +215,22 @@ function annotate(groups, alpha) {
 async function main() {
   const model = await loadAssembly(canvas, data);
   const defaults = () => ({progress:0, yaw:0, pitch:0, zoom:1, detail:0, faceYaw:0, facePitch:0,
-    cinematic:false, labelAlpha:undefined, clock:undefined});
+    cinematic:false, labelAlpha:undefined, clock:undefined, story:undefined});
   const view = defaults();
   const part = $('#part'), macro = $('#macro'), play = $('#play');
+  const preset = $('#preset'), timeline = $('#timeline'), previous = $('#previous'), next = $('#next');
+  for (const [id, name] of [['orbit360', tr('Orbit 360°', '整机环绕')], ['assembly', tr('Assembly', '分层拆装')],
+      ['cinematic', tr('Cinematic', '产品特写')]]) preset.add(new Option(name, id));
+  if (zh) {
+    preset.setAttribute('aria-label', '演示分镜');
+    timeline.setAttribute('aria-label', '演示帧');
+    previous.setAttribute('aria-label', previous.title = '上一帧');
+    next.setAttribute('aria-label', next.title = '下一帧');
+  }
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let target = 1, animation, focusAnimation, inspect = false, showNames = true, selected;
-  let playback, elapsed = 0, manualZoom = 1, manualAngles;
+  const fps = 30;
+  let playback, frameIndex = 0, take, takeAspect, takePreset, manualZoom = 1, manualAngles;
   status.hidden = true;
   $('nav').hidden = footer.hidden = false;
   macro.hidden = !model.macro;
@@ -247,6 +258,7 @@ async function main() {
     cancelAnimationFrame(focusAnimation);
     const from = view.detail, to = id ? 1 : 0;
     macro.setAttribute('aria-pressed', !inspect && !!id);
+    document.body.classList.toggle('detail', !inspect && !!id);
     if (id || instant) {
       selected = model.select(id, inspect);
       view.faceYaw = view.facePitch = 0;
@@ -283,7 +295,8 @@ async function main() {
       inspect ? tr('Tap a part or choose one above', '点击零件或从上方列表中选择') :
       (innerWidth <= 640 ? tr('Tap to toggle · Drag to orbit · Pinch to zoom', '轻触开合 · 拖动旋转 · 双指缩放') :
         tr('Click to toggle  ·  Drag to orbit  ·  Scroll or pinch to zoom', '点击模型开合　·　拖动旋转　·　滚轮或双指缩放'));
-    document.body.style.setProperty('--backplate', clamp((view.zoom - 1 + view.detail) / .3, 0, 1));
+    document.body.classList.toggle('noir', !!view.story);
+    document.body.style.setProperty('--backplate', view.story?.detail ? 1 : clamp((view.zoom - 1 + view.detail) / .3, 0, 1));
     const pose = {...view, guides};
     if (!capture) {
       const h = canvas.clientHeight;
@@ -292,6 +305,14 @@ async function main() {
       const bottom = footer.getBoundingClientRect().top - key - 8;
       pose.zoom *= clamp((bottom - top) / (h * .8), .3, 1);
       pose.offsetY = (h - bottom - top) / 2;
+      // Store the secondary camera first. Both views share the exact same
+      // mechanism state, lighting and normalized clock, as in video.mjs.
+      if (view.story?.dissolve) {
+        const {dissolve, ...primary} = view.story;
+        const {shifts, progress, light} = primary;
+        model.draw({...pose, story:{...dissolve, shifts, progress, light, blend:'store'}}, false, 0);
+        pose.story = {...primary, blend:dissolve.weight};
+      }
     }
     const result = model.draw(pose, record, alpha);
     const {points, anchors} = result;
@@ -310,42 +331,82 @@ async function main() {
     cancelAnimationFrame(playback);
     playback = undefined;
     play.setAttribute('aria-pressed', 'false');
-    button('play', tr('Play', '演示'), view.cinematic ? tr('Resume demo', '继续演示') : tr('Play demo', '播放演示'));
+    button('play', tr('Play', '演示'), view.clock !== undefined ? tr('Resume demo', '继续演示') : tr('Play demo', '播放演示'));
   }
   function takeOver() {
-    if (!view.cinematic) return;
+    if (view.clock === undefined) return;
     view.cinematic = false;
+    view.clock = undefined;
+    view.zoom = view.story?.detail ? 1 : manualZoom;
+    view.story = undefined;
     pause();
-    elapsed = 0;
+    updateTime(0);
     const {yaw, pitch, openYaw, openPitch} = data.camera;
     if (manualAngles) [view.yaw, view.pitch] = manualAngles;
     view.yaw -= yaw + view.progress * (openYaw - yaw);
     view.pitch -= pitch + view.progress * (openPitch - pitch);
-    view.zoom = manualZoom;
     view.labelAlpha = undefined;
-    view.clock = undefined;
   }
-  pause();
-  play.onclick = () => {
-    if (playback !== undefined) return pause();
+  function updateTime(index) {
+    frameIndex = index;
+    const seconds = stories[preset.value]?.seconds ?? demoSeconds;
+    const count = fps * seconds;
+    timeline.max = count - 1;
+    timeline.value = index;
+    previous.disabled = !index;
+    next.disabled = index === count - 1;
+    const time = (index / (count - 1) * seconds).toFixed(2) + ' / ' + seconds + 's';
+    const frames = (index + 1) + ' / ' + count;
+    $('#time span').textContent = time;
+    $('#time small').textContent = '#' + frames;
+    timeline.setAttribute('aria-valuetext', time + ', ' + tr('Frame ', '帧 ') + frames);
+  }
+  function showFrame(index) {
+    updateTime(index);
+    const clock = index / Number(timeline.max);
+    if (preset.value === 'orbit360') Object.assign(view, defaults(), pose(clock));
+    else {
+      const aspect = canvas.clientWidth / canvas.clientHeight;
+      if (takePreset !== preset.value || takeAspect !== aspect) {
+        take = plan(data, preset.value, aspect);
+        takePreset = preset.value;
+        takeAspect = aspect;
+      }
+      const story = take(clock);
+      Object.assign(view, defaults(), {clock, story, progress:story.progress, labelAlpha:0});
+    }
+    target = view.progress > .5 ? 0 : 1;
+    render();
+  }
+  function seek(index) {
+    pause();
     cancelAnimationFrame(animation);
     cancelAnimationFrame(focusAnimation);
-    if (!view.cinematic) {
+    if (inspect || selected) {
       inspectMode(false);
       focus(null, true);
-      Object.assign(view, defaults());
     }
+    showFrame(index);
+  }
+  updateTime(0);
+  pause();
+  preset.onchange = () => seek(0);
+  timeline.onpointerdown = pause;
+  timeline.oninput = () => seek(Number(timeline.value));
+  previous.onclick = () => seek(frameIndex - 1);
+  next.onclick = () => seek(frameIndex + 1);
+  play.onclick = () => {
+    if (playback !== undefined) return pause();
+    if (view.clock === undefined) seek(0);
     play.setAttribute('aria-pressed', 'true');
     button('play', tr('Pause', '暂停'), tr('Pause demo', '暂停演示'));
-    const start = performance.now() - elapsed;
+    const start = performance.now(), initial = frameIndex, count = Number(timeline.max) + 1;
     function tick(now) {
-      elapsed = Math.max(0, now - start) % (demoSeconds * 1000);
-      Object.assign(view, pose(elapsed / (demoSeconds * 1000)));
-      target = view.progress > .5 ? 0 : 1;
-      render();
+      const index = (initial + Math.floor(Math.max(0, now - start) * fps / 1000)) % count;
+      if (index !== frameIndex) showFrame(index);
       playback = requestAnimationFrame(tick);
     }
-    tick(start + elapsed);
+    playback = requestAnimationFrame(tick);
   };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && playback !== undefined) pause();
@@ -412,7 +473,7 @@ async function main() {
   let tap = false;
   canvas.onpointerdown = event => {
     if (event.button !== 0) return;
-    takeOver();
+    if (playback !== undefined) pause();
     canvas.setPointerCapture(event.pointerId);
     pointers.set(event.pointerId, {x:event.clientX, y:event.clientY});
     tap = pointers.size === 1;
@@ -422,6 +483,7 @@ async function main() {
     if (!point) return;
     const dx = event.clientX - point.x, dy = event.clientY - point.y;
     if (tap && Math.hypot(dx, dy) <= 5) return;
+    takeOver();
     tap = false;
     const previous = pointers.size === 2 && gap();
     point.x += dx;
@@ -457,7 +519,7 @@ async function main() {
   };
 
   await document.fonts.ready;
-  window.addEventListener('resize', () => render());
+  window.addEventListener('resize', () => !capture && view.story ? showFrame(frameIndex) : render());
   render();
   if (capture) {
     window.renderAssembly = (pose, record = false) => {

@@ -1,4 +1,4 @@
-"""Build 360° footage from the same GLB, with or without regenerating the assembly."""
+"""Build product footage from the same GLB, with or without regenerating the assembly."""
 
 from pathlib import Path
 import shutil
@@ -14,18 +14,26 @@ import workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE_FILES = ("product.glb", "scene.json", "system.drawio")
+PRESET_SECONDS = {"orbit360": 18, "assembly": 24, "cinematic": 30}
 
 
 def options(cmd):
     cmd.add_argument(
+        "--video-preset",
+        choices=tuple(PRESET_SECONDS),
+        help="orbit360 (default), staged assembly or cinematic teardown",
+    )
+    cmd.add_argument(
         "--video-quality",
         choices=("standard", "premium"),
-        help="360° movie defaults: standard 1080p30, premium 2160p60. Explicit dimensions and fps win.",
+        help="Standard 1080p30, premium 2160p60. Explicit dimensions and fps win.",
     )
     cmd.add_argument("--width", type=int)
     cmd.add_argument("--height", type=int)
     cmd.add_argument("--fps", type=int)
-    cmd.add_argument("--seconds", type=int, default=18)
+    cmd.add_argument(
+        "--seconds", type=int, help="override duration (orbit360 18s, assembly 24s, cinematic 30s)"
+    )
     cmd.add_argument("--gpu", action="store_true", help="request hardware WebGL instead of SwiftShader")
     cmd.add_argument("--cache", type=Path, help="separate directory for resumable video segments")
     cmd.add_argument("--resume", action="store_true", help="reuse verified segments from --cache")
@@ -33,12 +41,17 @@ def options(cmd):
 
 def settings(args, parser):
     enabled = args.command == "video" or args.video
-    if not enabled and (args.video_quality or args.gpu or args.cache or args.resume):
-        parser.error("--video-quality, --gpu, --cache and --resume require --video")
+    if not enabled and (
+        args.video_preset or args.video_quality or args.gpu or args.cache or args.resume
+    ):
+        parser.error("--video-preset, --video-quality, --gpu, --cache and --resume require --video")
     if getattr(args, "probe", None) and (args.resume or args.cache):
         parser.error("--probe does not use --resume or --cache")
     if args.resume and not args.cache:
         parser.error("--resume requires --cache")
+    args.video_preset = args.video_preset or "orbit360"
+    if args.seconds is None:
+        args.seconds = PRESET_SECONDS[args.video_preset]
     args.video_quality = args.video_quality or "standard"
     width, height, fps = (3840, 2160, 60) if args.video_quality == "premium" else (1920, 1080, 30)
     if not enabled:
@@ -92,13 +105,15 @@ def viewer(out, report):
 def render(args, out, report, *, probe=None):
     settings = {"width": args.width, "height": args.height, "fps": args.fps, "seconds": args.seconds}
     report["motion"] = dict(
-        preset="orbit360", quality=args.video_quality, gpuRequested=args.gpu, **settings
+        preset=args.video_preset, quality=args.video_quality, gpuRequested=args.gpu, **settings
     )
     command = [
         "node",
         ROOT / "viewer/video.mjs",
         "--input",
         out / "viewer.html",
+        "--preset",
+        args.video_preset,
         "--quality",
         args.video_quality,
     ]

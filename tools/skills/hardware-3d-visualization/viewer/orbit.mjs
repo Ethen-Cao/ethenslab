@@ -1,7 +1,7 @@
 // A camera rail planned from the articulated scene, in GLB coordinates.
 // No per-frame changes to part scale or the project's assembly datums.
 import {Vector3, MathUtils} from 'three';
-import {pose, ease} from './motion.mjs';
+import {pose, ease, railProgress} from './motion.mjs';
 const {lerp, smoothstep} = MathUtils;
 const steps = 540;
 
@@ -20,22 +20,20 @@ export function rail(groups, preset, aspect) {
     }
     return v;
   }
-  // Plan the actual drawer and lift phases separately. A linear phase clock
-  // avoids racing through a short interval at the middle of a second ease.
-  function phase(p) {
-    p = MathUtils.clamp(p,0,1);
-    if (!stack.length) return p;
-    return p * .3 + .7 * (Math.acos(1 - 2 * p) / Math.PI);
-  }
   const deep = Math.max(...groups.map(g => Math.abs(g.delta.z)));
   const wide = Math.max(...groups.map(g => Math.abs(g.delta.x)));
   const sign = preset.openYaw < 0 ? -1 : 1;
   const openYaw = deep > wide ? sign * 1.005 : preset.openYaw;
   const openPitch = deep > wide ? .426 : preset.openPitch;
+  // Fit and render the same orientation, independent of the part timing.
+  function sample(frame) {
+    const {yaw, parts} = railProgress(frame.clock, frame.progress, stack.length);
+    return {p:parts, az:frame.clock === 1 ? 0 : frame.yaw + openYaw*yaw,
+      el:lerp(frame.pitch, openPitch, frame.progress)};
+  }
   const row = Array.from({length:steps+1}, (_,i) => {
-    const {yaw, pitch, zoom, progress} = pose(i/steps);
-    const p = phase(progress);
-    const az = yaw + openYaw * p, el = lerp(pitch, openPitch, p);
+    const frame = pose(i/steps);
+    const {p, az, el} = sample(frame);
     const out = new Vector3(Math.sin(az)*Math.cos(el), Math.sin(el), Math.cos(az)*Math.cos(el));
     const right = new Vector3(Math.cos(az),0,-Math.sin(az));
     const up = new Vector3().crossVectors(out,right);
@@ -66,7 +64,7 @@ export function rail(groups, preset, aspect) {
       delta.addScaledVector(axis,(hi+lo)*.5);
       distance = Math.max(distance,(hi-lo)*.5/slope);
     }
-    return {center:center.addScaledVector(delta,.85+.15*p), distance, zoom, p};
+    return {center:center.addScaledVector(delta,.85+.15*p), distance, zoom:frame.zoom, p};
   });
   const radius = 1.012 * Math.max(...row.filter(k => k.p === 0).map(k => k.distance*k.zoom));
   for (const k of row) k.distance = Math.max(k.distance, radius / k.zoom);
@@ -88,11 +86,11 @@ export function rail(groups, preset, aspect) {
     const x = frame.clock === 1 ? 0 : frame.clock * steps;
     const i = Math.min(steps-1, Math.floor(x)), f = x-i;
     const a = blurred[i], b = blurred[i+1];
-    const p = phase(frame.progress);
+    const {p, az, el} = sample(frame);
     return {
       zoom:pose(frame.clock).zoom,
       center:a.center.clone().lerp(b.center,f), distance:lerp(a.distance,b.distance,f),
-      az:frame.clock === 1 ? 0 : frame.yaw + openYaw*p, el:lerp(frame.pitch,openPitch,p), shift:g=>offset(g,p),
+      az, el, shift:g=>offset(g,p),
     };
   };
 }

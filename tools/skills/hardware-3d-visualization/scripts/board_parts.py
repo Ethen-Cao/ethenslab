@@ -58,6 +58,84 @@ def _lining(b, s, material, centre, diameter, h, bore=0):
         b.cyl(material, centre, diameter, h, bore=bore, sides=32)
 
 
+def _gap(a, b, c, d):
+    """Distance between two XY segments; the second can also be a drill centre."""
+
+    def project(p, q, x):
+        u = q - p
+        if not u:
+            return abs(x - p)
+        t = (x - p) / u
+        return abs((x - p) - u * max(0, min(1, t.real)))
+
+    def straddles(p, q, x, y):
+        v = (q - p).conjugate()
+        return ((x - p) * v).imag * ((y - p) * v).imag < 0
+
+    if straddles(a, b, c, d) and straddles(c, d, a, b):
+        return 0
+    return min(project(a, b, c), project(a, b, d), project(c, d, a), project(c, d, b))
+
+
+def _trace_mask(b, s, holes, z):
+    """Split the top mask into flush colour regions without adding a copper stack."""
+    from kit import circle, rect
+
+    traces = s["traces"]
+    _require(isinstance(traces, list) and 1 <= len(traces) <= 64, "invalid PCB traces")
+    outline = rect(*s["size"][:2], r=s["radius"])
+    hull = [complex(x, y) for x, y in outline]
+    # The custom extrusion also needs the drill/window check normally in Builder.box.
+    for i in range(len(s["holes"]), len(holes)):
+        x, y, d = holes[i]
+        _require(
+            all(math.hypot(x - a, y - c) > (d + bore) / 2 for a, c, bore in holes[:i]),
+            "overlapping drills",
+        )
+    loops = [outline] + [circle(d, 32, x, y) for x, y, d in holes]
+    occupied = [(complex(x, y), complex(x, y), d / 2) for x, y, d in holes]
+    for trace in traces:
+        _require(
+            isinstance(trace, dict) and trace.keys() == {"path", "width", "finish"},
+            "invalid trace fields",
+        )
+        path, width, finish = trace["path"], trace["width"], trace["finish"]
+        _require(_number(width) and 0.05 <= width <= 4, "invalid trace width")
+        _require(finish in ("maskDetail", "copper", "gold"), "invalid trace finish")
+        _require(
+            isinstance(path, list)
+            and 2 <= len(path) <= 16
+            and all(isinstance(p, list) and len(p) == 2 and all(map(_number, p)) for p in path),
+            "invalid trace path",
+        )
+        points = [complex(x, y) for x, y in path]
+        # A mitred turn of up to 90 degrees fits within this radius.
+        radius = width / math.sqrt(2)
+        normals = []
+        for p in points:
+            for a, c in zip(hull, hull[1:] + hull[:1]):
+                _require(((p - a) / (c - a)).imag * abs(c - a) > radius + 0.05, "trace crosses edge")
+        for a, c in zip(points, points[1:]):
+            u = c - a
+            _require(abs(u) > width + 0.05, "short trace segment")
+            # Only the immediately preceding segment shares the new joint.
+            for p, q, r in occupied[:-1] if normals else occupied:
+                _require(_gap(a, c, p, q) > radius + r + 0.05, "trace clearance")
+            occupied.append((a, c, radius))
+            normals.append(1j * u / abs(u))
+        offsets = [normals[0] * (width / 2)]
+        for n, m in zip(normals, normals[1:]):
+            dot = (n * m.conjugate()).real
+            _require(dot >= -1e-9, "trace turn exceeds 90 degrees")
+            offsets.append((n + m) * (width / 2) / (1 + dot))
+        offsets.append(normals[-1] * (width / 2))
+        edges = [p - n for p, n in zip(points, offsets)] + [p + n for p, n in zip(points, offsets)][::-1]
+        loop = [(p.real, p.imag) for p in edges]
+        loops.append(loop)
+        b.extrude(finish, (0, 0, z), [loop], 0.12, "z")
+    b.extrude(s["finish"], (0, 0, z), loops, 0.12, "z")
+
+
 def _plate(b, s, lod):
     board = s["kind"] == "pcb"
     w, d, h = s["size"]
@@ -80,6 +158,9 @@ def _plate(b, s, lod):
             mask = list(holes)
             if sign == 1 and s.get("fiducials"):
                 mask.extend(_fiducials(b, s))
+            if sign == 1 and "traces" in s:
+                _trace_mask(b, s, mask, h / 2 - 0.06)
+                continue
             b.box(s["finish"], (0, 0, sign * (h / 2 - 0.06)), (w, d, 0.12), radius=r, holes=mask)
     else:
         b.box("copper", (0, 0, 0), (w, d, h), radius=r, holes=holes)
@@ -265,6 +346,8 @@ def build(b, s, lod):
     if k == "pcb" and "fiducials" in s:
         _require(type(s["fiducials"]) is bool, "invalid fiducial option")
         fields.add("fiducials")
+    if k == "pcb" and "traces" in s:
+        fields.add("traces")
     if k in ("pcb", "silkscreen", "package") and "printStyle" in s:
         _require(s["printStyle"] == "outline", "invalid print style")
         fields.add("printStyle")

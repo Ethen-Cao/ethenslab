@@ -236,9 +236,17 @@ function surface(original, {field, unit, origin, dims, peers}, noise, finish = {
           weight${i}, samplePos, dir));
       `;
     });
-    const varyings = 'varying vec3 samplePos, partPos;\n';
+    // The last projection row defines both the position on screen and
+    // the viewing ray used by the PBR specular lobe. Keep these in sync
+    // as the perspective origin recedes to the orthographic limit.
+    const lighting=THREE.ShaderChunk.lights_fragment_begin.replace(
+      'normalize( vViewPosition )',
+      'normalize(lensWeights.x * vViewPosition + vec3(0.,0.,lensWeights.y))');
+    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',lighting);
+    const varyings = 'varying vec2 lensWeights; varying vec3 samplePos, partPos;\n';
     shader.vertexShader = varyings + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
+      lensWeights = vec2(-projectionMatrix[2][3],projectionMatrix[3][3]);
       partPos = transformed;
       samplePos = (modelMatrix * vec4(transformed, 1.)).xyz;`);
     shader.fragmentShader = varyings + declarations + neighbourShader + `

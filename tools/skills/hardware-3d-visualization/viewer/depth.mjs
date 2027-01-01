@@ -20,13 +20,15 @@ export function panelGap(parts) {
 
 // Use the entire moving assembly, even while optically zoomed on one port.
 // Half the clear distance in front and extra room for the floor shadow behind.
-export function clipRange(closest, farthest, bits, gapUm) {
+export function clipRange(closest, farthest, bits, gapUm, ortho=false) {
   if (!(closest > 0 && farthest >= closest && Number.isFinite(farthest) &&
       Number.isInteger(bits) && bits > 0)) throw Error('Invalid camera depth range or depth buffer');
   const near = closest * .5, far = farthest * 1.2;
   // Worst perspective quantization at the farthest model corner. Treat a
   // floating depth buffer conservatively as no better than fixed D24.
-  const stepUm = 1e6 * farthest ** 2 * (1/near - 1/far) / (2 ** Math.min(24,bits) - 1);
+  // Orthographic projection has a constant depth step throughout the slab.
+  const range = ortho ? far - near : farthest ** 2 * (1/near - 1/far);
+  const stepUm = 1e6 * range / (2 ** Math.min(24,bits) - 1);
   const levels = gapUm === null ? null : gapUm / stepUm;
   const depth = {bits, nearMm:near*1000, farMm:far*1000,
     closestMm:closest*1000, farthestMm:farthest*1000, stepUm, gapUm, levels,

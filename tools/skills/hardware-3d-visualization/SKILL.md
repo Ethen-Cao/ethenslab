@@ -1,8 +1,8 @@
 ---
 name: hardware-3d-visualization
-description: 将设备需求、PPT、接口表、实物照片、draw.io 图或 STEP 模型转为可核验的硬件信号链与三维装配。适合液冷或风冷域控、无风扇工控机、功放及盒式设备的原厂连接器选型、面板开孔和线束检查、产品渲染、爆炸图、离线交互与 360° 产品演示视频。只画二维系统图时使用 cockpit-system-diagram。
+description: 将设备需求、PPT、接口表、实物照片、draw.io 图或 STEP 模型转为可核验的硬件信号链与三维装配。适合域控、工控机、功放及盒式设备的原厂连接器选型、面板开孔和线束检查、产品渲染、爆炸图、离线交互、360° 环绕和分阶段拆解动画。支持深色棚拍、板卡特写、WebGL 与 Blender Cycles 产品视频。只画二维系统图时使用 cockpit-system-diagram。
 metadata:
-  version: "2.5.1"
+  version: "2.7"
 ---
 
 # 硬件系统架构与三维展示
@@ -22,7 +22,8 @@ metadata:
 | 无风扇工控机、型材机箱与端板 | [工业网关](references/industrial-gateway.md) · [丝印与针位表](references/panel-ink.md) · [底板与沉头螺钉](references/ipc-mounting.md) | `python3 -B scripts/industrial_demo.py --help` |
 | 从照片还原控制器或功放 | [车载面板](references/vehicle-interfaces.md) · [线束](references/vehicle-harness.md) · [功放](references/amplifier.md) | `python3 -B scripts/vehicle_demo.py --help` 或 `python3 -B scripts/amp_demo.py --help` |
 | 多机位、静帧与爆炸图 | [自定义机位](references/views.md) · [Blender](references/blender.md) | `blender="$(python3 -B scripts/hardware.py workspace --path blender)" && "$blender/bin/python" -B scripts/views.py --help` |
-| 整机环绕、关键帧与续渲 | [360° 产品演示](references/cinematography.md) | `python3 -B scripts/hardware.py video --help` |
+| 整机环绕、分阶段拆解、关键帧与续渲 | [产品视频与分镜](references/cinematography.md) | `python3 -B scripts/hardware.py video --help` |
+| 光线追踪动画与指定帧渲染 | [Cycles 产品拆解动画](references/cycles-motion.md) | `python3 -B scripts/cycles_motion.py --help` |
 | 离线网页及分阶段交付 | [查看器](references/viewer.md) · [复核与打包](references/delivery.md) | `python3 -B scripts/hardware.py package --help` |
 
 ## 工作目录
@@ -53,9 +54,25 @@ metadata:
 
 接口面板和细密金属件可选 `precision`，尺寸与装配复核可选 `engineering`。对比新旧外观时固定装配、机位与画幅。在缩略图检查明暗层次，在原尺寸检查白色护套边缘、黑色孔腔和金属触点。详见[摄影模式与分镜](references/blender.md#摄影模式与分镜)。
 
-## 360° 产品演示
+## 产品视频
 
-整机视频默认采用 18 秒连续环绕，背板减速、分组展开、标注停留、合拢复位。保留整机轮廓，单个接口微距留给交互特写。新工程用 `build --video`，复用已核验模型用 `video 构建目录`。先用 `--probe 新目录` 检查八个机位，再用 `--out 新目录` 正式输出。标准档为 1080p30，4K60 用 `--video-quality premium`。长片按[分段与续渲](references/cinematography.md#分段与续渲)设置独立缓存。仅要求静态图时无需编码视频。
+新工程用 `build --video`，已有模型用 `video 构建目录`。按用途选 `--video-preset`。
+
+| 预设 | 时长 | 镜头 |
+| --- | --- | --- |
+| `orbit360`（默认） | 18 秒 | 浅色棚拍，整机环绕、背板减速、分组展开、标注停留和复位 |
+| `assembly` | 24 秒 | 深色棚拍，连续全景展示端板分离、托板抽出、逐层展开与反向装配 |
+| `cinematic` | 30 秒 | 深色棚拍，整机轮廓、表面和接口特写、分层拆解、内部细节与合拢 |
+
+先用 `--probe 新目录` 复核八个机位，再用 `--out 新目录` 正式输出。标准档为 1080p30，4K60 用 `--video-quality premium`。长片按[分段与续渲](references/cinematography.md#分段与续渲)设置独立缓存。需要光线追踪时使用 [Cycles](references/cycles-motion.md)，先抽帧估算整片耗时。
+
+镜头跟随已有装配关系。托板完全退出壳口后，板卡才可抬升。先露出板卡，再让导热组件离开芯片。全景保留完整外廓，特写检查画面中心是否被相邻零件遮挡。拆解与复位均需检查相邻帧。引用实物视频时仅借鉴用光、景别和节奏，勿添加原模型中没有的零件或布线。
+
+整机推近顶面时保持焦段稳定。顶面至前板、托板至芯片、芯片至板边采用连续运镜，逐渐减弱透视。前后换面与返回全景使用同一装配时刻的双机位叠化。用[离线查看器](references/viewer.md)选择分镜、拖动和逐帧预览。成片用 `scripts/quality.py` 复核镜头速度、加速度、亮度与画面突跳。
+
+前后面板特写沿法向正交拍摄，共用整机中心和比例。规则芯片阵列特写采用沿板边对齐的正交投影，保留俯角和器件厚度。逐列检查同侧边缘的横坐标，逐行检查同高器件的纵坐标，禁止以左右对称收敛代替平行。详见[接口与芯片特写](references/cinematography.md#接口与芯片特写)。
+
+有板图依据时可用 [`pcb.traces`](references/boards.md#板面走线特写)描述板面纹理。已有铰链、排线或导线的模型可在 Cycles 中通过 [`--articulation`](references/cycles-motion.md#可选转轴与柔性连接)约束运动。
 
 整机、环绕、爆炸和特写按装配包围盒动态设置近远裁剪面。检查 [丝印深度精度](references/cinematography.md#丝印深度精度)及连续帧的细字和标尺。保留原有丝印高度与抗锯齿采样。更改相机或渲染器后运行 `node viewer/check-ink.mjs --uhd`，使用硬件渲染时加 `--gpu`。
 

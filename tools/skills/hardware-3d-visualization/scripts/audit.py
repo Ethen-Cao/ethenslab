@@ -302,13 +302,14 @@ VIEWER_FILES = (
     "video.mjs",
 )
 ORBIT_FILES = ("orbit.mjs", "encode.mjs")
+STORY_FILES = ("story.mjs", "noir.js")
 
 
 def viewer_recipe(root):
     """Tie an offline page to the same viewer, camera motion and capture implementation."""
     return {
         name: digest(root / "viewer" / name)
-        for name in (*VIEWER_FILES, "workspace.mjs", *ORBIT_FILES, "depth.mjs")
+        for name in (*VIEWER_FILES, "workspace.mjs", *ORBIT_FILES, "depth.mjs", *STORY_FILES)
     }
 
 
@@ -332,6 +333,8 @@ def companion_video(primary, directory):
                 required.update(ORBIT_FILES)
             if version >= (2, 5, 1):
                 required.add("depth.mjs")
+            if version >= (2, 6):
+                required.update(STORY_FILES)
             require(
                 isinstance(recipe, dict) and recipe.keys() >= required,
                 "missing or incomplete viewerRecipe",

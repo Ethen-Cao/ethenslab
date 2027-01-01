@@ -6,6 +6,7 @@ import {dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {duration, pose} from './motion.mjs';
+import {plan, stories} from './story.mjs';
 
 const {values:{input, scene, fallback}} = parseArgs({options:{
   input:{type:'string'}, scene:{type:'string'}, fallback:{type:'boolean'},
@@ -98,6 +99,68 @@ async function checkInterface(page, row) {
   assert(layout.fits && layout.separate && layout.scrollable, 'Interface controls overlap or clip ' + row.ref);
 }
 
+async function reviewTimeline(page, center, baseline) {
+  const preset = page.locator('#preset'), timeline = page.locator('#timeline'), play = page.locator('#play');
+  const previous = page.locator('#previous'), next = page.locator('#next');
+  const index = async () => Number(await timeline.inputValue());
+  const dark = () => page.evaluate(() => document.body.classList.contains('noir'));
+  const names = await preset.locator('option').evaluateAll(options => options.map(o => o.value));
+  assert.deepEqual(names, ['orbit360', 'assembly', 'cinematic']);
+  for (const name of names) {
+    const seconds = stories[name]?.seconds ?? duration;
+    const last = 30 * seconds - 1;
+    if (name !== 'orbit360') await preset.selectOption(name);
+    else await next.click();
+    await timeline.press('Home');
+    assert.equal(await index(), 0);
+    assert.equal(Number(await timeline.getAttribute('max')), last);
+    assert(await previous.isDisabled() && await next.isEnabled());
+    assert.equal(await dark(), name !== 'orbit360');
+    const start = await center();
+    await timeline.press('End');
+    assert.equal(await index(), last);
+    assert(await next.isDisabled() && await previous.isEnabled());
+    assert(start.equals(await center()), 'Loop boundary mismatch in ' + name);
+    await play.click();
+    await page.clock.fastForward(1100);
+    assert(await index() > 0 && await index() < 40, 'Play did not wrap at end of ' + name);
+    const rect = await timeline.boundingBox();
+    await page.mouse.move(rect.x + 10, rect.y + rect.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width * .42, rect.y + rect.height / 2);
+    await page.mouse.up();
+    const scrubbed = await index();
+    assert(scrubbed > last * .3 && scrubbed < last * .5, 'Timeline did not seek in ' + name);
+    assert.equal(await play.getAttribute('aria-pressed'), 'false');
+    await page.clock.fastForward(1200);
+    assert.equal(await index(), scrubbed, 'Scrubbing left the demo running');
+    const sample = name === 'orbit360' ? pose : plan(expected, name, desktop.width / desktop.height);
+    if (name === 'cinematic') {
+      const i = Math.round(last * 8.35 / seconds);
+      assert(sample(i / last).dissolve, 'Check must exercise a camera dissolve');
+      await timeline.evaluate((el, frame) => {
+        el.value = frame;
+        el.dispatchEvent(new Event('input', {bubbles:true}));
+      }, i);
+    }
+    const i = await index(), still = await center();
+    assert(!still.equals(start), 'Timeline did not update the camera in ' + name);
+    assert(Math.abs(Number(await page.locator('#progress').inputValue()) - sample(i / last).progress) < .001,
+      'Timeline and export assembly progress disagree in ' + name);
+    await next.click();
+    assert.equal(await index(), i + 1);
+    await previous.click();
+    assert.equal(await index(), i);
+    assert(still.equals(await center()), 'Frame stepping changed the revisited image in ' + name);
+    await play.click();
+    await page.clock.fastForward(1000);
+    assert(Math.abs(await index() - i - 30) <= 1, 'Resume lost the selected frame in ' + name);
+  }
+  await page.locator('#reset').click();
+  assert(!await dark() && baseline.equals(await center()), 'Story lighting or camera leaked into manual view');
+  assert.equal(await index(), 0);
+}
+
 async function review(page) {
   assert.equal(await page.evaluate(() => window.assemblyError), undefined);
   assert.equal(await page.title(), expected.title);
@@ -150,6 +213,7 @@ async function review(page) {
   await page.locator('#reset').click();
   assert.equal(await play.getAttribute('aria-pressed'), 'false');
   assert(baseline.equals(await center()), 'Reset left a cinematic camera active');
+  await reviewTimeline(page, center, baseline);
   await page.clock.resume();
   await page.emulateMedia({reducedMotion:'reduce'});
   await progress.press('PageUp');
@@ -288,6 +352,12 @@ async function review(page) {
   }
   await resize(page, 320, 568);
   await checkLabels(page);
+  const controlsFit = await page.evaluate(() => {
+    const controls = [...document.querySelectorAll('#transport > *')].map(n => n.getBoundingClientRect());
+    return controls.every((r, i) => r.width > 0 && r.height > 0 && r.top > 0 && r.bottom <= innerHeight &&
+      r.left >= (controls[i - 1]?.right ?? 0) && r.right <= innerWidth);
+  });
+  assert(controlsFit, 'Timeline controls overlap or clip at 320px');
   if (interfaces.length) {
     await page.click('#inspect');
     await checkInterface(page, interfaces[0]);
@@ -437,4 +507,5 @@ if (fallback) {
 }
 assert.deepEqual(issues, []);
 console.log(JSON.stringify({parts:expected.parts.length, contacts:expected.channels.length, interfaces:interfaces.length, frames,
+  timeline:['orbit360','assembly','cinematic'],
   macro:expected.studio?.macro ?? expected.channels[0]?.part, cycles:20, touch:'emulated', fallback:!!fallback}));

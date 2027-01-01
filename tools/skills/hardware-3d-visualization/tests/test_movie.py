@@ -5,6 +5,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -39,6 +40,9 @@ class MovieTests(unittest.TestCase):
             (["build", "."], (1280, 720, 30, 18)),
             (["build", ".", "--video"], (1920, 1080, 30, 18)),
             (["video", ".", "--video-quality", "premium"], (3840, 2160, 60, 18)),
+            (["build", ".", "--video", "--video-preset", "assembly"], (1920, 1080, 30, 24)),
+            (["video", ".", "--video-preset", "cinematic"], (1920, 1080, 30, 30)),
+            (["video", ".", "--video-preset", "cinematic", "--seconds", 10], (1920, 1080, 30, 10)),
             (
                 ["video", ".", "--width", 640, "--height", 360, "--fps", 12, "--seconds", 2],
                 (640, 360, 12, 2),
@@ -48,11 +52,30 @@ class MovieTests(unittest.TestCase):
                 self.cli(*args, "--out", self.out)
                 actual = call.call_args.args[0]
                 self.assertEqual((actual.width, actual.height, actual.fps, actual.seconds), expected)
+                if "--video-preset" not in args:
+                    self.assertEqual(actual.video_preset, "orbit360")
+
+    def test_probe_and_movie_use_identical_camera_settings(self):
+        for preset in ("orbit360", "assembly", "cinematic"):
+            with self.subTest(preset=preset), patch.object(hardware, "execute", return_value={}) as call:
+                self.cli("video", ".", "--probe", self.out, "--video-preset", preset)
+                args = call.call_args.args[0]
+                report = {}
+                with patch.object(movie.subprocess, "run") as run:
+                    movie.render(args, self.work, report, probe=self.out)
+                command = run.call_args.args[0]
+                self.assertEqual(command[command.index("--preset") + 1], preset)
+                self.assertEqual(command[command.index("--seconds") + 1], str(args.seconds))
+                self.assertEqual(report["motion"]["preset"], preset)
+                self.assertEqual(report["motion"]["seconds"], args.seconds)
 
     def test_invalid_options_and_path_overlap_do_not_start_encoder(self):
         with patch.object(movie, "render") as render, redirect_stderr(StringIO()):
             for args in (
                 ["build", ".", "--out", self.out, "--gpu"],
+                ["build", ".", "--out", self.out, "--video-preset", "cinematic"],
+                ["video", ".", "--out", self.out, "--video-preset", "unknown"],
+                ["video", ".", "--out", self.out, "--video-preset", "assembly", "--seconds", "0"],
                 ["video", ".", "--out", self.out, "--resume"],
                 ["video", ".", "--probe", self.out, "--cache", self.work / "cache"],
                 ["video", ".", "--out", self.out, "--width", 641],
@@ -88,13 +111,15 @@ class MovieTests(unittest.TestCase):
                 self.assertEqual(command[command.index("--cache") + 1], cache.resolve())
                 self.assertIn("--resume", command)
                 self.assertIn("--gpu", command)
+                self.assertEqual(command[command.index("--preset") + 1], "cinematic")
+                self.assertEqual(command[command.index("--seconds") + 1], "30")
                 self.assertEqual(command[command.index("--quality") + 1], "premium")
                 target.write_bytes(b"video fixture")
 
         with (
             patch.object(movie.subprocess, "run", side_effect=capture),
             patch.object(movie.subprocess, "check_output", return_value="ffmpeg version 1"),
-            patch.object(audit, "video", return_value={"nb_read_frames": "1080"}),
+            patch.object(audit, "video", return_value={"nb_read_frames": "1800"}),
         ):
             self.cli(
                 "video",
@@ -104,6 +129,8 @@ class MovieTests(unittest.TestCase):
                 "--cache",
                 cache,
                 "--resume",
+                "--video-preset",
+                "cinematic",
                 "--video-quality",
                 "premium",
                 "--gpu",
@@ -111,6 +138,8 @@ class MovieTests(unittest.TestCase):
         new = audit.verify(self.out, old["inputs"])
         self.assertEqual(new["toolVersion"], hardware.VERSION)
         self.assertEqual(new["sourceToolVersion"], "2.3")
+        self.assertEqual(new["motion"]["preset"], "cinematic")
+        self.assertEqual(new["motion"]["seconds"], 30)
         for name in movie.BASE_FILES:
             self.assertEqual(old["outputs"][name], new["outputs"][name])
         self.assertEqual(audit.verify(self.source), old)
@@ -162,3 +191,200 @@ class MovieTests(unittest.TestCase):
         self.assertEqual(quality.motion(iter(frames), len(frames), orbit=True)["holdMaxMAE"], 0)
         frames[142] = bytes([100])
         self.assertGreater(quality.motion(iter(frames), len(frames), orbit=True)["holdMaxMAE"], 0)
+
+    def test_planned_cut_does_not_hide_a_flash_inside_a_shot(self):
+        frames = [bytes([i]) for i in (50, 51, 99, 75, 74)]
+        stats = quality.motion(frames, len(frames), continuous=True, cuts={2: ["ports", "rear"]})
+        self.assertEqual(stats["maxBrightnessStep"], 48)
+        self.assertEqual(stats["maxWithinShotStep"], 24)
+        self.assertEqual(stats["cuts"][0]["frame"], 2)
+        self.assertEqual(stats["cuts"][0]["brightnessStep"], 48)
+        self.assertEqual(quality.editorial_cuts(self.out, {"motion": {"preset": "cinematic"}}), {})
+
+    def test_shot_boundaries_are_checked_even_when_mean_brightness_matches(self):
+        size = quality.W * quality.H // 2
+        front = bytes([50]) * size + bytes([80]) * size
+        rear = bytes([80]) * size + bytes([50]) * size
+        manifest = {"motion": {"preset": "cinematic"}, "video": {"nb_read_frames": "9"}, "outputs": {}}
+        for change, reason in [(rear, "abrupt frame"), (bytes([95]) * (2 * size), "exposure")]:
+            frames = [front] * 3 + [change] * 3 + [front] * 3
+            with (
+                self.subTest(reason=reason),
+                patch.object(audit, "verify", return_value=manifest),
+                patch.object(quality, "decode", return_value=iter(frames)),
+                patch.object(
+                    quality, "editorial_cuts", return_value={3: ["ports", "rear"], 6: ["rear", "hero"]}
+                ),
+            ):
+                report = quality.evaluate(self.out)
+                self.assertEqual(report["review"], [f"inspect {reason} changes"])
+                stats = report["video"]
+                self.assertEqual(stats["maxWithinShotStep"], 0)
+                self.assertEqual(stats["maxBrightnessStep"], 0 if change is rear else 30)
+                self.assertEqual(stats["maxSampledMAEFrame"], 3)
+                self.assertAlmostEqual(stats["cuts"][0]["sampledMAE"], 30, delta=0.01)
+                self.assertEqual([j["frame"] for j in stats["jumps"]], [3, 6])
+
+    def test_steady_motion_and_sparse_preview_do_not_trigger_jump(self):
+        frames = [bytes([x, 255 - x]) for x in range(0, 200, 20)]
+        stats = quality.motion(frames, len(frames), continuous=True)
+        self.assertEqual(stats["maxSampledMAE"], 20)
+        self.assertEqual(stats["jumps"], [])
+        # Only three steps of each short dissolve survive in a 4 fps preview.
+        ramp = [50] * 40 + [56, 76] + [82] * 18
+        frames = [bytes([x]) for x in ramp + ramp[::-1]]
+        manifest = {
+            "motion": {"preset": "cinematic", "fps": 4, "seconds": 30},
+            "video": {"nb_read_frames": str(len(frames))},
+            "outputs": {},
+        }
+        with (
+            patch.object(audit, "verify", return_value=manifest),
+            patch.object(quality, "decode", return_value=iter(frames)),
+        ):
+            self.assertEqual(quality.evaluate(self.out)["review"], [])
+
+    def test_moving_shots_skip_pause_but_keep_loop_and_exposure_review(self):
+        def inspect(preset, frames):
+            manifest = {
+                "motion": {"preset": preset},
+                "video": {"nb_read_frames": len(frames)},
+                "outputs": {},
+            }
+            with (
+                patch.object(audit, "verify", return_value=manifest),
+                patch.object(quality, "decode", return_value=iter(frames)),
+            ):
+                return quality.evaluate(self.out)
+
+        frames = [bytes([i if i <= 50 else 100 - i]) for i in range(101)]
+        for preset in ("assembly", "cinematic"):
+            with self.subTest(preset=preset):
+                result = inspect(preset, frames)
+                self.assertEqual(result["video"]["holdPairs"], 0)
+                self.assertEqual(result["review"], [])
+                self.assertEqual(
+                    inspect(preset, [*frames, bytes([40])])["review"],
+                    ["inspect first/last frame", "inspect exposure changes"],
+                )
+        self.assertEqual(inspect("orbit360", frames[:2])["review"], ["inspect reading pause"])
+
+
+class ScreenMotionTests(unittest.TestCase):
+    part = dict(group="tray", bounds=[[-1, -1, -1], [1, 1, 1]])
+
+    @staticmethod
+    def story(pan, travel=None):
+        # Orthographic field of 200 x 100 mm at 10 fps.
+        frames = [
+            dict(
+                eye=[x, -100, 0],
+                target=[x, 0, 0],
+                fov=45,
+                orthoHeight=100,
+                shot="drawer",
+                detail=True,
+                shifts={"tray": [travel[i] if travel else 0, 0, 0]},
+            )
+            for i, x in enumerate(pan)
+        ]
+        return dict(width=2000, height=1000, preset="cinematic", seconds=30, fps=10, frames=frames)
+
+    def test_projection_blends_depth_and_discards_points_outside_view(self):
+        view = dict(eye=[0, -10, 0], target=[0, 0, 0], fov=90)
+        for options, span in (({}, 10), ({"perspectiveWeight": 0.5}, 15), ({"orthoHeight": 20}, 20)):
+            project_point = quality._projector(dict(view, **options), 2)
+            x, y = project_point((2, -5, 1))
+            self.assertAlmostEqual(x, 1 / span)
+            self.assertAlmostEqual(y, 0.5 / span)
+            for point in ((0, -11, 0), (22, 0, 0), (0, 0, -11)):
+                self.assertIsNone(project_point(point))
+
+    def test_subject_motion_and_tracking_are_separate(self):
+        move, still = [0, 20, 40], [0, 0, 0]
+        for camera, subject, expected in ((still, move, (0, 1)), (move, move, (1, 0))):
+            result = quality.screen_motion(self.story(camera, subject), [self.part])
+            peaks = result["peaks"]
+            self.assertEqual((peaks["cameraSpeed"]["value"], peaks["screenSpeed"]["value"]), expected)
+            self.assertEqual(result["alerts"], [])
+        fast = self.story(move)
+        result = quality.screen_motion(fast, [self.part])
+        self.assertEqual(result["alerts"][0]["cameraSpeed"], 1)
+        self.assertEqual(result["peaks"]["cameraAcceleration"]["value"], 0)
+        self.assertEqual(quality.screen_motion(dict(fast, seconds=15), [self.part])["alerts"], [])
+        portrait = dict(self.story([0, 4, 8]), width=1000, height=2000)
+        result = quality.screen_motion(portrait, [self.part])
+        self.assertEqual(result["peaks"]["cameraSpeed"]["value"], 0.8)
+        self.assertEqual(result["alerts"], [])
+
+    def test_one_peripheral_outlier_does_not_define_the_motion_of_the_scene(self):
+        story = self.story([0, 0, 0])
+        story["frames"][1]["orthoHeight"] = 50
+        edge = dict(group="tray", bounds=[[39, -1, -1], [41, 1, 1]])
+        self.assertTrue(quality.screen_motion(story, [edge])["alerts"])
+        result = quality.screen_motion(story, [self.part] * 9 + [edge])
+        self.assertEqual(result["peaks"]["cameraAcceleration"]["value"], 0)
+        self.assertEqual(result["alerts"], [])
+
+    def test_ignored_dissolves_and_incomplete_tracks(self):
+        story = self.story([0, 0, 0, 40, 70, 70, 70])
+        story["frames"][3]["dissolve"] = dict(weight=0.4)
+        result = quality.screen_motion(story, [self.part])
+        self.assertEqual(result["sampledFrames"], 2)
+        self.assertEqual(result["alerts"], [])
+        # The sampling interval can exceed the whole dissolve.
+        sparse = dict(self.story([0, 0, 40]), fps=1)
+        sparse["frames"][-1]["shot"] = "rear"
+        self.assertEqual(quality.screen_motion(sparse, [self.part])["sampledFrames"], 0)
+        for story in (self.story([0, 150, 0]), self.story([0, 20, 40], [0, 0, -100])):
+            result = quality.screen_motion(story, [self.part])
+            self.assertEqual(result["sampledFrames"], 0)
+            self.assertEqual(result["peaks"], {})
+
+    def test_direction_reversal_across_labels_triggers_review_even_on_flat_video(self):
+        story = self.story([0, 5, 0])
+        story["frames"][1]["shot"] = "core"
+        manifest = dict(motion=story, video={"nb_read_frames": 3}, outputs={})
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(audit, "verify", return_value=manifest),
+            patch.object(quality, "_verified_story", return_value=story),
+            patch.object(quality, "decode", return_value=[b"x"] * 3),
+        ):
+            project.save(Path(tmp) / "scene.json", {"parts": [self.part]})
+            report = quality.evaluate(Path(tmp))
+        self.assertEqual(report["review"], ["inspect camera motion"])
+        stats = report["video"]["screenMotion"]
+        self.assertEqual(stats["peaks"]["cameraAcceleration"], dict(value=5, frame=1, shot="core"))
+        self.assertEqual(stats["alerts"][0]["screenSpeed"], 0.25)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_replay_only_a_matching_plan_for_both_teardown_presets(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        group = dict(id="tray", bounds=[[-20, -15, -5], [20, 15, 5]], offset=[0, 0, 0], interval=[0, 1])
+        project.save(
+            root / "scene.json", dict(camera={"openYaw": 0.5}, parts=[self.part], groups=[group])
+        )
+        recipe = {k: project.digest(ROOT / "viewer" / k) for k in ("story.mjs", "motion.mjs")}
+        for preset in ("cinematic", "assembly"):
+            spec = dict(
+                preset=preset, fps=12, seconds=movie.PRESET_SECONDS[preset], width=640, height=360
+            )
+            count = spec["fps"] * spec["seconds"]
+            manifest = dict(
+                motion=spec, video={"nb_read_frames": count}, outputs={}, viewerRecipe=recipe
+            )
+            with (
+                self.subTest(preset=preset),
+                patch.object(audit, "verify", return_value=manifest),
+                patch.object(quality, "decode", return_value=[b"x"] * count),
+            ):
+                report = quality.evaluate(root)
+                stats = report["video"]["screenMotion"]
+                self.assertGreater(stats["sampledFrames"], count / 2)
+                self.assertGreater(stats["peaks"]["cameraSpeed"]["value"], 0)
+                self.assertEqual(report["review"], [])
+                manifest["viewerRecipe"] = {**recipe, "story.mjs": "stale"}
+                self.assertNotIn("screenMotion", quality.evaluate(root)["video"])
+                manifest["planSha256"] = "stale"
+                self.assertNotIn("screenMotion", quality.evaluate(root)["video"])

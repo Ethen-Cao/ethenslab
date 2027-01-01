@@ -32,6 +32,66 @@ def envelopes(parts, lod):
     return bounds
 
 
+class TraceTests(unittest.TestCase):
+    board = dict(
+        kind="pcb",
+        type="component",
+        size=[80, 50, 1.6],
+        finish="pcb",
+        radius=2,
+        holes=[[0, 0, 3]],
+        matchedDrills=True,
+        fiducials=True,
+    )
+    route = dict(path=[[-29, -3], [-20, -3], [-15, 2], [-8, 2]], width=0.35, finish="maskDetail")
+    return_path = dict(path=[[12, 4], [15, 4], [15, 8]], width=0.2, finish="copper")
+
+    def test_traces_are_opt_in_flush_and_follow_the_mask(self):
+        for lod in range(3):
+            base = kit.component(self.board, lod)
+            routed = kit.component(dict(self.board, traces=[self.route, self.return_path]), lod)
+            plain = {m: pts for m, pts, _ in base.meshes()}
+            detail = {m: pts for m, pts, _ in routed.meshes()}
+            self.assertEqual(detail.keys() - plain.keys(), {"maskDetail", "copper"})
+            self.assertEqual(plain["laminate"], detail["laminate"])
+            self.assertEqual(geometry.extents(plain["pcb"]), geometry.extents(detail["pcb"]))
+            for mat in ("maskDetail", "copper"):
+                lo, hi = geometry.extents(detail[mat])
+                self.assertAlmostEqual(lo[2], 0.68)
+                self.assertAlmostEqual(hi[2], 0.8)
+
+    def test_invalid_trace_geometry_and_fields(self):
+        for delta in (
+            dict(finish="unknown"),
+            dict(net=1),
+            dict(width=True),
+            dict(width=0),
+            dict(path=[]),
+            dict(path=[[0, 0], [1, float("inf")]]),
+            dict(path=[[5, 0], [5, 0]]),
+            dict(path=[[5, 0], [6, 0], [5, 0]]),
+            dict(path=[[-4, 0], [4, 0]]),  # drilled hole
+            dict(path=[[34, 21.7], [38, 21.7]]),  # fiducial window
+            dict(path=[[37, 24.6], [39.6, 24.6]]),  # rounded corner
+            dict(path=[[5, 5], [15, 5], [15, 10], [10, 10], [10, 3]]),
+        ):
+            with self.subTest(delta=delta), self.assertRaisesRegex(ValueError, "trace"):
+                kit.component(dict(self.board, traces=[dict(self.route, **delta)]), 1)
+        for traces in ([], [None], [self.route, self.route], [self.route] * 65):
+            with self.assertRaisesRegex(ValueError, "trace"):
+                kit.component(dict(self.board, traces=traces), 1)
+        with self.assertRaisesRegex(ValueError, "overlapping drills"):
+            kit.component(dict(self.board, holes=[[36.7, 21.7, 2]], traces=[self.route]), 1)
+
+    @unittest.skipUnless(importlib.util.find_spec("cadquery"), "optional CadQuery environment")
+    def test_inlays_replace_mask_volume_and_preserve_holes(self):
+        base = kit.component(self.board, 2).cad()
+        routed = kit.component(dict(self.board, traces=[self.route, self.return_path]), 2).cad()
+        self.assertAlmostEqual(base.Volume(), routed.Volume(), places=6)
+        for point, hits in [((0, 0, 0.75), 0), ((-23, -3, 0.75), 1), ((15, 6, 0.75), 1)]:
+            self.assertEqual(sum(s.isInside(point) for s in routed.Solids()), hits)
+
+
 class BoardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

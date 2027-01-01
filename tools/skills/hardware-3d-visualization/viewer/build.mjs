@@ -49,16 +49,19 @@ const layers = groups.map(({id, label, offset, bounds, interval}) => {
   return {id, label, offset, bounds, interval, node: nodes.get(id)};
 });
 const seen = new Set();
-const instances = parts.map(({id, group, label, face, housing}) => {
+const instances = parts.map(({id, group, label, face, housing, bounds}) => {
   const node = nodes.get(id);
   if (node == null || seen.has(id) || !groupIds.has(group) || !gltf.nodes[nodes.get(group)].children?.includes(node)) {
     throw Error('Invalid part or GLB parent mismatch: ' + id);
   }
   if (face !== undefined && !['front', 'rear'].includes(face)) throw Error('Invalid contact face: ' + id);
+  // The offline shot planner frames boards and ports using the original mm bounds.
+  if (!Array.isArray(bounds) || bounds.length !== 2 || !bounds.every(vector) ||
+      bounds[0].some((v, i) => v > bounds[1][i])) throw Error('Invalid part bounds: ' + id);
   if (housing !== undefined && (!face || !parts.some(p => p.id === housing && p.id !== id &&
       !p.housing && p.group === group && p.face === face))) throw Error('Invalid contact housing: ' + id);
   seen.add(id);
-  return {id, group, label, node, face, housing};
+  return {id, group, label, node, face, housing, bounds};
 });
 if (nodes.size !== groupIds.size + seen.size) throw Error('Unexpected nodes in product.glb');
 // Logical apertures on a shared STEP housing have no corresponding GLB nodes.

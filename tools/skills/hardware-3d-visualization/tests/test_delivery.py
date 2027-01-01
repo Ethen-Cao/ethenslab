@@ -128,6 +128,79 @@ class DisclosureTests(unittest.TestCase):
         self.assertIn("private-term", privacy.inspect_bytes("demo.mp4", movie, (b"abc",)))
         self.assertIn("host-path", privacy.inspect_bytes("demo.mp4", clip(b"/home/studio/"), ()))
 
+    def test_short_avc_token_requires_a_decoded_picture_change(self):
+        def box(kind, payload):
+            return struct.pack(">I4s", 8 + len(payload), kind) + payload
+
+        def clip(token=b"R:/TZ'", header=0x65):
+            avcc = b"\x01\x64\0\x33\xff\xe1\0\2\x67\x80\1\0\2\x68\x80"
+            unit = bytes([header]) + b"\0" * 80 + token + b"\x01" * 80
+            return (
+                box(b"ftyp", b"isom")
+                + box(b"moov", box(b"avcC", avcc))
+                + box(b"mdat", struct.pack(">I", len(unit)) + unit)
+            )
+
+        payload = clip()
+        digest = subprocess.CompletedProcess([], 0, b"SHA256=a", b"")
+        changed = subprocess.CompletedProcess([], 0, b"SHA256=b", b"")
+        failure = subprocess.CompletedProcess([], 1, b"", b"invalid input")
+        calls = []
+
+        def decode(cmd, **opts):
+            calls.append(bytes(opts["input"]))
+            self.assertIn("pipe:0", cmd)
+            return digest if len(calls) == 1 else changed
+
+        with patch.object(privacy.subprocess, "run", side_effect=decode):
+            self.assertFalse(privacy.inspect_bytes("demo.mp4", payload, ()))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1], calls[0].replace(b"R:/TZ'", b"R;/TZ'"))
+        self.assertEqual(payload, clip())
+        token = b"\xd4" + rb"\\AB\1" + b"*"
+        with patch.object(privacy.subprocess, "run", side_effect=[digest, changed] * 3) as run:
+            self.assertFalse(privacy.inspect_bytes("demo.mp4", clip(token), ()))
+            self.assertEqual(run.call_count, 6)
+        for index in range(3):
+            with patch.object(
+                privacy.subprocess, "run", side_effect=[digest, changed] * index + [digest, digest]
+            ):
+                self.assertIn("drive-path", privacy.inspect_bytes("demo.mp4", clip(token), ()))
+        with patch.object(privacy.subprocess, "run") as decoder:
+            for bad in (
+                clip(token, header=6),
+                clip(token, header=1),
+                clip(token)[:-1],
+                clip(token[1:]),
+                clip(token[:-1] + b"\0"),
+                clip(token[:-1] + rb"\file"),
+                clip(token[:-1] + b".mp4*"),
+                clip(token[:-1] + b"longer*"),
+            ):
+                self.assertIn("drive-path", privacy.inspect_bytes("demo.mp4", bad, ()))
+            self.assertIn("drive-path", privacy.inspect_bytes("file.bin", clip(token), ()))
+            decoder.assert_not_called()
+        for results in (
+            [digest, digest],
+            [failure],
+            [digest, failure],
+            [OSError()],
+            [subprocess.TimeoutExpired("ffmpeg", 15)],
+        ):
+            with patch.object(privacy.subprocess, "run", side_effect=results):
+                self.assertIn("drive-path", privacy.inspect_bytes("demo.mp4", payload, ()))
+        with patch.object(privacy.subprocess, "run") as decoder:
+            for data in (
+                clip(header=6),
+                clip(header=1),
+                clip(b"R:/z.a\0"),
+                clip(b"R:/dir/file\0"),
+                clip(b"R:/notes\0"),
+                payload[:-1],
+            ):
+                self.assertIn("drive-path", privacy.inspect_bytes("demo.mp4", data, ()))
+            decoder.assert_not_called()
+
     def test_drive_fragment_requires_a_complete_blender5_mesh(self):
         # Cover both an in-vertex and a cross-vertex coincidence. Neither
         # requires repeated coordinates or a fixed offset in the vertex.
@@ -399,6 +472,7 @@ class DisclosureTests(unittest.TestCase):
         legacy = {key: recipe[key] for key in audit.VIEWER_FILES}
         v24 = {**legacy, "workspace.mjs": recipe["workspace.mjs"]}
         v25 = {**v24, **{key: recipe[key] for key in audit.ORBIT_FILES}}
+        v251 = {**v25, "depth.mjs": recipe["depth.mjs"]}
         for version, previous, allowed in (
             ("2.3", legacy, True),
             ("2.4", legacy, False),
@@ -406,7 +480,13 @@ class DisclosureTests(unittest.TestCase):
             ("2.5", v24, False),
             ("2.5", v25, True),
             ("2.5.1", v25, False),
-            ("2.5.1", recipe, True),
+            ("2.5.1", v251, True),
+            ("2.6", v251, False),
+            ("2.6", {**v251, "story.mjs": recipe["story.mjs"]}, False),
+            ("2.6", {**v251, "noir.js": recipe["noir.js"]}, False),
+            ("2.6", recipe, True),
+            ("2.7", v251, False),
+            ("2.7", recipe, True),
         ):
             old = dict(primary, toolVersion=version, viewerRecipe=previous)
             project.save(

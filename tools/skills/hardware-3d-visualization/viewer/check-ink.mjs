@@ -108,7 +108,46 @@ async function measure(THREE, GLTFExporter, mergeGeometries, loadAssembly, pose,
     }
     results.push({frame,yaw:yaw*180/Math.PI,inkSignal,error:error/inkSignal,legacyError:legacyError/inkSignal});
   }
-  return {renderer,samples,bits,minLevels,results};
+  // A 50/50 transition has the same image regardless of which camera is
+  // dominant. This also catches a stale framebuffer on the second filter pass.
+  mode='actual';
+  const base={target:[0,0,0],shifts:{unit:[0,0,0]},light:1,detail:true,fov:21};
+  const front={...base,shot:'ports',eye:[0,-585,55]};
+  const chip={...base,shot:'core',eye:[0,-440,440],orthoHeight:116};
+  function view(camera,blend,premium) {
+    for (const sample of premium?[0,1]:[undefined]) {
+      draw({progress:0,zoom:1,clock:.5,sample,story:{...camera,blend}},true,false);
+    }
+    const {near,far,rowDriftPx,columnDriftPx}=window.assemblyStats;
+    if (camera.orthoHeight) {
+      const scale=canvas.height/camera.orthoHeight;
+      if (!(Math.abs(near-scale)<1e-5 && Math.abs(far-scale)<1e-5 &&
+            columnDriftPx<.01 && rowDriftPx<.01)) throw Error('Tilted chip array');
+    } else if (!(near>far*1.01)) throw Error('Did not restore perspective');
+  }
+  function grid() {
+    const pixels = new Uint8Array(canvas.width*canvas.height*4);
+    gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    if (gl.isContextLost() || gl.getError()!==gl.NO_ERROR) throw Error('Transition readback failed');
+    const row=[];
+    for(let i=0;i<pixels.length;i+=4*67) row.push(pixels[i]);
+    return row;
+  }
+  const mae=(a,b)=>a.reduce((sum,x,i)=>sum+Math.abs(x-b[i]),0)/a.length;
+  const transitions=[false,true].map(premium=>{
+    view(front,undefined,premium);
+    const a=grid();
+    view(chip,undefined,premium);
+    const b=grid();
+    view(front,'store',premium);
+    view(chip,.5,premium);
+    const ab=grid();
+    view(chip,'store',premium);
+    view(front,.5,premium);
+    const ba=grid();
+    return {premium,contrast:mae(a,b),symmetry:mae(ab,ba),mixError:mae(ab,a.map((x,i)=>(x+b[i])/2))};
+  });
+  return {renderer,samples,bits,minLevels,results,transitions};
 }
 
 const browser = await chromium.launch({
@@ -124,6 +163,10 @@ try {
   for (const row of report.results) {
     assert(row.inkSignal > 10000, 'Missing reference ink at frame ' + row.frame);
     assert(row.error < .01, 'Lost panel strokes at frame ' + row.frame);
+  }
+  for (const row of report.transitions) {
+    assert(row.contrast>5 && row.symmetry<.5 && row.mixError<.2*row.contrast,
+      'Invalid dissolve: '+JSON.stringify(row));
   }
   assert(report.results.some(r => r.legacyError > .05), 'Legacy depth range failed to exercise the regression');
 } finally {

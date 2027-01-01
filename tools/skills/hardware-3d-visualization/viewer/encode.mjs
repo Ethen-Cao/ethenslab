@@ -20,7 +20,7 @@ export async function encode(options, capture) {
   const {input,out,count,fps,quality,cache,resume} = options;
   const recipe = digest(JSON.stringify({
     ...options, out:undefined, cache:undefined, resume:undefined, input:digest(read(input)),
-    sources:['video.mjs','encode.mjs','motion.mjs','depth.mjs'].map(n=>digest(readFileSync(new URL(n,import.meta.url)))),
+    sources:['video.mjs','encode.mjs','motion.mjs','depth.mjs','story.mjs'].map(n=>digest(readFileSync(new URL(n,import.meta.url)))),
     ffmpeg:execFileSync('ffmpeg',['-version'],{encoding:'utf8'}).split('\n')[0],
   }));
   const temp = mkdtempSync(join(dirname(out),'.frames-'));

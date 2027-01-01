@@ -224,29 +224,114 @@ def _wide_windows_path(data, codec):
     return False
 
 
+def _coded_picture(data, avcc, start, end, units):
+    """Prove a short binary coincidence affects decoded pixels, not a text field.
+
+    Only handle the encoder's four-byte AVC lengths and a single SPS/PPS pair.
+    Decode from the last IDR through the suspect picture. No file is modified.
+    """
+    if not units or len(units) > 256 or units[-1][1] - units[0][0] > 32 * 1024**2:
+        return False
+    if len(avcc) < 10 or avcc[0] != 1 or avcc[4:6] != b"\xff\xe1":
+        return False
+    stream = bytearray()
+    prefix = b"\0\0\0\1"
+    pos = 6
+    for kind in (7, 8):
+        if kind == 8:
+            if avcc[pos : pos + 1] != b"\1":
+                return False
+            pos += 1
+        size = int.from_bytes(avcc[pos : pos + 2], "big")
+        pos += 2
+        if not size or pos + size > len(avcc) or avcc[pos] & 31 != kind:
+            return False
+        stream += prefix + avcc[pos : pos + size]
+        pos += size
+    lo, hi = units[-1]
+    # Both adjacent windows must contain binary data. Keep standalone names,
+    # plausible directory continuations and paths near the slice boundaries.
+    if start - lo < 64 or hi - end < 64 or (data[lo] & 31) not in (1, 5):
+        return False
+    if any(all(32 <= c < 127 for c in side) for side in (data[start - 6 : start], data[end : end + 6])):
+        return False
+    for begin, stop in units:
+        stream += prefix + data[begin:stop]
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-nostdin",
+        "-xerror",
+        "-err_detect",
+        "explode",
+        "-threads",
+        "4",
+        "-max_pixels",
+        "67108864",
+        "-protocol_whitelist",
+        "pipe",
+        "-f",
+        "h264",
+        "-i",
+        "pipe:0",
+        "-an",
+        "-vf",
+        "scale=128:72",
+        "-f",
+        "hash",
+        "pipe:1",
+    ]
+    try:
+        original = subprocess.run(cmd, input=stream, capture_output=True, timeout=15)
+        if original.returncode or original.stderr or not original.stdout.startswith(b"SHA256="):
+            return False
+        # Change one bit at start + 1 in a disposable copy. A decoder error
+        # or different pixel digest is evidence of an entropy-coded symbol.
+        stream[len(stream) - (hi - start) + 1] ^= 1
+        changed = subprocess.run(cmd, input=stream, capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if changed.returncode:
+        return b"error while decoding MB" in changed.stderr or b"cabac" in changed.stderr.lower()
+    return changed.stdout.startswith(b"SHA256=") and changed.stdout != original.stdout
+
+
 def _slice_fragment(data, match):
-    """Distinguish a short accidental drive token inside compressed H.264 picture data.
+    """Distinguish a short accidental path token inside compressed H.264 picture data.
 
     Recognize only our single-mdat, four-byte-length AVC layout. Preserve all
     metadata (including SEI), file boundaries and terminated filenames.
     """
     start, end = match.span()
-    if not (
-        0 < start < end < len(data)
-        and end - start <= 8
-        and 0 < data[start - 1] < 32
-        and data[start - 1] not in b"\t\n\v\f\r"
-        and data[end] >= 128
-    ):
+    if not (0 < start < end < len(data) and end - start <= 8):
         return False
+    unc = match.re is UNC
+    if unc:
+        # Only a broken UTF-8 lead byte directly before a short bare token
+        # and an invalid path character after it warrant decoding. Never
+        # exempt UNC via a byte pattern alone, even inside mdat.
+        if not (
+            0xC2 <= data[start - 1] <= 0xF4
+            and data[end] in b"*?<>|"
+            and re.fullmatch(rb"\\\\[A-Za-z0-9]+\\[A-Za-z0-9]+", data[start:end])
+        ):
+            return False
     last = data[end - 1]
     # DRIVE stops at the first directory separator. In compressed picture
     # data an isolated UTF-8 continuation byte cannot start the next name.
     # Keep complete filenames, valid multibyte paths and ordinary text.
-    if not (
+    fragment = (
+        0 < data[start - 1] < 32 and data[start - 1] not in b"\t\n\v\f\r" and data[end] >= 128
+    ) and (
         last in b"<>"
         or (last == 0 and not data[start + 3 : end - 1].strip(b" "))
         or (last in b"/\\" and 0x80 <= data[end] < 0xC0)
+    )
+    if (
+        not unc
+        and not fragment
+        and (last not in b"<>\"'\0" or end - start > 6 or b"." in data[start:end])
     ):
         return False
     cursor = 0
@@ -265,6 +350,8 @@ def _slice_fragment(data, match):
     cursor, stop = boxes[b"mdat"]
     if not cursor < start < end < stop:
         return False
+    avcc = data.find(b"avcC", begin, boxes[b"moov"][1])
+    units = []
     picture = False
     while cursor + 5 <= stop:
         size = struct.unpack_from(">I", data, cursor)[0]
@@ -272,10 +359,27 @@ def _slice_fragment(data, match):
         if not size or header & 128:
             return False
         limit = cursor + 4 + size
+        if cursor < start and (header & 31) in (1, 5):
+            if header & 31 == 5:
+                units = []
+            if len(units) <= 256:
+                units.append((cursor + 4, limit))
         if cursor + 5 < start < end < limit:
             picture = (header & 31) in (1, 5)
         cursor = limit
-    return cursor == stop and picture
+    if cursor != stop or not picture:
+        return False
+    if fragment:
+        return True
+    if not units or data[units[0][0]] & 31 != 5:
+        return False
+    length = int.from_bytes(data[avcc - 4 : avcc], "big")
+    if not 8 < length <= 4096 or avcc - 4 + length > boxes[b"moov"][1]:
+        return False
+    config = data[avcc + 4 : avcc - 4 + length]
+    # Require independent decoding evidence at the prefix, host and share.
+    offsets = (start, start + 1, end - 2) if unc else (start,)
+    return all(_coded_picture(data, config, pos, end, units) for pos in offsets)
 
 
 def markers(data, private=(), *, blend=False, glb=None, mp4=False):
@@ -305,7 +409,7 @@ def markers(data, private=(), *, blend=False, glb=None, mp4=False):
                     positions = _glb_positions(glb, data)
                 if _glb_fragment(data, match, positions):
                     continue
-            elif mp4 and pattern is DRIVE and _slice_fragment(data, match):
+            elif mp4 and _slice_fragment(data, match):
                 continue
             flags.add("drive-path")
             break
