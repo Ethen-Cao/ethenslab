@@ -1,0 +1,100 @@
+{
+  "diagram": {
+    "type": "deployment",
+    "mode": "standard",
+    "conformance": "engineering",
+    "frame": "VehicleSpeedDistribution",
+    "title": "双虚拟机车速通知的进程部署与数据流",
+    "description": "示例部署。车速通知从外域控制器进入 Linux 主虚拟机，经本地代理和 VSOCK 送至 Android 客户虚拟机。蓝色表示示例中定制的组件，绿色表示 Android 原生组件。图中仅展开车速通知的传递路径，省略了 AidlVehicleStub 和 VehicleHal 的事件转发。",
+    "width": 1120,
+    "height": 1010,
+    "layout": [["source", "callback"], ["manager"], ["router", "service"], ["hal"], ["decoder", "backend"]],
+    "domains": [
+      {"id": "ecu", "name": "Vehicle Dynamics ECU", "type": "device", "box": [28, 84, 456, 180]},
+      {"id": "pvm", "name": "Linux PVM", "type": "vm", "box": [28, 366, 456, 612]},
+      {"id": "gvm", "name": "Android GVM", "type": "vm", "box": [610, 84, 476, 894]},
+      {"id": "rp", "parent": "pvm", "type": "process", "name": "Router", "box": [50, 423, 412, 185]},
+      {"id": "pp", "parent": "pvm", "type": "process", "name": "Proxy", "box": [50, 821, 412, 135]},
+      {"id": "vp", "parent": "gvm", "type": "process", "name": "VHAL", "box": [626, 821, 445, 135]},
+      {"id": "cp", "parent": "gvm", "type": "process", "name": "CarService", "box": [626, 455, 445, 277]},
+      {"id": "ap", "parent": "gvm", "type": "process", "name": "App", "box": [626, 130, 445, 244]}
+    ],
+    "parents": {
+      "source": "ecu",
+      "router": "rp",
+      "decoder": "pp",
+      "backend": "vp",
+      "hal": "cp",
+      "service": "cp",
+      "manager": "ap",
+      "callback": "ap"
+    },
+    "boxes": {
+      "source": [87, 142, 356, 90],
+      "router": [87, 475, 356, 112],
+      "decoder": [87, 863, 356, 74],
+      "backend": [701, 863, 356, 74],
+      "hal": [701, 640, 356, 74],
+      "service": [701, 499, 356, 74],
+      "manager": [701, 282, 356, 74],
+      "callback": [701, 171, 356, 74]
+    },
+    "details": {"router": "Vehicle Network  /  Body Network"},
+    "links": [
+      {
+        "src": "source",
+        "dst": "router",
+        "relation": "dataFlow",
+        "label": "Speed Notification\n(SOME/IP over UDP)",
+        "labelAt": [155, 312]
+      },
+      {
+        "src": "router",
+        "dst": "decoder",
+        "relation": "dataFlow",
+        "label": "Event Payload\n(Unix Domain Socket)",
+        "labelAt": [155, 717]
+      },
+      {
+        "src": "decoder",
+        "dst": "backend",
+        "relation": "dataFlow",
+        "label": "Speed Data\n(VSOCK)",
+        "labelAt": [550, 862]
+      },
+      {
+        "src": "backend",
+        "dst": "hal",
+        "relation": "dataFlow",
+        "label": "VehiclePropValues\n(AIDL / Binder)",
+        "labelAt": [776, 777]
+      },
+      {"src": "hal", "dst": "service", "relation": "dataFlow", "label": "CarPropertyEvent", "labelAt": [781, 606]},
+      {
+        "src": "service",
+        "dst": "manager",
+        "relation": "dataFlow",
+        "label": "CarPropertyEvent\n(Binder)",
+        "labelAt": [776, 414]
+      },
+      {
+        "src": "manager",
+        "dst": "callback",
+        "relation": "dataFlow",
+        "label": "CarPropertyValue",
+        "labelAt": [781, 264]
+      }
+    ]
+  },
+  "components": {
+    "source": ["Vehicle State Service", "向已订阅的座舱端发送车速通知", "OEM"],
+    "callback": ["App Callback", "读取车速与属性状态", "OEM"],
+    "manager": ["CarPropertyManager", "将属性事件分派给应用回调", "原生"],
+    "router": ["SOME/IP Router", "管理两个网络接口，分发车速通知", "OEM"],
+    "service": ["CarPropertyService", "按订阅关系分发属性事件", "原生"],
+    "hal": ["PropertyHalService", "转换车速属性值与状态", "原生"],
+    "decoder": ["Vehicle Service Proxy", "解码车速，检查信号有效性", "OEM"],
+    "backend": ["VHAL Backend", "将车速和有效状态映射为车辆属性", "OEM"]
+  },
+  "version": 2
+}

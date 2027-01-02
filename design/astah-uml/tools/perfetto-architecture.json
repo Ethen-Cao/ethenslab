@@ -1,0 +1,153 @@
+{
+  "diagram": {
+    "type": "architecture",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "Android 原生录制入口、OEM 常驻脚本与 Perfetto 追踪服务",
+    "frame": "PerfettoRingTracing",
+    "description": "手动路径由设备 Shell 执行 perfetto，常驻路径由 init 托管 OEM 脚本执行 perfetto。trigger_perfetto 通过生产者通道向 traced 提交触发器名称。内核事件经 traced_probes 写入中央环形缓冲区，perfetto 回读并写入轨迹。",
+    "width": 1260,
+    "height": 874,
+    "domains": [
+      {"id": "p_init", "name": "init", "type": "process", "box": [28, 76, 308, 156]},
+      {"id": "p_sh", "name": "sh", "type": "process", "box": [468, 76, 324, 156]},
+      {"id": "p_manual", "name": "sh", "type": "process", "box": [910, 76, 322, 156]},
+      {"id": "p_probes", "name": "traced_probes", "type": "process", "box": [28, 318, 308, 172]},
+      {"id": "p_traced", "name": "traced", "type": "process", "box": [472, 318, 316, 172]},
+      {"id": "p_perfetto", "name": "perfetto", "type": "process", "box": [910, 318, 322, 172], "align": "end"},
+      {"id": "kernel", "name": "Linux Kernel", "type": "layer", "box": [28, 600, 308, 152]},
+      {"id": "p_trigger", "name": "trigger_perfetto", "type": "process", "box": [472, 600, 316, 152], "align": "end"}
+    ],
+    "symbols": {"trace_store": "artifact"},
+    "boxes": {
+      "init_mgr": [42, 120, 280, 98],
+      "runner": [482, 120, 296, 98],
+      "manual": [924, 120, 294, 98],
+      "ftrace_src": [42, 362, 280, 114],
+      "traced_svc": [486, 362, 288, 114],
+      "perfetto_cmd": [924, 362, 294, 114],
+      "kernel_ftrace": [42, 644, 280, 94],
+      "trigger_prod": [486, 644, 288, 94],
+      "trace_store": [924, 600, 294, 152]
+    },
+    "parents": {
+      "init_mgr": "p_init",
+      "runner": "p_sh",
+      "manual": "p_manual",
+      "ftrace_src": "p_probes",
+      "traced_svc": "p_traced",
+      "perfetto_cmd": "p_perfetto",
+      "kernel_ftrace": "kernel",
+      "trigger_prod": "p_trigger"
+    },
+    "details": {
+      "init_mgr": "OEM 规则 · ring_trace.rc",
+      "runner": "ring_trace.pbtxt",
+      "manual": "adb shell perfetto",
+      "ftrace_src": "共享内存缓冲区 · SMB",
+      "traced_svc": "中央环形缓冲区",
+      "perfetto_cmd": "EnableTracing",
+      "kernel_ftrace": "sched · power",
+      "trigger_prod": "perfetto_cmd_producer",
+      "trace_store": "/data/misc/perfetto-traces/"
+    },
+    "layout": [
+      ["init_mgr", "runner", "manual"],
+      ["ftrace_src", "traced_svc", "perfetto_cmd"],
+      ["kernel_ftrace", "trigger_prod", "trace_store"]
+    ],
+    "links": [
+      {"src": "init_mgr", "dst": "runner", "relation": "create", "label": "\nstart / restart", "labelAt": [402, 136]},
+      {
+        "src": "runner",
+        "dst": "perfetto_cmd",
+        "relation": "create",
+        "label": "launch & wait",
+        "labelAt": [788, 250],
+        "points": [[630, 218], [630, 275], [947, 275], [947, 362]]
+      },
+      {
+        "src": "manual",
+        "dst": "perfetto_cmd",
+        "relation": "call",
+        "label": "\nexec",
+        "labelAt": [1144, 270],
+        "points": [[1071, 218], [1071, 275], [988, 275], [988, 362]]
+      },
+      {
+        "src": "trigger_prod",
+        "dst": "traced_svc",
+        "relation": "call",
+        "label": "ActivateTriggers",
+        "labelAt": [649, 539],
+        "points": [[503, 644], [503, 476]]
+      },
+      {
+        "src": "kernel_ftrace",
+        "dst": "ftrace_src",
+        "relation": "dataFlow",
+        "label": "Events (tracefs)",
+        "labelAt": [265, 537],
+        "points": [[182, 644], [182, 476]]
+      },
+      {
+        "src": "traced_svc",
+        "dst": "ftrace_src",
+        "relation": "call",
+        "label": "\nStart / Flush",
+        "labelAt": [404, 361],
+        "points": [[486, 400], [322, 400]]
+      },
+      {
+        "src": "ftrace_src",
+        "dst": "traced_svc",
+        "relation": "dataFlow",
+        "label": "Packets\n(SMB)",
+        "labelAt": [404, 476],
+        "points": [[322, 438], [486, 438]]
+      },
+      {
+        "src": "perfetto_cmd",
+        "dst": "traced_svc",
+        "relation": "call",
+        "label": "\nReadBuffers",
+        "labelAt": [849, 361],
+        "points": [[924, 400], [774, 400]]
+      },
+      {
+        "src": "traced_svc",
+        "dst": "perfetto_cmd",
+        "relation": "dataFlow",
+        "label": "Packets\n(IPC)",
+        "labelAt": [849, 476],
+        "points": [[774, 438], [924, 438]]
+      },
+      {
+        "src": "perfetto_cmd",
+        "dst": "trace_store",
+        "relation": "dataFlow",
+        "label": "Trace (-o)",
+        "labelAt": [1137, 540]
+      }
+    ],
+    "notes": [
+      {
+        "title": "图例",
+        "text": "绿色为 AOSP 与 Linux 原生实现。OEM 提供蓝色脚本、服务规则和录制配置。虚线表示启动或控制，实线表示轨迹数据流。",
+        "box": [28, 771, 1204, 80]
+      }
+    ]
+  },
+  "components": {
+    "init_mgr": ["Service", "启动脚本并管理重启", "原生"],
+    "runner": ["ring_trace_runner.sh", "常驻录制与文件轮转", "OEM"],
+    "manual": ["Device Shell", "手动录制 · 无需常驻脚本", "原生"],
+    "ftrace_src": ["FtraceDataSource", "读取事件并编码轨迹包", "原生"],
+    "traced_svc": ["TracingServiceImpl", "匹配触发器，管理会话", "原生"],
+    "perfetto_cmd": ["PerfettoCmd", "创建会话并回读轨迹", "原生"],
+    "kernel_ftrace": ["ftrace", "每个 CPU 独立的环形缓冲区", "原生"],
+    "trigger_prod": ["TriggerProducer", "发送触发器名称后退出", "原生"],
+    "trace_store": ["Trace File", "STOP 单文件，CLONE 编号快照", "原生"]
+  },
+  "version": 2
+}

@@ -1,0 +1,68 @@
+{
+  "diagram": {
+    "type": "sequence",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "应用窗口创建 InputChannel 与注册时序（Android 17）",
+    "frame": "InputChannelCreation",
+    "description": "ViewRootImpl.setView() 经 Binder 调用 WMS 打开输入通道；InputDispatcher 创建 socketpair 并由 ConnectionManager 接管 serverFd；WMS 绑定 token 并释放本端副本后通过 Binder moveChannel 移交 clientFd，应用侧构造接收器并注册至主线程 Looper。",
+    "width": 1120,
+    "layout": ["vri", "wms", "dispatcher", "rec"],
+    "activations": [{"lane": "wms", "start": 1, "end": 9}, {"lane": "dispatcher", "start": 2, "end": 7}],
+    "links": [
+      {"src": "vri", "dst": "wms", "messageType": "sync", "label": "addToDisplayAsUser(..., outInputChannel)"},
+      {
+        "src": "wms",
+        "dst": "dispatcher",
+        "messageType": "sync",
+        "label": "openInputChannel() -> createInputChannel(name)"
+      },
+      {
+        "src": "dispatcher",
+        "dst": "dispatcher",
+        "messageType": "sync",
+        "label": "openInputChannelPair() [socketpair, 32 KiB, O_NONBLOCK]"
+      },
+      {
+        "src": "dispatcher",
+        "dst": "dispatcher",
+        "messageType": "sync",
+        "label": "mConnectionManager.createConnection(move server)"
+      },
+      {"kind": "注记", "lane": "dispatcher", "label": "独占 serverFd；登记连接表与 mLooper(INPUT)"},
+      {"src": "dispatcher", "dst": "dispatcher", "messageType": "async", "label": "mLooper->wake()"},
+      {"src": "dispatcher", "dst": "wms", "messageType": "reply", "label": "clientChannel (clientFd + BBinder token)"},
+      {"kind": "注记", "lane": "wms", "label": "保存 token 与窗口映射；copyTo(out) 后立即 dispose()"},
+      {
+        "src": "wms",
+        "dst": "vri",
+        "messageType": "reply",
+        "label": "outInputChannel [writeToParcel -> moveChannel()]"
+      },
+      {
+        "src": "vri",
+        "dst": "rec",
+        "messageType": "create",
+        "label": "new WindowInputEventReceiver(inputChannel, looper)"
+      },
+      {
+        "src": "rec",
+        "dst": "rec",
+        "messageType": "sync",
+        "label": "nativeInit() -> extractInputChannel() -> InputConsumer"
+      },
+      {
+        "kind": "注记",
+        "lane": "rec",
+        "label": "注册 clientFd 至 MessageQueue Looper(INPUT)，并向 HardwareRenderer 注册 FrameMetricsObserver"
+      }
+    ]
+  },
+  "components": {
+    "vri": ["ViewRootImpl", "应用窗口根", "原生"],
+    "wms": ["WMS / WindowState", "窗口管理与绑定", "原生"],
+    "dispatcher": ["InputDispatcher", "通道与连接管理", "原生"],
+    "rec": ["NativeInputEventReceiver", "应用接收器与 Looper", "原生"]
+  },
+  "version": 2
+}

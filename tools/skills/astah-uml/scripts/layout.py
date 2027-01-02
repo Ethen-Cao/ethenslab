@@ -144,6 +144,12 @@ def hierarchy(d, boxes, canvas):
             raise ValueError(f"{key} 部署边界越界")
         domains[key] = (g, box)
         owners[key] = g.get("parent")
+    lanes = {
+        k: (y, h) for k, (g, (_, y, _, h)) in domains.items()
+        if d.get("type") == "activity" and g.get("type") == "lane"
+    }
+    if len(set(lanes.values())) > 1:
+        raise ValueError("垂直泳道应上下对齐")
     owners.update(d.get("parents", {}))
     symbols = d.get("symbols", {})
     footprints = {k: raised(box) if symbols.get(k) == "node" else box for k, box in boxes.items()}
@@ -172,6 +178,11 @@ def hierarchy(d, boxes, canvas):
                 if not inside(box, (x + 5, y + 35, w - 10, h - 40)):
                     raise ValueError(f"{key} 应完整位于 {group} 的标题下方")
             elif key not in ancestry[group] and touch(box, domain_extent(g, bound)):
+                if key in lanes and group in lanes and chain == ancestry[group]:
+                    # Adjacent lanes may share exactly one vertical side. Keep normal
+                    # clearance for nodes, other domains and nonzero gaps.
+                    if box[0] + box[2] == bound[0] or bound[0] + bound[2] == box[0]:
+                        continue
                 raise ValueError(f"{key} 与非所属域 {group} 重叠")
     ordered = sorted(domains, key=lambda k: len(ancestry[k]))
     return {key: domains[key] for key in ordered}, ancestry

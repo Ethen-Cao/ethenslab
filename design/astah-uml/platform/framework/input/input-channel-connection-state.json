@@ -1,0 +1,65 @@
+{
+  "diagram": {
+    "type": "state",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "InputDispatcher Connection 状态迁移与映射表可见性（Android 17）",
+    "frame": "InputConnectionState",
+    "description": "展示 Connection 在 NORMAL、BROKEN、ZOMBIE 三种状态之间的迁移路径及在 mConnectionsByToken 中的可见性：publish*() 失败仅置为 BROKEN 仍保留在映射表；removeInputChannelLocked() 在同一把 mLock 内先经 abortBrokenDispatchCycleLocked 再移出映射表并置为 ZOMBIE，因此常规 dumpsys input 通常看不到 ZOMBIE。",
+    "width": 1200,
+    "height": 740,
+    "layout": [["start"], ["normal"], ["broken"], ["zombie"], ["end"]],
+    "symbols": {"start": "initial", "end": "final"},
+    "boxes": {
+      "start": [585, 76, 30, 30],
+      "normal": [320, 156, 560, 92],
+      "broken": [54, 424, 480, 96],
+      "zombie": [666, 424, 480, 96],
+      "end": [805, 646, 30, 30]
+    },
+    "links": [
+      {"src": "start", "dst": "normal", "effect": "createConnection()"},
+      {
+        "src": "normal",
+        "dst": "broken",
+        "label": "publish*() fail",
+        "guard": "err | empty wait",
+        "effect": "abortBroken()",
+        "points": [[500, 248], [500, 424]],
+        "labelAt": [258, 336]
+      },
+      {
+        "src": "broken",
+        "dst": "zombie",
+        "label": "remove, HUP",
+        "effect": "removeConnection()",
+        "points": [[534, 472], [666, 472]],
+        "labelAt": [584, 558]
+      },
+      {
+        "src": "normal",
+        "dst": "zombie",
+        "label": "remove, HUP, recv err",
+        "effect": "removeChannel()",
+        "points": [[700, 248], [700, 424]],
+        "labelAt": [942, 336]
+      },
+      {
+        "src": "zombie",
+        "dst": "end",
+        "label": "shared_ptr == 0",
+        "effect": "close(serverFd)",
+        "points": [[820, 520], [820, 646]],
+        "labelAt": [982, 594]
+      }
+    ]
+  },
+  "components": {
+    "start": ["Initial", "创建连接", "原生"],
+    "normal": ["NORMAL", "位于映射表与 Looper，dumpsys 可见", "原生"],
+    "broken": ["BROKEN", "队列已清仍留表，dumpsys 可见", "原生"],
+    "zombie": ["ZOMBIE", "已移出映射表，dumpsys 不可见", "原生"],
+    "end": ["Final", "引用归零关闭 serverFd", "原生"]
+  },
+  "version": 2
+}

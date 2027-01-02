@@ -103,12 +103,15 @@ description: 按 Astah 风格绘制和审查软件架构与行为 UML 图，适�
 ```bash
 out=$(mktemp -d)
 python3 -B scripts/render.py assets/examples/route-service.json "$out/view.svg" --view callbacks --embed-model
+python3 -B scripts/validate.py assets/examples/route-service.json --view callbacks --embed-model --svg "$out/view.svg" --width 760
 python3 -B scripts/render.py "$out/view.svg" "$out/view.json" --extract
 python3 -B scripts/render.py "$out/view.json" "$out/check.svg" --embed-model
 cmp "$out/view.svg" "$out/check.svg"
 ```
 
 - 组件图、部署图和组合结构图遵循[连接点与中轴线](references/model.md#连接点与中轴线)约定。单线居中，同一条边的 N 个连接点按 i/(N+1) 等分。上下层对齐中轴线，箭头垂直入边。优先直连，注册与回调对称，标签向外避让。手工布局优先设置 boxes，保留自动布线。
+- 跨域标签先交给渲染器自动避让。委托端口向外预留 43 个单位放置提供接口或需求接口。相邻泳道可共用竖边。并行分支独立结束用 `flowFinal`，任一分支到达时终止整个活动才用 `final`。
+- [可读性检查](scripts/validate.py)重绘指定视图，带 `--svg` 时逐字节核对已有成图。按 `--width` 指定的 CSS 像素宽度等比缩小，默认 760，不将小图放大。最小字号低于 10px 时警告，10px 至不足 12px 时提示，两者均不阻止出图。可选 `--fonts` 使用本机 PyGObject、Pango 和 PangoCairo 检查缺字，实测宽度超过估算值 1px 以上时提示复核。字体实测不改变排版。
 - 审查时先核实定义与实现，再看几何。检查端点、宿主、方向、来源色、图例及异常路径。在正文宽度和放大视图中确认字体、文字与端口间距。脚本无法判定真实职责或现场事实。
 - 保留完整工程。默认单独交付 JSON 与 SVG。确认图源可以公开后才用 `--embed-model`，核对可见文字、标识符、说明与元数据。工具无法自动识别全部敏感内容。
 - 修改已有插图前保留备份，在临时目录验图通过后再替换。保留 Markdown 相对路径，按项目流程同步站点。

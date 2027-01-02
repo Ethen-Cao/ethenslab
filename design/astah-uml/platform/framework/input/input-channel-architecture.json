@@ -1,0 +1,286 @@
+{
+  "diagram": {
+    "type": "architecture",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "Android InputChannel 双端分层软件架构与三类通信机制",
+    "frame": "InputChannelArchitecture",
+    "description": "按 Android 自上而下的软件分层组织：上层为 Java 框架与系统服务（经 Binder 控制面创建通道并移交 clientFd），中层为双端 Native C++ 输入传输层（通过 epoll Looper 异步读写与流控），底层为 Linux 内核 AF_UNIX SOCK_SEQPACKET 双向数据面。",
+    "width": 1520,
+    "height": 1370,
+    "domains": [
+      {"id": "android", "name": "Android 17 OS", "type": "os", "box": [24, 74, 1466, 1264], "align": "start"},
+      {
+        "id": "p_ss",
+        "name": "system_server",
+        "type": "process",
+        "box": [42, 118, 560, 954],
+        "align": "start",
+        "parent": "android"
+      },
+      {
+        "id": "ss_java",
+        "name": "Java System Services",
+        "type": "layer",
+        "box": [58, 158, 528, 300],
+        "align": "start",
+        "parent": "p_ss"
+      },
+      {
+        "id": "ss_native",
+        "name": "Native C++",
+        "type": "layer",
+        "box": [58, 518, 528, 536],
+        "align": "start",
+        "parent": "p_ss"
+      },
+      {
+        "id": "p_app",
+        "name": "App Process",
+        "type": "process",
+        "box": [912, 118, 560, 954],
+        "align": "start",
+        "parent": "android"
+      },
+      {
+        "id": "app_java",
+        "name": "Java Framework Client",
+        "type": "layer",
+        "box": [928, 158, 528, 300],
+        "align": "start",
+        "parent": "p_app"
+      },
+      {
+        "id": "app_native",
+        "name": "Native C++",
+        "type": "layer",
+        "box": [928, 518, 528, 536],
+        "align": "start",
+        "parent": "p_app"
+      },
+      {
+        "id": "kernel",
+        "name": "Linux Kernel",
+        "type": "layer",
+        "box": [42, 1158, 1428, 156],
+        "align": "start",
+        "parent": "android"
+      }
+    ],
+    "instances": {"srv_ch": "channel", "cli_ch": "channel"},
+    "roles": {"srv_ch": "server", "cli_ch": "client"},
+    "details": {
+      "wms": "WindowState / mInputToWindowMap",
+      "dispatcher": "ConnectionManager / Connection\nmLooper (epoll)",
+      "publisher": "unique_ptr<InputChannel> / InputVerifier",
+      "vri": "WindowInputEventReceiver / IWindowSession",
+      "nier": "MessageQueue Looper (epoll)\nBlockingQueue mOutboundQueue",
+      "consumer": "shared_ptr<InputChannel> / mConsumeTimes",
+      "srv_ch": "serverFd / shared BBinder token",
+      "cli_ch": "clientFd / shared BBinder token",
+      "socketpair": "socketpair() · epoll wakeups"
+    },
+    "boxes": {
+      "wms": [96, 200, 452, 88],
+      "ims": [96, 360, 452, 84],
+      "dispatcher": [96, 556, 452, 110],
+      "publisher": [96, 748, 452, 90],
+      "srv_ch": [96, 934, 452, 100],
+      "vri": [966, 200, 452, 88],
+      "ier": [966, 360, 452, 84],
+      "nier": [966, 556, 452, 110],
+      "consumer": [966, 748, 452, 90],
+      "cli_ch": [966, 934, 452, 100],
+      "socketpair": [96, 1200, 1322, 94]
+    },
+    "parents": {
+      "wms": "ss_java",
+      "ims": "ss_java",
+      "dispatcher": "ss_native",
+      "publisher": "ss_native",
+      "srv_ch": "ss_native",
+      "vri": "app_java",
+      "ier": "app_java",
+      "nier": "app_native",
+      "consumer": "app_native",
+      "cli_ch": "app_native",
+      "socketpair": "kernel"
+    },
+    "layout": [
+      ["wms", "vri"],
+      ["ims", "ier"],
+      ["dispatcher", "nier"],
+      ["publisher", "consumer"],
+      ["srv_ch", "cli_ch"],
+      ["socketpair"]
+    ],
+    "links": [
+      {
+        "src": "vri",
+        "dst": "wms",
+        "relation": "call",
+        "label": "Binder Control Plane:\naddToDisplayAsUser / remove",
+        "points": [[966, 226], [548, 226]],
+        "labelAt": [757, 190]
+      },
+      {
+        "src": "wms",
+        "dst": "vri",
+        "relation": "dataFlow",
+        "label": "client InputChannel\n(Binder FD + token)",
+        "points": [[548, 264], [966, 264]],
+        "labelAt": [757, 302]
+      },
+      {"src": "wms", "dst": "ims", "relation": "call", "label": "create /\nremoveInputChannel"},
+      {
+        "src": "ims",
+        "dst": "dispatcher",
+        "relation": "call",
+        "label": "JNI: create /\nremoveInputChannel",
+        "points": [[322, 444], [322, 556]],
+        "labelAt": [448, 488]
+      },
+      {
+        "src": "dispatcher",
+        "dst": "publisher",
+        "relation": "call",
+        "label": "publish*",
+        "points": [[278, 666], [278, 748]],
+        "labelAt": [170, 707]
+      },
+      {
+        "src": "publisher",
+        "dst": "dispatcher",
+        "relation": "callback",
+        "label": "epoll /\nreceiveResponse",
+        "points": [[366, 748], [366, 666]],
+        "labelAt": [474, 707]
+      },
+      {
+        "src": "publisher",
+        "dst": "srv_ch",
+        "relation": "call",
+        "label": "send\nMessage",
+        "points": [[278, 838], [278, 934]],
+        "labelAt": [170, 886]
+      },
+      {
+        "src": "srv_ch",
+        "dst": "publisher",
+        "relation": "dataFlow",
+        "label": "receive\nMessage",
+        "points": [[366, 934], [366, 838]],
+        "labelAt": [474, 886]
+      },
+      {
+        "src": "vri",
+        "dst": "ier",
+        "relation": "call",
+        "label": "finish /\ndispose",
+        "points": [[1148, 288], [1148, 360]],
+        "labelAt": [1038, 324]
+      },
+      {
+        "src": "ier",
+        "dst": "vri",
+        "relation": "callback",
+        "label": "onInput /\nonFocusEvent",
+        "points": [[1236, 360], [1236, 288]],
+        "labelAt": [1346, 324]
+      },
+      {
+        "src": "ier",
+        "dst": "nier",
+        "relation": "call",
+        "label": "JNI: init /\nfinish",
+        "points": [[1148, 444], [1148, 556]],
+        "labelAt": [1038, 488]
+      },
+      {
+        "src": "nier",
+        "dst": "ier",
+        "relation": "callback",
+        "label": "JNI:\ndispatchEvent",
+        "points": [[1236, 556], [1236, 444]],
+        "labelAt": [1346, 488]
+      },
+      {
+        "src": "nier",
+        "dst": "consumer",
+        "relation": "call",
+        "label": "sendAck /\nTimeline",
+        "points": [[1148, 666], [1148, 748]],
+        "labelAt": [1038, 707]
+      },
+      {
+        "src": "consumer",
+        "dst": "nier",
+        "relation": "callback",
+        "label": "epoll /\nconsume()",
+        "points": [[1236, 748], [1236, 666]],
+        "labelAt": [1346, 707]
+      },
+      {
+        "src": "consumer",
+        "dst": "cli_ch",
+        "relation": "call",
+        "label": "send\nMessage",
+        "points": [[1148, 838], [1148, 934]],
+        "labelAt": [1038, 886]
+      },
+      {
+        "src": "cli_ch",
+        "dst": "consumer",
+        "relation": "dataFlow",
+        "label": "receive\nMessage",
+        "points": [[1236, 934], [1236, 838]],
+        "labelAt": [1346, 886]
+      },
+      {
+        "src": "srv_ch",
+        "dst": "socketpair",
+        "relation": "dataFlow",
+        "label": "KEY / MOTION / FOCUS\n(::send)",
+        "points": [[278, 1034], [278, 1200]],
+        "labelAt": [152, 1114]
+      },
+      {
+        "src": "socketpair",
+        "dst": "srv_ch",
+        "relation": "dataFlow",
+        "label": "FINISHED / TIMELINE\n(mLooper ::recv)",
+        "points": [[366, 1200], [366, 1034]],
+        "labelAt": [498, 1114]
+      },
+      {
+        "src": "socketpair",
+        "dst": "cli_ch",
+        "relation": "dataFlow",
+        "label": "InputMessage\n(epoll ::recv)",
+        "points": [[1148, 1200], [1148, 1034]],
+        "labelAt": [1032, 1114]
+      },
+      {
+        "src": "cli_ch",
+        "dst": "socketpair",
+        "relation": "dataFlow",
+        "label": "FINISHED / TIMELINE\n(::send)",
+        "points": [[1236, 1034], [1236, 1200]],
+        "labelAt": [1360, 1114]
+      }
+    ]
+  },
+  "components": {
+    "wms": ["WindowManagerService", "管理窗口状态与 token 映射", "原生"],
+    "vri": ["ViewRootImpl", "添加窗口并驱动视图树事件分发", "原生"],
+    "ims": ["InputManagerService", "桥接通道创建与注销 JNI 调用", "原生"],
+    "ier": ["InputEventReceiver", "维护 mSeqMap 映射与完成回调", "原生"],
+    "dispatcher": ["InputDispatcher", "队列流控、mAnrTracker 与 mLooper epoll", "原生"],
+    "nier": ["NativeInputEventReceiver", "MessageQueue epoll 与出站阻塞队列", "原生"],
+    "publisher": ["InputPublisher", "序列化事件并读取消费端响应", "原生"],
+    "consumer": ["InputConsumer", "批处理重采样、mSeqChains 与 ACK", "原生"],
+    "channel": ["InputChannel", "封装非阻塞 socket FD 与连接 token", "原生"],
+    "socketpair": ["AF_UNIX SOCK_SEQPACKET", "内核双向定界数据包缓冲（setsockopt 32 KiB · O_NONBLOCK）", "原生"]
+  },
+  "version": 2
+}

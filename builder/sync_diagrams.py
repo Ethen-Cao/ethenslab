@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -23,6 +24,30 @@ LOCAL_MANIFEST = "design/diagrams.local.json"
 LOCAL_BASELINE = "design/diagrams.local.lock.json"
 KINDS = {".puml": "plantuml", ".mmd": "mermaid", ".json": "illustrations"}
 ILLUSTRATOR = ROOT / "tools/skills/technical-illustration"
+ASTAH = ROOT / "tools/skills/astah-uml"
+
+
+def source_kind(path):
+    if path.suffix == ".json" and (path.is_relative_to(ROOT / "design/astah-uml")
+                                   or path.is_relative_to(ROOT / "kb-source")):
+        return "astah-uml"
+    return KINDS[path.suffix]
+
+
+@dataclass(frozen=True, order=True)
+class Source:
+    """Different views of the same JSON need distinct render jobs and lock entries."""
+    path: Path
+    view: str = ""
+    embed_model: bool = False
+
+    def options(self):
+        options = {}
+        if self.view:
+            options["view"] = self.view
+        if self.embed_model:
+            options["embed_model"] = True
+        return options
 
 
 def safe_path(name, directory, suffix, where):
@@ -54,8 +79,26 @@ def _read_map(file):
         suffix = Path(row["source"]).suffix
         if suffix not in KINDS:
             raise ValueError(f"{where}: 不支持的图源 {row['source']}")
-        source = safe_path(row["source"], "design/" + KINDS[suffix], suffix, where)
         image = safe_path(row.get("image"), "kb-source", ".svg", where)
+        directory = "design/" + KINDS[suffix]
+        if suffix == ".json" and Path(row["source"]).is_relative_to("design/astah-uml"):
+            directory = "design/astah-uml"
+        elif suffix == ".json" and Path(row["source"]).is_relative_to("kb-source"):
+            # Editable downloads remain at the Markdown attachment URL.
+            directory = "kb-source"
+        path = safe_path(row["source"], directory, suffix, where)
+        if directory == "kb-source" and path.parent != image.parent:
+            raise ValueError(f"{where}: UML 下载图源须与 SVG 同目录")
+        if source_kind(path) == "astah-uml":
+            if row.keys() - {"source", "image", "view", "embed_model"}:
+                raise ValueError(f"{where}: 未知的 UML 图源字段")
+            if "view" in row and (not isinstance(row["view"], str) or not row["view"].strip()):
+                raise ValueError(f"{where}: view 应为非空的工程视图键")
+            if not isinstance(row.get("embed_model", False), bool):
+                raise ValueError(f"{where}: embed_model 应为布尔值")
+        elif "view" in row or "embed_model" in row:
+            raise ValueError(f"{where}: view 和 embed_model 仅适用于 UML 图源")
+        source = Source(path, row.get("view", ""), row.get("embed_model", False))
         if targets.setdefault(image, source) != source:
             raise ValueError(f"{where}: 多个图源写入 {image}")
     return targets
@@ -73,17 +116,19 @@ def _groups():
                 raise ValueError(f"存在 {baseline}，但缺少 {name}")
             continue
         targets = _read_map(manifest)
-        overlap = images.intersection(targets) | sources.intersection(targets.values())
+        paths = {s.path for s in targets.values()}
+        overlap = images.intersection(targets) | sources.intersection(paths)
         if overlap:
             raise ValueError(f"公开和本机清单重复登记图源或插图 {min(overlap).relative_to(ROOT)}")
         groups[lock] = targets
         images.update(targets)
-        sources.update(targets.values())
+        sources.update(paths)
     for file in (ROOT / "design").rglob("*"):
         if file.is_symlink():
             raise ValueError(f"禁止符号链接 {file}")
         # The manifests, locks and other tools' JSON models are not illustration sources.
-        if file.suffix.lower() == ".json" and not file.is_relative_to(ROOT / "design/illustrations"):
+        if (file.suffix.lower() == ".json" and not file.is_relative_to(ROOT / "design/illustrations")
+                and not file.is_relative_to(ROOT / "design/astah-uml")):
             continue
         if file.suffix.lower() in KINDS and file not in sources:
             raise ValueError(f"未登记图源 {file.relative_to(ROOT)}")
@@ -92,17 +137,20 @@ def _groups():
 
 def load_map(*, public_only=False):
     groups = _groups()
-    if public_only:
-        return groups[ROOT / BASELINE]
-    return {image: source for group in groups.values() for image, source in group.items()}
+    selected = [groups[ROOT / BASELINE]] if public_only else groups.values()
+    return {image: source.path for group in selected for image, source in group.items()}
 
 
-def load_source(source):
+def load_source(source, *, view="", embed_model=False):
     name = source.relative_to(ROOT).as_posix()
     text = source.read_text(encoding="utf-8-sig")
-    kind = KINDS[source.suffix]
+    kind = source_kind(source)
     if not text.strip():
         raise ValueError(f"{name}: 图源为空")
+    if kind == "astah-uml":
+        key = hashlib.sha256(json.dumps([text, view, embed_model]).encode()).hexdigest()
+        where = f"{name} [{view}]" if view else name
+        return Diagram(kind, text, where, f"astah-uml/{key}.svg")
     if kind == "illustrations":
         key = hashlib.sha256(text.encode("utf-8")).hexdigest()
         return Diagram("technical-illustration", text, name, f"illustrations/{key}.svg")
@@ -146,9 +194,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def illustration_digest(sources):
-    if not any(path.suffix == ".json" for path in sources):
-        return None
+def illustration_digest():
     # Include the renderer, the validator and the locally bundled scenes. Regenerated
     # example SVGs and their review scripts must not invalidate published diagrams.
     files = [ILLUSTRATOR / "assets/tokens.json"]
@@ -161,27 +207,44 @@ def illustration_digest(sources):
     return hashlib.sha256(json.dumps(entries).encode("utf-8")).hexdigest()
 
 
-def fingerprints(targets, renderer=None):
+def renderer_digests(sources):
+    result = {}
+    kinds = {source_kind(s.path) for s in sources}
+    if "illustrations" in kinds:
+        result["illustrations"] = illustration_digest()
+    if "astah-uml" in kinds:
+        # The optional Java bridge and the model diff tool never affect SVG output.
+        entries = [(p.name, digest(p)) for p in sorted((ASTAH / "scripts").glob("*.py"))
+                   if p.name != "compare.py"]
+        result["astah-uml"] = hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+    return result
+
+
+def fingerprints(targets, renderers=None):
     # Include the mapping itself. Exchanging two otherwise valid SVGs must fail.
-    renderer = renderer or illustration_digest(targets.values())
+    renderers = renderers or renderer_digests(targets.values())
     result = {}
     for image, source in sorted(targets.items()):
-        entry = {"source": source.relative_to(ROOT).as_posix(),
-                 "source_sha256": digest(source), "svg_sha256": digest(image)}
-        if source.suffix == ".json":
-            entry["renderer_sha256"] = renderer
+        entry = {"source": source.path.relative_to(ROOT).as_posix(), **source.options(),
+                 "source_sha256": digest(source.path), "svg_sha256": digest(image)}
+        if source.path.suffix == ".json":
+            entry["renderer_sha256"] = renderers[source_kind(source.path)]
         result[image.relative_to(ROOT).as_posix()] = entry
     return result
 
 
-def render_illustration(item, staged):
+def render_illustration(item, staged, source):
     """Run the same offline commands as the standalone skill on a captured source."""
     svg = staged / item.path
     svg.parent.mkdir(parents=True, exist_ok=True)
     model = svg.with_suffix(".json")
     model.write_text(item.source, encoding="utf-8")
+    skill = ASTAH if item.kind == "astah-uml" else ILLUSTRATOR
+    options = [f"--view={source.view}"] if source.view else []
+    if source.embed_model:
+        options.append("--embed-model")
     for script, args in (("render.py", [model, svg]), ("validate.py", [model, "--svg", svg])):
-        command = [sys.executable, "-B", "-E", "-S", ILLUSTRATOR / "scripts" / script, *args]
+        command = [sys.executable, "-B", "-E", "-S", skill / "scripts" / script, *args, *options]
         try:
             process = subprocess.run(command, cwd=staged, capture_output=True, encoding="utf-8",
                                      errors="replace", timeout=45)
@@ -223,7 +286,7 @@ def verify(lock, targets, diagrams, *, checked=False):
         if item.kind == "PlantUML":
             check_palette(svg, item)
     baseline = None if checked else check_baseline(lock, targets)
-    print(f"{lock.name} 摘要校验通过 · {len(set(targets.values()))} 个图源 · {len(targets)} 张 SVG · 未重绘")
+    print(f"{lock.name} 摘要校验通过 · {len({s.path for s in targets.values()})} 个图源 · {len(targets)} 张 SVG · 未重绘")
     if baseline:
         print("基准环境", baseline)
 
@@ -239,7 +302,7 @@ def install(path, data):
 def sync(check=False, *, record=False, verify_only=False, if_needed=False):
     groups = _groups()
     sources = {src for group in groups.values() for src in group.values()}
-    diagrams = {src: load_source(src) for src in sorted(sources)}
+    diagrams = {s: load_source(s.path, **s.options()) for s in sorted(sources)}
     pending = {}
     for lock, group in groups.items():
         if verify_only:
@@ -258,25 +321,27 @@ def sync(check=False, *, record=False, verify_only=False, if_needed=False):
     if not pending:
         return
     targets = {image: src for group in pending.values() for image, src in group.items()}
-    unique = {diagrams[src].path: diagrams[src] for src in sorted(set(targets.values()))}
-    renderer = illustration_digest(targets.values())
+    unique = {diagrams[src].path: src for src in sorted(set(targets.values()))}
+    renderers = renderer_digests(targets.values())
     with tempfile.TemporaryDirectory(prefix="kb-sync-") as temp:
         staged = Path(temp)
         fences = []
-        for item in unique.values():
-            if item.kind == "technical-illustration":
-                render_illustration(item, staged)
+        for src in unique.values():
+            item = diagrams[src]
+            if item.kind in ("technical-illustration", "astah-uml"):
+                render_illustration(item, staged, src)
             else:
                 fences.append(item)
         if fences:
             render_diagrams(fences, staged)
         # Rendering may take seconds. Don't bless edits made during that time.
-        if renderer != illustration_digest(targets.values()):
-            raise ValueError("重绘期间技术说明图渲染器或素材发生变化，请重试")
-        if groups != _groups() or any(path.read_text(encoding="utf-8-sig") != item.source
-                                        for path, item in diagrams.items()):
+        if renderers != renderer_digests(targets.values()):
+            raise ValueError("重绘期间插图渲染器或素材发生变化，请重试")
+        if groups != _groups() or any(src.path.read_text(encoding="utf-8-sig") != item.source
+                                      for src, item in diagrams.items()):
             raise ValueError("重绘期间图源或映射发生变化，请重试")
-        for item in unique.values():
+        for src in unique.values():
+            item = diagrams[src]
             svg = ET.parse(staged / item.path).getroot()
             if not has_shape(svg):
                 raise item.error("SVG 中没有可显示的图形")
@@ -286,7 +351,7 @@ def sync(check=False, *, record=False, verify_only=False, if_needed=False):
             if not image.exists() or image.read_bytes() != result:
                 changes[image] = result
         if check and changes:
-            detail = "\n".join(f"{targets[p].relative_to(ROOT)} → {p.relative_to(ROOT)} 缺失或过期"
+            detail = "\n".join(f"{targets[p].path.relative_to(ROOT)} → {p.relative_to(ROOT)} 缺失或过期"
                                for p in changes)
             raise ValueError(f"{detail}\n本机环境 {environment()}。可用 verify 独立检查已提交的图源和图片。")
         for image, result in changes.items():
@@ -297,11 +362,11 @@ def sync(check=False, *, record=False, verify_only=False, if_needed=False):
     else:
         env = environment()
         for lock, group in pending.items():
-            data = {"policy": 1, "environment": env, "images": fingerprints(group, renderer)}
+            data = {"policy": 1, "environment": env, "images": fingerprints(group, renderers)}
             payload = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()
             if not lock.exists() or lock.read_bytes() != payload:
                 install(lock, payload)
-    print(f"离线校验通过 · {len(set(targets.values()))} 个图源 · {len(targets)} 张 SVG · 更新 {len(changes)} 张")
+    print(f"离线校验通过 · {len({s.path for s in targets.values()})} 个图源 · {len(targets)} 张 SVG · 更新 {len(changes)} 张")
 
 
 if __name__ == "__main__":

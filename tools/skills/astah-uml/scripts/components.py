@@ -2,7 +2,7 @@
 
 from common import COLORS, ORIGINS, edge, escape, measure, text
 from layout import coords, domain_extent, hierarchy, inside, positions, raised, touch
-from routing import place_labels, route_all
+from routing import delegation_marker, place_labels, route_all
 from semantics import DOMAIN_TYPES, EXTENSIONS
 
 INK = "#334155"
@@ -108,8 +108,21 @@ def note(item, box):
     )
 
 
-def structural_edge(points, relation):
+def boundary_interface(points, role):
+    """Draw the external contract along the outward normal of the first port."""
+    x, y = points[0]
+    angle, _ = delegation_marker(points)
+    icon = (
+        '<path d="M6 0H22"/><circle cx="32" cy="0" r="10" fill="white"/>'
+        if role == "provided"
+        else '<path d="M6 0H26 M42 -16a16 16 0 0 0 0 32"/>'
+    )
+    return f'<g data-port-role="{role}" transform="translate({x:g} {y:g}) rotate({angle})">{icon}</g>'
+
+
+def structural_edge(points, link, ports):
     """Assembly joins complementary ports. Delegation joins like ports across a boundary."""
+    relation = link["relation"]
     (x, y), (u, v) = points[-2:]
     angle = (0 if u > x else 180) if y == v else (90 if v > y else -90)
     if relation == "assembly":
@@ -127,13 +140,14 @@ def structural_edge(points, relation):
         )
     pts = " ".join(f"{a:g},{b:g}" for a, b in points)
     if relation == "delegation":
+        interface = boundary_interface(points, ports[link["srcPort"]]["role"])
         terminals = "".join(
             f'<rect x="{a - 6:g}" y="{b - 6:g}" width="12" height="12" fill="white"/>'
             for a, b in (points[0], points[-1])
         )
         return (
             '<g data-connector="delegation" stroke="#304D70" stroke-width="2" '
-            f'fill="none" stroke-linejoin="round"><polyline points="{pts}"/>{terminals}</g>'
+            f'fill="none" stroke-linejoin="round"><polyline points="{pts}"/>{interface}{terminals}</g>'
         )
     dash = "" if relation in ("association", "dataFlow") else ' stroke-dasharray="8 5"'
     head = ""
@@ -173,10 +187,11 @@ def render_components(d, components, width):
         name = g["name"] if kind in ("node", "layer") else f"«{tag}»  " + g["name"]
         align = g.get("align", "start")
         tw = measure(name, 18)
-        if align not in ("start", "end") or "\n" in name or tw + 28 > w:
+        if align not in ("start", "middle", "end") or "\n" in name or tw + 28 > w:
             raise ValueError(f"{key} 容器标题过长或对齐方式错误")
-        tx = x + 14 if align == "start" else x + w - 14
-        reserve((tx if align == "start" else tx - tw, y + 8, tw, 24), name)
+        tx = {"start": x + 14, "middle": x + w / 2, "end": x + w - 14}[align]
+        left = {"start": tx, "middle": tx - tw / 2, "end": tx - tw}[align]
+        reserve((left, y + 8, tw, 24), name)
         neutral = "#F5F8FC" if len(ancestry[key]) % 2 == 0 else "#FFFFFF"
         parts.extend(
             [
@@ -206,7 +221,7 @@ def render_components(d, components, width):
     labels = place_labels(links, paths, endpoints, occupied, domains, ancestry, canvas)
     for e, (points, _), (x, y, rows) in zip(links, paths, labels):
         relation = e.get("relation")
-        parts.append(structural_edge(points, relation) if relation else edge(points, e))
+        parts.append(structural_edge(points, e, d.get("ports", {})) if relation else edge(points, e))
         color = INK if relation else COLORS[e["kind"]]
         parts.extend(
             text(x, y + 6 + (j - (len(rows) - 1) / 2) * 23, s, 18, color=color)

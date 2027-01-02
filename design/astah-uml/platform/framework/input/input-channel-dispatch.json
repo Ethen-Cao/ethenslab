@@ -1,0 +1,70 @@
+{
+  "diagram": {
+    "type": "sequence",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "InputChannel 正常事件分发与 FINISHED 确认时序（Android 17）",
+    "frame": "InputChannelDispatchAndAck",
+    "description": "正常路径下 InputDispatcher 写入套接字后将事件移入 waitQueue 并登记 mAnrTracker；客户端经 epoll 读取事件、记录 consumeTime 并分发至视图树；完成后经 mOutboundQueue 回传 FINISHED，服务端按 seq 回收 waitQueue、按 (timeoutTime, token) 移出 mAnrTracker 并触发下一轮分发。",
+    "width": 1140,
+    "layout": ["dispatcher", "socket", "consumer", "rec", "vri"],
+    "fragments": [
+      {
+        "type": "alt",
+        "start": 9,
+        "end": 13,
+        "covered": ["rec", "vri"],
+        "guard": "KEY / MOTION",
+        "operands": [{"start": 12, "guard": "FOCUS / DRAG / CAPTURE / TOUCH_MODE"}]
+      },
+      {
+        "type": "opt",
+        "start": 16,
+        "end": 16,
+        "covered": ["consumer", "rec"],
+        "guard": "client ::send() == WOULD_BLOCK"
+      }
+    ],
+    "links": [
+      {
+        "src": "dispatcher",
+        "dst": "socket",
+        "messageType": "async",
+        "label": "publish*(seq, id) -> ::send(DONTWAIT | NOSIGNAL)"
+      },
+      {"kind": "注记", "lane": "dispatcher", "label": "OK：入 waitQueue 并登记 ANR 超时"},
+      {"src": "socket", "dst": "rec", "messageType": "async", "label": "epoll wakeup (ALOOPER_EVENT_INPUT)"},
+      {"src": "rec", "dst": "consumer", "messageType": "sync", "label": "consume()"},
+      {"src": "consumer", "dst": "socket", "messageType": "sync", "label": "::recv(MSG_DONTWAIT)"},
+      {"src": "socket", "dst": "consumer", "messageType": "reply", "label": "InputMessage(seq, eventId)"},
+      {"kind": "注记", "lane": "consumer", "label": "::recv() 记 consumeTime；可批处理"},
+      {"src": "consumer", "dst": "rec", "messageType": "reply", "label": "InputEvent, seq"},
+      {"src": "rec", "dst": "vri", "messageType": "sync", "label": "dispatchInputEvent(seq, event)"},
+      {"kind": "注记", "lane": "vri", "label": "默认同步处理，特定阶段可延后"},
+      {"src": "vri", "dst": "rec", "messageType": "sync", "label": "finishInputEvent(event, handled)"},
+      {"src": "rec", "dst": "vri", "messageType": "sync", "label": "onFocusEvent() / onDragEvent()"},
+      {"src": "rec", "dst": "rec", "messageType": "sync", "label": "finishInputEvent(seq, true)"},
+      {"src": "rec", "dst": "consumer", "messageType": "sync", "label": "sendFinishedSignal(seq, handled)"},
+      {
+        "src": "consumer",
+        "dst": "socket",
+        "messageType": "async",
+        "label": "::send FINISHED(seq, handled, consumeTime)"
+      },
+      {"kind": "注记", "lane": "rec", "label": "放回队列并监听 OUTPUT 待补发"},
+      {"src": "socket", "dst": "dispatcher", "messageType": "async", "label": "mLooper -> handleReceiveCallback()"},
+      {"src": "dispatcher", "dst": "socket", "messageType": "sync", "label": "receiveConsumerResponse()"},
+      {"src": "socket", "dst": "dispatcher", "messageType": "reply", "label": "Finished(seq, handled, consumeTime)"},
+      {"src": "dispatcher", "dst": "dispatcher", "messageType": "sync", "label": "doDispatchCycleFinishedCommand()"},
+      {"kind": "注记", "lane": "dispatcher", "label": "按 seq 清 waitQueue，按超时清 ANR"}
+    ]
+  },
+  "components": {
+    "dispatcher": ["InputDispatcher", "分发与 ACK 回收", "原生"],
+    "socket": ["Kernel Socket", "双向定界套接字", "原生"],
+    "consumer": ["InputConsumer", "读包与批处理", "原生"],
+    "rec": ["InputEventReceiver", "epoll 与出站队列", "原生"],
+    "vri": ["ViewRootImpl", "视图树事件处理", "原生"]
+  },
+  "version": 2
+}

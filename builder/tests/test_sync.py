@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from release_sources import public_files
 import sync_diagrams as sync
 
 
@@ -95,6 +96,108 @@ class IllustrationSyncTests(unittest.TestCase):
             sync.sync()
         self.assertFalse(self.image.exists())
         self.assertFalse(self.lock.exists())
+
+
+class AstahSyncTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(sync, "ROOT", self.root))
+        self.enterContext(patch.object(sync, "environment", return_value={}))
+        self.manifest = self.root / sync.MANIFEST
+        self.lock = self.root / sync.BASELINE
+        self.source = self.root / "design/astah-uml/route.json"
+        self.source.parent.mkdir(parents=True)
+        shutil.copyfile(sync.ASTAH / "assets/examples/route-service.json", self.source)
+        self.rows = [dict(source="design/astah-uml/route.json", image=f"kb-source/images/{view}.svg", view=view)
+                     for view in ("callbacks", "installation", "internal")]
+        self.rows[0]["embed_model"] = True
+        self.manifest.write_text(json.dumps(self.rows))
+
+    def test_view_selection_embedding_and_lock(self):
+        sync.sync()
+        baseline = json.loads(self.lock.read_bytes())["images"]
+        for row in self.rows:
+            record = baseline[row["image"]]
+            self.assertEqual(record["view"], row["view"])
+            self.assertEqual(record.get("embed_model", False), row.get("embed_model", False))
+            self.assertIn("renderer_sha256", record)
+            svg = sync.read_svg(self.root / row["image"])
+            self.assertEqual(svg.find("{*}metadata") is not None, row.get("embed_model", False))
+            self.assertEqual(svg.find("{*}title").text,
+                             json.loads(self.source.read_text())["views"][row["view"]]["title"])
+        sync.sync(check=True)
+        with patch.object(sync.subprocess, "run", side_effect=AssertionError("unexpected renderer")):
+            sync.sync(verify_only=True)
+            for change in ({"view": "internal"}, {"embed_model": False}):
+                self.manifest.write_text(json.dumps([dict(self.rows[0], **change), *self.rows[1:]]))
+                with self.assertRaisesRegex(ValueError, "基准不符"):
+                    sync.sync(verify_only=True)
+
+    def test_download_and_renderer_changes(self):
+        source = self.root / "kb-source/images/example.json"
+        source.parent.mkdir(parents=True)
+        shutil.copyfile(sync.ASTAH / "assets/examples/parts.json", source)
+        self.rows.append(dict(source="kb-source/images/example.json", image="kb-source/images/example.svg"))
+        self.manifest.write_text(json.dumps(self.rows))
+        skill = self.root / "skill"
+        shutil.copytree(sync.ASTAH / "scripts", skill / "scripts")
+        with patch.object(sync, "ASTAH", skill):
+            sync.sync()
+            self.assertNotIn(b"astah-uml-model", source.with_suffix(".svg").read_bytes())
+            (skill / "scripts/compare.py").write_text("")
+            sync.sync(verify_only=True)
+            (skill / "scripts/routing.py").write_text("")
+            with self.assertRaisesRegex(ValueError, "基准不符"):
+                sync.sync(verify_only=True)
+
+    def test_invalid_selection_preserves_previous_outputs(self):
+        sync.sync()
+        images = [self.root / row["image"] for row in self.rows] + [self.lock]
+        before = [p.read_bytes() for p in images]
+        self.rows[-1]["view"] = "missing"
+        self.manifest.write_text(json.dumps(self.rows))
+        with self.assertRaisesRegex(ValueError, "route.json.*missing"):
+            sync.sync(if_needed=True)
+        self.assertEqual(before, [p.read_bytes() for p in images])
+
+    def test_download_and_image_must_share_public_scope(self):
+        src = self.root / "kb-source"
+        (src / "images").mkdir(parents=True)
+        self.source.rename(src / "images/route.json")
+        row = dict(self.rows[0], source="kb-source/images/route.json", embed_model=False)
+        self.manifest.write_text(json.dumps([row]))
+        sync.sync()
+        header = "---\ntitle: Route\npublish: true\nattachments: [images/route.json]\n---\n# Route\n\n"
+        diagram, download = "![Route](images/callbacks.svg)\n", "[Model](images/route.json)\n"
+        article = src / "route.md"
+        article.write_text(header + diagram + download)
+        self.assertEqual(public_files(self.root)[src], {"route.md", "images/route.json", "images/callbacks.svg"})
+        article.write_text(header + diagram)
+        with self.assertRaisesRegex(ValueError, "下载附件与 UML 图的公开范围不一致"):
+            public_files(self.root)
+        self.manifest.write_text("[]")
+        (self.root / sync.LOCAL_MANIFEST).write_text(json.dumps([row]))
+        article.write_text(header + download)
+        with self.assertRaisesRegex(ValueError, "下载附件与 UML 图的公开范围不一致"):
+            public_files(self.root)
+        article.write_text(header + "Route")
+        self.assertEqual(public_files(self.root)[src], {"route.md"})
+
+    def test_invalid_options_and_split_visibility(self):
+        for change in ({"view": ""}, {"view": 1}, {"embed_model": "false"}, {"embed": True},
+                       {"source": "kb-source/other/example.json"}, {"source": "design/illustrations/other.json"}):
+            self.manifest.write_text(json.dumps([dict(self.rows[0], **change)]))
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                sync.load_map()
+        self.manifest.write_text(json.dumps(self.rows[:1]))
+        (self.root / sync.LOCAL_MANIFEST).write_text(json.dumps(self.rows[1:]))
+        with self.assertRaisesRegex(ValueError, "重复登记"):
+            sync.load_map()
+
+    def test_unregistered_models(self):
+        self.manifest.write_text("[]")
+        with self.assertRaisesRegex(ValueError, "未登记图源"):
+            sync.load_map()
 
 
 class SyncTests(unittest.TestCase):

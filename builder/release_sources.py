@@ -38,7 +38,11 @@ def public_files(root):
         if referenced != (image in shared):
             target = "diagrams.json" if referenced else "diagrams.local.json"
             raise ValueError(f"请将 {source.relative_to(root)} 的映射移入 design/{target}，使图源与文章的公开范围一致")
-        if referenced:
+        if source.is_relative_to(src):
+            downloadable = source.relative_to(src).as_posix() in public.attachments
+            if downloadable != referenced:
+                raise ValueError(f"{source.relative_to(root)} 下载附件与 UML 图的公开范围不一致")
+        elif referenced:
             diagrams.add(source.relative_to(design).as_posix())
     return {src: sources, design: diagrams}
 

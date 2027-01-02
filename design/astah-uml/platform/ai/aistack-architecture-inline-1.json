@@ -1,0 +1,318 @@
+{
+  "diagram": {
+    "type": "architecture",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "SA8397 双虚拟机推理软件架构",
+    "description": "PVM 通过 GLink 的不同通道传输通信区配置和 FastRPC 消息。DSP 的 GLink 控制端处理 CMA_INFO。FastRPC 服务处理会话控制并向目标对象分派 HTP 调用。GVM 经独立的 GLink 通道向 DSP 提交常规 RPC。DSP 内的组件是逻辑角色。",
+    "width": 1632,
+    "height": 2086,
+    "domains": [
+      {"id": "host", "type": "vm", "name": "Linux PVM", "box": [108, 74, 1080, 1354]},
+      {"id": "guest", "type": "vm", "name": "Android GVM", "box": [1206, 74, 316, 1354]},
+      {"id": "local", "type": "process", "name": "Linux Inference App", "box": [122, 118, 416, 390], "parent": "host"},
+      {"id": "android", "type": "process", "name": "Speech App", "box": [1218, 118, 292, 390], "parent": "guest"},
+      {
+        "id": "manager",
+        "type": "process",
+        "name": "fastrpc-rm",
+        "box": [122, 566, 416, 176],
+        "parent": "host",
+        "align": "end"
+      },
+      {"id": "backend", "type": "process", "name": "vhost-user-frpc", "box": [600, 566, 387, 176], "parent": "host"},
+      {
+        "id": "monitor",
+        "type": "process",
+        "name": "qcrosvm",
+        "box": [600, 794, 397, 140],
+        "parent": "host",
+        "align": "end"
+      },
+      {
+        "id": "glink",
+        "type": "process",
+        "name": "glink_service_lrm",
+        "box": [122, 1200, 476, 164],
+        "parent": "host",
+        "align": "end"
+      },
+      {
+        "id": "glBackendProc",
+        "type": "process",
+        "name": "vhost-user-glinkpassthrough",
+        "box": [596, 998, 580, 164],
+        "parent": "host",
+        "align": "end"
+      },
+      {
+        "id": "glConfigProc",
+        "type": "process",
+        "name": "glink-passthrough-service",
+        "box": [608, 1200, 568, 164],
+        "parent": "host",
+        "align": "end"
+      },
+      {
+        "id": "linux",
+        "type": "layer",
+        "name": "Linux Kernel   |   Device Access   ·   Interrupts   ·   Memory Mapping",
+        "box": [122, 1372, 1054, 44],
+        "parent": "host"
+      },
+      {"id": "kernel", "type": "layer", "name": "GVM Kernel", "box": [1218, 566, 292, 850], "parent": "guest"},
+      {"id": "dsp", "type": "device", "name": "Hexagon DSP", "box": [108, 1554, 1414, 506]}
+    ],
+    "parents": {
+      "api": "local",
+      "hostQnn": "local",
+      "hostClient": "local",
+      "hostSkel": "dsp",
+      "ort": "android",
+      "guestQnn": "android",
+      "guestClient": "android",
+      "guestSkel": "dsp",
+      "rm": "manager",
+      "be": "backend",
+      "vmm": "monitor",
+      "hostLink": "glink",
+      "glBackend": "glBackendProc",
+      "glConfig": "glConfigProc",
+      "driver": "kernel",
+      "guestLink": "kernel",
+      "bridge": "kernel",
+      "exec": "dsp",
+      "transport": "dsp",
+      "config": "dsp",
+      "frpc": "dsp"
+    },
+    "boxes": {
+      "api": [134, 162, 276, 84],
+      "hostQnn": [134, 287, 276, 84],
+      "hostClient": [134, 412, 276, 84],
+      "hostSkel": [810, 1804, 252, 88],
+      "ort": [1226, 162, 276, 84],
+      "guestQnn": [1226, 287, 276, 84],
+      "guestClient": [1226, 412, 276, 84],
+      "guestSkel": [1090, 1804, 252, 88],
+      "rm": [134, 610, 276, 120],
+      "be": [618, 610, 276, 120],
+      "vmm": [618, 838, 276, 84],
+      "hostLink": [134, 1244, 276, 108],
+      "glBackend": [618, 1042, 276, 108],
+      "glConfig": [618, 1244, 276, 108],
+      "driver": [1226, 610, 276, 120],
+      "guestLink": [1226, 838, 276, 108],
+      "bridge": [1226, 1042, 276, 108],
+      "hyp": [108, 1444, 1414, 74],
+      "exec": [656, 1960, 840, 84],
+      "transport": [134, 1614, 350, 120],
+      "config": [134, 1804, 350, 88],
+      "frpc": [656, 1614, 840, 120]
+    },
+    "instances": {
+      "hostQnn": "htp",
+      "hostClient": "client",
+      "hostSkel": "skel",
+      "guestQnn": "htp",
+      "guestClient": "client",
+      "guestSkel": "skel"
+    },
+    "links": [
+      {"src": "api", "dst": "hostQnn", "label": "Execute", "labelAt": [363, 266], "relation": "call"},
+      {"src": "hostQnn", "dst": "hostClient", "label": "RPC", "labelAt": [363, 391], "relation": "call"},
+      {"src": "ort", "dst": "guestQnn", "label": "Run", "labelAt": [1438, 266], "relation": "call"},
+      {"src": "guestQnn", "dst": "guestClient", "label": "RPC", "labelAt": [1438, 391], "relation": "call"},
+      {"src": "hostClient", "dst": "rm", "label": "Local IPC", "labelAt": [363, 536], "relation": "usage"},
+      {"src": "guestClient", "dst": "driver", "label": "ioctl", "labelAt": [1425, 536], "relation": "call"},
+      {"src": "vmm", "dst": "be", "label": "vhost-user", "labelAt": [861, 776], "relation": "usage"},
+      {"src": "vmm", "dst": "glBackend", "label": "vhost-user", "labelAt": [861, 966], "relation": "usage"},
+      {
+        "src": "be",
+        "dst": "rm",
+        "label": "IPC Request",
+        "labelAt": [475, 623],
+        "relation": "dataFlow",
+        "points": [[618, 650], [410, 650]]
+      },
+      {
+        "src": "rm",
+        "dst": "be",
+        "label": "Result",
+        "labelAt": [475, 715],
+        "relation": "dataFlow",
+        "points": [[410, 690], [618, 690]]
+      },
+      {
+        "src": "driver",
+        "dst": "be",
+        "label": "Open / Map\n(virtio)",
+        "labelAt": [1095, 613],
+        "relation": "dataFlow",
+        "points": [[1226, 650], [894, 650]]
+      },
+      {
+        "src": "be",
+        "dst": "driver",
+        "label": "Reply",
+        "labelAt": [1095, 715],
+        "relation": "dataFlow",
+        "points": [[894, 690], [1226, 690]]
+      },
+      {"src": "rm", "dst": "hostLink", "label": "GLink IPC", "labelAt": [363, 993], "relation": "usage"},
+      {"src": "driver", "dst": "guestLink", "label": "RPMsg", "labelAt": [1438, 776], "relation": "call"},
+      {
+        "src": "glBackend",
+        "dst": "glConfig",
+        "label": "Region Info (FIFO)",
+        "labelAt": [868, 1181],
+        "relation": "dataFlow"
+      },
+      {"src": "glConfig", "dst": "hostLink", "label": "Config (IPC)", "labelAt": [501, 1273], "relation": "dataFlow"},
+      {
+        "src": "bridge",
+        "dst": "glBackend",
+        "label": "Setup / Ack (virtio)",
+        "labelAt": [1031, 1058],
+        "relation": "dataFlow",
+        "points": [[1226, 1078], [894, 1078]]
+      },
+      {
+        "src": "glBackend",
+        "dst": "bridge",
+        "label": "Region Info",
+        "labelAt": [1031, 1137],
+        "relation": "dataFlow",
+        "points": [[894, 1114], [1226, 1114]]
+      },
+      {"src": "bridge", "dst": "guestLink", "label": "Init", "labelAt": [1438, 994], "relation": "call"},
+      {
+        "src": "hostLink",
+        "dst": "transport",
+        "label": "GLink",
+        "labelAt": [53, 1252],
+        "relation": "dataFlow",
+        "points": [[134, 1280], [20, 1280], [20, 1694], [134, 1694]]
+      },
+      {
+        "src": "transport",
+        "dst": "hostLink",
+        "label": "Reply",
+        "labelAt": [53, 1480],
+        "relation": "dataFlow",
+        "points": [[134, 1654], [86, 1654], [86, 1316], [134, 1316]]
+      },
+      {
+        "src": "guestLink",
+        "dst": "frpc",
+        "label": "RPC",
+        "labelAt": [1579, 846],
+        "relation": "dataFlow",
+        "points": [[1502, 874], [1612, 874], [1612, 1694], [1496, 1694]]
+      },
+      {
+        "src": "frpc",
+        "dst": "guestLink",
+        "label": "Reply",
+        "labelAt": [1579, 1480],
+        "relation": "dataFlow",
+        "points": [[1496, 1654], [1546, 1654], [1546, 910], [1502, 910]]
+      },
+      {"src": "transport", "dst": "config", "label": "CMA_INFO", "labelAt": [376, 1769], "relation": "dataFlow"},
+      {
+        "src": "transport",
+        "dst": "frpc",
+        "label": "Control / RPC",
+        "labelAt": [570, 1628],
+        "relation": "dataFlow",
+        "points": [[484, 1654], [656, 1654]]
+      },
+      {
+        "src": "frpc",
+        "dst": "transport",
+        "label": "Reply",
+        "labelAt": [570, 1718],
+        "relation": "dataFlow",
+        "points": [[656, 1694], [484, 1694]]
+      },
+      {
+        "src": "frpc",
+        "dst": "hostSkel",
+        "label": "PVM HTP",
+        "labelAt": [846, 1769],
+        "relation": "call",
+        "points": [[936, 1734], [936, 1804]]
+      },
+      {
+        "src": "hostSkel",
+        "dst": "exec",
+        "label": "Dispatch",
+        "labelAt": [846, 1926],
+        "relation": "call",
+        "points": [[936, 1892], [936, 1960]]
+      },
+      {
+        "src": "frpc",
+        "dst": "guestSkel",
+        "label": "GVM HTP",
+        "labelAt": [1306, 1769],
+        "relation": "call",
+        "points": [[1216, 1734], [1216, 1804]]
+      },
+      {
+        "src": "guestSkel",
+        "dst": "exec",
+        "label": "Dispatch",
+        "labelAt": [1306, 1926],
+        "relation": "call",
+        "points": [[1216, 1892], [1216, 1960]]
+      }
+    ],
+    "layout": [
+      ["api", "ort"],
+      ["hostQnn", "guestQnn"],
+      ["hostClient", "guestClient"],
+      ["rm", "be", "driver"],
+      ["vmm"],
+      ["glBackend", "guestLink"],
+      ["hostLink", "glConfig", "bridge"],
+      ["hyp"],
+      ["transport", "frpc"],
+      ["config", "hostSkel", "guestSkel"],
+      ["exec"]
+    ],
+    "details": {},
+    "roles": {"hostSkel": "pvm", "guestSkel": "gvm"},
+    "notes": [
+      {
+        "title": "Hybrid FastRPC",
+        "text": "«OSProcess» 表示进程边界。顶部两个应用为示例。\n虚线表示调用或依赖，实线表示传输的消息。\nGVM 经 virtio 请求 PVM 管理通道与映射，\n常规调用经 GLink 直接发往 DSP。",
+        "box": [618, 200, 520, 164]
+      },
+      {"title": "GLink", "text": "桥接驱动只配置通道。\n通道建立后，RPC 经\nRPMsg 与 GLink 收发。", "box": [1232, 1204, 264, 144]},
+      {"title": "DSP", "text": "框内按逻辑职责分组。\n会话控制由 FastRPC 服务处理。\nHTP 调用交给相应的 Skel。", "box": [134, 1908, 392, 118]}
+    ]
+  },
+  "components": {
+    "api": ["QNN API", "Linux 应用调用 QNN", "芯片厂商"],
+    "ort": ["ORT / QNN EP", "将支持的子图交给 QNN", "第三方"],
+    "htp": ["QNN HTP Backend", "通过 Stub 调用 FastRPC", "芯片厂商"],
+    "client": ["FastRPC Client", "libcdsprpc.so", "芯片厂商"],
+    "rm": ["FastRPC RM", "管理通道和设备地址映射", "芯片厂商"],
+    "be": ["FastRPC Backend", "处理 GVM 的资源请求", "芯片厂商"],
+    "driver": ["FastRPC Driver", "Hybrid FastRPC", "芯片厂商"],
+    "vmm": ["VMM", "配置虚拟设备和队列", "芯片厂商"],
+    "glBackend": ["GLink Backend", "向 GVM 下发通信区配置", "芯片厂商"],
+    "guestLink": ["RPMsg / GLink", "经共享队列收发 RPC", "芯片厂商"],
+    "hostLink": ["GLink Service", "按通道收发配置与调用消息", "芯片厂商"],
+    "glConfig": ["GLink Passthrough", "向 DSP 发送通信区配置", "芯片厂商"],
+    "bridge": ["Virtio GLink Bridge", "映射通信区并注册通道", "芯片厂商"],
+    "hyp": ["Gunyah Hypervisor", "隔离虚拟机，控制共享内存访问", "芯片厂商"],
+    "transport": ["GLink Transport", "按逻辑通道分发消息", "芯片厂商"],
+    "frpc": ["FastRPC Service", "处理会话控制，向目标对象分派远端调用", "芯片厂商"],
+    "config": ["GLink Control", "配置 GVM 与 DSP 的共享队列", "芯片厂商"],
+    "skel": ["HTP Skel", "分派 HTP 方法", "芯片厂商"],
+    "exec": ["HTP Runtime", "在目标 NSP 域（0、1、2 或 3）调度计算并写回结果", "芯片厂商"]
+  },
+  "version": 2
+}

@@ -38,6 +38,20 @@ def assembly():
 
 
 class GeometryTests(unittest.TestCase):
+    def test_centered_host_title_keeps_two_sides_clear(self):
+        data = pair()
+        group = {"id": "os", "type": "os", "name": "Host", "align": "middle", "box": [40, 250, 920, 200]}
+        d = data["diagram"]
+        d.update(height=500, domains=[group], parents={"b": "os"},
+                 boxes={"a": [80, 80, 220, 80], "b": [80, 325, 220, 80]})
+        d["links"][0]["points"] = [[190, 160], [190, 325]]
+        root = ET.fromstring(render(data))
+        title = root.find('.//*[@data-domain="os"]/{*}text')
+        self.assertEqual((title.get("x"), title.get("text-anchor")), ("500", "middle"))
+        group["align"] = "start"
+        with self.assertRaisesRegex(ValueError, "无可用路径"):
+            render(data)
+
     def test_domain_symbols(self):
         data = pair()
         group = {"id": "scope", "name": "Worker", "box": [50, 90, 750, 300]}
@@ -110,6 +124,66 @@ class GeometryTests(unittest.TestCase):
         d["links"][0]["labelAt"] = [580, 350]
         with self.assertRaises(ValueError):
             render(data)
+
+    def test_horizontal_label_uses_gap_beyond_projected_face(self):
+        data = pair()
+        d = data["diagram"]
+        d.update(
+            height=420,
+            boxes={"a": [90, 180, 200, 90], "b": [610, 180, 200, 90]},
+            domains=[
+                {"id": "left", "name": "Guest", "type": "vm", "box": [40, 92, 395, 256]},
+                {"id": "right", "name": "Svc", "type": "process", "box": [590, 92, 300, 256]},
+            ],
+            parents={"a": "left", "b": "right"},
+        )
+        # The ordinary midpoint at x=450 overlaps the VM. Its side extends six units.
+        root = ET.fromstring(render(data))
+        label = next(t for t in root.findall(".//{*}text") if t.text == "Test")
+        self.assertEqual(float(label.get("x")), (435 + 6 + 590) / 2)
+        d["links"][0]["labelAt"] = [450, 200]
+        with self.assertRaisesRegex(ValueError, "labelAt"):
+            render(data)
+
+    def test_vertical_two_line_label_between_processes(self):
+        data = pair()
+        d = data["diagram"]
+        d.update(
+            height=480,
+            boxes={"a": [420, 120, 200, 90], "b": [420, 332, 200, 90]},
+            domains=[
+                {"id": "top", "name": "App", "type": "process", "box": [270, 80, 400, 150]},
+                {"id": "bottom", "name": "Svc", "type": "process", "box": [270, 286, 400, 156]},
+            ],
+            parents={"a": "top", "b": "bottom"},
+        )
+        d["links"][0]["label"] = "Test\nMore"
+        root = ET.fromstring(render(data))
+        baselines = [float(t.get("y")) for t in root.findall(".//{*}text") if t.text in ("Test", "More")]
+        self.assertEqual(baselines, [252.5, 275.5])  # Center at (230 + 286) / 2.
+
+    def test_span_fallback_resolves_joint_conflict_without_moving_fixed_label(self):
+        data = pair()
+        d = data["diagram"]
+        d.update(
+            height=420,
+            boxes={"a": [90, 180, 200, 90], "b": [610, 180, 200, 90]},
+            domains=[
+                {"id": "left", "name": "App", "type": "process", "box": [40, 92, 350, 256]},
+                {"id": "right", "name": "Svc", "type": "process", "box": [530, 92, 300, 256]},
+            ],
+            parents={"a": "left", "b": "right"},
+        )
+        root = ET.fromstring(render(data))
+        label = next(t for t in root.findall(".//{*}text") if t.text == "Test")
+        self.assertEqual(float(label.get("x")), 450)  # Keep a usable midpoint, not the gap center.
+        d["links"].append(
+            {"src": "b", "dst": "a", "relation": "dependency", "label": "Fixed", "labelAt": [450, 264]}
+        )
+        root = ET.fromstring(render(data))
+        labels = {t.text: (float(t.get("x")), float(t.get("y"))) for t in root.findall(".//{*}text")}
+        self.assertEqual(labels["Fixed"], (450, 270))
+        self.assertLess(labels["Test"][0], 390)
 
     def test_route_and_label_stay_inside_common_host(self):
         data = pair()

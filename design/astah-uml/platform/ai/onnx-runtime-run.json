@@ -1,0 +1,47 @@
+{
+  "diagram": {
+    "type": "sequence",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "量化 Sigmoid 模型的一次同步推理",
+    "description": "示例模型的输入和输出形状均为 [1, 2, 2, 2]。CPU EP 将 8 个 FP32 值量化，QNN EP 绑定分区输入输出，HTP 后端经 FastRPC 调用 DSP 侧的运行时。图中合并表示远端交互。HTP 将 8 个 uint8 结果写入输出缓冲区，返回消息传递完成状态。CPU EP 反量化后，应用读取 8 个 FP32 值。",
+    "width": 1304,
+    "layout": ["app", "ort", "cpu", "qnn", "htp", "dsp"],
+    "links": [
+      {"src": "app", "dst": "ort", "label": "Run()", "messageType": "sync"},
+      {"src": "ort", "dst": "cpu", "label": "QuantizeLinear", "messageType": "sync"},
+      {"src": "cpu", "dst": "ort", "label": "uint8 input ready", "messageType": "reply"},
+      {"src": "ort", "dst": "qnn", "label": "QnnModel::ExecuteGraph()", "messageType": "sync"},
+      {"kind": "注记", "lane": "qnn", "label": "绑定输入输出张量"},
+      {"src": "qnn", "dst": "htp", "label": "graphExecute()", "messageType": "sync"},
+      {"kind": "注记", "lane": "htp", "label": "经 FastRPC 调用\n次数由后端决定"},
+      {"src": "htp", "dst": "dsp", "messageType": "sync", "label": "Execute partition"},
+      {"kind": "注记", "lane": "dsp", "label": "计算 Sigmoid\n写入输出缓冲区"},
+      {"src": "dsp", "dst": "htp", "messageType": "reply", "label": "Completion status"},
+      {"kind": "注记", "lane": "htp", "label": "分区输出就绪\n8 × uint8"},
+      {"src": "htp", "dst": "qnn", "label": "QNN_SUCCESS", "messageType": "reply"},
+      {"src": "qnn", "dst": "ort", "label": "Status::OK()", "messageType": "reply"},
+      {"src": "ort", "dst": "cpu", "label": "DequantizeLinear", "messageType": "sync"},
+      {"src": "cpu", "dst": "ort", "label": "FP32 output ready", "messageType": "reply"},
+      {"src": "ort", "dst": "app", "label": "Run complete", "messageType": "reply"},
+      {"kind": "注记", "lane": "app", "label": "读取模型输出\n8 × FP32"}
+    ],
+    "activations": [
+      {"lane": "ort", "start": 1, "end": 16},
+      {"lane": "cpu", "start": 2, "end": 3},
+      {"lane": "qnn", "start": 4, "end": 13},
+      {"lane": "htp", "start": 6, "end": 12},
+      {"lane": "dsp", "start": 8, "end": 10},
+      {"lane": "cpu", "start": 14, "end": 15}
+    ]
+  },
+  "components": {
+    "app": ["Inference App", "示例输入 · 8 × FP32", "第三方"],
+    "ort": ["ONNX Runtime", "按执行计划调度", "第三方"],
+    "cpu": ["CPU EP", "量化与反量化", "第三方"],
+    "qnn": ["QNN EP", "执行融合节点", "第三方"],
+    "htp": ["QNN HTP Backend", "Android · 提交计算", "芯片厂商"],
+    "dsp": ["HTP Runtime", "DSP 侧 · 调度计算", "芯片厂商"]
+  },
+  "version": 2
+}

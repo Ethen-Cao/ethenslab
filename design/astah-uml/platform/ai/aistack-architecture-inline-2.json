@@ -1,0 +1,36 @@
+{
+  "diagram": {
+    "type": "sequence",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "GVM 中一次使用普通 FastRPC 应答的图执行",
+    "description": "语音子图同步执行示例。仅当需要映射时，PVM 后端 vhost-user-frpc 经 virtio 接收请求并返回设备地址。GVM 经 GLink 提交普通 RPC，DSP 通过调用缓冲区读取参数描述。消息仅列出与本图相关的字段。",
+    "width": 1230,
+    "layout": ["ep", "htp", "driver", "pvm", "dsp"],
+    "links": [
+      {"src": "ep", "dst": "htp", "label": "QnnGraph_execute", "messageType": "sync"},
+      {"src": "htp", "dst": "driver", "label": "ioctl (FastRPC)", "messageType": "sync"},
+      {"src": "driver", "dst": "pvm", "label": "Map Request · msgid", "messageType": "async"},
+      {"src": "pvm", "dst": "driver", "label": "Map Reply\nmsgid, result, da", "messageType": "async"},
+      {"src": "driver", "dst": "dsp", "label": "GLink RPC · ctx, handle, sc, addr, size", "messageType": "async"},
+      {"kind": "注记", "lane": "dsp", "label": "读输入，计算并写回输出"},
+      {"src": "dsp", "dst": "driver", "label": "RPC Reply · ctx, retval", "messageType": "async"},
+      {"src": "driver", "dst": "htp", "label": "ioctl result", "messageType": "reply"},
+      {"src": "htp", "dst": "ep", "label": "QNN_SUCCESS", "messageType": "reply"}
+    ],
+    "activations": [
+      {"lane": "htp", "start": 1, "end": 9},
+      {"lane": "pvm", "start": 3, "end": 4},
+      {"lane": "dsp", "start": 5, "end": 7}
+    ],
+    "fragments": [{"type": "opt", "guard": "mapping required", "covered": ["driver", "pvm"], "start": 3, "end": 4}]
+  },
+  "components": {
+    "ep": ["QNN EP", "Android 推理进程", "第三方"],
+    "htp": ["HTP Client", "后端、Stub 与客户端", "芯片厂商"],
+    "driver": ["FastRPC Driver", "GVM · ioctl / GLink", "芯片厂商"],
+    "pvm": ["vhost-user-frpc", "PVM · FastRPC 后端", "芯片厂商"],
+    "dsp": ["Hexagon DSP", "Skel 与 HTP 运行时", "芯片厂商"]
+  },
+  "version": 2
+}

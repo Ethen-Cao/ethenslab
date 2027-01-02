@@ -8,6 +8,8 @@ from layout import allocate, coords, domain_extent, inside, touch
 # One pixel of connector clearance is already consumed by each node's outline.
 _OUTLINE = 1
 _ASSEMBLY_GAP = 70
+_DELEGATION_LENGTH = 43
+_DELEGATION_RADIUS = 17
 
 
 def _port(p, q, box, is_node):
@@ -122,25 +124,49 @@ def _bounds(points, e, canvas):
     return rects if all(inside(rect, canvas) for rect in rects) else None
 
 
-def _locations(segments, w, h, e, boxes):
+def span_centers(segment, domains):
+    """Return midpoints along a split horizontal or vertical segment, longest span first."""
+    x, y, dx, dy = segment
+    start, end = (x, x + dx) if dx else (y, y + dy)
+    cuts = {start, end}
+    for group, bound in domains.values():
+        # A projected face occupies the strip between the inner and outer edges.
+        for left, top, width, height in (bound, domain_extent(group, bound)):
+            if dx and top <= y <= top + height:
+                cuts.update((left, left + width))
+            if dy and left <= x <= left + width:
+                cuts.update((top, top + height))
+    ordered = sorted(p for p in cuts if start <= p <= end)
+    if len(ordered) == 2:
+        return []
+    spans = sorted(itertools.pairwise(ordered), key=lambda pair: pair[1] - pair[0], reverse=True)
+    return [(a + b) / 2 for a, b in spans]
+
+
+def _locations(segments, w, h, e, boxes, split_domains=None):
     if "labelAt" in e:
         yield coords(e["labelAt"], 2, "labelAt")
         return
     for x, y, dx, dy in sorted(segments, key=lambda s: s[2] + s[3], reverse=True):
         gap = 24 if e.get("relation") == "assembly" else 12
+        centers = [x + dx / 2] if dx else [y + dy * t for t in (0.5, 0.32, 0.68, 0.2, 0.8)]
+        if split_domains:
+            extra = span_centers((x, y, dx, dy), split_domains)
+            centers += [p for p in extra if p not in centers]
         for side in (1, -1):
             if dx:
                 # Opposing calls on two parallel ports need labels on the outside.
                 _, top, _, height = boxes[e["src"]]
                 sign = -side if y < top + height / 2 else side
-                yield x + dx / 2, y + sign * (h / 2 + gap)
+                for cx in centers:
+                    yield cx, y + sign * (h / 2 + gap)
             else:
                 # Mirror parallel labels about the component axis, including
                 # automatically spaced ports with no explicit offset.
                 left, _, width, _ = boxes[e["src"]]
                 sign = -side if x < left + width / 2 else side
-                for t in (0.5, 0.32, 0.68, 0.2, 0.8):
-                    yield x + sign * (w / 2 + gap), y + dy * t
+                for cy in centers:
+                    yield x + sign * (w / 2 + gap), cy
         # A long label can sit above or below the hosts of a short assembly.
         if dx and e.get("relation") == "assembly":
             src, dst = boxes[e["src"]], boxes[e["dst"]]
@@ -187,6 +213,15 @@ def _region(edge, domains, ancestry, canvas):
     return canvas, excluded
 
 
+def delegation_marker(points):
+    """Rotate the external interface away from the first, inward connector leg."""
+    (x, y), (u, v) = points[:2]
+    length, radius = _DELEGATION_LENGTH, _DELEGATION_RADIUS
+    if x == u:
+        return (90 if y > v else -90), (x - radius, y if y > v else y - length, 2 * radius, length)
+    return (0 if x > u else 180), (x if x > u else x - length, y - radius, length, 2 * radius)
+
+
 def _delegation(points, edge, boxes, obstacles, domains, ancestry, canvas):
     """Connect the inside of a boundary port to the outside of a part port."""
     src, dst = edge["src"], edge["dst"]
@@ -200,6 +235,16 @@ def _delegation(points, edge, boxes, obstacles, domains, ancestry, canvas):
     interior = left + 4, top + 4, width - 8, height - 8
     if any(not inside((*p, 0, 0), interior) for p in points[1:]):
         return None
+    _, marker = delegation_marker(points)
+    if (
+        not inside(marker, canvas)
+        or any(
+            not inside(marker, (x + 4, y + 4, w - 8, h - 8))
+            for x, y, w, h in (domains[k][1] for k in ancestry[src])
+        )
+        or any(touch(marker, obj, 1) for obj in obstacles)
+    ):
+        raise ValueError(f"{src} 委托端口外侧需预留 {_DELEGATION_LENGTH} 的接口空间，并避开其他图元")
     rects = _bounds(points, edge, canvas)
     if rects is None or not inside(rects[-1], interior):
         return None
@@ -213,6 +258,7 @@ def _delegation(points, edge, boxes, obstacles, domains, ancestry, canvas):
             check = rects
         if any(touch(r, obj, 1) for r in check):
             return None
+    rects.append(marker)
     return rects
 
 
@@ -255,15 +301,16 @@ def route_all(links, boxes, nodes, occupied, domains, ancestry, canvas):
 
 def place_labels(links, paths, boxes, occupied, domains, ancestry, canvas):
     taken = occupied + [r for _, rects in paths for r in rects]
-    options = []
-    for e, (points, rects) in zip(links, paths):
+
+    def candidates(e, path, split_domains):
+        points, rects = path
         region, forbidden = _region(e, domains, ancestry, canvas)
         rows = e["label"].split("\n")
         if len(rows) > 2 or any(not row.strip() for row in rows):
             raise ValueError("连线标签限一至两行")
         w, h = max(measure(s, 18) for s in rows) + 4, 23 * len(rows)
         choices = []
-        for x, y in _locations(rects[: len(points) - 1], w, h, e, boxes):
+        for x, y in _locations(rects[: len(points) - 1], w, h, e, boxes, split_domains):
             box = x - w / 2, y - h / 2, w, h
             if (
                 inside(box, region)
@@ -275,10 +322,19 @@ def place_labels(links, paths, boxes, occupied, domains, ancestry, canvas):
                 )
             ):
                 choices.append(((x, y, rows), [box]))
+        return choices
+
+    # Extra choices change the solver's variable ordering. Keep all successful
+    # layouts stable and spend only the remaining search budget on split spans.
+    attempts = [15000]
+    for split_domains in (None, domains):
+        options = [candidates(e, path, split_domains) for e, path in zip(links, paths)]
+        result = _solve(options, 4, attempts)
+        if result is not None:
+            return [val for val, _ in result]
+        if not domains or not attempts[0]:
+            break
+    for e, choices in zip(links, options):
         if not choices:
             raise ValueError(f"{e['label']} 标签越界或冲突，请调整 labelAt")
-        options.append(choices)
-    result = _solve(options, 4, [15000])
-    if result is None:
-        raise ValueError("连线标签冲突，请增加留白或指定 labelAt")
-    return [val for val, _ in result]
+    raise ValueError("连线标签冲突，请增加留白或指定 labelAt")

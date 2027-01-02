@@ -1,11 +1,12 @@
 # 状态机图、活动图与类图
 
-[媒体休眠示例](../assets/examples/behavior.json) 用五个视图解释虚构的媒体服务。名称与来源只供演示。这三种图使用 `standard` 模式，由本地 SVG 渲染器生成。
+[媒体休眠示例](../assets/examples/behavior.json) 用六个视图解释虚构的媒体服务。名称与来源只供演示。这三种图使用 `standard` 模式，由本地 SVG 渲染器生成。
 
 ```bash
 python3 -B scripts/render.py assets/examples/behavior.json state.svg --view power-state
 python3 -B scripts/render.py assets/examples/behavior.json nested.svg --view composite-state
 python3 -B scripts/render.py assets/examples/behavior.json activity.svg --view prepare-actions
+python3 -B scripts/render.py assets/examples/behavior.json independent.svg --view independent-flows
 python3 -B scripts/render.py assets/examples/behavior.json lanes.svg --view service-lanes
 python3 -B scripts/render.py assets/examples/behavior.json class.svg --view media-types
 python3 -B scripts/render.py assets/examples/class-ends.json ends.svg
@@ -25,7 +26,7 @@ python3 -B scripts/render.py assets/examples/class-ends.json ends.svg
 
 ## 活动图（activity）
 
-默认图元 `action` 用圆角矩形表示动作。同一活动可以有多个初始节点（Initial Node），每个 `initial` 在本子集内为零入一出。活动终止节点 `final` 只有入边。分支与并行应分开建模。
+默认图元 `action` 用圆角矩形表示动作。同一活动可以有多个初始节点（Initial Node），每个 `initial` 在本子集内为零入一出。
 
 | 图元 | 含义 | 入边与出边 |
 | --- | --- | --- |
@@ -33,12 +34,16 @@ python3 -B scripts/render.py assets/examples/class-ends.json ends.svg
 | `merge` | 合并互斥路径 | 多入一出 |
 | `fork` | 并行分叉 | 一入多出 |
 | `join` | 等待并行分支完成 | 多入一出 |
+| `flowFinal`（⊗） | 流终止节点（Flow Final Node），只结束到达该节点的流，其他并行分支继续执行 | 至少一条入边，无出边 |
+| `final`（◉） | 活动终止节点（Activity Final Node），任一分支到达时终止整个活动 | 至少一条入边，无出边 |
+
+`independent-flows` 中，保存播放进度和释放音频输出的分支分别以 `flowFinal` 结束。`prepare-actions` 需要等待两项操作都完成，再报告准备结果，因此使用 `join` 汇合，最后用 `final` 结束活动。
 
 判断和合并使用菱形，分叉和汇合使用水平粗线。同步条从上边或下边垂直接线，距左右端至少 12。普通节点和同步条同排时，自动连线从上方绕入或从下方引出。同排两个同步条彼此相连时，应分行或用 `points` 指定折点。
 
 活动边表示控制流（ControlFlow），`label` 可填边名，`guard` 单独填写守卫条件。需要表达处理动作时使用动作节点。脚本不支持对象流（ObjectFlow），不能靠把控制边命名为数据载荷来表达对象传递。
 
-垂直泳道（Activity Partition）用 `domains` 的 `lane` 类型标明动作的执行者。所有泳道等高且上下对齐，每个节点归入一个泳道。示例 `service-lanes` 展示媒体会话服务如何与音频服务协作。暂不支持嵌套泳道或异常处理区。
+垂直泳道（Activity Partition）用 `domains` 的 `lane` 类型标明动作的执行者。所有泳道等高且上下对齐，每个节点归入一个泳道。`service-lanes` 中左泳道从 x = 20 开始，宽 500，右泳道从 x = 520 开始，两者共用一条边线。跨泳道连线垂直穿过边线，纵向线段与边线至少相距 6。分开绘制的泳道间距至少为 4。暂不支持嵌套泳道或异常处理区。
 
 ## 边界与归属
 

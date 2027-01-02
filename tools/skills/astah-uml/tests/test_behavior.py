@@ -45,6 +45,40 @@ class AdditionalViews(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "终止"):
             self.drawing("prepare-actions")
 
+    def test_independent_flow_finals(self):
+        view = "independent-flows"
+        svg = self.drawing(view)
+        for key in ("saved", "released"):
+            node = svg.find(f"g[@data-node='{key}']")
+            self.assertEqual("white", node.find("circle").get("fill"))
+            self.assertEqual(2, node.find("path").get("d").count("L"))
+        d = self.project["views"][view]
+        d["links"].append({"src": "released", "dst": "save"})
+        with self.assertRaisesRegex(ValueError, "终止"):
+            prepare(self.project, view=view)
+        del d["links"][-2:]
+        with self.assertRaisesRegex(ValueError, "终止"):
+            prepare(self.project, view=view)
+
+    def test_flow_final_requires_activity(self):
+        for view, key in (("power-state", "playing"), ("media-types", "session")):
+            self.project["views"][view]["symbols"][key] = "flowFinal"
+            with self.subTest(view=view), self.assertRaisesRegex(ValueError, "图元类型"):
+                prepare(self.project, view=view)
+
+    def test_manual_flow_final_geometry(self):
+        view = "service-lanes"
+        d = self.project["views"][view]
+        d["symbols"]["end"] = "flowFinal"
+        self.drawing(view)
+        d["boxes"]["end"][2] += 1
+        with self.assertRaisesRegex(ValueError, "正方形"):
+            self.drawing(view)
+        d["boxes"]["end"][2] -= 1
+        d["links"][-1]["points"] = [[266, 500], [266, 566]]
+        with self.assertRaisesRegex(ValueError, "端点"):
+            self.drawing(view)
+
     def test_nested_states(self):
         view = "composite-state"
         d = self.project["views"][view]
@@ -94,6 +128,46 @@ class AdditionalViews(unittest.TestCase):
         del d["domains"][1]["parent"]
         del d["height"], d["boxes"]
         with self.assertRaisesRegex(ValueError, "手工"):
+            self.drawing(view)
+
+    def test_shared_lane_border_and_labels(self):
+        view = "service-lanes"
+        d = self.project["views"][view]
+        d["domains"].reverse()
+        svg = self.drawing(view)
+        self.assertEqual(1, len(svg.findall("g[@data-domain]/rect[@stroke]")))
+        divider = d["domains"][0]["box"][0]
+        labels = [t for t in svg.findall("text") if t.text in ("Request", "Ready")]
+        self.assertEqual(2, len(labels))
+        for label in labels:
+            self.assertGreater(abs(float(label.get("x")) - divider), 40)
+        edge = d["links"][1]
+        edge["labelAt"] = [divider, 260]
+        with self.assertRaisesRegex(ValueError, "标签"):
+            self.drawing(view)
+        del edge["labelAt"]
+        edge["points"] = [[420, 296], [divider, 296], [divider, 310], [620, 310]]
+        with self.assertRaisesRegex(ValueError, "边框重合"):
+            self.drawing(view)
+
+    def test_only_lanes_may_share_exact_vertical_sides(self):
+        view = "service-lanes"
+        d = self.project["views"][view]
+        left, right = d["domains"]
+        original = left["box"][2]
+        for gap in (-1, 1, 3):
+            left["box"][2] = original - gap
+            with self.subTest(gap=gap), self.assertRaisesRegex(ValueError, "重叠"):
+                self.drawing(view)
+        left["box"][2] = original - 4
+        self.drawing(view)
+        left["box"][2] = original
+        d["boxes"]["save"][0] = 220
+        with self.assertRaisesRegex(ValueError, "应完整位于"):
+            self.drawing(view)
+        d["boxes"]["save"][0] = 120
+        d["type"] = left["type"] = right["type"] = "state"
+        with self.assertRaisesRegex(ValueError, "重叠"):
             self.drawing(view)
 
     def test_class(self):

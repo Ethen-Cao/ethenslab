@@ -1,0 +1,121 @@
+{
+  "diagram": {
+    "type": "architecture",
+    "mode": "standard",
+    "title": "PVM 休眠通知与内核挂起，以 video-driver 为例",
+    "frame": "VideoDriverSuspend",
+    "description": "左侧为驱动通知。pm-notify 通过 libpm-server.so.0 使用 videoCore 的 libpm-client.so.0 提供的本地套接字接口。挂起前，视频回调检查会话和时钟投票，应答经 pm-notify 转换为进程退出状态。所有必需的驱动通知成功后，依次通过 sleep-drivers.target 和 sleep.target，systemd 再启动右侧的内核挂起流程。",
+    "width": 1120,
+    "height": 954,
+    "layout": [["manager"], ["unit", "suspend"], ["sender", "notify", "sleep"], ["receiver", "video", "kernel"]],
+    "domains": [
+      {"id": "tx", "name": "pm-notify (one-shot)", "type": "process", "box": [38, 406, 640, 168]},
+      {"id": "rx", "name": "videoCore (resident)", "type": "process", "align": "end", "box": [38, 744, 640, 168]}
+    ],
+    "parents": {"notify": "tx", "sender": "tx", "receiver": "rx", "video": "rx"},
+    "symbols": {"unit": "artifact", "suspend": "artifact"},
+    "ports": {
+      "socket-out": {"owner": "sender", "interface": "/run/qcom_pm/video-driver.sock", "role": "required"},
+      "socket-in": {"owner": "receiver", "interface": "/run/qcom_pm/video-driver.sock", "role": "provided"}
+    },
+    "boxes": {
+      "manager": [38, 80, 1044, 80],
+      "unit": [38, 240, 640, 82],
+      "suspend": [710, 240, 372, 82],
+      "sender": [58, 456, 280, 96],
+      "notify": [432, 456, 226, 96],
+      "sleep": [710, 456, 372, 96],
+      "receiver": [58, 794, 280, 96],
+      "video": [432, 794, 226, 96],
+      "kernel": [710, 794, 372, 96]
+    },
+    "details": {
+      "sender": "主动连接并等待应答",
+      "notify": "返回进程退出状态",
+      "receiver": "pm_monitor 线程",
+      "video": "挂起前检查会话与时钟投票",
+      "sleep": "systemd-sleep suspend",
+      "kernel": "suspend / resume"
+    },
+    "links": [
+      {
+        "src": "manager",
+        "dst": "unit",
+        "relation": "dependency",
+        "label": "After sleep-apps.target",
+        "points": [[106, 160], [106, 240]],
+        "labelAt": [258, 201]
+      },
+      {
+        "src": "manager",
+        "dst": "suspend",
+        "relation": "dependency",
+        "label": "After sleep-drivers.target\nvia sleep.target",
+        "points": [[744, 160], [744, 240]],
+        "labelAt": [897, 201]
+      },
+      {
+        "src": "unit",
+        "dst": "notify",
+        "relation": "dependency",
+        "label": "ExecStart · pm-enter\nExecStopPost · pm-exit",
+        "points": [[548, 322], [548, 456]],
+        "labelAt": [420, 361]
+      },
+      {
+        "src": "notify",
+        "dst": "sender",
+        "relation": "dependency",
+        "label": "Call",
+        "points": [[432, 504], [338, 504]],
+        "labelAt": [385, 478]
+      },
+      {
+        "src": "sender",
+        "dst": "receiver",
+        "relation": "assembly",
+        "srcPort": "socket-out",
+        "dstPort": "socket-in",
+        "label": "/run/qcom_pm/video-driver.sock\n↓ pm_event   ↑ success / failed",
+        "points": [[198, 552], [198, 794]],
+        "labelAt": [429, 661]
+      },
+      {
+        "src": "receiver",
+        "dst": "video",
+        "relation": "dependency",
+        "label": "Sync call",
+        "points": [[338, 842], [432, 842]],
+        "labelAt": [385, 813]
+      },
+      {
+        "src": "suspend",
+        "dst": "sleep",
+        "relation": "dependency",
+        "label": "Exec",
+        "points": [[744, 322], [744, 456]],
+        "labelAt": [800, 385]
+      },
+      {
+        "src": "sleep",
+        "dst": "kernel",
+        "relation": "dependency",
+        "label": "Write to\n/sys/power/state",
+        "points": [[744, 552], [744, 794]],
+        "labelAt": [848, 669]
+      }
+    ]
+  },
+  "components": {
+    "manager": ["systemd (PID 1)", "先通知应用，再通知驱动，所有必需单元均成功后才允许挂起", "原生"],
+    "unit": ["sleep-notify@video-driver.service", "sleep-drivers.target 的必需单元", "芯片厂商"],
+    "suspend": ["systemd-suspend.service", "在用户态准备完成后启动", "原生"],
+    "sender": ["libpm-server.so.0", "AF_UNIX 客户端", "芯片厂商"],
+    "notify": ["pm-notify", "发送休眠或恢复命令", "芯片厂商"],
+    "sleep": ["systemd-sleep", "请求内核挂起系统", "原生"],
+    "receiver": ["libpm-client.so.0", "AF_UNIX 服务端", "芯片厂商"],
+    "video": ["libvidc.so", "视频驱动回调", "芯片厂商"],
+    "kernel": ["Linux PM", "挂起设备并进入低功耗状态", "原生"]
+  },
+  "version": 2
+}

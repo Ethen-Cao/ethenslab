@@ -3,18 +3,20 @@
 import itertools
 import re
 from collections import defaultdict
+from math import sqrt
 
 from common import ORIGINS, escape, measure, text
 from layout import hierarchy, inside
+from routing import span_centers
 
 INK = "#334155"
 FLOW = {
     "state": {"state", "initial", "final", "choice"},
-    "activity": {"action", "decision", "initial", "final", "merge", "fork", "join"},
+    "activity": {"action", "decision", "initial", "final", "flowFinal", "merge", "fork", "join"},
     "class": {"class", "interface"},
 }
 DIAMONDS = {"decision", "merge", "choice"}
-CIRCLES = {"initial", "final"}
+CIRCLES = {"initial", "final", "flowFinal"}
 BARS = {"fork", "join"}
 TRIANGLES = {"generalization", "realization"}
 WHOLE = {"aggregation", "composition"}
@@ -176,7 +178,7 @@ def validate_semantics(d, keys):
                     not transition.get("label") and not transition.get("guard"),
                     f"{k} 初始转移不可含触发事件或守卫条件，动作请用 effect",
                 )
-        if kind == "final":
+        if kind in ("final", "flowFinal"):
             check(ni and not no, f"{k} 终止节点只接收入边")
         if kind in ("fork", "decision", "choice"):
             check(ni == 1 and no >= 2, f"{k} 需要一条入边和至少两条出边")
@@ -249,7 +251,18 @@ def node(k, value, kind, box, d):
     out = [f'<g data-node="{escape(k)}"><title>{escape(name)} · {escape(desc)}</title>']
     if kind in CIRCLES:
         check(w == h and 22 <= w <= 48, f"{k} 圆形需边长 22–48 的正方形")
-        out.append(f'<circle cx="{cx}" cy="{cy}" r="{w / 2}" fill="{INK}"/>')
+        if kind == "flowFinal":
+            # Keep the outline inside the same box used to attach incoming arrows.
+            radius = w / 2 - 1
+            delta = radius / sqrt(2)
+            out.append(
+                f'<circle cx="{cx}" cy="{cy}" r="{radius}" stroke="{INK}" stroke-width="2" fill="white"/>'
+                f'<path d="M{cx - delta:g} {cy - delta:g}L{cx + delta:g} {cy + delta:g}'
+                f'M{cx - delta:g} {cy + delta:g}L{cx + delta:g} {cy - delta:g}" '
+                f'stroke="{INK}" stroke-width="2" fill="none"/>'
+            )
+        else:
+            out.append(f'<circle cx="{cx}" cy="{cy}" r="{w / 2}" fill="{INK}"/>')
         if kind == "final":
             out.append(
                 f'<circle cx="{cx}" cy="{cy}" r="{w * 0.34}" stroke="white" stroke-width="4" fill="none"/>'
@@ -473,8 +486,7 @@ def regions(d, boxes, canvas):
     for group in d["domains"]:
         check("box" in group, f"{group['id']} 需要 box")
     domains, ancestors = hierarchy(d, boxes, canvas)
-    if lanes:
-        check(len({(y, h) for _, (_, y, _, h) in domains.values()}) == 1, "垂直泳道应上下对齐")
+    right_edges = {x + w for _, (x, _, w, _) in domains.values()} if lanes else set()
     parts, titles = [], []
     for key, (g, (x, y, w, h)) in domains.items():
         name, align = g.get("name"), g.get("align", "start")
@@ -486,11 +498,15 @@ def regions(d, boxes, canvas):
         check(tw + 32 <= w, f"{key} 标题过宽")
         tx = x + 16 if align == "start" else x + w - 16
         fill = "white" if lanes or ancestors[key] else "#F5F8FC"
-        parts.append(
-            f'<g data-domain="{escape(key)}"><rect x="{x}" y="{y}" width="{w}" '
-            f'height="{h}" rx="{0 if lanes else 16}" fill="{fill}" '
-            'stroke="#8294AA" stroke-width="1.6"/>'
-        )
+        if x in right_edges:
+            # The left neighbor owns the shared divider, regardless of drawing order.
+            border = f'<path d="M{x} {y}h{w}v{h}h{-w}" fill="none" stroke="#8294AA" stroke-width="1.6"/>'
+        else:
+            border = (
+                f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{0 if lanes else 16}" '
+                f'fill="{fill}" stroke="#8294AA" stroke-width="1.6"/>'
+            )
+        parts.append(f'<g data-domain="{escape(key)}">{border}')
         if lanes:
             parts.append(f'<rect x="{x + 1}" y="{y + 1}" width="{w - 2}" height="33" fill="#E7EEF7"/>')
             titles.append((x, y, w, 34))
@@ -508,6 +524,18 @@ def opposite_bar_ports(first, second, bars):
     return any(
         y1 + h1 == y and y2 == y + h and x <= min(x1, x2) and max(x1, x2) <= x + w for x, y, w, h in bars
     )
+
+
+def label_positions(segments, domains, width):
+    """Keep the original midpoints first, then try either side of crossed boundaries."""
+    ordered = sorted(segments, key=lambda s: s[2] + s[3], reverse=True)
+    for split in (False, True):
+        for x, y, dx, dy in ordered:
+            mid = x + dx / 2 if dx else y + dy / 2
+            centers = span_centers((x, y, dx, dy), domains) if split else [mid]
+            for center in centers:
+                for sign in (1, -1):
+                    yield (center, y - sign * 24) if dx else (x + sign * (width / 2 + 14), center)
 
 
 def render_behavior(d, components, width):
@@ -598,15 +626,7 @@ def render_behavior(d, components, width):
         parts.append(end_labels(points, end, occupied, fits))
     for title, segs, manual, owners in labels:
         w, h = measure(title, 17) + 8, 24
-        options = []
-        if manual is not None:
-            options.append(coords(manual, 2))
-        else:
-            for x, y, dx, dy in sorted(segs, key=lambda s: s[2] + s[3], reverse=True):
-                for sign in (1, -1):
-                    options.append(
-                        (x + dx / 2, y - sign * 24) if dx else (x + sign * (w / 2 + 14), y + dy / 2)
-                    )
+        options = [coords(manual, 2)] if manual is not None else label_positions(segs, domains, w)
         for cx, cy in options:
             rect = cx - w / 2, cy - h / 2, w, h
             if (

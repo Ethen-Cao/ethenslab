@@ -1,0 +1,96 @@
+{
+  "diagram": {
+    "type": "architecture",
+    "mode": "standard",
+    "title": "Android 加密存储与 QNX 虚拟块设备",
+    "frame": "AndroidDataStorage",
+    "description": "Android 在内联加密请求入队前取得密钥槽。HAB 将控制请求送到 QNX 的 fde_be，virtio-blk 将块请求送到 qvm。图示请求方向，省略应答和读数据返回。",
+    "width": 1040,
+    "height": 1242,
+    "domains": [
+      {"id": "g", "name": "Android 13  ·  Guest", "type": "vm", "box": [24, 76, 986, 608], "align": "start"},
+      {
+        "id": "k",
+        "name": "Linux Kernel 5.15",
+        "type": "layer",
+        "box": [42, 254, 956, 410],
+        "align": "start",
+        "parent": "g"
+      },
+      {"id": "q", "name": "QNX Host", "type": "os", "box": [24, 744, 986, 352], "align": "middle"},
+      {"id": "f", "name": "fde_be", "type": "process", "box": [42, 794, 430, 142], "align": "end", "parent": "q"},
+      {"id": "v", "name": "qvm", "type": "process", "box": [568, 794, 428, 142], "align": "start", "parent": "q"}
+    ],
+    "boxes": {
+      "init": [81, 138, 226, 80],
+      "vold": [407, 138, 226, 80],
+      "ks": [733, 138, 226, 80],
+      "dm": [393, 308, 254, 80],
+      "fs": [733, 308, 226, 80],
+      "blk": [411, 448, 218, 80],
+      "ksm": [81, 448, 226, 80],
+      "vio": [733, 448, 226, 80],
+      "ctl": [72, 578, 244, 72],
+      "ring": [724, 578, 244, 72],
+      "lib": [55, 836, 278, 80],
+      "vdev": [707, 836, 278, 80],
+      "ufs": [349, 990, 342, 80],
+      "hw": [353, 1150, 334, 68]
+    },
+    "parents": {
+      "init": "g",
+      "vold": "g",
+      "ks": "g",
+      "dm": "k",
+      "fs": "k",
+      "blk": "k",
+      "ksm": "k",
+      "vio": "k",
+      "ctl": "k",
+      "ring": "k",
+      "lib": "f",
+      "vdev": "v",
+      "ufs": "q"
+    },
+    "links": [
+      {"src": "init", "dst": "vold", "label": "vdc", "relation": "dependency"},
+      {"src": "vold", "dst": "ks", "label": "Binder", "relation": "dependency"},
+      {"src": "vold", "dst": "dm", "label": "Load table", "relation": "dependency"},
+      {"src": "fs", "dst": "dm", "label": "BIO", "relation": "dataFlow"},
+      {"src": "dm", "dst": "blk", "label": "Mapped BIO", "relation": "dataFlow"},
+      {"src": "blk", "dst": "ksm", "label": "Get slot", "relation": "dependency"},
+      {"src": "blk", "dst": "vio", "label": "Block I/O", "relation": "dataFlow"},
+      {"src": "ksm", "dst": "ctl", "label": "Program / evict", "relation": "dependency"},
+      {"src": "vio", "dst": "ring", "label": "Enqueue", "relation": "dataFlow"},
+      {"src": "ctl", "dst": "lib", "label": "HAB  ·  MM_FDE_1", "relation": "dependency", "labelAt": [289, 714]},
+      {
+        "src": "ring",
+        "dst": "vdev",
+        "label": "virtio-blk · ICE extension",
+        "relation": "dataFlow",
+        "labelAt": [704, 714]
+      },
+      {"src": "lib", "dst": "ufs", "label": "devctl", "relation": "dependency"},
+      {"src": "vdev", "dst": "ufs", "label": "la_userdata", "relation": "dataFlow"},
+      {"src": "ufs", "dst": "hw", "label": "I/O", "relation": "dataFlow"}
+    ],
+    "layout": [["init", "vold", "ks"], ["dm", "fs"], ["ksm", "blk", "vio"], ["ctl", "ring"], ["lib", "vdev"], ["ufs"], ["hw"]]
+  },
+  "components": {
+    "init": ["init / fs_mgr", "分阶段挂载", "原生"],
+    "vold": ["vold", "卷映射与用户密钥", "原生"],
+    "ks": ["keystore2", "存储密钥转换接口", "原生"],
+    "dm": ["dm-default-key", "卷级默认密钥", "原生"],
+    "fs": ["ext4 / fscrypt", "文件内容加密上下文", "原生"],
+    "ksm": ["QTI Keyslots", "virtio_ksm", "芯片厂商"],
+    "blk": ["blk-mq", "blk-crypto 槽位管理", "原生"],
+    "vio": ["virtio-blk", "块请求与 QTI ICE 扩展", "原生"],
+    "ctl": ["crypto-qti-virt", "能力校验与槽位操作", "芯片厂商"],
+    "ring": ["virtio_ring", "提交队列描述符", "原生"],
+    "lib": ["FBE Handler", "libfde_lib.so.1", "芯片厂商"],
+    "vdev": ["vdev-virtio-blk.so", "虚拟块设备后端", "原生"],
+    "ufs": ["devb-ufs-qualcomm", "UFS 块设备驱动", "芯片厂商"],
+    "hw": ["UFS Controller and ICE", "存储 I/O 与内联加解密", "硬件"]
+  },
+  "version": 2
+}

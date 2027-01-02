@@ -1,0 +1,66 @@
+{
+  "diagram": {
+    "type": "sequence",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "InputChannel 主动注销与三类异常断连时序（Android 17）",
+    "frame": "InputChannelTeardown",
+    "description": "对比正常窗口移除（先注销服务端连接、再关闭客户端接收器）与三类异常断连入口（EPOLLHUP/EPOLLERR、receiveConsumerResponse 异常、publish 发送失败）的通知条件与清理路径。",
+    "width": 1140,
+    "layout": ["vri", "rec", "wms", "dispatcher"],
+    "activations": [{"lane": "wms", "start": 1, "end": 7}, {"lane": "dispatcher", "start": 2, "end": 6}],
+    "fragments": [
+      {
+        "type": "alt",
+        "start": 1,
+        "end": 14,
+        "guard": "Normal Window Removal (Server-first, Client-second)",
+        "operands": [{"start": 10, "guard": "Abnormal Disconnect (3 Server Entry Points)"}]
+      },
+      {
+        "type": "opt",
+        "start": 13,
+        "end": 14,
+        "covered": ["wms", "dispatcher"],
+        "guard": "notify == true && oldStatus == NORMAL"
+      }
+    ],
+    "links": [
+      {"src": "vri", "dst": "wms", "messageType": "sync", "label": "mWindowSession.remove(mWindow)"},
+      {
+        "src": "wms",
+        "dst": "dispatcher",
+        "messageType": "sync",
+        "label": "disposeInputChannel() -> removeInputChannel(token)"
+      },
+      {"kind": "注记", "lane": "wms", "label": "清理 mKeyInterceptionInfoForToken、mInputToWindowMap 与 token"},
+      {
+        "src": "dispatcher",
+        "dst": "dispatcher",
+        "messageType": "sync",
+        "label": "removeInputChannelLocked(conn, notify=false)"
+      },
+      {
+        "kind": "注记",
+        "lane": "dispatcher",
+        "label": "清空双队列与 mAnrTracker；先移出 mConnectionsByToken 与 Looper 再置 ZOMBIE；wake()"
+      },
+      {"src": "dispatcher", "dst": "wms", "messageType": "reply", "label": "OK"},
+      {"src": "wms", "dst": "vri", "messageType": "reply", "label": "remove() return"},
+      {"src": "vri", "dst": "rec", "messageType": "sync", "label": "mInputEventReceiver.dispose()"},
+      {"kind": "注记", "lane": "rec", "label": "刷出 mOutboundQueue，注销 Looper FD 并关闭 clientFd"},
+      {"kind": "注记", "lane": "dispatcher", "label": "入口 1（EPOLLHUP / ERR）：非监控且有窗口句柄时通知，移除连接"},
+      {"kind": "注记", "lane": "dispatcher", "label": "入口 2（读取响应异常）：非监控或非 DEAD_OBJECT 时通知，移除连接"},
+      {"kind": "注记", "lane": "dispatcher", "label": "入口 3（publish 失败或空 waitQueue 阻塞）：置 BROKEN 并通知，待后续注销"},
+      {"src": "dispatcher", "dst": "wms", "messageType": "async", "label": "mPolicy.notifyInputChannelBroken(token)"},
+      {"kind": "注记", "lane": "wms", "label": "WMS 触发异常窗口清理并在入口 3 场景下完成服务端注销"}
+    ]
+  },
+  "components": {
+    "vri": ["ViewRootImpl", "应用窗口销毁控制", "原生"],
+    "rec": ["NativeInputEventReceiver", "客户端接收器与 clientFd", "原生"],
+    "wms": ["WMS / WindowState", "窗口移除与断连回调", "原生"],
+    "dispatcher": ["InputDispatcher", "连接注销与异常检测", "原生"]
+  },
+  "version": 2
+}

@@ -1,0 +1,109 @@
+{
+  "diagram": {
+    "type": "architecture",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "ONNX Runtime 与 QNN HTP 的软件组件架构",
+    "description": "以 Android 推理应用为例。ONNX Runtime 将 CPU 节点和 QNN 融合节点分别交给 CPU EP 和 QNN EP 执行。QNN HTP 后端通过 Stub 和 FastRPC 提交远端调用，DSP 侧 Skel 分派 HTP 方法。",
+    "width": 1226,
+    "height": 944,
+    "domains": [
+      {"id": "os", "name": "Android", "type": "os", "box": [24, 74, 1172, 620], "align": "start"},
+      {
+        "id": "app",
+        "name": "Inference App",
+        "type": "process",
+        "box": [42, 118, 1136, 366],
+        "align": "start",
+        "parent": "os"
+      },
+      {
+        "id": "kernel",
+        "name": "Linux Kernel",
+        "type": "layer",
+        "box": [42, 508, 1136, 168],
+        "align": "end",
+        "parent": "os"
+      },
+      {"id": "dsp", "name": "Hexagon DSP", "type": "device", "box": [24, 742, 1172, 180], "align": "end"}
+    ],
+    "parents": {
+      "cpu": "app",
+      "ort": "app",
+      "qnn": "app",
+      "htp": "app",
+      "stub": "app",
+      "client": "app",
+      "driver": "kernel",
+      "service": "dsp",
+      "skel": "dsp",
+      "runtime": "dsp"
+    },
+    "boxes": {
+      "cpu": [63, 170, 258, 104],
+      "ort": [482, 170, 244, 104],
+      "qnn": [882, 170, 276, 104],
+      "htp": [882, 356, 276, 104],
+      "stub": [482, 356, 244, 104],
+      "client": [63, 356, 258, 104],
+      "driver": [63, 552, 258, 104],
+      "service": [63, 792, 258, 104],
+      "skel": [482, 792, 244, 104],
+      "runtime": [882, 792, 276, 104]
+    },
+    "notes": [
+      {
+        "title": "SA8397 · HTP V81",
+        "text": "图中以 Android 应用为例。虚线表示软件调用关系。\n实线表示常规 FastRPC 请求与应答，张量数据存放在缓冲区中。",
+        "box": [482, 552, 676, 104]
+      }
+    ],
+    "layout": [["cpu", "ort", "qnn"], ["client", "stub", "htp"], ["driver"], ["service", "skel", "runtime"]],
+    "links": [
+      {"src": "ort", "dst": "cpu", "relation": "call", "label": "Kernel", "labelAt": [401, 194]},
+      {"src": "ort", "dst": "qnn", "relation": "call", "label": "Compute", "labelAt": [804, 194]},
+      {"src": "qnn", "dst": "htp", "relation": "call", "label": "graphExecute", "labelAt": [911, 313]},
+      {"src": "htp", "dst": "stub", "relation": "call", "label": "Invoke", "labelAt": [804, 380]},
+      {"src": "stub", "dst": "client", "relation": "call", "label": "RPC", "labelAt": [401, 380]},
+      {"src": "client", "dst": "driver", "relation": "call", "label": "ioctl", "labelAt": [263, 528]},
+      {
+        "src": "driver",
+        "dst": "service",
+        "relation": "dataFlow",
+        "label": "Request",
+        "labelAt": [95, 715],
+        "points": [[149, 656], [149, 792]]
+      },
+      {
+        "src": "service",
+        "dst": "driver",
+        "relation": "dataFlow",
+        "label": "Reply",
+        "labelAt": [278, 715],
+        "points": [[235, 792], [235, 656]]
+      },
+      {"src": "service", "dst": "skel", "relation": "call", "label": "Invoke", "labelAt": [401, 816]},
+      {"src": "skel", "dst": "runtime", "relation": "call", "label": "Dispatch", "labelAt": [804, 816]}
+    ],
+    "details": {
+      "htp": "libQnnHtp.so",
+      "stub": "libQnnHtpV81Stub.so",
+      "client": "libcdsprpc.so",
+      "skel": "libQnnHtpV81Skel.so",
+      "runtime": "libQnnHtpV81.so"
+    }
+  },
+  "components": {
+    "cpu": ["CPU EP", "在 CPU 上执行算子", "第三方"],
+    "ort": ["ONNX Runtime", "划分计算图，调度执行", "第三方"],
+    "qnn": ["QNN EP", "编译子图，调用 QNN 后端", "第三方"],
+    "client": ["FastRPC Client", "向内核提交远端调用", "芯片厂商"],
+    "stub": ["HTP Stub", "封装远端方法与参数", "芯片厂商"],
+    "htp": ["QNN HTP Backend", "管理 HTP 计算图和上下文", "芯片厂商"],
+    "driver": ["FastRPC Driver", "映射缓冲区，收发消息", "芯片厂商"],
+    "service": ["FastRPC Service", "按句柄定位远端对象", "芯片厂商"],
+    "skel": ["HTP Skel", "解析参数，分派 HTP 方法", "芯片厂商"],
+    "runtime": ["HTP Runtime", "调度计算并写回输出", "芯片厂商"]
+  },
+  "version": 2
+}

@@ -1,0 +1,105 @@
+{
+  "diagram": {
+    "type": "activity",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "InputChannel 创建阶段双端 FD 所有权分裂与跨进程移交（Android 17）",
+    "frame": "InputChannelFdOwnership",
+    "description": "按三个运行泳道展示 openInputChannelPair() 创建套接字对后两条独立 FD 生命周期：serverFd 留驻 system_server 由 InputPublisher 通过 unique_ptr 独占；clientFd 经 WMS 临时 copyTo(::dup) 与立即 dispose()，再由 Binder writeToParcel() 执行 moveChannel() 移交并清空服务端句柄，最终在应用进程由 extractInputChannel() 交由 InputConsumer 运行期单持。",
+    "width": 1280,
+    "height": 860,
+    "layout": [
+      ["start"],
+      ["pair"],
+      ["fork"],
+      ["conn", "wms_open", "app_read"],
+      ["pub", "wms_copy", "extract"],
+      ["end_srv", "parcel", "cons"],
+      ["end_cli"]
+    ],
+    "symbols": {"start": "initial", "fork": "fork", "end_srv": "flowFinal", "end_cli": "flowFinal"},
+    "domains": [
+      {"id": "lane_disp", "type": "lane", "name": "system_server : InputDispatcher", "box": [24, 84, 406, 748]},
+      {"id": "lane_wms", "type": "lane", "name": "system_server : WMS / Binder", "box": [430, 84, 402, 748]},
+      {"id": "lane_app", "type": "lane", "name": "App Process", "box": [832, 84, 424, 748]}
+    ],
+    "parents": {
+      "start": "lane_disp",
+      "pair": "lane_disp",
+      "fork": "lane_disp",
+      "conn": "lane_disp",
+      "pub": "lane_disp",
+      "end_srv": "lane_disp",
+      "wms_open": "lane_wms",
+      "wms_copy": "lane_wms",
+      "parcel": "lane_wms",
+      "app_read": "lane_app",
+      "extract": "lane_app",
+      "cons": "lane_app",
+      "end_cli": "lane_app"
+    },
+    "boxes": {
+      "start": [207, 134, 30, 30],
+      "pair": [44, 206, 356, 86],
+      "fork": [122, 326, 200, 10],
+      "conn": [44, 424, 356, 86],
+      "pub": [44, 574, 356, 86],
+      "end_srv": [207, 736, 30, 30],
+      "wms_open": [460, 424, 356, 86],
+      "wms_copy": [460, 574, 356, 86],
+      "parcel": [460, 710, 356, 90],
+      "app_read": [878, 206, 356, 86],
+      "extract": [878, 424, 356, 86],
+      "cons": [878, 574, 356, 86],
+      "end_cli": [1041, 736, 30, 30]
+    },
+    "links": [
+      {"src": "start", "dst": "pair"},
+      {"src": "pair", "dst": "fork"},
+      {
+        "src": "fork",
+        "dst": "conn",
+        "label": "Server Branch",
+        "points": [[186, 336], [186, 424]],
+        "labelAt": [110, 380]
+      },
+      {"src": "conn", "dst": "pub"},
+      {"src": "pub", "dst": "end_srv"},
+      {
+        "src": "fork",
+        "dst": "wms_open",
+        "label": "Client Branch",
+        "points": [[286, 336], [286, 380], [638, 380], [638, 424]],
+        "labelAt": [540, 354]
+      },
+      {"src": "wms_open", "dst": "wms_copy"},
+      {"src": "wms_copy", "dst": "parcel"},
+      {
+        "src": "parcel",
+        "dst": "app_read",
+        "label": "Binder IPC",
+        "points": [[816, 755], [856, 755], [856, 174], [1056, 174], [1056, 206]],
+        "labelAt": [966, 150]
+      },
+      {"src": "app_read", "dst": "extract"},
+      {"src": "extract", "dst": "cons"},
+      {"src": "cons", "dst": "end_cli"}
+    ]
+  },
+  "components": {
+    "start": ["Initial", "创建通道入口", "原生"],
+    "pair": ["openInputChannelPair()", "生成 serverFd / clientFd 与 token", "原生"],
+    "fork": ["Fork", "双端 FD 所有权分流", "原生"],
+    "conn": ["ConnectionManager", "move 接管 serverFd，注册 mLooper", "原生"],
+    "wms_open": ["WindowState", "openInputChannel() 存 token 映射", "原生"],
+    "app_read": ["readFromParcel()", "Binder 向应用安装 clientFd", "原生"],
+    "pub": ["InputPublisher", "unique_ptr 独占 serverFd", "原生"],
+    "wms_copy": ["WMS.addWindow()", "copyTo(::dup) 后即 dispose()", "原生"],
+    "extract": ["NativeInputEventReceiver", "extract 抽走原生对象，Java 壳失效", "原生"],
+    "end_srv": ["ServerReady", "服务端单持有完成", "原生"],
+    "parcel": ["Binder writeToParcel()", "moveChannel 移交并清空发端", "原生"],
+    "cons": ["InputConsumer", "运行期单持 clientFd（稳态）", "原生"],
+    "end_cli": ["ClientReady", "客户端单持有完成", "原生"]
+  },
+  "version": 2
+}

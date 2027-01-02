@@ -105,7 +105,8 @@ def validate_domains(d, keys):
             string(g.get("name")) and g.get("type", "node") in allowed,
             "域缺少名称或类型不适用于当前视图",
         )
-        require(g.get("align", "start") in ("start", "end"), "域标题只能使用 start 或 end")
+        alignments = ("start", "end") if d["type"] in ("activity", "state") else ("start", "middle", "end")
+        require(g.get("align", "start") in alignments, "域标题对齐方式应为 " + "、".join(alignments))
         if legacy:
             continue
         key = g.get("id")

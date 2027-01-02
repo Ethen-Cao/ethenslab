@@ -1,0 +1,64 @@
+{
+  "diagram": {
+    "type": "sequence",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "触摸穿透与底层浏览器拉起软键盘的两条失败分支（Android 16 r4）",
+    "frame": "TouchPenetrationAndImeShowRejected",
+    "description": "展示普通可触摸悬浮窗设 FLAG_NOT_TOUCH_MODAL 且落点在可触区域外时，触摸穿透命中 Browser；区分 TextView 经 IMM.showSoftInput() 被客户端拦截，以及独立调用 WindowInsetsController.show(ime()) 在 oneway IPC 后由服务端拒绝的两条互斥分支。",
+    "width": 1140,
+    "instances": {"browser_vri": "vri", "browser_imm": "imm"},
+    "roles": {"browser_vri": "browser", "browser_imm": "browser"},
+    "layout": ["dispatcher", "browser_vri", "browser_imm", "wms"],
+    "links": [
+      {"dst": "dispatcher", "messageType": "found", "label": "MotionEvent(DOWN / UP)"},
+      {"kind": "注记", "lane": "dispatcher", "label": "Overlay 设非模态且落点在可触区域外，触摸穿透"},
+      {
+        "src": "dispatcher",
+        "dst": "browser_vri",
+        "messageType": "async",
+        "label": "MotionEvent via Browser InputChannel"
+      },
+      {"src": "browser_vri", "dst": "browser_vri", "messageType": "sync", "label": "TextView.onTouchEvent()"},
+      {"src": "browser_vri", "dst": "browser_imm", "messageType": "sync", "label": "showSoftInput(this, 0)"},
+      {"src": "browser_imm", "dst": "browser_imm", "messageType": "sync", "label": "hasServedByInputMethodLocked()"},
+      {
+        "src": "browser_imm",
+        "dst": "browser_vri",
+        "messageType": "reply",
+        "label": "false (PHASE_CLIENT_VIEW_SERVED)"
+      },
+      {
+        "src": "browser_vri",
+        "dst": "browser_vri",
+        "messageType": "sync",
+        "label": "collectSourceControls() -> typesReady=0"
+      },
+      {"src": "browser_vri", "dst": "wms", "messageType": "async", "label": "oneway updateRequestedVisibleTypes(ime)"},
+      {"src": "wms", "dst": "wms", "messageType": "sync", "label": "updateClientVisibility() : false"},
+      {"kind": "注记", "lane": "wms", "label": "服务端内部拒绝，无返回值；失败记入 ImeTracker"}
+    ],
+    "activations": [
+      {"lane": "browser_vri", "start": 3, "end": 4},
+      {"lane": "browser_imm", "start": 5, "end": 7},
+      {"lane": "wms", "start": 9, "end": 10}
+    ],
+    "fragments": [
+      {
+        "type": "alt",
+        "start": 5,
+        "end": 11,
+        "covered": ["browser_vri", "browser_imm", "wms"],
+        "guard": "Path A: TextView -> IMM.showSoftInput()",
+        "operands": [{"start": 8, "guard": "Path B: Direct WindowInsetsController.show(ime())"}]
+      }
+    ]
+  },
+  "components": {
+    "dispatcher": ["InputDispatcher", "命中测试与穿透派发", "原生"],
+    "vri": ["ViewRootImpl", "TextView 与 InsetsController", "原生"],
+    "imm": ["IMM", "客户端焦点自检", "原生"],
+    "wms": ["WMS", "ImeInsetsSourceProvider", "原生"]
+  },
+  "version": 2
+}

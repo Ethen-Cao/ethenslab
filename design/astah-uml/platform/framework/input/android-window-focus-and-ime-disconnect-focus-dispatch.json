@@ -1,0 +1,53 @@
+{
+  "diagram": {
+    "type": "sequence",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "WMS 焦点仲裁经 SurfaceFlinger 与 InputDispatcher 下发时序（Android 16 r4）",
+    "frame": "FocusArbitrationAndDispatch",
+    "description": "展示缺失 FLAG_NOT_FOCUSABLE 的悬浮窗添加后，WMS 仲裁焦点、经 SurfaceControl Transaction 提交至 SurfaceFlinger，再经 IInputFlinger 交由 InputDispatcher 按先旧失焦、后新获焦顺序入队派发的完整跨进程链路。",
+    "width": 1120,
+    "instances": {"overlay_vri": "vri", "browser_vri": "vri"},
+    "roles": {"overlay_vri": "overlay", "browser_vri": "browser"},
+    "layout": ["overlay_vri", "wms", "sf", "dispatcher", "browser_vri"],
+    "links": [
+      {"src": "overlay_vri", "dst": "wms", "messageType": "sync", "label": "addWindow(OVERLAY)"},
+      {"kind": "注记", "lane": "wms", "label": "未设 FLAG_NOT_FOCUSABLE，canReceiveKeys() 为 true"},
+      {"src": "wms", "dst": "wms", "messageType": "sync", "label": "updateFocusedWindowLocked()"},
+      {"src": "wms", "dst": "wms", "messageType": "sync", "label": "mCurrentFocus = Overlay"},
+      {"src": "wms", "dst": "sf", "messageType": "async", "label": "Transaction.setFocusedWindow()"},
+      {"src": "sf", "dst": "dispatcher", "messageType": "sync", "label": "IInputFlinger.setFocusedWindow()"},
+      {
+        "src": "dispatcher",
+        "dst": "dispatcher",
+        "messageType": "sync",
+        "label": "FocusResolver -> onFocusChangedLocked()"
+      },
+      {"kind": "注记", "lane": "dispatcher", "label": "严格先入队旧窗口失焦，再入队新窗口获焦；应用侧完成顺序不保证"},
+      {
+        "src": "dispatcher",
+        "dst": "browser_vri",
+        "messageType": "async",
+        "label": "FocusEvent(false) via InputChannel"
+      },
+      {
+        "src": "dispatcher",
+        "dst": "overlay_vri",
+        "messageType": "async",
+        "label": "FocusEvent(true) via InputChannel"
+      }
+    ],
+    "activations": [
+      {"lane": "wms", "start": 1, "end": 5},
+      {"lane": "sf", "start": 5, "end": 6},
+      {"lane": "dispatcher", "start": 6, "end": 10}
+    ]
+  },
+  "components": {
+    "vri": ["ViewRootImpl", "窗口根与焦点回调", "原生"],
+    "wms": ["WMS", "焦点仲裁与同步", "原生"],
+    "sf": ["SurfaceFlinger", "事务与焦点转发", "原生"],
+    "dispatcher": ["InputDispatcher", "FocusResolver 派发", "原生"]
+  },
+  "version": 2
+}

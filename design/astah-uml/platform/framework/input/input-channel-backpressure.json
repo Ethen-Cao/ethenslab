@@ -1,0 +1,58 @@
+{
+  "diagram": {
+    "type": "sequence",
+    "mode": "standard",
+    "conformance": "engineering",
+    "title": "双事件序号（seq A / B）队列背压、恢复与空队列中止时序（Android 17）",
+    "frame": "InputChannelBackpressure",
+    "description": "以两个独立分发序号 seq A 与 seq B 区分背压恢复的两个独立机制：A 成功写入后移入 waitQueue，B 遇 WOULD_BLOCK 时滞留 outboundQueue；客户端 ::recv() 读出 A 仅释放内核套接字缓冲，收到 FINISHED(A) 才触发服务端回收 A 并重新分发 B。若 waitQueue 为空却遇 WOULD_BLOCK，服务端直接按异常断连中止。",
+    "width": 1140,
+    "layout": ["dispatcher", "socket", "consumer", "vri"],
+    "fragments": [
+      {
+        "type": "alt",
+        "start": 5,
+        "end": 19,
+        "guard": "waitQueue non-empty (Normal Backpressure)",
+        "operands": [{"start": 19, "guard": "waitQueue.empty() (Abnormal Pipe Full)"}]
+      }
+    ],
+    "links": [
+      {"src": "dispatcher", "dst": "socket", "messageType": "sync", "label": "publish(seq=A) -> OK"},
+      {"kind": "注记", "lane": "dispatcher", "label": "A：outboundQueue -> waitQueue，登记 mAnrTracker"},
+      {"src": "dispatcher", "dst": "socket", "messageType": "sync", "label": "publish(seq=B)"},
+      {"src": "socket", "dst": "dispatcher", "messageType": "reply", "label": "WOULD_BLOCK (buffer full)"},
+      {"kind": "注记", "lane": "dispatcher", "label": "B 留在 outboundQueue，startDispatchCycleLocked() 返回暂停"},
+      {"src": "consumer", "dst": "socket", "messageType": "sync", "label": "::recv(MSG_DONTWAIT)"},
+      {"src": "socket", "dst": "consumer", "messageType": "reply", "label": "InputMessage(seq=A)"},
+      {"kind": "注记", "lane": "socket", "label": "内核释放套接字缓冲空间（此时尚未唤醒服务端重发 B）"},
+      {"src": "consumer", "dst": "vri", "messageType": "sync", "label": "dispatchInputEvent(seq=A)"},
+      {"src": "vri", "dst": "consumer", "messageType": "sync", "label": "finishInputEvent(A, handled)"},
+      {"src": "consumer", "dst": "socket", "messageType": "async", "label": "::send FINISHED(seq=A)"},
+      {
+        "src": "socket",
+        "dst": "dispatcher",
+        "messageType": "async",
+        "label": "epoll -> receiveConsumerResponse() -> Finished(A)"
+      },
+      {"kind": "注记", "lane": "dispatcher", "label": "按 seq=A 移出 waitQueue 并清超时，调 startDispatchCycleLocked()"},
+      {"src": "dispatcher", "dst": "socket", "messageType": "sync", "label": "retry publish(seq=B) -> OK"},
+      {"kind": "注记", "lane": "dispatcher", "label": "B：outboundQueue -> waitQueue，登记 mAnrTracker"},
+      {"src": "socket", "dst": "consumer", "messageType": "async", "label": "epoll -> ::recv(seq=B)"},
+      {"src": "consumer", "dst": "socket", "messageType": "async", "label": "consume B -> ::send FINISHED(seq=B)"},
+      {"src": "socket", "dst": "dispatcher", "messageType": "async", "label": "epoll -> Finished(B) -> recycle B"},
+      {
+        "kind": "注记",
+        "lane": "dispatcher",
+        "label": "无在途事件却阻塞 -> abortBrokenDispatchCycleLocked(true) 置 BROKEN 并通知策略层"
+      }
+    ]
+  },
+  "components": {
+    "dispatcher": ["InputDispatcher", "outbound / waitQueue", "原生"],
+    "socket": ["Kernel Socket", "32 KiB 缓冲请求", "原生"],
+    "consumer": ["InputConsumer", "::recv() 与 ACK 回写", "原生"],
+    "vri": ["ViewRootImpl", "视图树消费处理", "原生"]
+  },
+  "version": 2
+}
